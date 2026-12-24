@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 286" role="img" aria-labelledby="title desc">
+  <title id="title">Real-time voice call center</title>
+  <desc id="desc">A caller speaks through the browser relay to Azure AI Voice Live. The model uses read-only order tools. The caller confirms handoff and an associate claims the same browser call.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 10 5-10 5z" fill="#a2f5ca"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="286" rx="20" fill="#101820"/>
+  <g fill="#182d36" stroke="#517480" stroke-width="2">
+    <rect x="25" y="88" width="190" height="100" rx="14"/>
+    <rect x="272" y="88" width="200" height="100" rx="14"/>
+    <rect x="530" y="30" width="203" height="92" rx="14"/>
+    <rect x="530" y="164" width="203" height="92" rx="14"/>
+    <rect x="790" y="164" width="185" height="92" rx="14"/>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#eef7f8" font-size="20" font-weight="700" text-anchor="middle">
+    <text x="120" y="130">Caller</text>
+    <text x="372" y="130">Browser relay</text>
+    <text x="631" y="68">Azure AI Voice Live</text>
+    <text x="631" y="201">Policy + queue</text>
+    <text x="882" y="201">Associate desk</text>
+  </g>
+  <g font-family="system-ui,sans-serif" fill="#b4c9d0" font-size="15" text-anchor="middle">
+    <text x="120" y="155">AI disclosure first</text>
+    <text x="372" y="155">Audio and handoff</text>
+    <text x="631" y="93">Turns and tool proposals</text>
+    <text x="631" y="226">Read-only tools + consent</text>
+    <text x="882" y="226">Claim and continue</text>
+  </g>
+  <g stroke="#a2f5ca" fill="none" stroke-width="2.5" marker-end="url(#arrow)">
+    <path d="M220 139h46"/>
+    <path d="M478 119l46-40"/>
+    <path d="M478 161l46 42"/>
+    <path d="M739 210h45"/>
+  </g>
+</svg>

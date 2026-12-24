@@ -1,11 +1,31 @@
 # yaml-language-server: $schema=../../schema/accelerator.schema.json
 id: voice
-title: Real-time voice agent
-tagline: Coming soon
+title: Real-time Voice Call Center
+tagline: Resolve routine calls. Give people the exceptions.
 summary: >-
-  A real-time voice agent accelerator for Microsoft Foundry. Details will be published when the
-  implementation is imported.
-status: coming-soon
+  Run a synthetic retail call center. Check orders with Voice Live, enforce what the assistant can do,
+  and hand off to an associate in the same browser call.
+status: available
 path: accelerators/voice
+deploy:
+  guide: docs/deployment.md
+diagram: docs/architecture.svg
+diagramSteps:
+  - The caller sees an AI disclosure before starting the call.
+  - A browser sends audio through the local relay to Azure AI Voice Live.
+  - The model calls read-only tools. Policy code determines which data and actions are allowed.
+  - Caller confirmation creates one queue entry with a reason and sample order reference.
+  - An associate claims the entry and takes over the same browser call.
 agentPattern: real-time
-useCases: [voice-assistant]
+useCases: [customer-service, voice-assistant]
+industries: [retail]
+services: [voice-live]
+languages: [javascript]
+maturity: experimental
+owners: [prettyprettyprettygood]
+updated: 2026-12-24
+related: [event-driven]
+highlights:
+  - No-cloud simulation with three sample orders
+  - Browser voice with interruption and human audio handoff
+  - Read-only order tools, policy evidence, and offline evals

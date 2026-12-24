@@ -24,7 +24,7 @@ keeping business rules and integrations specific to your organization.
 | Solution family | Choose it when... | Availability |
 | --- | --- | --- |
 | [Event-driven agents](accelerators/event-driven/README.md) | A new record or business event needs triage. An agent recommends an action, the system of record enforces policy, and a person handles exceptions. | **Available.** Includes scenario packs for insurance claims, IT incidents, requests for proposal, accounts payable invoice exceptions, and retail returns. |
-| [Real-time voice agents](accelerators/voice/README.md) | The interaction is a live conversation, such as a service desk call, where latency, interruptions, and human handoff matter. | No implementation available in this repository. |
+| [Real-time voice agents](accelerators/voice/README.md) | The interaction is a live conversation, such as a service desk call, where latency, interruptions, and human handoff matter. | **Available.** Includes a retail call-center simulation, optional Azure AI Voice Live, and a browser-based associate desk. |
 | [Multi-agent front door](accelerators/front-door/README.md) | Customers or employees need one entry point to reach specialists across domains, such as HR, IT, and finance, without giving up each domain's access controls. | No implementation available in this repository. |
 
 Voice and front door solve different problems. Voice handles the real-time conversation; a front
