@@ -64,6 +64,7 @@ class Dialogue:
         self._request: Request | None = None
         self._proposal, self._read_back, self._asked, self._today = "", "", "", date.min
         self._it = ""  # the record we last talked about
+        self._solved: set[bool] = set()  # whether they got what they asked for, over all requests
         self._answer: Callable[[str], Awaitable[str]] | None = None  # who takes the caller's next answer
         self.over = False
 
@@ -208,10 +209,14 @@ class Dialogue:
         elif result["say"].endswith("?"):
             self._answer = self._take_choice
         else:
-            self._answer = self._take_offer
-            offer = "connect you" if result["status"] == "needs_associate" else "get an associate"
-            return f"{result['say']} Would you like me to {offer}?"
+            return self._offer(result)
         return result["say"]
+
+    def _offer(self, result: dict) -> str:
+        """We can't do it, but a person may."""
+        self._answer = self._take_offer
+        offer = "connect you" if "needs_associate" in (result["status"], result.get("code")) else "get an associate"
+        return f"{result['say']} Would you like me to {offer}?"
 
     # ---- answers to our own questions ------------------------------------------------------------------------------
 
@@ -248,9 +253,14 @@ class Dialogue:
         if intent:
             return await self._start(said)
         result = await self._tool("confirm_action", proposal_id=self._proposal)
-        if result.get("code") in ("not_confirmed", "read_back_first"):
+        code = result.get("code")
+        if code in ("not_confirmed", "read_back_first"):
             self._answer = self._take_decision
             return result["say"]
+        if code in ("needs_associate", "not_eligible", "no_longer_allowed"):  # something changed since we read it out
+            return self._offer(result)
+        if code in ("read_back_changed", "proposal_expired"):
+            return f"{result['say']} {await self._propose()}"
         return self._anything_else(result["say"])
 
     async def _take_choice(self, said: str) -> str:
@@ -263,7 +273,7 @@ class Dialogue:
             return await self._hand_off("policy_review" if self._verified else "caller_request",
                                         f"The caller said: \"{self._request.said}\""
                                         if self._request else "The assistant didn't understand the request.")
-        return self._anything_else("No problem.") if answer == NO else await self._start(said)
+        return self._anything_else("No problem.", solved=False) if answer == NO else await self._start(said)
 
     async def _take_anything_else(self, said: str) -> str:
         if self._intent(said) is None:
@@ -274,7 +284,8 @@ class Dialogue:
                 return "Sure. What else can I do for you?"
         return await self._start(said)
 
-    def _anything_else(self, said: str) -> str:
+    def _anything_else(self, said: str, solved: bool = True) -> str:
+        self._solved.add(solved)
         self._request, self._answer = None, self._take_anything_else
         return f"{said} Is there anything else?"
 
@@ -285,7 +296,8 @@ class Dialogue:
         return (await self._tool("request_handoff", reason=reason, summary=summary))["say"]
 
     async def _goodbye(self) -> str:
-        outcome = "not_resolved" if self._request else "resolved"
+        solved = self._solved | ({False} if self._request else set())
+        outcome = "partly_resolved" if len(solved) > 1 else "not_resolved" if False in solved else "resolved"
         result = await self._tool("wrap_up", outcome=outcome, summary="Finished by the simulator.")
         self.over = True
         return result["say"]

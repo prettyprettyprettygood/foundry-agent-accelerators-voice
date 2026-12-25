@@ -64,7 +64,7 @@ Run the small test first, and everything before you finish.
 | a scenario | `pytest -q tests/test_packs.py tests/test_agent_definition.py` and `python evals/run_evals.py --pack <pack> --show` |
 | `src/agent/`, `scripts/hooks/` | `pytest -q tests/test_agent_definition.py tests/test_hooks.py` |
 | `src/api/` | the test file of the same name, if there is one, then `pytest -q tests/test_live_calls.py tests/test_access.py` and `python evals/run_evals.py` |
-| `src/api/static/` | `pytest -q tests/test_browser.py` |
+| `src/api/static/` | `pytest -q tests/test_caller_page.py tests/test_staff_pages.py` |
 | `infra/`, `azure.yaml`, or a setting | `pytest -q tests/test_repo.py`, then [Bicep and Terraform](docs/contributing.md#before-you-open-a-pull-request) |
 | `docs/`, or code that the docs quote | `pytest -q tests/test_repo.py tests/test_guides.py` |
 

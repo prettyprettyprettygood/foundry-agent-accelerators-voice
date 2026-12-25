@@ -1,0 +1,365 @@
+"""The caller's page in a real browser, with sound. axe-core checks every state of it.
+
+Run `playwright install chromium` once. Without it these tests are skipped, except on CI.
+"""
+
+from __future__ import annotations
+
+import array
+import asyncio
+import base64
+import json
+import re
+from functools import partial
+
+import pytest
+from browsing import LISTEN, SAMPLE, SLOW_CONNECTION, SLOW_MICROPHONE, TONE, accessible, say, someone, too_wide, until
+from conftest import KIM, SAM
+from playwright.async_api import expect
+from running import eventually, running
+from stand_in import gate, voice_service
+
+from core.desk import User
+from core.links.simulator import Simulator
+
+
+def loudest(pcm: bytes) -> int:
+    return max(map(abs, array.array("h", pcm)), default=0)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+async def test_a_caller_cancels_an_order(browser, scheme):
+    async with running(sign_in="none") as center, someone(browser, color_scheme=scheme) as page:
+        await page.goto(center.base)
+        await expect(page.locator("#disclosure")).to_contain_text("virtual assistant, not a person")
+        await accessible(page)
+        await page.get_by_role("button", name="Start call").click()
+        suggested = page.get_by_role("button", name="My account number is")
+        await expect(suggested).to_be_visible()
+        await say(page, "Please cancel order SO-48215")
+        await say(page, "AW-10427")
+        await expect(page.locator("#code")).to_be_focused()
+        await accessible(page)
+
+        await page.get_by_role("button", name=SAMPLE[0], exact=True).click()
+        await page.keyboard.type(SAMPLE[1:])
+        await page.keyboard.press("Enter")
+        await expect(page.locator(".card.ask")).to_contain_text("Should I go ahead?")
+        await accessible(page)
+        await page.get_by_role("button", name="Yes, go ahead").click()
+        await expect(page.locator(".receipt")).to_contain_text("SO-48215, reference")
+        await expect(page.locator("#steps")).to_contain_text("Done: Cancel order")
+        await expect(page.locator("#chips")).to_be_visible()
+        await expect(suggested).to_have_count(0)
+        assert SAMPLE not in await page.inner_text("body")
+
+        await page.get_by_role("button", name="Hang up").click()
+        await expect(page.locator("#ended .receipt")).to_be_visible()
+        await accessible(page)
+
+
+async def test_sound_goes_both_ways_and_stops_when_the_caller_talks(browser, tmp_path):
+    """Measured at the speaker and at the voice service, not by what the page says about itself."""
+    async with (voice_service(tmp_path, TONE) as (service, backend),
+                running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
+                someone(browser, script=LISTEN) as page):
+        service.tools_at = center.base
+
+        def microphone():
+            return [base64.b64decode(e["audio"]) for e in service.received if e["type"] == "input_audio_buffer.append"]
+
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await until(page, "volume()", lambda level: level > 0.1)
+        await eventually(lambda: loudest(b"".join(microphone())) > 1000)
+
+        await service.emit("input_audio_buffer.speech_started", item_id="item_1", audio_start_ms=0)
+        await until(page, "volume()", lambda level: level < 0.001, seconds=0.5)
+        await expect(page.locator("#state")).to_have_text("Listening")
+
+        await page.get_by_role("button", name="Mute").click()
+        await expect(page.locator("#state")).to_have_text("You're muted")
+        await asyncio.sleep(0.3)
+        heard = len(microphone())
+        await eventually(lambda: len(microphone()) > heard + 60)
+        assert loudest(b"".join(microphone()[heard:])) == 0, "the line stays open, but nobody hears anything"
+
+
+@pytest.mark.parametrize("begins_by_typing", [False, True])
+async def test_a_spoken_yes_counts_once_the_page_has_played_the_question(browser, tmp_path, begins_by_typing):
+    """Someone who begins by typing gets the first seconds of sound before their page has a speaker for it."""
+    async with (voice_service(tmp_path, TONE) as (service, backend),
+                running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
+                someone(browser, script=LISTEN + SLOW_CONNECTION) as page):
+        service.tools_at = center.base
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Type instead" if begins_by_typing else "Start call").click()
+        await expect(page.locator(".captions")).to_contain_text("virtual assistant")
+        if begins_by_typing:
+            await page.get_by_role("button", name="Turn on microphone").click()
+        await page.get_by_role("button", name="Mute").wait_for()
+        await say(page, "AW-10427")
+        await page.locator("#code").fill(SAMPLE)
+        await page.get_by_role("button", name="Submit").click()
+        await expect(page.locator("#code")).to_be_hidden()
+
+        await service.caller_says("Please cancel order SO-48215")
+        questions = page.locator(".captions").get_by_text("Should I go ahead?")
+        await expect(questions).to_have_count(1)
+        await service.caller_says("Yes, please.")
+        await expect(page.locator("#steps")).to_contain_text("answered before hearing all of it")
+        await expect(questions).to_have_count(2)
+        await until(page, "volume()", lambda level: level > 0.1)
+        await until(page, "volume()", lambda level: level < 0.001, seconds=15)
+        await service.caller_says("Yes, please.")
+        await expect(page.locator(".receipt")).to_contain_text("SO-48215")
+
+
+async def test_nobody_seems_to_be_talking_after_the_assistant_is_gone(browser, tmp_path):
+    async with (voice_service(tmp_path) as (service, backend),
+                running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
+                someone(browser) as page):
+        service.tools_at, here = center.base, {"response_id": "r9", "item_id": "a9"}
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Type instead").click()
+        await expect(page.locator(".captions")).to_contain_text("virtual assistant")
+        await service.emit("response.created", response={"id": "r9"})
+        await service.emit("response.output_audio_transcript.delta", **here, delta="Your order ships on")
+        await expect(page.locator("#state")).to_have_text("Ava is speaking")
+        await service.link.close()
+        await expect(page.locator("#state")).to_have_text("An associate is on the way")
+        await expect(page.locator(".captions")).to_contain_text("Your order ships on (interrupted)")
+
+
+async def test_a_dead_audio_device_does_not_stop_the_call(browser, tmp_path):
+    stuck = "Object.defineProperty(AudioContext.prototype, 'currentTime', { get: () => 0.01 })"
+    async with (voice_service(tmp_path, TONE) as (service, backend),
+                running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
+                someone(browser, script=stuck) as page):
+        service.tools_at = center.base
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await expect(page.locator("#toasts")).to_contain_text("so the call goes on in writing")
+        await expect(page.locator("#state")).to_have_text("Your turn")
+        await say(page, "What's your return policy?")
+        await expect(page.locator(".captions")).to_contain_text("within 30 days")
+
+
+async def test_every_microphone_is_off_after_the_call(browser, tmp_path):
+    """While the browser asks for permission, people click again or hang up."""
+    async with (voice_service(tmp_path) as (service, backend),
+                running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
+                someone(browser, script=SLOW_MICROPHONE) as page):
+        service.tools_at = center.base
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await page.get_by_role("button", name="Turn on microphone").click()
+        await page.get_by_role("button", name="Mute").wait_for()
+        assert await page.evaluate("live()") == 1
+        await page.get_by_role("button", name="Hang up").click()
+        await until(page, "live()", lambda count: count == 0)
+        await page.get_by_role("button", name="Call again").click()
+        await until(page, "live()", lambda count: count == 1)
+        await page.get_by_role("button", name="Hang up").click()
+        await until(page, "live()", lambda count: count == 0)
+
+
+async def test_someone_who_types_still_hears_the_associate(browser, tmp_path):
+    async with (voice_service(tmp_path, TONE) as (service, backend),
+                running(backend=backend, gate=gate(), speaks=True) as center,
+                someone(browser, script=LISTEN) as caller,
+                someone(browser, KIM, script=SLOW_MICROPHONE) as desk):
+        service.tools_at = center.base
+        await caller.goto(center.base)
+        await caller.get_by_role("button", name="Type instead").click()
+        await say(caller, "I'd like to speak to a person")
+        await desk.goto(f"{center.base}/desk")
+        await desk.locator(".ticket").click()
+        await desk.get_by_role("button", name="Take this call").click()
+        await expect(desk.locator("#microphone")).to_have_text("Turn on microphone")
+        await expect(desk.locator("#microphone")).to_have_text("Mute")
+        await until(caller, "volume()", lambda level: level > 0.01)
+        await desk.evaluate("unplug()")
+        await expect(desk.locator("#toasts")).to_contain_text("The microphone was disconnected.")
+        await expect(desk.locator("#microphone")).to_have_text("Turn on microphone")
+
+        conversation, read_aloud = desk.locator("#conversation"), desk.locator("#conversation .unseen")
+        await expect(conversation).to_contain_text("They can hear you, but they'll write.")
+        await say(caller, "The boots are too small")
+        await expect(read_aloud).to_contain_text("Caller: The boots are too small")
+        await expect(read_aloud).not_to_contain_text("speak to a person")  # that was before
+        await caller.get_by_role("button", name="Turn on microphone").click()
+        await expect(conversation).to_contain_text("so you can talk")
+
+
+async def test_an_impatient_caller_is_heard_once_and_can_try_again(browser, monkeypatch):
+    async with running(sign_in="none") as center, someone(browser) as page:
+        actions, sent = center.engine.actions, []
+
+        def fails_once(*_):
+            monkeypatch.undo()
+            raise ConnectionError("The storage account doesn't answer.")
+
+        monkeypatch.setattr(actions, "confirm_on_screen", fails_once)
+        page.on("websocket", lambda s: s.on("framesent", lambda message: sent.append(json.loads(message)["type"])))
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await say(page, "Please cancel order SO-48215")
+        await say(page, "AW-10427")
+        await expect(page.locator("#code")).to_be_focused()
+        await page.keyboard.insert_text(f"{SAMPLE[:3]}-{SAMPLE[3:]}")  # pasted
+        await page.get_by_role("button", name="Submit").click()
+        await page.get_by_role("button", name="Yes, go ahead").click()
+        await expect(page.locator(".captions")).to_contain_text("That didn't work. Please try again.")
+        await page.get_by_role("button", name="Yes, go ahead").click()
+        await expect(page.locator(".receipt")).to_contain_text("SO-48215")
+        await page.get_by_role("button", name="Talk to a person").dblclick()
+        await expect(page.locator("#state")).to_have_text(re.compile("associate|person"))
+        assert sent.count("person") == 1
+
+        await page.get_by_role("button", name="Hang up").click()
+        await page.get_by_role("button", name="Call again").dblclick()
+        await say(page, "AW-10427")
+        for _ in range(2):
+            await page.locator("#code").fill("111111")
+            await page.get_by_role("button", name="Submit").click()
+            await expect(page.locator("#code")).to_have_value("")  # the answer is here
+            await expect(page.locator("#keypad-problem")).to_contain_text("didn't match")
+        await page.get_by_role("button", name="I don't have it").dblclick()
+        await expect(page.locator("#code")).to_be_hidden()
+        assert sent.count("code") == 3, "the same wrong code again is a new attempt"
+        assert sent.count("keypad_cancel") == 1 and sent.count("person") == 1
+        await say(page, "AW-10427")
+        await page.locator("#code").fill(SAMPLE[:4])
+        await page.get_by_role("button", name="Hang up").click()
+        await expect(page.locator("#code")).to_have_value("")
+
+
+async def test_a_page_that_hears_everything_again_stays_as_it_is(browser):
+    """After a hiccup, the call center says once more how things stand."""
+    async with running(sign_in="none") as center, someone(browser) as page:
+        heard = []
+        page.on("websocket", lambda s: s.on("framereceived", lambda message: heard.append(message)))
+
+        async def again(kind: str) -> None:
+            before, call = len(heard), center.engine.calls.since(1)[0]
+            center.center.board.services.hub.publish({"type": "look_again", "call_id": call["id"]})
+            await eventually(lambda: any(isinstance(m, str) and json.loads(m)["type"] == kind for m in heard[before:]))
+
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await say(page, "Please cancel order SO-48215")
+        await say(page, "AW-10427")
+        await page.locator("#code").fill(SAMPLE[:4])
+        await again("keypad")
+        await page.keyboard.type(SAMPLE[4:])
+        await expect(page.locator("#code")).to_have_value(SAMPLE)
+        await page.get_by_role("button", name="Submit").click()
+
+        yes = page.get_by_role("button", name="Yes, go ahead")
+        await yes.focus()
+        await again("proposal")
+        await expect(yes).to_be_focused()
+        await yes.press("Enter")
+        await expect(page.locator(".receipt")).to_have_count(1)
+
+        center.center.desk.change_settings(SAM, {"ai_actions": False})
+        await say(page, "I'd like to return the rain jacket, it doesn't fit")
+        note = page.locator(".captions").get_by_text("An associate has to approve this")
+        await expect(note).to_have_count(1)
+        await again("proposal")
+        await again("proposal")
+        await expect(note).to_have_count(1)
+        await expect(page.locator(".receipt")).to_have_count(1)
+
+
+async def test_the_keyboard_never_loses_its_place(browser):
+    async with running(sign_in="none") as center, someone(browser) as page:
+        await page.goto(center.base)
+        for button, next_place in (("Start call", "#message"), ("Cancel my helmet order", "#message"),
+                                   ("Talk to a person", "#message"), ("Hang up", "#state"), ("Back", "#start")):
+            await page.get_by_role("button", name=button).press("Enter")
+            await expect(page.locator(next_place)).to_be_focused()
+
+
+async def test_a_key_that_is_held_down_counts_once(browser, tmp_path):
+    async with (voice_service(tmp_path) as (service, backend),
+                running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
+                someone(browser) as page):
+        service.tools_at, mute = center.base, page.get_by_role("button", name="Mute", exact=True)
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").focus()
+        await page.keyboard.down("Enter")
+        await expect(mute).to_be_focused()
+        await page.keyboard.down("Enter")
+        await page.wait_for_timeout(300)
+        await expect(mute).to_be_visible()
+        await page.keyboard.up("Enter")
+        await page.keyboard.press("Enter")
+        await expect(mute).to_have_count(0)
+
+
+async def test_what_the_caller_cut_off_is_not_read_aloud(browser):
+    voice = """window.said = [];
+        window.SpeechSynthesisUtterance = function (text) { this.text = text; };
+        speechSynthesis.getVoices = () => [{ lang: "en-US", localService: true, default: true }];
+        speechSynthesis.speak = ({ text }) => said.push(text);"""
+    async with (running(sign_in="none", backend=partial(Simulator, pace=0.03)) as center,
+                someone(browser, script=voice) as page):
+        await page.goto(center.base)
+        await page.get_by_label("Read replies aloud").check()
+        await page.get_by_role("button", name="Start call").click()
+        await until(page, "said.length", lambda sentences: sentences == 1)
+        await say(page, "What's your return policy?")
+        await expect(page.locator(".captions")).to_contain_text("(interrupted)")
+        await until(page, "said.length", lambda sentences: sentences > 1)
+        greeting, answer, *_ = await page.evaluate("said")
+        assert greeting == "Hi, this is Ava, the Adventure Works virtual assistant." and "30 days" in answer
+
+
+async def test_a_caller_whose_sign_in_ended_can_sign_in_again(browser):
+    casey = User("casey", "Casey Jensen", frozenset())
+    async with (running(caller_access="authenticated") as center,
+                someone(browser, casey, expected="401|Authentication failed") as page):
+        await page.route("**/.auth/**", lambda route: route.fulfill(body="Sign in"))
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").wait_for()
+        await page.context.set_extra_http_headers({})
+        await page.get_by_role("button", name="Start call").click()
+        await expect(page).to_have_url(re.compile(r"/\.auth/login/aad\?post_login_redirect_uri=%2F$"))
+
+
+async def test_an_answer_that_was_cut_off_can_be_asked_for_again(browser):
+    async with running(sign_in="none") as center, someone(browser) as page:
+        await page.route("**/api/config", lambda route: route.fulfill(body='{"company": "Adv'), times=1)
+        await page.goto(center.base)
+        await expect(page.get_by_role("main")).to_contain_text("answer was cut off")
+        await page.get_by_role("button", name="Try again").click()
+        await expect(page.get_by_role("button", name="Start call")).to_be_visible()
+
+
+@pytest.mark.parametrize(("width", "height"), [(360, 640), (390, 844), (1024, 768), (1280, 600)])
+async def test_nothing_is_cut_off_on_a_small_screen(browser, width, height):
+    async def out_of_reach() -> list[str]:
+        covered = """() => [...document.querySelectorAll("#start, #hang-up, #person, #send, .card button")]
+          .filter((button) => button.checkVisibility()).filter((button) => {
+            button.scrollIntoView({ block: "nearest" });
+            const { left, top, width, height } = button.getBoundingClientRect();
+            return !button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+          }).map((button) => button.id || button.textContent)"""
+        return await too_wide(page) + await page.evaluate(covered)
+
+    async with running(sign_in="none") as center, someone(browser, viewport={"width": width, "height": height}) as page:
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").wait_for()
+        assert await out_of_reach() == []
+        await page.get_by_role("button", name="Start call").click()
+        await say(page, "W" * 300)
+        await say(page, "Please cancel order SO-48215")
+        await say(page, "AW-10427")
+        await expect(page.locator("#code")).to_be_visible()
+        assert await out_of_reach() == []
+        await page.locator("#code").fill(SAMPLE)
+        await page.get_by_role("button", name="Submit").click()
+        await page.locator(".card.ask").wait_for()
+        assert await out_of_reach() == []

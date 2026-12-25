@@ -1,6 +1,7 @@
 /** Requests to our own API, and the two WebSockets. */
 
-const signIn = () => location.assign(`/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(location.pathname + location.search)}`);
+const signInPage = () => `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(location.pathname + location.search)}`;
+const signIn = () => location.assign(signInPage());
 let signedOut = signIn;
 
 /** The sign-in page takes the place of this one. Where that would do harm, `decide` gets `signIn` and chooses when to call it. */
@@ -15,7 +16,7 @@ export async function api(method, path, body) {
   });
   if (response.status === 401) {
     signedOut();
-    throw Object.assign(new Error("You need to sign in again."), { status: 401 });
+    throw Object.assign(new Error("You need to sign in again."), { status: 401, signInPage: signInPage() });
   }
   const data = response.status === 204 ? null : await response.json().catch(() => undefined);
   if (!response.ok) {

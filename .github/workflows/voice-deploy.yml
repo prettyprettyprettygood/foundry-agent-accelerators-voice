@@ -84,7 +84,8 @@ jobs:
 
       - name: Tests and offline evaluation
         run: |
-          python -m pytest -q --ignore tests/test_browser.py --ignore tests/test_store.py
+          python -m pytest -q --ignore tests/test_caller_page.py --ignore tests/test_staff_pages.py \
+            --ignore tests/test_store.py
           python evals/run_evals.py
 
       - uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08  # v2

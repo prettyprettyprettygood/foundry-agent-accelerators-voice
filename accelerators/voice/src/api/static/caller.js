@@ -2,7 +2,7 @@
 
 import { api, connect } from "./api.js";
 import { microphoneButton, Sound } from "./audio.js";
-import { Captions } from "./captions.js";
+import { Captions, YOU } from "./captions.js";
 import { Keypad, question, receipt } from "./cards.js";
 import { $, attempt, button, clock, grouped, h, icon, pageLinks } from "./dom.js";
 import { Orb } from "./orb.js";
@@ -32,7 +32,7 @@ class Call {
   /** `aloud` is the simulator's voice, which is the browser's own. */
   constructor(aloud) {
     this.reader = aloud ? new Reader() : null;
-    this.captions = new Captions({ assistant: setup.assistant, caller: "You", associate: "Associate" }, "caller");
+    this.captions = new Captions({ assistant: setup.assistant, caller: YOU });
     this.keypad = new Keypad({ onCode: (code) => this.press("code", { code }), onCancel: () => this.press("keypad_cancel") });
     this.steps = new Steps({ ...setup, ...setup.demo });
     $("#talk").before(this.captions.list, this.captions.spoken);
@@ -88,6 +88,7 @@ class Call {
     this.line?.send("sound", { on: this.audible, hears: this.sound.speaker !== null, talks: this.sound.microphone !== null });
   }
 
+  /** The browser lets go of this whenever the page isn't visible. */
   async keepAwake() {
     this.awake = await navigator.wakeLock?.request("screen").catch(() => null);
     if (this.over) this.awake?.release();
@@ -137,7 +138,6 @@ class Call {
     this.status = status;
     if (status.stage === "associate" && before.stage !== "associate") this.hush();
     if (status.on_the_line && !before.on_the_line) this.captions.note(`${status.associate} joined the call.`);
-    if (status.associate) this.captions.names.associate = status.associate;
     if (status.stage === "waiting" && before.stage !== "waiting" && isStaff()) this.captions.note(
       "This is a demo, so you can be the associate too. ", h("a", { href: "/desk", target: "voice/desk" }, "Open the desk"),
       " and take this call. Wear headphones, or the two pages will hear each other.");
@@ -156,6 +156,7 @@ class Call {
   }
 
   enter({ open, account, error }) {
+    if (error) this.pressed.clear();  // the same code again is a new attempt
     if (open) {
       const digits = (text) => text.replaceAll("-", "");
       const sample = setup.demo?.callers.find((each) => account && digits(each.id) === account);
@@ -232,10 +233,18 @@ class Call {
 
 const isStaff = () => setup.demo !== null && setup.roles.length > 0;
 
-/** Put the cursor where the caller goes on: the text box if they type, otherwise the microphone button. */
+/** Put the cursor where the caller goes on: the text box if they type, otherwise the microphone button. On a phone, the text box would
+ * bring up a keyboard that covers half the page. */
 function focusOnTalking() {
   if (!call.sound.microphone && precise.matches) $("#message").focus();
-  else $("#microphone").focus();
+  else ($("#microphone").hidden ? $("#state") : $("#microphone")).focus();
+}
+
+/** Shows or hides a part of the page. The focus never stays behind on something that's gone. */
+function toggle(element, shown) {
+  const used = !shown && element.contains(document.activeElement);
+  element.hidden = !shown;
+  if (used) focusOnTalking();
 }
 
 async function begin(talking) {
@@ -243,6 +252,7 @@ async function begin(talking) {
   call?.captions.spoken.remove();
   call = new Call(!setup.speaks && $("#aloud input").checked);
   page.dataset.view = "call";
+  $("#microphone").disabled = false;  // the browser may still be asking about the last call's
   fillChips();
   refresh();
   await call.start(talking);
@@ -262,7 +272,10 @@ function showEnd(text, receipts) {
   page.dataset.view = "ended";
   $("#ended").replaceChildren(h("p", {}, text), ...receipts.map(receipt), h("div", { class: "row" },
     button("Call again", () => begin(call.talking), { look: "primary", shape: "phone" }),
-    button("Back", showIdle)));
+    button("Back", () => {
+      showIdle();
+      $("#start").focus();
+    })));
   refresh();
   $("#state").focus();
 }
@@ -278,6 +291,7 @@ function fillChips() {
     const chip = h("button", { type: "button", class: line === lines[0] ? "pill account" : "pill", onclick: () => {
       say(line);
       chip.remove();
+      focusOnTalking();
     } }, line);
     return chip;
   }));
@@ -300,10 +314,10 @@ function refresh() {
 
   const people = call.status.stage === "associate";
   const { shape, label } = microphoneButton(call.sound);
-  $("#microphone").hidden = !setup.speaks && !people;
+  toggle($("#microphone"), setup.speaks || people || call.sound.microphone !== null);
   round($("#microphone"), shape, label, people && !call.sound.microphone ? "wanted" : call.sound.muted ? "on" : "");
-  $("#person").hidden = !["connecting", "assistant"].includes(call.status.stage);
-  $("#chips").hidden = call.status.stage !== "assistant" || call.keypad.open || call.question !== null;
+  toggle($("#person"), ["connecting", "assistant"].includes(call.status.stage));
+  toggle($("#chips"), call.status.stage === "assistant" && !call.keypad.open && call.question === null);
 }
 
 async function open() {
@@ -363,5 +377,20 @@ $("#write").onsubmit = (event) => {
   say($("#message").value);
   $("#message").value = "";
 };
+
+/** The second half of a double click lands on whatever has taken the button's place: after "Call again", that's "Talk to a person". */
+let clicked = null;
+document.addEventListener("click", (event) => {
+  const { detail, timeStamp: at, clientX: x, clientY: y } = event, { view } = page.dataset;
+  if (detail === 0) return;  // a key was pressed
+  if (clicked && clicked.view !== view && at - clicked.at < 500 && Math.hypot(x - clicked.x, y - clicked.y) < 10) {
+    event.stopPropagation();
+    event.preventDefault();
+  } else clicked = { view, at, x, y };
+}, true);
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && call && !call.over) call.keepAwake();
+});
 setInterval(refresh, 150);
 open();

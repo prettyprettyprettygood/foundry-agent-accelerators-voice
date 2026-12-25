@@ -55,11 +55,17 @@ export function show(element, data, build) {
   element.replaceChildren(...[build(data)].flat(2).filter(Boolean));
   if (!focused || focused.isConnected) return;
   const { key } = focused.dataset, same = (other) => (key ? other.dataset.key === key : other.textContent === focused.textContent);
-  ([...element.querySelectorAll(focused.tagName)].find(same) ?? area(element))?.focus({ preventScroll: true });
+  const [match, another] = [...element.querySelectorAll(focused.tagName)].filter(same);
+  (match && !another ? match : area(element))?.focus({ preventScroll: true });
 }
 
 /** Where people who use the keyboard go on when the button they pressed is gone, instead of at the top of the page. */
 const area = (element) => element?.closest("[tabindex]");
+
+/** A key that's held down counts once. Otherwise it would also press whatever takes the place of the first button. */
+document.addEventListener("keydown", (event) => {
+  if (event.repeat && event.key === "Enter" && !event.target.matches("textarea")) event.preventDefault();
+}, true);
 
 export function toast(text, tone = "") {
   const note = h("div", { class: `toast ${tone}` }, text), toasts = $("#toasts");
@@ -101,26 +107,34 @@ function control({ name, label, type = "text", options, hint, ...props }) {
 }
 
 /** Asks for a few values in a dialog. It stays open, with what was typed, until `run` succeeds. If `run` returns a
- * function, that comes next. */
+ * function, that comes next. Closing the dialog earlier doesn't stop what is already on its way, so its button says
+ * "Close" then, and an error still shows up. */
 export function ask({ title, text, fields = [], submit, run }) {
   const problem = h("p", { class: "error", role: "alert", hidden: true });
-  const go = h("button", { class: "btn primary" }, submit);
+  const go = h("button", { class: "btn primary" }, submit), back = button("Cancel", () => dialog.close());
+  const busy = (on) => {
+    go.disabled = on;
+    back.textContent = on ? "Close" : "Cancel";
+  };
   const form = h("form", {},
     h("h2", { id: "ask-title" }, title), [text].flat().filter(Boolean).map((line) => h("p", { class: "mute" }, line)),
     fields.map(control), problem,
-    h("div", { class: "row" }, button("Cancel", () => dialog.close()), go));
+    h("div", { class: "row" }, back, go));
   const dialog = h("dialog", { "aria-labelledby": "ask-title" }, form);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    go.disabled = true;
+    busy(true);
     try {
       const next = await run(Object.fromEntries(new FormData(form)));
+      if (!dialog.open) return;
       dialog.close();
       next?.();
-    } catch (error) {
-      problem.textContent = error.message;
+    } catch ({ message, signInPage }) {
+      if (!dialog.open) return toast(message, "bad");
+      const link = signInPage && h("a", { href: signInPage, target: "_blank" }, "Open the sign-in page in a new tab");
+      problem.replaceChildren(message, ...(link ? [" ", link, ", then try again here."] : []));
       problem.hidden = false;
-      go.disabled = false;
+      busy(false);
     }
   });
   $("main").append(dialog);

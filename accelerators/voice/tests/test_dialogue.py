@@ -4,7 +4,7 @@ import re
 
 import pytest
 from callbox import open_center
-from conftest import PACKS, ROOT
+from conftest import PACKS, ROOT, SAM
 
 from core.links.dialogue import Dialogue
 
@@ -159,6 +159,34 @@ async def test_a_person_is_offered_not_forced():
     assert "request_handoff" not in chat.tools
     await chat.say("Yes, please.")
     assert chat.caller.doc["handoff"]["queue"] == "orders"
+
+
+@pytest.mark.parametrize(("requests", "outcome"), [
+    (["Where is order SO-47130?"], "resolved"),
+    (["Can I return my hiking boots? They don't fit.", "No, thanks."], "not_resolved"),
+    (["Can I return my hiking boots? They don't fit.", "No, thanks.", "Where is order SO-47130?"], "partly_resolved")])
+async def test_the_simulator_does_not_flatter_itself(requests, outcome):
+    chat = Chat("retail-orders", "AW-10427")
+    await chat.verified(requests[0])
+    await chat.say(*requests[1:], "No, that's all.")
+    assert chat.caller.doc["outcome"] == outcome
+
+
+async def test_a_person_is_offered_when_a_supervisor_steps_in_before_the_yes():
+    chat = Chat("retail-orders", "AW-10427")
+    assert (await chat.verified("Cancel order SO-48215.")).endswith("Should I go ahead?")
+    chat.center.desk.change_settings(SAM, {"ai_actions": False})
+    assert (await chat.say("Yes, please.")).endswith("Would you like me to get an associate?")
+    assert chat.caller.record("SO-48215")["status"] == "processing"
+
+
+async def test_a_question_that_was_open_for_too_long_is_asked_again():
+    chat = Chat("retail-orders", "AW-10427")
+    _, question = (await chat.verified("Cancel order SO-48215.")).split("verified. ")
+    chat.center.clock.tick(minutes=20)
+    assert (await chat.say("Yes, please.")).endswith(question)
+    await chat.say("Yes, please.")
+    assert chat.caller.record("SO-48215")["status"] == "cancelled"
 
 
 async def test_a_caller_who_closes_the_keypad_can_still_ask_questions():

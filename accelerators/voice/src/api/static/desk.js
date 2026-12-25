@@ -2,9 +2,9 @@
 
 import { api, whenSignedOut } from "./api.js";
 import { microphoneButton, Sound } from "./audio.js";
-import { Captions, readable } from "./captions.js";
+import { Captions, readable, YOU } from "./captions.js";
 import { $, ask, attempt, button, h, icon, pageLinks, show, toast, words } from "./dom.js";
-import { ago, date, facts, requests, soon, stayConnected } from "./staff.js";
+import { ago, date, facts, newest, requests, soon, stayConnected } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
@@ -14,21 +14,26 @@ let steps;
 let queue = [];
 let selected = null; // the ticket on the screen
 let brief = null;    // everything we know about it
-let talk = null;     // the call this page is on: {ticket, sound, asked, joined, over}
+let talk = null;     // the call this page is on: {ticket, call, sound, asked, joined, over}
 let bell = null;     // set while new calls should ring
 const unfolded = new Map();  // records the associate opened or closed
 
 const mine = (ticket) => ticket.claimed_by?.id === setup.user.id;
+const talking = () => talk !== null && !talk.over;
 const inBrowser = (call) => call.status === "active" && call.channel === "browser";
 
 // ---- loading ---------------------------------------------------------------------------------------------------------
 
+const newestQueue = newest(), newestBrief = newest();
+
 async function loadQueue() {
+  const fresh = await newestQueue(api("GET", "/desk/queue"));
+  $("#expired").hidden = true;
+  if (!fresh) return;
   const waiting = (tickets) => tickets.filter((ticket) => ticket.status === "waiting").map((ticket) => ticket.id);
   const before = waiting(queue);
-  queue = await api("GET", "/desk/queue");
-  $("#expired").hidden = true;
-  if (waiting(queue).some((id) => !before.includes(id)) && !talk) ring();
+  queue = fresh;
+  if (waiting(queue).some((id) => !before.includes(id)) && !talking()) ring();
   render();
 }
 
@@ -36,13 +41,14 @@ async function loadBrief() {
   const id = selected;
   if (!id) return;
   try {
-    update(await api("GET", `/desk/tickets/${id}`));
+    const fresh = await newestBrief(api("GET", `/desk/tickets/${id}`));
+    update(fresh);
+    if (fresh && !fresh.records) throw new Error("Something is missing.");
   } catch (error) {
-    const finished = error.status === 404;  // by a colleague, for example
     if (selected !== id) return;
-    if (brief && !finished) throw error;  // what we have stays on the screen, and `soon` tries again
-    toast(error.message, finished ? "" : "bad");
-    choose(null);
+    if (error.status !== 404) throw error;  // `soon` tries again, and what we have stays on the screen
+    toast(error.message);  // a colleague has finished it, for example
+    choose(talking() && talk.ticket !== id ? talk.ticket : null);
   }
 }
 
@@ -50,9 +56,18 @@ const queueSoon = soon(loadQueue), briefSoon = soon(loadBrief);
 
 /** Shows fresh details, unless another ticket was chosen while they were on their way. */
 function update(fresh) {
-  if (fresh.ticket.id !== selected) return;
+  if (fresh?.ticket.id !== selected) return;
   brief = fresh;
   render();
+}
+
+/** Runs what the associate decided. The answer replaces everything that is still on its way, because that may be older. In case it
+ * was newer, we look again. */
+async function decide(request) {
+  const fresh = await request;
+  update(await newestBrief(fresh));
+  briefSoon();
+  return fresh;
 }
 
 function choose(id) {
@@ -62,7 +77,7 @@ function choose(id) {
   history.replaceState(null, "", id ? `?ticket=${id}` : location.pathname);
   render();
   if (id) $("#work").scrollIntoView();  // on a small screen it's below the queue
-  return loadBrief();
+  briefSoon(0);
 }
 
 // ---- being on a call -------------------------------------------------------------------------------------------------
@@ -73,8 +88,9 @@ function openSound() {
   return [sound, sound.open({ microphone: true })];
 }
 
-async function take({ id, status, channel }) {
-  if (status === "waiting" && talk && !talk.over) throw new Error("You're on a call. Finish it or put it back first.");
+async function take(ticket) {
+  const { id, status, channel } = ticket;
+  if (status === "waiting" && talking()) throw new Error("You're on a call. Finish it or put it back first.");
   const [sound] = status === "waiting" && channel === "browser" ? openSound() : [null];
   try {
     await api("POST", `/desk/tickets/${id}/claim`);
@@ -82,13 +98,13 @@ async function take({ id, status, channel }) {
     sound?.close();
     throw error;
   }
-  if (sound) join(id, sound);
-  await choose(id);
+  if (sound) join(ticket, sound);
+  choose(id);
 }
 
-function join(ticket, sound) {
-  talk?.sound?.close();
-  talk = { ticket, sound, joined: false, over: false };
+function join({ id, call_id: call }, sound) {
+  leave();
+  talk = { ticket: id, call, sound, joined: false, over: false };
   askToJoin();
 }
 
@@ -101,6 +117,7 @@ function askToJoin() {
 function leave() {
   talk?.sound?.close();
   talk = null;
+  $("#message").value = "";  // meant for this caller, not for the next one
   render();
 }
 
@@ -115,23 +132,24 @@ async function toggleMicrophone() {
   render();
 }
 
-/** After loading the page or losing the connection: go on where we were, above all on the call we're on. If another window of ours has
- * that call, it stays there until somebody presses "Join the call" in this one. */
+/** After loading the page or losing the connection: go on where we were. If another window of ours has the call we're on, it stays there
+ * until somebody presses "Join the call" in this one. */
 async function resume() {
   await loadQueue();
   const call = queue.find((ticket) => mine(ticket) && ticket.on_the_line && !ticket.joined);
-  if (talk && !talk.over) askToJoin();
-  else if (call && !talk) join(call.id, null);
+  if (call && !talk) join(call, null);
   const next = selected ?? new URLSearchParams(location.search).get("ticket") ?? call?.id ?? queue.find(mine)?.id ?? null;
   if (next === selected) briefSoon();
-  else await choose(next);
+  else choose(next);
 }
 
-/** Signing in again means leaving this page, and with it the caller. So during a call, that happens in another tab. */
+const resumeSoon = soon(resume, 0);
+
+/** Signing in again means leaving this page, and with it the caller, or the note in an open dialog. Then it happens in another tab. */
 whenSignedOut((signIn) => {
-  const talking = talk?.joined && !talk.over && desk.ready();
-  $("#expired").hidden = !talking;
-  if (!talking) signIn();
+  const busy = (talking() && talk.joined && desk.ready()) || document.querySelector("dialog[open]");
+  $("#expired").hidden = !busy;
+  if (!busy) signIn();
 });
 
 /** What works on the caller's side. Without this, an associate would talk to somebody who can't hear them, or wait for an answer. */
@@ -143,10 +161,14 @@ function aboutCaller({ hears, talks }) {
 }
 
 const FROM_DESK = {
-  opened: soon(resume, 0),
+  opened: () => {
+    if (talking()) askToJoin();  // first of all, so that nothing we write or say gets lost
+    resumeSoon();
+  },
   audio: (pcm) => talk?.sound?.play(pcm, true),
   caption: (line) => captions.show(line),
-  joined: ({ captions: lines, caller }) => {
+  joined: ({ call_id: call, captions: lines, caller }) => {
+    if (talk?.call !== call) return;  // put back meanwhile
     Object.assign(talk, { asked: false, joined: true });
     captions.replace(lines);
     render();
@@ -154,13 +176,14 @@ const FROM_DESK = {
     if (!caller.hears || !caller.talks) aboutCaller(caller);
   },
   caller_sound: aboutCaller,
-  released: leave,
-  caller_left: ({ reason }) => {
-    if (!talk) return;
+  released: ({ call_id: call }) => talk?.call === call && leave(),
+  caller_left: ({ call_id: call, reason }) => {
+    if (talk?.call !== call) return;
     if (talk.joined) {
       Object.assign(talk, { asked: false, over: true });
       talk.sound?.close();
       captions.note(`${words(reason)}. Finish this ticket when you're done.`);
+      if (talk.ticket !== selected) toast("Your caller isn't on the line any more. Finish their ticket when you're done.", "bad");
       render();
     } else {
       toast("The caller isn't on the line any more.", "bad");
@@ -193,7 +216,7 @@ function finish({ id }) {
     run: async ({ resolution, "desk-note": note }) => {
       await api("POST", `/desk/tickets/${id}/resolve`, { resolution, note });
       if (talk?.ticket === id) leave();
-      choose(null);
+      if (selected === id) choose(null);
     },
   });
 }
@@ -207,7 +230,7 @@ function verify({ id }) {
       { name: "how", label: "How did you confirm who they are?", placeholder: "Answered two security questions", required: true,
         minLength: 5, maxLength: 200, autocomplete: "off" }],
     submit: "Mark as verified",
-    run: async (values) => update(await api("POST", `/desk/tickets/${id}/verify`, values)),
+    run: async (values) => { await decide(api("POST", `/desk/tickets/${id}/verify`, values)); },
   });
 }
 
@@ -222,7 +245,7 @@ function approve({ id }, proposal, note = "") {
     fields: [{ ...NOTE, value: note, ...(against && { label: "Why is this an exception?", required: true, minLength: 10 }) }],
     submit: against ? "Make an exception" : "Approve",
     run: async ({ "desk-note": note }) => {
-      update(await api("POST", `/desk/tickets/${id}/approve`, { proposal_id: proposal.id, note }));
+      await decide(api("POST", `/desk/tickets/${id}/approve`, { proposal_id: proposal.id, note }));
       toast(`${proposal.label}: done.`, "ok");
     },
   });
@@ -230,7 +253,7 @@ function approve({ id }, proposal, note = "") {
 
 /** The caller changed their mind, or it was started by mistake. */
 async function discard({ id }, proposal) {
-  update(await api("POST", `/desk/tickets/${id}/discard`, { proposal_id: proposal.id }));
+  await decide(api("POST", `/desk/tickets/${id}/discard`, { proposal_id: proposal.id }));
 }
 
 function field([name, { type, enum: choices, format, earliest, latest, minimum, maximum, maxLength, description, required = true }]) {
@@ -251,9 +274,8 @@ function act({ id }, action, record) {
     run: async ({ "desk-note": note, ...values }) => {
       const details = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== "")
         .map(([name, value]) => [name, params[name].type === "integer" ? Number(value) : value]));
-      const fresh = await api("POST", `/desk/tickets/${id}/act`, { action, record_id: record.id, details, note });
-      update(fresh);
-      const request = fresh.proposals.at(-1);
+      const { proposals } = await decide(api("POST", `/desk/tickets/${id}/act`, { action, record_id: record.id, details, note }));
+      const request = proposals.at(-1);
       if (request.status === "executed") toast(`${label}: done.`, "ok");
       else if (mayApprove(request)) return () => approve({ id }, request, note);
       else toast(`${request.reason} ${ASK_A_SUPERVISOR}`, "bad");
@@ -286,14 +308,28 @@ function visible() {
   return queue.filter((ticket) => !only || ticket.queue === only || mine(ticket));
 }
 
+/** Whoever has nothing to do should know that callers wait where the filter hides them. */
+function elsewhere() {
+  const shown = visible(), hidden = queue.filter((ticket) => ticket.status === "waiting" && !shown.includes(ticket)).length;
+  if (!hidden) return "";
+  return hidden === 1 ? "1 caller is waiting in another queue." : `${hidden} callers are waiting in other queues.`;
+}
+
+function filterBy(name) {
+  $("#filter").value = name;
+  localStorage.setItem("desk-queue", name);
+  render();
+}
+
 function renderQueue() {
   const shown = visible();
-  show($("#tickets"), [shown, selected, talk?.ticket, talk?.over], () => (shown.length
-    ? GROUPS.map(([title, belongs]) => {
+  show($("#tickets"), [shown, selected, talk?.ticket, talk?.over, elsewhere()], () => [
+    GROUPS.map(([title, belongs]) => {
       const tickets = shown.filter(belongs);
       return tickets.length ? h("section", {}, h("h3", {}, title), tickets.map(ticketButton)) : null;
-    })
-    : h("p", { class: "empty" }, "Nobody is waiting. New requests show up here by themselves.")));
+    }),
+    !shown.length && h("p", { class: "empty" }, "Nobody is waiting here. New requests show up by themselves."),
+    elsewhere() && h("p", { class: "empty" }, elsewhere())]);
   const waiting = queue.filter((ticket) => ticket.status === "waiting").length;
   const later = queue.filter((ticket) => ticket.status === "callback").length;
   const text = [waiting && `${waiting} waiting`, later && `${later} to call back`].filter(Boolean).join(", ");
@@ -303,18 +339,17 @@ function renderQueue() {
 
 // ---- the selected ticket ---------------------------------------------------------------------------------------------
 
-function writtenBy(author) {
-  return author === "ai" ? `Summary by ${setup.assistant}, an AI model. The details on the right come from our system.` : "";
-}
-
 function renderCaller({ ticket, caller, call }) {
   const phone = ticket.callback_number ?? caller.phone;
   const live = inBrowser(call), onIt = talk?.ticket === ticket.id, how = `Verified: ${caller.method}`;
-  const putBack = () => button("Put back", (event) => attempt(() => api("POST", `/desk/tickets/${ticket.id}/release`), event.currentTarget));
+  const putBack = () => button("Put back", (event) => attempt(async () => {
+    await api("POST", `/desk/tickets/${ticket.id}/release`);
+    if (talk?.ticket === ticket.id) leave();
+  }, event.currentTarget));
   show($("#caller"), [ticket, caller, call, onIt], () => [
     h("div", { class: "top" },
       h("div", { class: "grow" },
-        h("h2", {}, caller.name ?? "Unknown caller", caller.verified ? h("span", { class: "tag ok", title: how }, how)
+        h("h2", {}, caller.name ?? (caller.verified ? "Verified caller" : "Unknown caller"), caller.verified ? h("span", { class: "tag ok", title: how }, how)
           : h("span", { class: "tag warn" }, "Not verified")),
         h("p", { class: "row mute" }, caller.account, phoneLink(phone))),
       mine(ticket) ? [!caller.verified && button("Verify", () => verify(ticket)), putBack(),
@@ -325,7 +360,7 @@ function renderCaller({ ticket, caller, call }) {
     h("div", { class: "tags" }, ticket.priority === 1 && h("span", { class: "tag bad" }, "Urgent"), h("span", { class: "tag" }, ticket.reason_label),
       h("span", { class: "tag" }, ticket.queue_label), call.channel === "phone" && h("span", { class: "tag" }, "Phone call")),
     h("p", { class: "summary" }, readable(ticket.summary)),
-    writtenBy(ticket.summary_by) && h("p", { class: "mute small" }, writtenBy(ticket.summary_by)),
+    ticket.summary_by === "ai" && h("p", { class: "mute small" }, `Written by ${setup.assistant}, an AI model.`),
     caller.note && h("p", { class: "remark" }, caller.note)]);
 }
 
@@ -347,7 +382,7 @@ function aside({ ticket, caller, call }) {
     return h("div", { class: "empty" }, h("p", {}, "The caller is on the line, but this page isn't."),
       button("Join the call", () => {
         const [sound] = openSound();
-        join(ticket.id, sound);
+        join(ticket, sound);
         render();
       }, { look: "primary", shape: "phone" }));
   }
@@ -363,22 +398,29 @@ function idle(next) {
     return h("div", { class: "empty" }, h("p", {}, "Choose someone from the queue, or"),
       button("Take the next call", (event) => attempt(() => take(next), event.currentTarget), { look: "primary", shape: "phone" }));
   }
+  if (elsewhere()) return h("div", { class: "empty" }, h("p", {}, elsewhere()), button("Show all queues", () => filterBy("")));
   return h("div", { class: "empty" }, h("p", {}, "Nobody needs you right now."),
     setup.demo && h("p", {}, "To see how this works, ", h("a", { href: "/", target: "voice/" }, "call the assistant"), " and ask for a person."));
 }
 
-function renderConversation(data) {
-  const onIt = talk?.ticket === data.ticket.id && talk.joined;
-  if (onIt && captions.list.parentElement !== $("#conversation")) {
-    $("#conversation").shown = null;
-    $("#conversation").replaceChildren(captions.list, captions.spoken);
+/** On a call, the conversation doesn't wait for the ticket's details: the caller is already on the line. */
+function renderConversation() {
+  const area = $("#conversation"), onIt = talk?.ticket === selected && talk.joined;
+  if (onIt && captions.list.parentElement !== area) {
+    area.shown = null;
+    area.replaceChildren(captions.list, captions.spoken);
     captions.keepUp();
   }
-  if (!onIt) show($("#conversation"), [data.ticket, data.call, data.caller.phone], () => aside(data));
-  const joining = onIt && $("#say").hidden;
-  $("#say").hidden = !onIt || talk.over;
+  if (!onIt && brief) show(area, [brief.ticket, brief.call, brief.caller.phone], () => aside(brief));
+  if (!onIt && !brief) {
+    const next = visible().find((ticket) => ticket.status === "waiting");
+    show(area, [selected, next?.id, elsewhere()], () => (selected ? h("p", { class: "empty later" }, "Loading") : idle(next)));
+  }
+  const say = $("#say"), writes = onIt && !talk.over, joining = writes && say.hidden;
+  if (!writes && say.contains(document.activeElement)) $("#work").focus({ preventScroll: true });
+  say.hidden = !writes;
   if (joining && !document.activeElement.matches("input, textarea, select")) $("#message").focus();
-  if (onIt) {
+  if (writes) {
     const { shape, label } = microphoneButton(talk.sound);
     show($("#microphone"), label, () => [icon(shape), h("span", {}, label)]);
     $("#microphone").classList.toggle("primary", !talk.sound?.microphone);
@@ -386,27 +428,26 @@ function renderConversation(data) {
 }
 
 function renderPrepared({ ticket, proposals, call }) {
-  show($("#prepared"), [proposals, mine(ticket), call.status], () => {
-    const cards = requests(proposals, call, (proposal) => {
-      if (!mine(ticket)) return null;
-      const against = proposal.outcome === "refuse";
-      return h("div", { class: "row" },
-        mayApprove(proposal) ? button(against ? "Make an exception" : "Approve", () => approve(ticket, proposal), { look: against ? "small" : "small primary" })
-          : h("p", { class: "mute small grow" }, ASK_A_SUPERVISOR),
-        button("Discard", (event) => attempt(() => discard(ticket, proposal), event.currentTarget), { look: "small quiet" }));
-    });
-    return cards.length > 0 && [h("h3", {}, "Requests"), cards];
-  });
+  show($("#prepared"), [proposals, mine(ticket), call.status], () => requests(proposals, call, setup.assistant, (proposal) => {
+    if (!mine(ticket)) return null;
+    const against = proposal.outcome === "refuse", key = (what) => ({ data: { key: `${what} ${proposal.id}` } });
+    return h("div", { class: "row" },
+      mayApprove(proposal) ? button(against ? "Make an exception" : "Approve", () => approve(ticket, proposal),
+        { look: against ? "small" : "small primary", ...key("approve") }) : h("p", { class: "mute small grow" }, ASK_A_SUPERVISOR),
+      button("Discard", (event) => attempt(() => discard(ticket, proposal), event.currentTarget), { look: "small quiet", ...key("discard") }));
+  }));
 }
 
 function renderRecords({ ticket, caller, records }) {
+  if (!records) return show($("#records"), null, () => [h("h3", {}, "Records"), h("p", { class: "mute" }, "They can't be loaded right now.")]);
   const can = mine(ticket) && caller.verified;
   const sorted = [...records].sort((a, b) => b.discussed - a.discussed);
   show($("#records"), [sorted, can], () => records.length > 0 && [h("h3", {}, "Records"), sorted.map((record) => h("details", { class: "item",
     open: unfolded.get(record.id) ?? record.discussed, ontoggle: (event) => unfolded.set(record.id, event.target.open) },
-    h("summary", {}, h("b", {}, record.id), h("span", {}, readable(record.summary).replace(`${record.label} ${record.id}, `, ""))),
+    h("summary", { data: { key: record.id } }, h("b", {}, record.id), h("span", {}, readable(record.summary).replace(`${record.label} ${record.id}, `, ""))),
     record.note && h("p", { class: "remark" }, record.note), facts(record.facts),
-    can && h("div", { class: "row" }, record.actions.map((action) => button(setup.actions[action].label, () => act(ticket, action, record), { look: "small" })))))]);
+    can && h("div", { class: "row" }, record.actions.map((action) => button(setup.actions[action].label, () => act(ticket, action, record),
+      { look: "small", data: { key: `${action} ${record.id}` } })))))]);
 }
 
 function renderPolicy({ policy }) {
@@ -428,13 +469,9 @@ function renderTimeline({ timeline, call }) {
 function render() {
   renderQueue();
   $("#details").hidden = brief === null;
-  if (brief) [renderCaller, renderConversation, renderPrepared, renderRecords, renderPolicy, renderTimeline].forEach((part) => part(brief));
-  else {
-    show($("#caller"), null, () => []);
-    const next = visible().find((ticket) => ticket.status === "waiting");
-    show($("#conversation"), [selected, next?.id], () => !selected && idle(next));
-    $("#say").hidden = true;
-  }
+  if (brief) [renderCaller, renderPrepared, renderRecords, renderPolicy, renderTimeline].forEach((part) => part(brief));
+  else show($("#caller"), null, () => []);
+  renderConversation();
 }
 
 // ---- ringing ---------------------------------------------------------------------------------------------------------
@@ -472,22 +509,19 @@ async function start() {
   $("#send").append(icon("send"));
   $("#filter").append(...Object.entries({ "": "All queues", ...queues }).map(([value, label]) => h("option", { value }, label)));
   $("#filter").value = localStorage.getItem("desk-queue") in queues ? localStorage.getItem("desk-queue") : "";
-  captions = new Captions({ assistant, caller: "Caller", associate: "You" }, "associate");
+  captions = new Captions({ assistant, caller: "Caller", [user.name]: YOU });
   steps = new Steps(setup);
   pageLinks(["/", "/desk", ...(user.supervisor ? ["/supervisor"] : [])]);
   desk = stayConnected("/desk", FROM_DESK);
 }
 
 $("#ring").onclick = toggleBell;
-$("#filter").onchange = () => {
-  localStorage.setItem("desk-queue", $("#filter").value);
-  renderQueue();
-};
+$("#filter").onchange = () => filterBy($("#filter").value);
 $("#microphone").onclick = () => attempt(toggleMicrophone, $("#microphone"));
 $("#say").onsubmit = (event) => {
   event.preventDefault();
-  const text = $("#message").value.trim();
-  if (!text || desk.send("text", { text })) $("#message").value = "";
+  const text = $("#message").value.trim(), connected = talk?.joined && !talk.asked;
+  if (!text || (connected && desk.send("text", { text }))) $("#message").value = "";
   else toast("That wasn't sent, because the connection was lost. Try again in a moment.", "bad");
 };
 start();

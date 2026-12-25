@@ -485,10 +485,10 @@ class CallRelay:
         if isinstance(message, bytes):
             self._line.audio(message, live=True)
         else:
-            self.captions.write(f"typed_{random_id(12)}", ASSOCIATE, message, final=True)
+            self.captions.write(f"typed_{random_id(12)}", ASSOCIATE, message, final=True, name=self.associate)
 
-    def _keep_line(self, speaker: str, text: str) -> None:
-        self._save(self._engine.calls.keep_line, self.id, speaker, text)
+    def _keep_line(self, speaker: str, text: str, name: str | None) -> None:
+        self._save(self._engine.calls.keep_line, self.id, speaker, text, name)
 
     # ---- time ------------------------------------------------------------------------------------------------------
 

@@ -64,6 +64,7 @@ class Headset:
         self._desks = 1 if at_desk else 0
         self._call: CallRelay | None = None
         self._watched: CallRelay | None = None
+        self._joining: str | None = None  # the ticket we're looking up
 
     async def run(self) -> None:
         self._board.associates[self._user.id] += self._desks
@@ -89,8 +90,10 @@ class Headset:
     async def _forward(self, events: Subscription) -> None:
         async for event in events:
             self._line.send("event", event=event)
-            if self._call and event["type"] == "handoff" and event["call_id"] == self._call.id:
-                if event["status"] != ACTIVE:  # released or closed, so what follows isn't ours to see
+            if event["type"] == "handoff" and event["status"] != ACTIVE:  # released or closed
+                if event["ticket"] == self._joining:
+                    self._joining = None
+                if self._call and event["call_id"] == self._call.id:  # what follows isn't ours to see
                     self._call.release()
                     self._leave()
 
@@ -125,8 +128,9 @@ class Headset:
                 self._leave()
 
     async def _join(self, ticket_id: str) -> None:
+        self._joining = ticket_id
         ticket = await self._services.in_thread(self._services.engine.handoffs.get, ticket_id)
-        if (ticket["claimed_by"] or {}).get("id") != self._user.id:
+        if (ticket["claimed_by"] or {}).get("id") != self._user.id or not self._joining:
             raise DeskError(409, "Claim this ticket first.")
         call = self._board.calls.get(ticket["call_id"])
         if call is None:

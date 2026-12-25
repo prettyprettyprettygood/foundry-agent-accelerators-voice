@@ -207,9 +207,9 @@ class Calls:
     def audit(self, call_id: str) -> list[dict]:
         return [content(entry) for entry in self._store.query(f"audit:{call_id}").values()]
 
-    def keep_line(self, call_id: str, speaker: str, text: str) -> None:
-        self._store.insert(f"transcript:{call_id}", _place(),
-                           {"at": self.now(), "speaker": speaker, "text": text[:4000]})
+    def keep_line(self, call_id: str, speaker: str, text: str, name: str | None = None) -> None:
+        line = {"at": self.now(), "speaker": speaker, "text": text[:4000]}
+        self._store.insert(f"transcript:{call_id}", _place(), line | ({"name": name} if name else {}))
 
     def transcript(self, call_id: str) -> list[dict]:
         return [content(line) for line in self._store.query(f"transcript:{call_id}").values()]

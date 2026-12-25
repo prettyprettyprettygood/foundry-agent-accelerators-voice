@@ -114,7 +114,8 @@ The caller page then says so by itself. The assistant doesn't: when somebody ask
 from `knowledge/calls.md` in the scenario, so mention the transcript there too.
 
 Transcripts can't be kept longer than the calls. Supervisors read them in a call's details. Digits that a caller types
-on the keypad never appear in them. Everything that a caller says does, but long numbers are dots there too.
+on the keypad never appear in them. Everything that a caller says to the assistant does, but long numbers are dots there
+too. Once an associate is on the line, only what the two of them type is written down, with the associate's name.
 
 Phone calls don't pass through the API, so it has no transcript of them. Foundry can keep the audio and the transcript
 of all calls if you set `store: true` in `src/agent/voice-agent.yaml`. It then keeps them for 60 days, and the details

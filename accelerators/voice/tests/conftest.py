@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -29,3 +30,20 @@ def make_center():
 @pytest.fixture
 def center() -> Center:
     return open_center()
+
+
+@pytest.fixture
+async def browser():
+    """Chromium, for the tests of the pages."""
+    from browsing import FLAGS
+    from playwright.async_api import Error, async_playwright
+
+    async with async_playwright() as playwright:
+        try:
+            chromium = await playwright.chromium.launch(args=FLAGS)
+        except Error as error:
+            if "Executable doesn't exist" in str(error) and not os.environ.get("CI"):
+                pytest.skip("Run `playwright install chromium` to test the pages.")
+            raise
+        yield chromium
+        await chromium.close()

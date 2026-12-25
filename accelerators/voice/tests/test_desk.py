@@ -37,6 +37,17 @@ def test_a_brief_answers_who_what_and_why(center):
     assert brief["ticket"]["queue_label"] == "Returns" and brief["ticket"]["summary_by"] == "ai"
 
 
+def test_a_brief_does_without_records_that_cannot_be_loaded(center, monkeypatch):
+    def away(*_):
+        raise ConnectionError("Your own system doesn't answer.")
+
+    _, ticket = handed_off(center)
+    monkeypatch.setattr(center.engine.records, "account", away)
+    brief = center.desk.brief(ticket)
+    assert brief["records"] is None and brief["caller"]["name"] is None, "not the same as having none"
+    assert brief["ticket"]["summary"] == "Wants to return boots." and brief["proposals"][0]["reason"]
+
+
 def test_a_ticket_says_what_the_call_was_about_when_the_assistant_did_not_write_it(center):
     def summary(caller):
         return center.engine.hand_off(caller.id, "caller_request", "The caller pressed Talk to a person.",
@@ -172,6 +183,7 @@ def test_an_associate_can_act_for_the_caller(center):
     brief = center.desk.act(ticket, KIM, "cancel_order", "SO-48215", {}, "Asked during the call.")
     assert caller.record("48215")["status"] == "cancelled"
     assert [p["status"] for p in brief["proposals"]] == ["not_eligible", "executed"]
+    assert [p["asked_by"] for p in brief["proposals"]] == ["ai", KIM.actor]
 
 
 def test_an_associate_sees_why_something_needs_a_person_before_it_happens(center):

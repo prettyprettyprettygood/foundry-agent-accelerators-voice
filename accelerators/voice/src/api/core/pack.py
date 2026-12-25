@@ -105,9 +105,14 @@ class Pack:
 
     def evaluate(self, action: str, record: dict, details: dict, account: dict, context: Context) -> Decision:
         """What the rules say. They don't get the notes, because a caller has no chance to correct those."""
-        params = self.actions[action].get("params", {})
-        heard = {name: value for name, value in details.items() if not params[name].get("note")}
+        notes = self.notes(action, details)
+        heard = {name: value for name, value in details.items() if name not in notes}
         return self.rules.evaluate(action, record, heard, account, context)
+
+    def notes(self, action: str, details: dict) -> dict:
+        """The details that aren't read back. Like in `label`, the action may be one that no longer exists."""
+        params = self.actions.get(action, {}).get("params", {})
+        return {name: value for name, value in details.items() if params.get(name, {}).get("note")}
 
     def applies(self, action: str, record: dict) -> bool:
         return record["kind"] in self.actions[action]["kinds"]

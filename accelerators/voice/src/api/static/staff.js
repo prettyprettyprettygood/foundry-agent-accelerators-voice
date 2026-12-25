@@ -52,7 +52,18 @@ export function soon(work, wait = 150) {
       }
     }, after);
   };
-  return () => run(wait);
+  return (after = wait) => run(after);
+}
+
+/** Answers can overtake each other. This passes on the newest one, and null for any that comes after a newer one. */
+export function newest() {
+  let asked = 0, shown = 0;
+  return async (request) => {
+    const turn = ++asked, answer = await request;
+    if (turn < shown) return null;
+    shown = turn;
+    return answer;
+  };
 }
 
 /** How long ago something happened. It keeps counting, and turns red when `due` has passed. */
@@ -91,22 +102,29 @@ const STATUS = {
 const READY = ["awaiting_confirmation", "needs_associate", "not_eligible", "expired"];
 
 /** What was asked for on a call, the newest first. `todo` returns what this page offers for one that isn't settled. */
-export function requests(proposals, call, todo = () => null) {
-  return proposals.filter((proposal) => proposal.status in STATUS).reverse().map((proposal) => {
-    const { label, read_back, reason, policy, reference, evidence, by } = proposal;
-    const late = proposal.status === "awaiting_confirmation" && (call.status === "ended" || new Date(proposal.expires_at) < new Date());
-    const status = late ? "expired" : proposal.status;
-    const person = by?.split(":")[1];
-    const [state, tone] = status === "not_eligible" && proposal.final ? ["Not possible", ""]
-      : status === "declined" && person ? ["Discarded", ""] : STATUS[status];
-    return h("article", { class: "item", data: { tone } },
-      h("div", { class: "top" }, h("b", {}, label), h("span", { class: `tag ${tone}` }, person ? `${state} by ${person}` : state)),
-      h("p", {}, `“${readable(read_back)}”`), h("p", { class: "mute" }, reason),
-      h("div", { class: "tags" }, policy.map((section) => h("span", { class: "tag vio" }, section)),
-        reference && h("span", { class: "tag" }, `Reference ${grouped(reference)}`)),
-      evidence?.caller_said && h("p", { class: "mute small" }, `The caller said: “${readable(evidence.caller_said)}”`),
-      READY.includes(status) && !proposal.final && todo(proposal));
-  });
+export function requests(proposals, call, assistant, todo = () => null) {
+  const shown = proposals.filter((proposal) => proposal.status in STATUS).reverse();
+  return shown.length > 0 && [h("h3", {}, "Requests"),
+    shown.some((proposal) => proposal.asked_by === "ai") && h("p", { class: "mute small" },
+      `${assistant}, an AI model, filled in what the caller wants. The decisions come from your policy.`),
+    shown.map((proposal) => request(proposal, call, todo))];
+}
+
+function request(proposal, call, todo) {
+  const { label, read_back, notes, reason, policy, reference, evidence, by } = proposal;
+  const late = proposal.status === "awaiting_confirmation" && (call.status === "ended" || new Date(proposal.expires_at) < new Date());
+  const status = late ? "expired" : proposal.status;
+  const person = by?.split(":")[1];
+  const [state, tone] = status === "not_eligible" && proposal.final ? ["Not possible", ""]
+    : status === "declined" && person ? ["Discarded", ""] : STATUS[status];
+  return h("article", { class: "item", data: { tone } },
+    h("div", { class: "top" }, h("b", {}, label), h("span", { class: `tag ${tone}` }, person ? `${state} by ${person}` : state)),
+    h("p", {}, `“${readable(read_back)}”`),
+    Object.entries(notes).map(([name, note]) => h("p", {}, `${words(name)}: ${note}`)), h("p", { class: "mute" }, reason),
+    h("div", { class: "tags" }, policy.map((section) => h("span", { class: "tag vio" }, section)),
+      reference && h("span", { class: "tag" }, `Reference ${grouped(reference)}`)),
+    evidence?.caller_said && h("p", { class: "mute small" }, `The caller said: “${readable(evidence.caller_said)}”`),
+    READY.includes(status) && !proposal.final && todo(proposal));
 }
 
 /** What a record says, the way a person would write it. */

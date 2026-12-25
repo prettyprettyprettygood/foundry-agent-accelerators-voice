@@ -7,8 +7,13 @@
 .remark { padding: 7px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-fg); font-size: 13px; }
 #ring[aria-pressed="true"] { background: var(--sel); border-color: var(--acc); }
 #expired a { color: inherit; }
+.later { animation: appear 0s .6s both; }  /* what's usually there sooner than anybody could read this */
+@keyframes appear { from { visibility: hidden; } }
+[aria-busy="true"] { opacity: .45; transition: opacity .2s .3s; }
 h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--mute); }
 
+/* Something long without a space, such as a link, wraps instead of making its column wider than the page. */
+.item, #caller { grid-template-columns: minmax(0, 1fr); }
 .item { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); font-size: 13px; }
 .item .top b { flex: 1; min-width: 0; font-size: 13.5px; }
 .item[data-tone="warn"] { border-color: var(--warn-line); }
@@ -36,13 +41,14 @@ details.item { display: block; }
   background: var(--raised); color: var(--txt); font-size: 13px; cursor: pointer; }
 .ticket:hover { border-color: var(--acc); }
 .ticket[aria-current] { background: var(--sel); border-color: var(--acc); }
-.ticket .top b { flex: 1; font-weight: 600; }
+.ticket .top b { flex: 1; min-width: 0; font-weight: 600; }
 .ticket .summary { color: var(--txt2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 #work { display: flex; flex-direction: column; min-height: 0; overflow: hidden; scroll-margin-top: 70px; }
 #caller { display: grid; gap: 8px; padding: 14px 18px; border-bottom: 1px solid var(--line2); }
 #caller:empty { display: none; }
 #caller .top { flex-wrap: wrap; }
+#caller h2, #caller p.row { overflow-wrap: anywhere; }
 #caller h2 { display: flex; align-items: center; gap: 9px; font-size: 19px; color: var(--txt); text-transform: none; letter-spacing: 0; }
 #caller h2 .tag { max-width: 44ch; overflow: hidden; text-overflow: ellipsis; display: block; }
 #caller p.row { column-gap: 14px; }

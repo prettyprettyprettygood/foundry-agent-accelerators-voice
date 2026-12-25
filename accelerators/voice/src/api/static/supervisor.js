@@ -3,7 +3,7 @@
 import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
 import { $, ask, attempt, button, clock, h, icon, open, pageLinks, show, toast, words } from "./dom.js";
-import { ago, dollars, requests, soon, stayConnected } from "./staff.js";
+import { ago, dollars, newest, requests, soon, stayConnected } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
@@ -11,8 +11,9 @@ let page;              // the connection to the call center
 let captions;
 let steps;
 let live = { calls: [], associates: 0 };
-let numbers = null;    // for the chosen period
+let numbers = null;    // for one period
 let calls = [];        // the newest calls in that period
+let period = null;     // which one that is. It's the chosen one, unless that's still on its way.
 let settings = null;
 let stale = false;     // something happened since the numbers were loaded
 let opened = null;     // the call in the dialog: {id, reading, over, detail}
@@ -27,32 +28,43 @@ const actionLabel = (id) => setup.actions[id]?.label ?? words(id);
 
 // ---- loading ---------------------------------------------------------------------------------------------------------
 
+const newestLive = newest(), newestNumbers = newest(), newestCall = newest();
+
 async function loadLive() {
-  live = await api("GET", "/supervisor/live");
+  const fresh = await newestLive(api("GET", "/supervisor/live"));
+  if (!fresh) return;
+  live = fresh;
   renderLive();
 }
 
 async function loadNumbers() {
   const hours = $("#hours").value;
   stale = false;
-  const [overview, recent] = await Promise.all([api("GET", `/supervisor/overview?hours=${hours}`), api("GET", `/supervisor/calls?hours=${hours}`)])
-    .catch((error) => {
-      stale = true;  // these numbers don't belong to the chosen period, so the next poll tries again
-      throw error;
-    });
-  if (hours !== $("#hours").value) return;  // another period was chosen meanwhile
-  [numbers, calls] = [overview, recent];
-  accept(overview.settings);
+  markOld();
+  const both = Promise.all([api("GET", `/supervisor/overview?hours=${hours}`), api("GET", `/supervisor/calls?hours=${hours}`)]);
+  const fresh = await newestNumbers(both).catch((error) => {
+    stale = true;  // the next poll tries again
+    throw error;
+  });
+  if (!fresh || hours !== $("#hours").value) return;  // another period was chosen meanwhile
+  [[numbers, calls], period] = [fresh, hours];
+  markOld();
+  accept(numbers.settings);
   renderNumbers();
   renderLog();
   renderCalls();
   renderLive();
 }
 
+/** Numbers of another period must not look like the answer. */
+function markOld() {
+  ["#tiles", "#reasons", "#calls", "#older"].forEach((part) => $(part).setAttribute("aria-busy", period !== $("#hours").value));
+}
+
 async function loadCall() {
   const { id } = opened;
-  const detail = await api("GET", `/supervisor/calls/${id}`);
-  if (opened?.id !== id) return;
+  const detail = await newestCall(api("GET", `/supervisor/calls/${id}`));
+  if (!detail || opened?.id !== id) return;
   opened.detail = detail;
   renderCall();
   if (detail.call.status === "ended") noteEnd();
@@ -233,7 +245,7 @@ function renderCall() {
       h("dl", { class: "facts" }, Object.entries(facts).filter(([, value]) => value).map(([label, value]) => [h("dt", {}, label), h("dd", {}, value)]))];
   });
   renderSaid(reading, watchable, transcript);
-  show($("#asked"), [proposals, call.status], () => proposals.length > 0 && [h("h3", {}, "Requests"), requests(proposals, call)]);
+  show($("#asked"), [proposals, call.status], () => requests(proposals, call, setup.assistant));
   show($("#happened"), timeline, () => {
     steps.replace(timeline, call.started_at);
     return [h("h3", {}, "What happened"), steps.element];
@@ -247,7 +259,7 @@ function renderSaid(reading, watchable, transcript) {
     return;
   }
   show($("#said"), transcript, () => {
-    captions.replace(transcript.map(({ speaker, text }, id) => ({ id, speaker, text, final: true })));
+    captions.replace(transcript.map((line, id) => ({ ...line, id, final: true })));
     return [h("h3", {}, "Conversation"), captions.list];
   });
 }
@@ -289,11 +301,10 @@ function mode([name, { label, always_assist }]) {
 }
 
 function limit([name, { label, max, unit }]) {
-  const input = h("input", { type: "number", min: 0, max, step: "any", inputMode: "decimal", onchange: () => {
-    if (input.value !== "") change({ limits: { [name]: Number(input.value) } });
-    else input.value = settings.limits[name];
-  } });
-  settingShown.push((force) => { if (force || input !== document.activeElement || input.value === "") input.value = settings.limits[name]; });
+  const save = () => input.value !== "" && change({ limits: { [name]: Number(input.value) } });
+  const putBack = () => { if (input.value === "") input.value = settings?.limits[name] ?? ""; };
+  const input = h("input", { type: "number", min: 0, max, step: "any", inputMode: "decimal", onchange: save, onblur: putBack });
+  settingShown.push((force) => { if (force || input !== document.activeElement) input.value = settings.limits[name]; });
   return h("label", { class: "setting" }, h("span", {}, label, h("small", { class: "mute" }, `Up to ${amount(max, unit)}`)), input);
 }
 
@@ -374,7 +385,7 @@ async function start() {
   $("#who").textContent = `${user.name}, ${company}`;
   document.title = `Supervisor, ${company}`;
   $("#close").append(icon("close"));
-  captions = new Captions({ assistant, caller: "Caller", associate: "Associate" });
+  captions = new Captions({ assistant, caller: "Caller" });
   captions.announce = true;  // nothing on this page makes a sound
   steps = new Steps(setup);
   pageLinks(["/", "/desk", "/supervisor"]);

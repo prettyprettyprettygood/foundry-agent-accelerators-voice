@@ -225,7 +225,7 @@ async def test_a_caller_who_types_gets_more_time():
 
 
 async def test_an_associate_takes_the_call_and_finishes_it():
-    async with running() as center:
+    async with running(transcript_days=1) as center:
         caller, desk = await center.call(), await center.desk(KIM)
         await caller.hears()
         await caller.send("person")
@@ -241,10 +241,12 @@ async def test_an_associate_takes_the_call_and_finishes_it():
         await desk.connection.send_bytes(SILENCE)
         assert await caller.audio() == SILENCE
         await desk.send("text", text="Hi, this is Kim.")
-        assert (await caller.until("caption", speaker="associate"))["text"] == "Hi, this is Kim."
+        assert (await caller.until("caption", speaker="associate"))["name"] == "Kim Akers"
         await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/resolve", {"resolution": "completed"})
         await caller.until("ended")
         assert await ended_because(center, ticket["call_id"]) == "associate finished"
+        last = center.engine.calls.transcript(ticket["call_id"])[-1]
+        assert (last["speaker"], last["name"], last["text"]) == ("associate", "Kim Akers", "Hi, this is Kim.")
 
 
 async def test_an_associate_knows_what_works_on_the_callers_side():
@@ -310,6 +312,32 @@ async def test_a_released_ticket_silences_the_associate_who_had_it():
         assert "Claim this ticket first" in (await desk.until("notice"))["text"]
         assert not [m for m in caller.seen if m["type"] == "caption" and m["speaker"] == "associate"]
         assert not [m for m in desk.seen if m["type"] == "caption" and m["text"] == "Is anyone there?"]
+
+
+async def test_a_ticket_put_back_at_the_last_moment_is_not_joined(monkeypatch):
+    async with running() as center:
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        ticket = await claimed(center)
+        await desk.until("event", event__status="active")
+        look_up, asked, answered = center.engine.handoffs.get, threading.Event(), threading.Event()
+
+        def slowly(ticket_id: str) -> dict:
+            found = look_up(ticket_id)
+            asked.set()
+            answered.wait(5)
+            return found
+
+        with monkeypatch.context() as patch:
+            patch.setattr(center.engine.handoffs, "get", slowly)
+            await desk.send("join", ticket=ticket["id"])
+            await eventually(asked.is_set)
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/release")
+        await desk.until("event", event__status="waiting")
+        answered.set()
+        assert "Claim this ticket first" in (await desk.until("notice"))["text"]
+        assert not [message for message in desk.seen if message["type"] == "joined"]
 
 
 async def test_nobody_free_becomes_a_callback_for_a_known_caller():

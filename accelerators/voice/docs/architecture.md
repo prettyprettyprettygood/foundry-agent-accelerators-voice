@@ -94,8 +94,8 @@ assistant. If an associate puts a request back after the caller has hung up, it 
 number, because somebody has already started on it and a colleague has to finish it.
 
 The desk shows who is calling and whether they were verified, the reason, the change that is ready to approve, their
-records, and the policy passages behind it. All of that comes from the API's own data. The one thing the model wrote is
-a short summary, and the desk says so.
+records, and the policy passages behind it. Records, policy and decisions come from the API's own data. The model wrote
+the short summary and filled in the details of each request, and the desk says so.
 
 While a web caller waits, the assistant keeps talking to them and can still help. Once an associate takes the call, the
 assistant is out of it and doesn't come back, even if the associate has to leave.

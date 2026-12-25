@@ -324,7 +324,7 @@ And this is what it gets:
 | `call` | `id`, `started_at` | |
 | `status` | `stage` (`connecting`, `assistant`, `waiting`, `associate`), `associate`, `on_the_line`, `assistant` | Show who the caller is talking to |
 | `working` | `on` | Show that an answer is on its way |
-| `caption` | `id`, `speaker`, `text`, `final`, `cut` | Add this line, or replace the one with the same `id`. If it's `final` without a `text`, remove it. |
+| `caption` | `id`, `speaker`, `text`, `final`, `cut`, and the associate's `name` | Add this line, or replace the one with the same `id`. If it's `final` without a `text`, remove it. |
 | `flush` | | Stop playing at once, and throw away what's left |
 | `keypad` | `open`, and maybe `account`, `error`, `attempts_left` | Show or hide the keypad |
 | `proposal` | `proposal`, with `id`, `read_back` and `status` | While the status is `awaiting_confirmation`, show the sentence with a button for yes and one for no |

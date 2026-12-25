@@ -6,6 +6,7 @@ person. Going against policy takes a supervisor and a written reason. Every step
 
 from __future__ import annotations
 
+import logging
 import math
 import statistics
 from collections import Counter
@@ -20,6 +21,8 @@ from .engine import Engine
 from .errors import DeskError, Refusal
 from .handoff import ACTIVE, CALLBACK, RESOLVED, WAITING
 from .store import content
+
+log = logging.getLogger("voice.desk")
 
 ASSOCIATE, SUPERVISOR = "Associate", "Supervisor"
 RESOLUTIONS = {"completed": "Completed", "declined": "Declined", "called_back": "Called back", "no_answer": "No answer",
@@ -68,13 +71,12 @@ class Desk:
     def brief(self, ticket_id: str) -> dict:
         """What an associate needs in the first few seconds, taken from server state.
 
-        The assistant's summary is included and labeled as such, because it's the one part a model wrote.
+        A model wrote the summary, and filled in the details of what the caller asked for. The page says so.
         """
         ticket = self._handoffs.get(ticket_id)
         call = self._calls.get(ticket["call_id"])
-        account = self._engine.records.account(call["account"]) if call["account"] else None
-        records = self._engine.records.all(call["account"]) if account else ()
-        context = self._actions.context(records)
+        account, records = self._known(call)
+        context = self._actions.context(records or ())
         proposals = self._requests(call)
         discussed = {*call["records"], *(p["record_id"] for p in proposals)}
         cited = dict.fromkeys([s for p in reversed(proposals) for s in p["policy"]] or call["policy"][:4])
@@ -89,16 +91,29 @@ class Desk:
             "records": [{"id": r["id"], "kind": r["kind"], "label": self._pack.meta["records"][r["kind"]]["label"],
                          "summary": self._pack.rules.summarize(r, context), "facts": self._pack.facts(r),
                          "note": r.get("desk_note"), "discussed": r["id"] in discussed,
-                         "actions": [a for a in self._pack.actions if self._pack.applies(a, r)]} for r in records],
+                         "actions": [a for a in self._pack.actions if self._pack.applies(a, r)]}
+                        for r in records] if records is not None else None,
             "proposals": proposals,
             "policy": [{k: p[k] for k in ("section", "title", "text", "version", "effective")} for p in passages],
             "timeline": self._calls.audit(call["id"]),
         }
 
+    def _known(self, call: dict) -> tuple[dict | None, tuple[dict, ...] | None]:
+        """The caller's account and records. While they can't be loaded, that's no reason to leave an associate without
+        the rest: the caller may be on the line already."""
+        try:
+            account = self._engine.records.account(call["account"]) if call["account"] else None
+            return account, self._engine.records.all(call["account"]) if account else ()
+        except Exception as error:
+            log.warning("call %s: the records can't be loaded (%s)", call["id"], type(error).__name__)
+            return None, None
+
     def _requests(self, call: dict) -> list[dict]:
-        """Everything that was asked for on a call, with what policy said and how the caller agreed."""
+        """Everything that was asked for on a call, with what policy said and how the caller agreed. `notes` are the
+        details that nobody has read back to the caller."""
         return [{**self._actions.public(p), "reason": p["decision"]["reason"], "facts": p["decision"]["facts"],
-                 "details": p["details"], "evidence": p.get("evidence"), "by": p.get("by")}
+                 "details": p["details"], "notes": self._pack.notes(p["action"], p["details"]),
+                 "asked_by": p["proposed"]["actor"], "evidence": p.get("evidence"), "by": p.get("by")}
                 for p in self._actions.settle(call)]
 
     # ---- working a ticket ------------------------------------------------------------------------------------------

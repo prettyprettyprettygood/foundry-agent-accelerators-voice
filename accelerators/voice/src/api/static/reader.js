@@ -9,8 +9,9 @@ export class Reader {
       ?? voices.find((voice) => voice.lang.startsWith("en"));
   }
 
-  /** Reads each sentence as soon as all of it is there. */
-  follow({ id, text, final }) {
+  /** Reads each sentence as soon as all of it is there, unless somebody cut in. */
+  follow({ id, text, final, cut }) {
+    if (cut) return;
     const from = this.read.get(id) ?? 0;
     const ready = final ? text.slice(from) : text.slice(from).match(/^.*[.?!](?=\s)/s)?.[0] ?? "";
     if (!ready.trim()) return;

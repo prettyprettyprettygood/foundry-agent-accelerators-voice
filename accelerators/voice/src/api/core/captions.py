@@ -18,7 +18,7 @@ ASSISTANT, CALLER, ASSOCIATE = "assistant", "caller", "associate"
 
 
 class Captions:
-    def __init__(self, keep: Callable[[str, str], None] | None = None):
+    def __init__(self, keep: Callable[[str, str, str | None], None] | None = None):
         """`keep` stores a finished line. It is only set when the deployment retains transcripts."""
         self._keep = keep
         self._lines: dict[str, dict[str, Any]] = {}
@@ -33,10 +33,14 @@ class Captions:
     def leave(self, reader: Line) -> None:
         self._readers = [r for r in self._readers if r is not reader]
 
-    def write(self, line_id: str, speaker: str, text: str, *, final: bool = False, cut: bool = False) -> None:
-        """Add or replace a line. One that turns out to be empty disappears again. `cut` means it was interrupted."""
+    def write(self, line_id: str, speaker: str, text: str, *, final: bool = False, cut: bool = False,
+              name: str | None = None) -> None:
+        """Add or replace a line. One that turns out to be empty disappears again. `cut` means it was interrupted.
+        `name` is the associate's: several can be on a call, one after the other."""
         text = text.strip() if speaker == ASSOCIATE else mask_numbers(text.strip(), self.references)
         line = {"id": line_id, "speaker": speaker, "text": text, "final": final, "cut": cut}
+        if name:
+            line["name"] = name
         if final and not text:
             self._lines.pop(line_id, None)
         else:
@@ -46,7 +50,7 @@ class Captions:
         for reader in self._readers:
             reader.send("caption", **line)
         if final and text and self._keep:
-            self._keep(speaker, text)
+            self._keep(speaker, text, name)
 
     def interrupted(self, line_id: str) -> None:
         """The whole line was generated, but the caller didn't hear the end of it."""
