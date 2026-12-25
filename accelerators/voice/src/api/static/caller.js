@@ -18,10 +18,11 @@ let call = null;
 
 class Call {
   status = { stage: "connecting", associate: null, on_the_line: false, assistant: false };
-  sound = new Sound((pcm) => this.line?.audio(pcm));
+  sound = new Sound((pcm) => this.line?.audio(pcm), () => this.report());
   writing = false;    // the simulator is in the middle of a line
   working = false;    // an answer is on its way
   over = false;
+  pressed = new Set();
   receipts = new Map();
   question = null;
   early = [];         // what the caller did before the line was open
@@ -31,7 +32,7 @@ class Call {
   constructor(aloud) {
     this.reader = aloud ? new Reader() : null;
     this.captions = new Captions({ assistant: setup.assistant, caller: "You", associate: "Associate" }, "caller");
-    this.keypad = new Keypad({ onCode: (code) => this.send("code", { code }), onCancel: () => this.send("keypad_cancel") });
+    this.keypad = new Keypad({ onCode: (code) => this.press("code", { code }), onCancel: () => this.press("keypad_cancel") });
     this.steps = new Steps(setup);
     $("#talk").before(this.captions.list, this.captions.spoken);
     $("#dock").replaceChildren(this.keypad.element);
@@ -43,34 +44,47 @@ class Call {
   /** Must run straight from a click: browsers only let a page make sound, or ask for the microphone, after one. */
   async start(talking) {
     this.talking = talking;
-    // The simulator is silent, but an associate who joins isn't.
-    const opening = talking || !setup.speaks ? this.sound.open({ microphone: talking }) : null;
+    const opening = this.sound.open({ microphone: talking });  // also for those who type: an associate who joins may talk
     this.keepAwake();
-    await opening;
+    if (talking) await opening;
     if (this.over) return;
-    this.captions.announce = !this.audible;
+    let opened = false;
     this.line = connect("/call", {
       opened: () => {
-        this.send("sound", { on: this.audible });
+        opened = true;
+        this.report();
         this.early.splice(0).forEach((message) => this.send(...message));
       },
       audio: (pcm) => this.sound.play(pcm, this.status.stage === "associate"),
       flush: () => this.hush(),
-      closed: () => this.finish("The connection was lost."),
+      closed: async () => {
+        if (!opened) await api("GET", "/config").catch(() => {});  // goes to the sign-in page if that's why
+        this.finish("The connection was lost.");
+      },
       ended: ({ text }) => this.finish(text),
       call: ({ started_at: started }) => { this.steps.started = started; },
       status: (status) => this.change(status),
       working: ({ on }) => { this.working = on; },
       caption: (line) => this.caption(line),
-      notice: ({ text }) => this.captions.note(text),
+      notice: ({ text }) => {
+        this.pressed.clear();
+        this.captions.note(text);
+      },
       keypad: (keypad) => this.enter(keypad),
       proposal: ({ proposal }) => this.decide(proposal),
       behind: ({ event }) => this.explain(event),
     });
   }
 
+  /** Whether to play the assistant. Not to callers who type, as long as they don't turn on the microphone. */
   get audible() {
-    return this.sound.speaker !== null && (setup.speaks || this.sound.microphone !== null);
+    return this.sound.speaker !== null && (this.sound.microphone !== null || (setup.speaks && this.talking));
+  }
+
+  /** The call center needs to know what works here, and so does the associate: nobody should talk to someone who can't hear them. */
+  report() {
+    this.captions.announce = !this.audible;
+    this.line?.send("sound", { on: this.audible, hears: this.sound.speaker !== null, talks: this.sound.microphone !== null });
   }
 
   async keepAwake() {
@@ -82,6 +96,7 @@ class Call {
     if (this.over) return;
     this.over = true;
     this.hush();
+    this.keypad.hide();  // with whatever was typed into it
     this.sound.close();
     this.awake?.release();
     this.line?.close();
@@ -95,16 +110,23 @@ class Call {
     if (!this.line?.send(type, fields)) this.early.push([type, fields]);
   }
 
+  /** For buttons. The same again within two seconds is a double click, unless a notice said meanwhile that it didn't work. */
+  press(type, fields) {
+    const what = JSON.stringify([type, fields]);
+    if (this.pressed.has(what)) return;
+    this.pressed.add(what);
+    setTimeout(() => this.pressed.delete(what), 2000);
+    this.send(type, fields);
+  }
+
   hangUp() {
     this.send("hang_up");
     setTimeout(() => this.finish("The call has ended."), this.line ? 2000 : 0);  // in case nobody answers
   }
 
   async toggleMicrophone() {
-    if (this.sound.microphone) return this.sound.toggleMute();
-    await this.sound.open({ microphone: true });
-    this.captions.announce = !this.audible;
-    this.send("sound", { on: this.audible });
+    if (this.sound.microphone) this.sound.toggleMute();
+    else await this.sound.open({ microphone: true });
   }
 
   // ---- what the call center sends --------------------------------------------------------------------------------------
@@ -151,7 +173,7 @@ class Call {
       this.question?.remove();
       this.question = question(proposal, (kind) => {
         focusOnTalking();
-        this.send(kind, { proposal_id: id });
+        this.press(kind, { proposal_id: id });
       });
       this.question.dataset.id = id;
       $("#dock").append(this.question);
@@ -331,7 +353,7 @@ const orb = new Orb($("#orb"), () => (call && !call.over ? call.level() : 0));
 $("#start").onclick = () => begin(setup.speaks);
 $("#start-typing").onclick = () => begin(false);
 $("#microphone").onclick = () => attempt(() => call.toggleMicrophone(), $("#microphone"));
-$("#person").onclick = () => call.send("person");
+$("#person").onclick = () => call.press("person");
 $("#hang-up").onclick = () => call.hangUp();
 $("#write").onsubmit = (event) => {
   event.preventDefault();

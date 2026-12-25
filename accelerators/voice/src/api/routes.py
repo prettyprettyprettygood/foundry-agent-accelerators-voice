@@ -20,6 +20,7 @@ from config import AUTHENTICATED, FOUNDRY, OFF, Config
 from core.auth import LOCAL_USER, signed_in
 from core.desk import ASSOCIATE, RESOLUTIONS, SUPERVISOR, Desk, User
 from core.engine import Engine
+from core.errors import DeskError
 from core.line import Line
 from core.pack import ASSIST, Pack
 from core.switchboard import Headset, Switchboard
@@ -200,7 +201,18 @@ def desk_setup(here: Here, user: Associate) -> dict[str, Any]:
 
 @api.get("/desk/queue")
 def queue(here: Here, user: Associate) -> list[dict[str, Any]]:
-    return [{**card, "on_the_line": card["call_id"] in here.board.calls} for card in here.desk.queue()]
+    """`on_the_line` says if the caller is still there, `joined` if an associate's page is on the call as well."""
+    live = here.board.calls.copy()
+    return [{**card, "on_the_line": card["call_id"] in live,
+             "joined": card["call_id"] in live and live[card["call_id"]].joined} for card in here.desk.queue()]
+
+
+def _only_call(here: Center, user: User, call_id: str) -> None:
+    """Nobody can talk to two callers. Whoever takes a second call would leave the first caller with nobody."""
+    live = here.board.calls.copy()
+    if call_id in live and any((card["claimed_by"] or {}).get("id") == user.id and card["call_id"] in live
+                               for card in here.desk.queue() if card["call_id"] != call_id):
+        raise DeskError(409, "You're on a call. Finish it or put it back first.")
 
 
 @api.get("/desk/tickets/{ticket_id}")
@@ -210,6 +222,7 @@ def ticket(ticket_id: str, here: Here, user: Associate) -> dict[str, Any]:
 
 @api.post("/desk/tickets/{ticket_id}/claim")
 def claim(ticket_id: str, here: Here, user: Associate) -> dict[str, Any]:
+    _only_call(here, user, here.engine.handoffs.get(ticket_id)["call_id"])
     return here.desk.claim(ticket_id, user)
 
 
@@ -293,6 +306,7 @@ def call_detail(call_id: str, here: Here, user: Supervisor) -> dict[str, Any]:
 
 @api.post("/supervisor/calls/{call_id}/take-over")
 def take_over(call_id: str, here: Here, user: Supervisor) -> dict[str, Any]:
+    _only_call(here, user, call_id)
     return here.desk.take_over(call_id, user)
 
 

@@ -1,6 +1,6 @@
 /** The desk: who is waiting, what's known about each caller, and the associate's side of a call. */
 
-import { api } from "./api.js";
+import { api, whenSignedOut } from "./api.js";
 import { microphoneButton, Sound } from "./audio.js";
 import { Captions, readable } from "./captions.js";
 import { $, ask, attempt, button, h, icon, pageLinks, show, toast, words } from "./dom.js";
@@ -27,6 +27,7 @@ async function loadQueue() {
   const waiting = (tickets) => tickets.filter((ticket) => ticket.status === "waiting").map((ticket) => ticket.id);
   const before = waiting(queue);
   queue = await api("GET", "/desk/queue");
+  $("#expired").hidden = true;
   if (waiting(queue).some((id) => !before.includes(id)) && !talk) ring();
   render();
 }
@@ -35,19 +36,21 @@ async function loadBrief() {
   const id = selected;
   if (!id) return;
   try {
-    const fresh = await api("GET", `/desk/tickets/${id}`);
-    if (selected === id) update(fresh);
+    update(await api("GET", `/desk/tickets/${id}`));
   } catch (error) {
-    if (selected !== id) return;
     const finished = error.status === 404;  // by a colleague, for example
-    if (error.status || !brief) toast(error.message, finished ? "" : "bad");  // without a status, `#offline` says it
-    if (finished || !brief) choose(null);
+    if (selected !== id) return;
+    if (brief && !finished) throw error;  // what we have stays on the screen, and `soon` tries again
+    toast(error.message, finished ? "" : "bad");
+    choose(null);
   }
 }
 
 const queueSoon = soon(loadQueue), briefSoon = soon(loadBrief);
 
+/** Shows fresh details, unless another ticket was chosen while they were on their way. */
 function update(fresh) {
+  if (fresh.ticket.id !== selected) return;
   brief = fresh;
   render();
 }
@@ -66,7 +69,7 @@ function choose(id) {
 
 /** Must run straight from a click, or the browser won't allow any sound. */
 function openSound() {
-  const sound = new Sound((pcm) => desk.audio(pcm));
+  const sound = new Sound((pcm) => desk.audio(pcm), render);
   return [sound, sound.open({ microphone: true })];
 }
 
@@ -112,25 +115,45 @@ async function toggleMicrophone() {
   render();
 }
 
-/** After loading the page or losing the connection: go on where we were, above all on the call we're on. */
+/** After loading the page or losing the connection: go on where we were, above all on the call we're on. If another window of ours has
+ * that call, it stays there until somebody presses "Join the call" in this one. */
 async function resume() {
   await loadQueue();
-  const call = queue.find((ticket) => mine(ticket) && ticket.on_the_line);
+  const call = queue.find((ticket) => mine(ticket) && ticket.on_the_line && !ticket.joined);
   if (talk && !talk.over) askToJoin();
   else if (call && !talk) join(call.id, null);
   const next = selected ?? new URLSearchParams(location.search).get("ticket") ?? call?.id ?? queue.find(mine)?.id ?? null;
-  await (next === selected ? loadBrief() : choose(next));
+  if (next === selected) briefSoon();
+  else await choose(next);
+}
+
+/** Signing in again means leaving this page, and with it the caller. So during a call, that happens in another tab. */
+whenSignedOut((signIn) => {
+  const talking = talk?.joined && !talk.over && desk.ready();
+  $("#expired").hidden = !talking;
+  if (!talking) signIn();
+});
+
+/** What works on the caller's side. Without this, an associate would talk to somebody who can't hear them, or wait for an answer. */
+function aboutCaller({ hears, talks }) {
+  captions.note(hears && talks ? "The caller's sound and microphone are on now, so you can talk."
+    : hears ? "The caller's microphone is off. They can hear you, but they'll write."
+      : talks ? "The caller can't play sound, so write to them. You can hear them talk."
+        : "The caller has no sound and no microphone, so write to each other.");
 }
 
 const FROM_DESK = {
-  opened: () => attempt(resume),
+  opened: soon(resume, 0),
   audio: (pcm) => talk?.sound?.play(pcm, true),
   caption: (line) => captions.show(line),
-  joined: ({ captions: lines }) => {
+  joined: ({ captions: lines, caller }) => {
     Object.assign(talk, { asked: false, joined: true });
     captions.replace(lines);
     render();
+    if (!talk.sound) captions.note("Turn on the sound first. Until then, you and the caller can't hear each other.");
+    if (!caller.hears || !caller.talks) aboutCaller(caller);
   },
+  caller_sound: aboutCaller,
   released: leave,
   caller_left: ({ reason }) => {
     if (!talk) return;
@@ -228,8 +251,9 @@ function act({ id }, action, record) {
     run: async ({ "desk-note": note, ...values }) => {
       const details = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== "")
         .map(([name, value]) => [name, params[name].type === "integer" ? Number(value) : value]));
-      update(await api("POST", `/desk/tickets/${id}/act`, { action, record_id: record.id, details, note }));
-      const request = brief.proposals.at(-1);
+      const fresh = await api("POST", `/desk/tickets/${id}/act`, { action, record_id: record.id, details, note });
+      update(fresh);
+      const request = fresh.proposals.at(-1);
       if (request.status === "executed") toast(`${label}: done.`, "ok");
       else if (mayApprove(request)) return () => approve({ id }, request, note);
       else toast(`${request.reason} ${ASK_A_SUPERVISOR}`, "bad");
@@ -286,16 +310,16 @@ function writtenBy(author) {
 function renderCaller({ ticket, caller, call }) {
   const phone = ticket.callback_number ?? caller.phone;
   const live = inBrowser(call), onIt = talk?.ticket === ticket.id, how = `Verified: ${caller.method}`;
+  const putBack = () => button("Put back", (event) => attempt(() => api("POST", `/desk/tickets/${ticket.id}/release`), event.currentTarget));
   show($("#caller"), [ticket, caller, call, onIt], () => [
     h("div", { class: "top" },
       h("div", { class: "grow" },
         h("h2", {}, caller.name ?? "Unknown caller", caller.verified ? h("span", { class: "tag ok", title: how }, how)
           : h("span", { class: "tag warn" }, "Not verified")),
         h("p", { class: "row mute" }, caller.account, phoneLink(phone))),
-      mine(ticket) ? [!caller.verified && button("Verify", () => verify(ticket)),
-        button("Put back", (event) => attempt(() => api("POST", `/desk/tickets/${ticket.id}/release`), event.currentTarget)),
+      mine(ticket) ? [!caller.verified && button("Verify", () => verify(ticket)), putBack(),
         button("Finish", () => finish(ticket), { look: onIt && live ? "danger" : "primary", shape: onIt && live ? "hangUp" : "check" })]
-        : ticket.claimed_by ? h("span", { class: "tag" }, `${ticket.claimed_by.name} has this one`)
+        : ticket.claimed_by ? [h("span", { class: "tag" }, `${ticket.claimed_by.name} has this one`), setup.user.supervisor && !live && putBack()]
           : button(live ? "Take this call" : "Take this one", (event) => attempt(() => take(ticket), event.currentTarget),
             { look: "primary", shape: live ? "phone" : "check" })),
     h("div", { class: "tags" }, ticket.priority === 1 && h("span", { class: "tag bad" }, "Urgent"), h("span", { class: "tag" }, ticket.reason_label),

@@ -6,6 +6,7 @@
 .ago.late { color: var(--bad-fg); font-weight: 600; }
 .remark { padding: 7px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-fg); font-size: 13px; }
 #ring[aria-pressed="true"] { background: var(--sel); border-color: var(--acc); }
+#expired a { color: inherit; }
 h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--mute); }
 
 .item { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); font-size: 13px; }
@@ -68,7 +69,7 @@ details.item { display: block; }
   header { position: static; }
   #desk, #desk:has(#details[hidden]) { grid-template: none / minmax(0, 1fr); }
   #queue { grid-row: auto; position: static; max-height: 46dvh; }
-  #work { height: calc(100dvh - 24px); scroll-margin-top: 12px; }
+  #work { height: calc(100dvh - 24px); min-height: 520px; scroll-margin-top: 12px; }
   #details { grid-column: auto; }
   #caller .top .grow { flex-basis: 100%; }
   #say { padding: 10px 12px; }

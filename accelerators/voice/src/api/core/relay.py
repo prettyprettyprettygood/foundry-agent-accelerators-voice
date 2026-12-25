@@ -85,6 +85,7 @@ class CallRelay:
         self._early: deque[str] = deque(maxlen=20)  # typed before the assistant picked up
         self._alone_since: float | None = None
         self._keypad_open, self._sound = False, True
+        self.caller_sound = {"hears": True, "talks": True}  # until their page says otherwise
         self._wrapped_up_at: int | None = None  # these two hold the number of turns so far, so talking resets them
         self._nudged_at: int | None = None
         self._leaving_at: float | None = None
@@ -184,7 +185,7 @@ class CallRelay:
         self._show_status()
 
     def _show_status(self) -> None:
-        self._line.send("status", stage=self.stage, associate=self.associate, on_the_line=self._headset is not None,
+        self._line.send("status", stage=self.stage, associate=self.associate, on_the_line=self.joined,
                         assistant=self._conversation is not None)
 
     def _notice(self, text: str) -> None:
@@ -214,6 +215,7 @@ class CallRelay:
                 self._sound = on
                 if self._conversation:
                     self._conversation.audible = on
+                self._works(hears=message.get("hears", on), talks=message.get("talks", on))
             case {"type": "code", "code": str(code)}:
                 self._start(self._enter_code, code)
             case {"type": "keypad_cancel"}:
@@ -240,6 +242,13 @@ class CallRelay:
         except Exception:
             log.exception("call %s: %s failed", self.id, work.__name__)
             self._notice("That didn't work. Please try again.")
+
+    def _works(self, *, hears: Any, talks: Any) -> None:
+        """An associate can't see why nobody answers, so their page is told what works on the caller's."""
+        now = {"hears": bool(hears), "talks": bool(talks)}
+        if now != self.caller_sound and self._headset:
+            self._headset.send("caller_sound", **now)
+        self.caller_sound = now
 
     def _typed(self, text: str) -> None:
         self.captions.write(f"typed_{random_id(12)}", CALLER, text, final=True)
@@ -372,6 +381,11 @@ class CallRelay:
                 "next": "Use this call_ref with every tool. Don't call begin_call again. Then continue."})
 
     # ---- the associate's page --------------------------------------------------------------------------------------
+
+    @property
+    def joined(self) -> bool:
+        """Whether an associate's page is on the line."""
+        return self._headset is not None
 
     def join(self, headset: Line) -> list[dict[str, Any]]:
         """An associate comes on the line. Returns what was said so far."""

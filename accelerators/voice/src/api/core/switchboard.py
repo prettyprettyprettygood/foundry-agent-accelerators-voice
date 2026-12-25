@@ -135,7 +135,8 @@ class Headset:
             return
         self._leave()
         self._call = call
-        self._line.send("joined", ticket=ticket_id, call_id=call.id, captions=call.join(self._line))
+        self._line.send("joined", ticket=ticket_id, call_id=call.id, captions=call.join(self._line),
+                        caller=call.caller_sound)
 
     async def _watch(self, call_id: str) -> None:
         """A supervisor reads along. Callers are told that calls may be monitored, and every look is audited."""

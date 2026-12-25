@@ -30,17 +30,29 @@ export function stayConnected(path, on) {
     });
   };
   open();
-  return { send: (type, fields) => socket.send(type, fields), audio: (pcm) => socket.audio(pcm) };
+  return { send: (type, fields) => socket.send(type, fields), audio: (pcm) => socket.audio(pcm), ready: () => socket.ready() };
 }
 
-/** Runs `work` once after a burst of events instead of once for each. While the connection is down it fails in silence:
- * `#offline` already says so, and everything loads again afterwards. */
+const FOR_NOW = [undefined, 401, 429];  // no answer, signed out, or too much at once: like every error of the server, worth another try
+
+/** Runs `work` once after a burst of events instead of once for each, and again until it works. Otherwise a caller who rang during a
+ * hiccup would stay invisible. It only complains once, and not about what the top of the page already says. */
 export function soon(work, wait = 150) {
-  let timer;
-  return () => {
+  let timer, pause = 0;
+  const run = (after) => {
     clearTimeout(timer);
-    timer = setTimeout(() => work()?.catch((error) => error.status && toast(error.message, "bad")), wait);
+    const now = timer = setTimeout(async () => {
+      try {
+        await work();
+        pause = 0;
+      } catch ({ message, status }) {
+        if (status && status !== 401 && !pause) toast(message, "bad");
+        pause = FOR_NOW.includes(status) || status >= 500 ? Math.min(Math.max(1000, pause * 2), 15000) : 0;
+        if (pause && timer === now) run(pause);  // unless something newer happened meanwhile
+      }
+    }, after);
   };
+  return () => run(wait);
 }
 
 /** How long ago something happened. It keeps counting, and turns red when `due` has passed. */

@@ -1,19 +1,28 @@
 /** Requests to our own API, and the two WebSockets. */
 
+const signIn = () => location.assign(`/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(location.pathname + location.search)}`);
+let signedOut = signIn;
+
+/** The sign-in page takes the place of this one. Where that would do harm, `decide` gets `signIn` and chooses when to call it. */
+export function whenSignedOut(decide) {
+  signedOut = () => decide(signIn);
+}
+
 export async function api(method, path, body) {
   const headers = { "x-voice-page": "1", ...(body && { "content-type": "application/json" }) };
   const response = await fetch(`/api${path}`, { method, headers, body: body && JSON.stringify(body) }).catch(() => {
     throw new Error("The call center can't be reached. Check your connection.");
   });
   if (response.status === 401) {
-    location.assign(`/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(location.pathname + location.search)}`);
-    throw new Error("You need to sign in again.");
+    signedOut();
+    throw Object.assign(new Error("You need to sign in again."), { status: 401 });
   }
-  const data = response.status === 204 ? null : await response.json().catch(() => null);
+  const data = response.status === 204 ? null : await response.json().catch(() => undefined);
   if (!response.ok) {
     const message = data?.detail ?? `The call center answered with error ${response.status}.`;
     throw Object.assign(new Error(message), { status: response.status });
   }
+  if (data === undefined) throw new Error("The call center's answer was cut off. Please try again.");
   return data;
 }
 
@@ -40,6 +49,7 @@ export function connect(path, on) {
       return ready();
     },
     audio: (pcm) => ready() && socket.bufferedAmount < LATE && socket.send(pcm),
+    ready,
     close: () => socket.close(),
   };
 }

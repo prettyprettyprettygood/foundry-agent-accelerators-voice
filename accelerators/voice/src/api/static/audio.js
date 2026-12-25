@@ -117,23 +117,33 @@ export class Sound {
   muted = false;
   playing = false;
   closed = false;
+  opening = {};  // what the browser is still working on
 
-  /** `onFrame` gets what the microphone hears, 20 ms at a time. */
-  constructor(onFrame) {
+  /** `onFrame` gets what the microphone hears, 20 ms at a time. `onChange` runs when the speaker or microphone comes or goes. */
+  constructor(onFrame, onChange) {
     this.onFrame = onFrame;
+    this.onChange = onChange;
   }
 
   /** Must run straight from a click. Opens what isn't open yet. */
   async open({ microphone }) {
-    await Promise.all([this.speaker ?? this.openSpeaker(), microphone && (this.microphone ?? this.openMicrophone())]);
-    if (this.closed) this.close();  // the call ended while the browser was asking for permission
+    await Promise.all([this.once("speaker", () => this.openSpeaker()), microphone && this.once("microphone", () => this.openMicrophone())]);
+  }
+
+  /** Another click while the browser asks for permission waits for the same microphone. A second one would stay on, and nobody would know. */
+  once(device, open) {
+    return this[device] ?? (this.opening[device] ??= open().finally(() => {
+      delete this.opening[device];
+      if (this.closed) this.close();  // the call ended meanwhile
+      else this.onChange();
+    }));
   }
 
   async openSpeaker() {
     try {
       this.speaker = await Speaker.open((playing) => { this.playing = playing; });
     } catch {
-      toast("This browser can't play the call, so please read along.", "bad");
+      toast("This browser can't play sound, so the call goes on in writing.", "bad");
     }
   }
 
@@ -142,6 +152,7 @@ export class Sound {
       this.microphone = await Microphone.open(this.onFrame, () => {
         this.dropMicrophone();
         toast("The microphone was disconnected. You can type, or turn it on again.", "bad");
+        this.onChange();
       });
     } catch (error) {
       toast(`${error.message} You can type instead.`, "bad");
@@ -182,6 +193,7 @@ export class Sound {
 
 /** What the microphone button should look like: icon, label, and whether it needs attention. */
 export function microphoneButton(sound) {
-  if (!sound?.microphone) return { shape: "micOff", label: "Turn on microphone" };
+  if (!sound) return { shape: "micOff", label: "Turn on sound" };  // the page was loaded during the call, and nobody has clicked yet
+  if (!sound.microphone) return { shape: "micOff", label: "Turn on microphone" };
   return sound.muted ? { shape: "micOff", label: "Unmute" } : { shape: "mic", label: "Mute" };
 }

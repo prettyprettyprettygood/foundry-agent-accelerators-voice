@@ -22,11 +22,17 @@ export class Captions {
       onscroll: () => { this.following = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < NEAR; } });
     this.following = true;  // until the reader scrolls up to look at something
     new ResizeObserver(() => this.keepUp()).observe(this.list);
-    this.announce = false;  // reads finished lines to screen readers, for calls without sound
+    this.announce = false;  // reads every finished line to screen readers, for calls without sound. What people type is always read.
+  }
+
+  show(line) {
+    const { id, speaker, text, final } = line, typed = String(id).startsWith("typed_");
+    this.put(line);
+    if (final && text && speaker !== this.mine && (typed || this.announce)) this.say(`${this.names[speaker]}: ${readable(text)}`);
   }
 
   /** A line can grow until it's final. One that turns out to be empty was only noise, so it disappears. */
-  show({ id, speaker, text, final, cut }) {
+  put({ id, speaker, text, final, cut }) {
     const line = this.lines.get(id) ?? this.add(id, speaker);
     if (final && !text) {
       line.remove();
@@ -37,7 +43,6 @@ export class Captions {
       text ? readable(text) : h("span", { class: "dots", role: "img", "aria-label": "Speaking" }, h("i"), h("i"), h("i")),
       cut ? h("span", { class: "cut" }, " (interrupted)") : "");
     this.keepUp();
-    if (this.announce && final && speaker !== this.mine) this.say(`${this.names[speaker]}: ${readable(text)}`);
   }
 
   add(id, speaker) {
@@ -73,6 +78,6 @@ export class Captions {
     this.lines.clear();
     this.list.replaceChildren();
     this.following = true;
-    lines.forEach((line) => this.show(line));
+    lines.forEach((line) => this.put(line));
   }
 }

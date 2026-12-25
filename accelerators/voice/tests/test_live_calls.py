@@ -186,6 +186,39 @@ async def test_an_associate_takes_the_call_and_finishes_it():
         assert await ended_because(center, ticket["call_id"]) == "associate finished"
 
 
+async def test_an_associate_knows_what_works_on_the_callers_side():
+    async with running() as center:
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.send("sound", on=False, hears=True, talks=False)
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        await desk.send("join", ticket=(await claimed(center))["id"])
+        assert (await desk.until("joined"))["caller"] == {"hears": True, "talks": False}
+        await caller.send("sound", on=False, hears=True, talks=False)
+        await caller.send("sound", on=True, hears=True, talks=True)
+        assert (await desk.until("caller_sound"))["talks"] is True, "and nothing about what stayed the same"
+
+
+async def test_nobody_leaves_a_caller_for_another_one():
+    async with running() as center:
+        later, *waiting = [await center.call(address=f"198.51.100.{n}") for n in (7, 8, 9)]
+        await later.hears()
+        await later.verify()
+        for caller in (later, *waiting):
+            await caller.send("person")
+            await caller.until("status", stage="waiting")
+        await later.send("hang_up")
+        await later.closed()
+        await claimed(center, SAM)
+        other = await waiting_ticket(center)
+        for path in (f"/desk/tickets/{other['id']}/claim", f"/supervisor/calls/{other['call_id']}/take-over"):
+            status, answer = await center.api(SAM, "POST", f"/api{path}")
+            assert (status, answer["detail"]) == (409, "You're on a call. Finish it or put it back first.")
+        assert (await waiting_ticket(center))["id"] == other["id"]
+        callback = next(t for t in await center.ask(SAM, "GET", "/api/desk/queue") if t["status"] == "callback")
+        await center.ask(SAM, "POST", f"/api/desk/tickets/{callback['id']}/claim")
+
+
 async def test_a_lost_associate_puts_the_caller_back_in_the_queue():
     async with running(patience=Patience(associate=0.3)) as center:
         caller, desk = await center.call(), await center.desk(KIM)

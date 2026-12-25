@@ -8,7 +8,7 @@ const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 /** The code goes straight to our own system. The assistant is only told if it was right. */
 export class Keypad {
   constructor({ onCode, onCancel }) {
-    this.input = h("input", { class: "code", id: "code", inputMode: "numeric", autocomplete: "off", maxLength: 6,
+    this.input = h("input", { class: "code", id: "code", inputMode: "numeric", autocomplete: "off",
       "aria-describedby": "keypad-problem", oninput: () => this.type(this.input.value) });
     this.title = h("h3", { id: "keypad-title", tabindex: -1 }, "Enter your six-digit code");
     this.about = h("p", { class: "mute" });
@@ -17,7 +17,6 @@ export class Keypad {
     this.submit = h("button", { class: "btn primary" }, "Submit");
     this.element = h("form", { class: "card", "aria-labelledby": "keypad-title", hidden: true, onsubmit: (event) => {
       event.preventDefault();
-      this.submit.disabled = true;
       onCode(this.input.value);
     } },
     h("div", { class: "grow" }, this.title, this.about, h("label", { class: "unseen", htmlFor: "code" }, "Six-digit code"),
@@ -32,6 +31,7 @@ export class Keypad {
     return button(digit, () => this.type(this.input.value + digit));
   }
 
+  /** Takes "482-915" as well, because that's how a code may look where it was copied from. */
   type(value) {
     this.input.value = value.replace(/\D/g, "").slice(0, 6);
     this.submit.disabled = this.input.value.length < 6;
@@ -63,15 +63,10 @@ export class Keypad {
 
 /** Nothing changes until the caller agrees, out loud or with this button. */
 export function question(proposal, answer) {
-  const choose = (kind) => {
-    card.querySelectorAll("button").forEach((each) => { each.disabled = true; });
-    answer(kind);
-  };
-  const card = h("section", { class: "card ask", "aria-labelledby": "question-title" },
+  return h("section", { class: "card ask", "aria-labelledby": "question-title" },
     h("h3", { id: "question-title" }, proposal.label), h("p", {}, readable(proposal.read_back)),
-    h("div", { class: "row" }, button("Yes, go ahead", () => choose("confirm"), { look: "primary", shape: "check" }),
-      button("No", () => choose("decline"))));
-  return card;
+    h("div", { class: "row" }, button("Yes, go ahead", () => answer("confirm"), { look: "primary", shape: "check" }),
+      button("No", () => answer("decline"))));
 }
 
 export function receipt({ label, record_id: record, reference }) {

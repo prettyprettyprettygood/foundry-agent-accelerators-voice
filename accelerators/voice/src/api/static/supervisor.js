@@ -16,7 +16,7 @@ let calls = [];        // the newest calls in that period
 let settings = null;
 let stale = false;     // something happened since the numbers were loaded
 let opened = null;     // the call in the dialog: {id, reading, over, detail}
-const settingShown = [];  // functions that put the current settings on the screen
+const settingShown = [];  // functions that put the current settings on the screen. With `true`, also over what somebody is typing.
 
 const average = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : "–");
 const counted = (number, thing) => `${number} ${thing}${number === 1 ? "" : "s"}`;
@@ -35,7 +35,11 @@ async function loadLive() {
 async function loadNumbers() {
   const hours = $("#hours").value;
   stale = false;
-  const [overview, recent] = await Promise.all([api("GET", `/supervisor/overview?hours=${hours}`), api("GET", `/supervisor/calls?hours=${hours}`)]);
+  const [overview, recent] = await Promise.all([api("GET", `/supervisor/overview?hours=${hours}`), api("GET", `/supervisor/calls?hours=${hours}`)])
+    .catch((error) => {
+      stale = true;  // these numbers don't belong to the chosen period, so the next poll tries again
+      throw error;
+    });
   if (hours !== $("#hours").value) return;  // another period was chosen meanwhile
   [numbers, calls] = [overview, recent];
   accept(overview.settings);
@@ -266,7 +270,7 @@ async function change(body) {
     toast("Saved. It applies from now on.", "ok");
   } catch (error) {
     toast(error.message, "bad");
-    settingShown.forEach((put) => put());  // back to what it was
+    settingShown.forEach((put) => put(true));  // back to what it was
   }
 }
 
@@ -289,7 +293,7 @@ function limit([name, { label, max, unit }]) {
     if (input.value !== "") change({ limits: { [name]: Number(input.value) } });
     else input.value = settings.limits[name];
   } });
-  settingShown.push(() => { if (input !== document.activeElement || input.value === "") input.value = settings.limits[name]; });
+  settingShown.push((force) => { if (force || input !== document.activeElement || input.value === "") input.value = settings.limits[name]; });
   return h("label", { class: "setting" }, h("span", {}, label, h("small", { class: "mute" }, `Up to ${amount(max, unit)}`)), input);
 }
 
@@ -371,6 +375,7 @@ async function start() {
   document.title = `Supervisor, ${company}`;
   $("#close").append(icon("close"));
   captions = new Captions({ assistant, caller: "Caller", associate: "Associate" });
+  captions.announce = true;  // nothing on this page makes a sound
   steps = new Steps({ assistant, actions: Object.fromEntries(Object.entries(actions).map(([name, { label }]) => [name, label])) });
   pageLinks(["/", "/desk", "/supervisor"]);
   buildControls();
