@@ -57,6 +57,8 @@ def test_metrics_say_what_happened_and_nothing_about_who(center):
     assert found["voice.first_audio"][0].count == 2 and found["voice.tokens"][0].value == 5
     done = {tuple(sorted(point.attributes.items())): point.value for point in found["voice.actions"]}
     assert done[(("action", "cancel_order"), ("status", "executed"))] == 1
+    asked, = found["voice.handoffs"]
+    assert asked.value == 1 and asked.attributes == {"reason": "caller_request", "queue": "care"}
     everything = str([point.attributes for points in found.values() for point in points])
     assert not any(private in everything for private in ("Casey", "AW-10427", "48215", "boots", caller.id, caller.ref))
 

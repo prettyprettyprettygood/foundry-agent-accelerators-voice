@@ -15,7 +15,7 @@ let numbers = null;    // for the chosen period
 let calls = [];        // the newest calls in that period
 let settings = null;
 let stale = false;     // something happened since the numbers were loaded
-let opened = null;     // the call in the dialog: {id, reading, detail}
+let opened = null;     // the call in the dialog: {id, reading, over, detail}
 const settingShown = [];  // functions that put the current settings on the screen
 
 const average = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : "–");
@@ -51,6 +51,7 @@ async function loadCall() {
   if (opened?.id !== id) return;
   opened.detail = detail;
   renderCall();
+  if (detail.call.status === "ended") noteEnd();
 }
 
 const numbersSoon = soon(loadNumbers), callSoon = soon(() => opened && loadCall());
@@ -171,7 +172,7 @@ function renderCalls() {
 // ---- one call --------------------------------------------------------------------------------------------------------
 
 function openCall(id, reading = false) {
-  opened = { id, reading: false, detail: null };
+  opened = { id, reading: false, over: false, detail: null };
   captions.replace([]);
   $("#call-title").textContent = calls.find((call) => call.id === id)?.account ?? "Call";
   $("#said").hidden = true;
@@ -190,6 +191,13 @@ function openCall(id, reading = false) {
 function readAlong() {
   opened.reading = true;
   page.send("watch", { call_id: opened.id });
+}
+
+/** We hear it from the call, from its details, or because we can't read along any more. Whichever is first says it. */
+function noteEnd(text = "The call has ended.") {
+  if (!opened?.reading || opened.over) return;
+  opened.over = true;
+  captions.note(text);
 }
 
 function closeCall() {
@@ -333,13 +341,13 @@ const FROM_CALLS = {
   opened: () => {
     attempt(() => Promise.all([loadNumbers(), loadLive()]));
     if (opened) callSoon();
-    if (opened?.reading && opened.detail?.call.status !== "ended") readAlong();
+    if (opened?.reading && !opened.over) readAlong();
   },
   watching: ({ captions: lines }) => captions.replace(lines),
   caption: (line) => opened?.reading && captions.show(line),
   notice: ({ text }) => {
     if (!opened?.reading) return toast(text, "bad");
-    captions.note(text);  // the call ended before we could read along, or while we weren't connected
+    noteEnd(text);  // the call ended before we could read along, or while we weren't connected
     callSoon();
   },
   event: ({ event }) => {
@@ -347,7 +355,7 @@ const FROM_CALLS = {
     if (["settings", "refresh", "handoff", "ended"].includes(event.type) || event.event === "verified") numbersSoon();
     if (event.type === "handoff" || event.type === "ended") loadLive().catch(() => {});
     if (opened && (event.type === "refresh" || event.call_id === opened.id)) callSoon();
-    if (event.type === "ended" && opened?.reading && event.call_id === opened.id) captions.note("The call has ended.");
+    if (event.type === "ended" && event.call_id === opened?.id) noteEnd();
   },
 };
 

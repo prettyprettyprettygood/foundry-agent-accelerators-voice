@@ -8,6 +8,7 @@ from __future__ import annotations
 import array
 import asyncio
 import base64
+import json
 import math
 import os
 from contextlib import asynccontextmanager
@@ -183,11 +184,29 @@ async def test_a_restart_ends_the_call_but_not_the_work(browser):
             await expect(kim.locator("#conversation")).to_contain_text("Service stopped. Finish this ticket")
             await expect(kim.locator("#say")).to_be_hidden()
             await expect(kim.locator("#tickets")).not_to_contain_text("On the line")
-            await expect(sam.locator("#said")).to_contain_text("That call has ended.")
+            await expect(sam.locator("#said")).to_contain_text("call has ended.")
             await expect(sam.locator("#happened")).to_contain_text("Service stopped")
             for page in (kim, sam):
                 await expect(page.locator("#toasts")).to_be_empty()
                 await accessible(page)
+
+
+async def test_reading_along_ends_with_the_call_even_if_that_message_gets_lost(browser):
+    def loses_the_end(page_side):
+        def pass_on(message):
+            if json.loads(message).get("event", {}).get("type") != "ended":
+                page_side.send(message)
+        page_side.connect_to_server().on_message(pass_on)
+
+    async with running() as center, someone(browser) as caller, someone(browser, SAM) as sam:
+        await sam.route_web_socket("**/ws/desk*", loses_the_end)
+        await caller.goto(center.base)
+        await caller.get_by_role("button", name="Start call").click()
+        await sam.goto(f"{center.base}/supervisor")
+        await sam.get_by_role("button", name="Read along").click()
+        await expect(sam.locator("#said")).to_contain_text("What can I do for you?")
+        await caller.get_by_role("button", name="Hang up").click()
+        await expect(sam.locator("#said .event")).to_have_text(["The call has ended."])
 
 
 async def test_sound_goes_both_ways_and_stops_when_the_caller_talks(browser, tmp_path):

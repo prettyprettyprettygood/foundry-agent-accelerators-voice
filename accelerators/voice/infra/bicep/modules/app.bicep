@@ -1,0 +1,208 @@
+// The API on Azure Container Apps: the pages, live calls and the assistant's tools. Its user-assigned identity holds
+// only the roles it needs. azd deploys the image to the container app tagged azd-service-name=api.
+param name string
+@minLength(6)
+param token string
+param location string
+param tags object
+param imageName string
+param imageExists bool
+param logAnalyticsId string
+param appInsightsName string
+@secure()
+param appInsightsConnectionString string
+param storageName string
+param tableEndpoint string
+param accountName string
+param projectName string
+param projectEndpoint string
+param projectPrincipalId string
+param principalId string
+param existingEntraClientId string
+param serviceManagementReference string
+param voiceAgentName string
+param callerAccess string
+param demoMode bool
+param retentionDays int
+param transcriptRetentionDays int
+param maxLiveCalls int
+param maxAiMinutes int
+param telephonyProvider string
+param telephonyIdentifier string
+param transferTo string
+
+var appName = length(name) <= 25 ? 'ca-${name}-api' : 'ca-${token}-api' // 32 characters at most
+var signInPath = '/.auth/login/aad/callback'
+var issuer = '${environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0'
+var roles = {
+  acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
+  tableContributor: '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
+  agentConsumer: 'eed3b665-ab3a-47b6-8f48-c9382fb1dad6'
+  metricsPublisher: '3913510d-42f4-4e42-8a64-420c390055eb'
+}
+
+resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' existing = { name: storageName }
+resource appi 'Microsoft.Insights/components@2020-02-02' existing = { name: appInsightsName }
+resource account 'Microsoft.CognitiveServices/accounts@2026-09-01' existing = { name: accountName }
+resource project 'Microsoft.CognitiveServices/accounts/projects@2026-09-01' existing = {
+  parent: account
+  name: projectName
+}
+
+resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
+  name: 'id-${name}-api'
+  location: location
+  tags: tags
+  properties: { isolationScope: 'Regional' }
+}
+
+resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
+  name: take('cr${replace(name, '-', '')}${token}', 50)
+  location: location
+  tags: tags
+  sku: { name: 'Basic' }
+  properties: { adminUserEnabled: false }
+}
+
+resource acrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(acr.id, identity.id, roles.acrPull)
+  scope: acr
+  properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull) }
+}
+
+resource tableRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(storage.id, identity.id, roles.tableContributor)
+  scope: storage
+  properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.tableContributor) }
+}
+
+// The API talks to the project's voice agents. This role can't read, change or create any.
+resource agentRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(project.id, identity.id, roles.agentConsumer)
+  scope: project
+  properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.agentConsumer) }
+}
+
+resource metricsRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(appi.id, identity.id, roles.metricsPublisher)
+  scope: appi
+  properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.metricsPublisher) }
+}
+
+resource env 'Microsoft.App/managedEnvironments@2025-07-01' = {
+  name: 'cae-${name}-${token}'
+  location: location
+  tags: tags
+  properties: {
+    workloadProfiles: [ { name: 'Consumption', workloadProfileType: 'Consumption' } ]
+    // Logs flow through Azure Monitor diagnostic settings (below), so no workspace shared key is handed to the platform.
+    appLogsConfiguration: { destination: 'azure-monitor' }
+  }
+}
+
+resource envLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: 'to-log-analytics'
+  scope: env
+  properties: {
+    workspaceId: logAnalyticsId
+    logAnalyticsDestinationType: 'Dedicated' // ContainerAppConsoleLogs / ContainerAppSystemLogs tables
+    logs: [ { categoryGroup: 'allLogs', enabled: true } ]
+  }
+}
+
+module registration 'registration.bicep' = if (empty(existingEntraClientId)) {
+  name: '${deployment().name}-registration'
+  params: {
+    name: name
+    token: token
+    redirectUri: 'https://${appName}.${env.properties.defaultDomain}${signInPath}'
+    identityPrincipalId: identity.properties.principalId
+    principalId: principalId
+    serviceManagementReference: serviceManagementReference
+  }
+}
+
+var clientId = empty(existingEntraClientId) ? registration!.outputs.clientId : existingEntraClientId
+
+resource app 'Microsoft.App/containerApps@2025-07-01' = {
+  name: appName
+  location: location
+  tags: union(tags, { 'azd-service-name': 'api' })
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
+  properties: {
+    environmentId: env.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      activeRevisionsMode: 'Single'
+      ingress: { external: true, targetPort: 8080, transport: 'auto', allowInsecure: false }
+      registries: [ { server: acr.properties.loginServer, identity: identity.id } ]
+      // Not a secret: the name tells the platform to sign in with this identity instead of a client secret.
+      secrets: [ { name: 'override-use-mi-fic-assertion-client-id', value: identity.properties.clientId } ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'api'
+          // Until azd has deployed the API, a sample that answers on the same port and health address.
+          image: imageExists && !empty(imageName) ? imageName : 'mcr.microsoft.com/dotnet/samples:aspnetapp'
+          resources: { cpu: json('1.0'), memory: '2Gi' } // sized for 20 live calls, see perf/README.md
+          env: [
+            { name: 'AUTH_MODE', value: 'container-apps' }
+            { name: 'AZURE_CLIENT_ID', value: identity.properties.clientId }
+            { name: 'AZURE_TENANT_ID', value: tenant().tenantId }
+            { name: 'MCP_AUDIENCE', value: '${clientId},api://${clientId}' }
+            { name: 'MCP_CALLER_OBJECT_IDS', value: projectPrincipalId }
+            { name: 'FOUNDRY_PROJECT_ENDPOINT', value: projectEndpoint }
+            { name: 'VOICE_AGENT_NAME', value: voiceAgentName }
+            { name: 'STORAGE_TABLE_ENDPOINT', value: tableEndpoint }
+            { name: 'CALLER_ACCESS', value: callerAccess }
+            { name: 'DEMO_MODE', value: string(demoMode) }
+            { name: 'RETENTION_DAYS', value: string(retentionDays) }
+            { name: 'TRANSCRIPT_RETENTION_DAYS', value: string(transcriptRetentionDays) }
+            { name: 'MAX_LIVE_CALLS', value: string(maxLiveCalls) }
+            { name: 'MAX_AI_MINUTES', value: string(maxAiMinutes) }
+            { name: 'TELEPHONY_PROVIDER', value: telephonyProvider }
+            { name: 'TELEPHONY_IDENTIFIER', value: telephonyIdentifier }
+            { name: 'TRANSFER_TO', value: transferTo }
+            { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
+            { name: 'OTEL_SERVICE_NAME', value: 'call-center-api' }
+          ]
+          probes: [
+            { type: 'Liveness', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 30, failureThreshold: 5, initialDelaySeconds: 10 }
+          ]
+        }
+      ]
+      // One replica: live calls and the pages that follow them share the memory of one process
+      // (docs/production-readiness.md explains what to change before adding more).
+      scale: { minReplicas: 1, maxReplicas: 1 }
+    }
+  }
+  dependsOn: [ acrPull ]
+}
+
+// The platform signs people in and tells the API who they are. The API decides what each of them may do, on every
+// request. The excluded paths have their own check (/mcp) or say nothing worth protecting (/healthz, /readyz).
+resource signIn 'Microsoft.App/containerApps/authConfigs@2025-07-01' = {
+  parent: app
+  name: 'current'
+  properties: {
+    platform: { enabled: true }
+    globalValidation: { unauthenticatedClientAction: 'AllowAnonymous', excludedPaths: [ '/mcp', '/healthz', '/readyz' ] }
+    identityProviders: {
+      azureActiveDirectory: {
+        enabled: true
+        registration: { clientId: clientId, clientSecretSettingName: 'override-use-mi-fic-assertion-client-id', openIdIssuer: issuer }
+        validation: { allowedAudiences: [ 'api://${clientId}' ] }
+      }
+    }
+    login: { tokenStore: { enabled: false } }
+  }
+}
+
+output url string = 'https://${app.properties.configuration.ingress.fqdn}'
+output containerAppName string = app.name
+output clientId string = clientId
+output redirectUri string = 'https://${app.properties.configuration.ingress.fqdn}${signInPath}'
+output identityPrincipalId string = identity.properties.principalId
+output registryLoginServer string = acr.properties.loginServer
+output registryName string = acr.name

@@ -1,11 +1,13 @@
 """After a deployment: waits until the new version is the one that answers, then says where everything is.
 
 A deployment succeeds as soon as Container Apps has accepted it. If the new version can't start, the old one keeps
-answering, so without this check a broken deployment would look like a good one.
+answering, so without this check a broken deployment would look like a good one. The same goes for sign-in: the API
+trusts the ingress to say who someone is, so this also makes sure that nobody else can.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 import urllib.error
@@ -47,6 +49,27 @@ def wait_until_answering(url: str, scenario: str) -> None:
 
     if problem := wait(answering, ANSWERING):
         stop(f"{url} isn't ready: {problem}.")
+
+
+def refuse_forged_sign_in(values: Mapping[str, str], url: str) -> None:
+    """The ingress removes sign-in headers that a visitor made up, but only while its sign-in settings are in place."""
+    claims = [{"typ": "oid", "val": "forged"}, {"typ": "roles", "val": "Supervisor"}]
+    forged = base64.b64encode(json.dumps({"claims": claims}).encode()).decode()
+
+    def refused() -> str:
+        try:
+            fetch(f"{url}/api/desk", {"x-ms-client-principal": forged})
+        except urllib.error.HTTPError as error:
+            return "" if error.code in (401, 403) else str(error)
+        except ValueError:  # not JSON, so a sign-in page
+            return ""
+        app, group = values["API_CONTAINER_APP_NAME"], values["AZURE_RESOURCE_GROUP"]
+        stop(f"Anyone can open the associate desk! {url} believes sign-in headers that visitors make up, so its "
+             "sign-in settings are missing. Take it offline now, then run azd provision, which restores them:\n"
+             f"  az containerapp ingress disable --name {app} --resource-group {group}")
+
+    if problem := wait(refused, STARTING):
+        stop(f"Couldn't check that {url} turns strangers away: {problem}.")
 
 
 def wait(check: Any, seconds: float, pause: float = 10) -> str:
@@ -93,6 +116,7 @@ def main() -> None:
         stop("API_URL isn't set. Run azd provision.")
     wait_until_started(values)
     wait_until_answering(url, scenario)
+    refuse_forged_sign_in(values, url)
     print(next_steps(values, url, scenario), flush=True)
 
 

@@ -1,0 +1,143 @@
+"""Things that have to agree with each other: both kinds of infrastructure, the API's settings, the alerts, the docs."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import PACKS, ROOT
+
+from config import Config
+
+sys.path.insert(0, str(ROOT / "scripts" / "hooks"))
+
+import voice_agent  # noqa: E402
+
+BY_AZD = {"AZURE_ENV_NAME", "AZURE_LOCATION", "AZURE_PRINCIPAL_ID", "AZURE_PRINCIPAL_TYPE", "SERVICE_API_IMAGE_NAME",
+          "SERVICE_API_RESOURCE_EXISTS"}
+BY_HOOKS = {"VOICE_MODEL", "TELEPHONY_CONNECTION"}  # used for the assistant only, so the infrastructure never sees them
+PAGES = sorted(path for path in ROOT.rglob("*.md") if not {".azure", "node_modules"} & set(path.parts)
+               and not any(part.startswith(("venv", ".venv")) for part in path.relative_to(ROOT).parts))
+
+
+def text(name: str) -> str:
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def options() -> dict[str, str]:
+    """The options azd passes on, by Terraform's name: {"caller_access": "${CALLER_ACCESS=authenticated}", ...}"""
+    given = json.loads(text("infra/bicep/main.parameters.json"))["parameters"]
+    return {re.sub(r"(?=[A-Z])", "_", name).lower(): value["value"] for name, value in given.items()}
+
+
+# ---- infrastructure --------------------------------------------------------------------------------------------------
+
+def test_bicep_and_terraform_take_the_same_options_with_the_same_defaults():
+    assert options() == json.loads(text("infra/terraform/main.tfvars.json"))
+    bicep = set(re.findall(r"^param (\w+) ", text("infra/bicep/main.bicep"), re.M))
+    assert {re.sub(r"(?=[A-Z])", "_", name).lower() for name in bicep} == set(options())
+    assert set(re.findall(r'^variable "(\w+)"', text("infra/terraform/variables.tf"), re.M)) == set(options())
+
+
+def test_bicep_and_terraform_report_the_same_things():
+    bicep = re.findall(r"^output (\w+) ", text("infra/bicep/main.bicep"), re.M)
+    assert bicep == re.findall(r'^output "(\w+)"', text("infra/terraform/outputs.tf"), re.M)
+
+
+def test_bicep_and_terraform_accept_the_same_regions():
+    bicep = re.findall(r"^  '([a-z0-9]+)'$", text("infra/bicep/main.bicep"), re.M)
+    assert bicep == re.findall(r'^      "([a-z0-9]+)",$', text("infra/terraform/variables.tf"), re.M)
+    assert set(voice_agent.DATA_ZONE_ONLY) < set(bicep)
+    assert not [region for region in bicep if f"`{region}`" not in text("docs/deployment.md")]
+
+
+def test_the_api_gets_every_setting_it_reads():
+    read = set()
+
+    class Watched(dict):
+        def __contains__(self, name):
+            read.add(name)
+            return super().__contains__(name)
+
+        def get(self, name, default=None):
+            read.add(name)
+            return super().get(name, default)
+
+    for provider in ("acs", "twilio"):
+        Config.from_env(Watched(TELEPHONY_PROVIDER=provider))
+    read -= {"VOICE_BACKEND", "CONTAINER_APP_NAME"}  # for local use, and set by the platform
+    for name, pattern in (("bicep/modules/app.bicep", r"\{ name: '([A-Z_]+)', value"),
+                          ("terraform/app.tf", r'(?:^    |name  = ")([A-Z][A-Z_]+)')):
+        assert set(re.findall(pattern, text(f"infra/{name}"), re.M)) - {"OTEL_SERVICE_NAME"} == read, name
+
+
+def test_no_keys_are_read_or_accepted():
+    for folder, off in (("bicep", ("disableLocalAuth: true", "allowSharedKeyAccess: false", "adminUserEnabled: false")),
+                        ("terraform", ("disableLocalAuth       = true", "shared_access_key_enabled       = false"))):
+        written = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "infra" / folder).rglob("*")
+                            if path.suffix in (".bicep", ".tf"))
+        assert not re.search(r"listKeys\(|primary_access_key|primary_shared_key|admin_password|ApiKey", written), folder
+        assert all(line in written for line in off), folder
+
+
+def test_terraform_keeps_its_state_where_azd_expects_it():
+    """azd looks for this word followed by a quote, even in comments, and then wants a configuration for it."""
+    assert not [path.name for path in (ROOT / "infra/terraform").glob("*.tf")
+                if re.search(r'backend\s+"|cloud\s+\{', path.read_text(encoding="utf-8"))]
+
+
+# ---- docs ------------------------------------------------------------------------------------------------------------
+
+def test_every_option_is_documented_with_its_default():
+    page = text("docs/options.md")
+    rows = {name: default for name, default in re.findall(r"^\| `([A-Z_]+)` \| (.+?) \|", page, re.M)}
+    wanted = dict(re.fullmatch(r"\$\{(\w+)=?(.*)\}", value).groups() for value in options().values())
+    assert not (set(wanted) | BY_HOOKS) - BY_AZD - set(rows), "add a row to docs/options.md"
+    wrong = {name: rows[name] for name, default in wanted.items()
+             if name not in BY_AZD and rows[name].strip("`") != (default or "empty")}
+    assert not wrong
+
+
+def test_every_alert_says_what_to_do():
+    headings = anchors(ROOT / "docs/operations.md")
+    for alert in json.loads(text("infra/shared/alerts.json")):
+        assert re.search(r"docs/operations\.md#([\w-]+)", alert["description"])[1] in headings, alert["name"]
+
+
+def anchors(page: Path) -> set[str]:
+    """The names GitHub gives the headings of a page."""
+    prose = re.sub(r"^```.*?^```", "", page.read_text(encoding="utf-8"), flags=re.M | re.S)
+    titles = [re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", title) for title in re.findall(r"^#{1,6} +(.+?) *$", prose, re.M)]
+    return {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda page: str(page.relative_to(ROOT)))
+def test_links_lead_somewhere(page):
+    prose = re.sub(r"^```.*?^```", "", page.read_text(encoding="utf-8"), flags=re.M | re.S)
+    found = re.findall(r"\]\(([^)\s]+)\)", prose) + re.findall(r'(?:src|href|srcset)="([^"]+)"', prose)
+    for link in found:
+        if re.match(r"[a-z]+:", link):
+            continue
+        file, _, anchor = link.partition("#")
+        target = (page.parent / file).resolve() if file else page
+        assert target.exists(), link
+        assert not anchor or target.suffix != ".md" or anchor in anchors(target), link
+
+
+def test_code_mentions_pages_that_exist():
+    folders = ("src", "scripts", "infra", "evals", "scenarios")
+    sources = [path for folder in folders for path in (ROOT / folder).rglob("*")
+               if path.suffix in (".py", ".yaml", ".json", ".js", ".html", ".md", ".bicep", ".tf")]
+    for path in [*sources, ROOT / "azure.yaml"]:
+        for name, _, anchor in re.findall(r"\b(docs/[\w-]+\.md)(#([\w-]+))?", path.read_text(encoding="utf-8")):
+            assert (ROOT / name).exists(), f"{path.relative_to(ROOT)} mentions {name}"
+            assert not anchor or anchor in anchors(ROOT / name), f"{path.relative_to(ROOT)} mentions {name}#{anchor}"
+
+
+@pytest.mark.parametrize("pack", PACKS)
+def test_every_scenario_is_introduced(pack):
+    assert f"`{pack}`" in text("scenarios/README.md") and f"`{pack}`" in text("README.md")
+    assert (ROOT / "scenarios" / pack / "README.md").exists()

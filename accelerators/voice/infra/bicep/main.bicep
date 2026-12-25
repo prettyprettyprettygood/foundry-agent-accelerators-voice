@@ -1,0 +1,227 @@
+// Foundry Voice Call Center Accelerator - Bicep entry point (azd: infra.provider = bicep, infra.path = infra/bicep).
+// Terraform equivalent: infra/terraform. Every option below is documented in docs/options.md.
+targetScope = 'subscription'
+
+@minLength(1)
+@maxLength(40)
+@description('azd environment name; used in every resource name.')
+param environmentName string
+
+@allowed([
+  'australiaeast'
+  'canadacentral'
+  'canadaeast'
+  'centralus'
+  'eastus'
+  'eastus2'
+  'francecentral'
+  'japaneast'
+  'northcentralus'
+  'southcentralus'
+  'southeastasia'
+  'southindia'
+  'swedencentral'
+  'uksouth'
+  'westcentralus'
+  'westus'
+  'westus3'
+])
+@metadata({ azd: { type: 'location', default: 'eastus2' } })
+@description('Region for all resources. These are the regions that offer Foundry voice agents.')
+param location string
+
+@description('Existing resource group in this subscription to deploy into without managing the group. Empty creates rg-<environmentName>.')
+param existingResourceGroup string = ''
+
+@description('Object id of the deployer (azd sets AZURE_PRINCIPAL_ID). Creates the voice agent and becomes the first supervisor.')
+param principalId string = ''
+
+@allowed([ '', 'User', 'ServicePrincipal' ])
+@description('What the deployer is. Empty = Azure looks it up.')
+param principalType string = ''
+
+@description('Extra tags merged onto every resource as key=value pairs, e.g. Owner=me,CostCenter=123 (azd env RESOURCE_TAGS).')
+param resourceTags string = ''
+
+@allowed([ 'Standard_LRS', 'Standard_ZRS' ])
+@description('Redundancy of the storage account that keeps calls and tickets.')
+param storageSku string = 'Standard_LRS'
+
+@description('Email for operational alerts. Empty = alerts without notifications.')
+param alertEmail string = ''
+
+@description('API container image; azd sets SERVICE_API_IMAGE_NAME after the first deploy so re-provisioning keeps it.')
+param apiImageName string = ''
+
+@description('Whether the container app exists already; azd sets SERVICE_API_RESOURCE_EXISTS before it provisions.')
+param apiExists bool = false
+
+@description('Client id of an app registration you manage yourself (docs/security.md says what it needs). Empty creates one.')
+param existingEntraClientId string = ''
+
+@description('Service management reference for the app registration, for tenants that require one.')
+param serviceManagementReference string = ''
+
+@description('Name of the voice agent in Foundry. Empty = the name in the active scenario.')
+param voiceAgentName string = ''
+
+@allowed([ 'authenticated', 'public', 'off' ])
+@description('Who may call from the web page: people who sign in, anyone, or nobody (phone line only).')
+param callerAccess string = 'authenticated'
+
+@description('Load the sample accounts and show callers and staff the demo aids. false for real data.')
+param demoMode bool = true
+
+@minValue(1)
+@maxValue(365)
+@description('Days to keep calls, tickets and the audit trail.')
+param retentionDays int = 30
+
+@minValue(0)
+@maxValue(365)
+@description('Days to keep transcripts. 0 = never store them. Never longer than retentionDays.')
+param transcriptRetentionDays int = 0
+
+@minValue(1)
+@maxValue(200)
+@description('Most calls from the web page at the same time.')
+param maxLiveCalls int = 20
+
+@minValue(1)
+@maxValue(55)
+@description('Longest time a caller can talk to the assistant before the call goes to a person.')
+param maxAiMinutes int = 20
+
+@allowed([ '', 'acs', 'twilio' ])
+@description('Phone line: empty = none, acs = Teams Phone, twilio (docs/telephony.md).')
+param telephonyProvider string = ''
+
+@description('The line: +<number> for Twilio, 28:orgid:<object id> of the Teams resource account for Teams Phone.')
+param telephonyIdentifier string = ''
+
+@description('Teams Phone only: where the assistant transfers callers who need a person, +<number> or a Teams user id.')
+param transferTo string = ''
+
+var token = take(uniqueString(subscription().id, environmentName, location), 6)
+var words = filter(split(toLower(environmentName), [ '-', '_', '.', '(', ')' ]), word => !empty(word))
+var name = join(words, '-') // only what every resource type accepts
+var rgName = empty(existingResourceGroup) ? 'rg-${environmentName}' : existingResourceGroup
+var deploymentPrefix = empty(existingResourceGroup) ? '' : '${name}-'
+var allTags = union({ 'azd-env-name': environmentName, solution: 'foundry-voice-call-center-accelerator' }, extraTags)
+var tagPairs = filter(map(split(resourceTags, ','), kv => trim(kv)), kv => contains(kv, '='))
+var extraTags = toObject(tagPairs, kv => trim(split(kv, '=')[0]), kv => trim(substring(kv, indexOf(kv, '=') + 1)))
+
+resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = if (empty(existingResourceGroup)) {
+  name: rgName
+  location: location
+  tags: allTags
+}
+
+module monitoring 'modules/monitoring.bicep' = {
+  scope: resourceGroup(rgName)
+  name: '${deploymentPrefix}monitoring'
+  params: { name: name, token: token, location: location, tags: allTags }
+  dependsOn: [ rg ]
+}
+
+module storage 'modules/storage.bicep' = {
+  scope: resourceGroup(rgName)
+  name: '${deploymentPrefix}storage'
+  params: { name: name, token: token, location: location, tags: allTags, storageSku: storageSku }
+  dependsOn: [ rg ]
+}
+
+module foundry 'modules/foundry.bicep' = {
+  scope: resourceGroup(rgName)
+  name: '${deploymentPrefix}foundry'
+  params: {
+    name: name
+    token: token
+    location: location
+    tags: allTags
+    appInsightsName: monitoring.outputs.appInsightsName
+    appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
+    principalId: principalId
+    principalType: principalType
+  }
+}
+
+module api 'modules/app.bicep' = {
+  scope: resourceGroup(rgName)
+  name: '${deploymentPrefix}api'
+  params: {
+    name: name
+    token: token
+    location: location
+    tags: allTags
+    imageName: apiImageName
+    imageExists: apiExists
+    logAnalyticsId: monitoring.outputs.logAnalyticsId
+    appInsightsName: monitoring.outputs.appInsightsName
+    appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
+    storageName: storage.outputs.storageName
+    tableEndpoint: storage.outputs.tableEndpoint
+    accountName: foundry.outputs.accountName
+    projectName: foundry.outputs.projectName
+    projectEndpoint: foundry.outputs.projectEndpoint
+    projectPrincipalId: foundry.outputs.projectPrincipalId
+    principalId: principalId
+    existingEntraClientId: existingEntraClientId
+    serviceManagementReference: serviceManagementReference
+    voiceAgentName: voiceAgentName
+    callerAccess: callerAccess
+    demoMode: demoMode
+    retentionDays: retentionDays
+    transcriptRetentionDays: min(transcriptRetentionDays, retentionDays)
+    maxLiveCalls: maxLiveCalls
+    maxAiMinutes: maxAiMinutes
+    telephonyProvider: telephonyProvider
+    telephonyIdentifier: telephonyIdentifier
+    transferTo: transferTo
+  }
+}
+
+module connection 'modules/connection.bicep' = {
+  scope: resourceGroup(rgName)
+  name: '${deploymentPrefix}connection'
+  params: {
+    accountName: foundry.outputs.accountName
+    projectName: foundry.outputs.projectName
+    apiUrl: api.outputs.url
+    audience: 'api://${api.outputs.clientId}'
+  }
+}
+
+module alerts 'modules/alerts.bicep' = {
+  scope: resourceGroup(rgName)
+  name: '${deploymentPrefix}alerts'
+  params: {
+    name: name
+    location: location
+    tags: allTags
+    alertEmail: alertEmail
+    appInsightsId: monitoring.outputs.appInsightsId
+    logAnalyticsId: monitoring.outputs.logAnalyticsId
+  }
+}
+
+// ---- outputs: become azd env values (consumed by azure.yaml, the hooks and the evals)
+output AZURE_LOCATION string = location
+output AZURE_TENANT_ID string = tenant().tenantId
+output AZURE_RESOURCE_GROUP string = rgName
+output AZURE_AI_ACCOUNT_NAME string = foundry.outputs.accountName
+output AZURE_AI_ACCOUNT_ID string = foundry.outputs.accountId
+output AZURE_AI_PROJECT_NAME string = foundry.outputs.projectName
+output AZURE_AI_PROJECT_ENDPOINT string = foundry.outputs.projectEndpoint
+output FOUNDRY_PROJECT_ENDPOINT string = foundry.outputs.projectEndpoint // read by the azd agents extension
+output AZURE_AI_PROJECT_ID string = foundry.outputs.projectId
+output AZURE_CONTAINER_REGISTRY_ENDPOINT string = api.outputs.registryLoginServer
+output AZURE_CONTAINER_REGISTRY_NAME string = api.outputs.registryName
+output AZURE_APPLICATION_INSIGHTS_RESOURCE_ID string = monitoring.outputs.appInsightsId
+output AZURE_LOG_ANALYTICS_WORKSPACE_RESOURCE_ID string = monitoring.outputs.logAnalyticsId
+output API_URL string = api.outputs.url
+output API_CONTAINER_APP_NAME string = api.outputs.containerAppName
+output API_IDENTITY_PRINCIPAL_ID string = api.outputs.identityPrincipalId
+output ENTRA_CLIENT_ID string = api.outputs.clientId
+output SIGN_IN_REDIRECT_URI string = api.outputs.redirectUri
+output MCP_CONNECTION_NAME string = connection.outputs.name

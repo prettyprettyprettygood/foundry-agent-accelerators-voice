@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import http.client
 import json
 import time
 
@@ -10,7 +12,7 @@ import pytest
 from conftest import KIM, SAM
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-from running import signed_in_as
+from running import running, signed_in_as
 from stand_in import PROJECT, TENANT, gate, token
 from starlette.websockets import WebSocketDisconnect
 
@@ -77,6 +79,21 @@ def test_staff_routes_need_a_role(site, method, path):
             else:
                 body = {} if method == "GET" else {"json": {}}
                 assert client.request(method, path, headers=headers, **body).status_code == (403 if user else 401)
+
+
+async def test_paths_that_need_no_sign_in_lead_nowhere_else():
+    """The ingress lets /mcp and the health checks through as they come, made-up sign-in headers included."""
+    def ask(path: str) -> int:  # as written: other clients tidy up a path before they send it
+        connection = http.client.HTTPConnection("127.0.0.1", center.port, timeout=10)
+        connection.request("GET", path, headers=signed_in_as(SAM))
+        return connection.getresponse().status
+
+    async with running() as center:
+        assert await asyncio.to_thread(ask, "/api/desk") == 200
+        for start in ("/mcp", "/healthz", "/readyz"):
+            for rest in ("/../api/desk", "/%2e%2e/api/desk", "%2f..%2fapi%2fdesk", "/..%5capi/desk", "//api/desk",
+                         "/api/desk", "/..;/api/desk"):
+                assert await asyncio.to_thread(ask, start + rest) in (401, 404, 405), start + rest
 
 
 def test_pages_send_people_to_sign_in_or_tell_them_they_lack_a_role(site):

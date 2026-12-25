@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -9,11 +10,14 @@ from urllib.error import HTTPError
 import pytest
 import yaml
 from conftest import ROOT
+from running import running
 
 sys.path[:0] = [str(ROOT / "scripts" / "hooks")]
 
 import _common  # noqa: E402
 import postdeploy  # noqa: E402
+import predown  # noqa: E402
+import select_iac  # noqa: E402
 import voice_agent  # noqa: E402
 
 DEPLOYED = {"API_URL": "https://api.example", "API_CONTAINER_APP_NAME": "ca-api", "AZURE_RESOURCE_GROUP": "rg-dev",
@@ -48,6 +52,8 @@ class Cloud:
         self.now += seconds
 
     def fetch(self, url: str, headers=None):
+        if url.endswith("/api/desk"):
+            raise HTTPError(url, 401, "Sign in first.", {}, None)
         source = self.revisions if url.startswith(postdeploy.ARM) else self.answers
         found = source.pop(0) if len(source) > 1 else source[0]
         if isinstance(found, int):
@@ -76,6 +82,12 @@ def test_a_version_that_does_not_run_fails_the_deployment(monkeypatch, revisions
         postdeploy.main()
 
 
+async def test_a_deployment_that_believes_made_up_sign_ins_is_stopped():
+    async with running() as center:  # signs people in by header, with nothing in front that would remove one
+        with pytest.raises(SystemExit, match="Anyone can open the associate desk"):
+            await asyncio.to_thread(postdeploy.refuse_forged_sign_in, DEPLOYED, center.base)
+
+
 def test_without_a_token_the_page_still_has_to_answer(monkeypatch, capsys):
     cloud = Cloud(monkeypatch, [], ["retail-orders"])
 
@@ -99,3 +111,15 @@ def test_without_a_token_the_page_still_has_to_answer(monkeypatch, capsys):
 def test_the_last_message_says_what_the_phone_line_needs(phone, says):
     values = {**DEPLOYED, **phone, "TELEPHONY_CONNECTION": "phone"}
     assert says in postdeploy.next_steps(values, "https://api.example", "retail-orders")
+
+
+@pytest.mark.parametrize(("flavor", "mine", "mentioned"), [("bicep", "", True), ("bicep", "app-1", False),
+                                                          ("terraform", "", False)])
+def test_down_says_when_the_app_registration_stays(monkeypatch, capsys, flavor, mine, mentioned):
+    written = []
+    monkeypatch.setattr(voice_agent, "write", lambda values, allow_missing: written.append(allow_missing))
+    monkeypatch.setattr(select_iac, "active", lambda: flavor)
+    monkeypatch.setattr(predown, "env", lambda: {"ENTRA_CLIENT_ID": "app-1", "EXISTING_ENTRA_CLIENT_ID": mine})
+    predown.main()
+    assert written == [True]
+    assert ("az ad app delete --id app-1" in capsys.readouterr().out) == mentioned

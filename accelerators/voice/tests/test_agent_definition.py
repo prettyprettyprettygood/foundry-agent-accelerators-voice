@@ -100,6 +100,12 @@ def test_a_wrong_value_stops_the_deployment(values, says):
         built(values)
 
 
+@pytest.mark.parametrize(("region", "model"), [("eastus2", "gpt-realtime-2.1"),
+                                               ("westus3", "gpt-realtime-2.1-datazone")])
+def test_the_model_is_one_that_the_region_offers(region, model):
+    assert built({**BROWSER, "AZURE_LOCATION": region})["model"]["id"] == model
+
+
 def test_an_environment_can_have_its_own_name_and_model():
     agent = built({**BROWSER, "VOICE_AGENT_NAME": "staging-voice", "VOICE_MODEL": "gpt-realtime-2.1-mini"})
     assert (agent["name"], agent["model"]["id"]) == ("staging-voice", "gpt-realtime-2.1-mini")

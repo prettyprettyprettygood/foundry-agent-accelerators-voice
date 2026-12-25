@@ -44,7 +44,8 @@ class Meters:
         self._calls = meter.create_histogram("voice.call.duration", "s", "Length of a call, by channel and reason")
         self._tokens = meter.create_counter("voice.tokens", "{token}", "Model tokens for browser calls, by kind")
         self._actions = meter.create_counter("voice.actions", "{action}", "Proposed actions, by status")
-        self._handoffs = meter.create_counter("voice.handoffs", "{ticket}", "Tickets, by status")
+        self._handoffs = meter.create_counter("voice.handoffs", "{request}", "Requests for a person, by reason")
+        self._tickets = meter.create_counter("voice.tickets", "{ticket}", "Changes to those requests, by new status")
         meter.create_observable_up_down_counter(
             "voice.live_calls", [lambda options: [metrics.Observation(live_calls())]], "{call}", "Browser calls now")
 
@@ -60,8 +61,10 @@ class Meters:
             case "proposal":
                 proposal = event["proposal"]
                 self._actions.add(1, {"action": proposal["action"], "status": proposal["status"]})
+            case "activity" if event["event"] == "handoff_requested":
+                self._handoffs.add(1, {"reason": event["detail"]["reason"], "queue": event["detail"]["queue"]})
             case "handoff":
-                self._handoffs.add(1, {"status": event["status"]})
+                self._tickets.add(1, {"status": event["status"]})
             case "ended":
                 self._calls.record(event["seconds"], {"channel": event["channel"], "reason": event["reason"]})
                 for milliseconds in event["metrics"].get("first_audio_ms", []):

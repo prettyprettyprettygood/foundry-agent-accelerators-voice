@@ -1,0 +1,187 @@
+# The API on Azure Container Apps: the pages, live calls and the assistant's tools. Mirrors infra/bicep/modules/app.bicep.
+locals {
+  app_name = length(local.name) <= 25 ? "ca-${local.name}-api" : "ca-${local.token}-api" # 32 characters at most
+}
+
+resource "azurerm_user_assigned_identity" "api" {
+  name                = "id-${local.name}-api"
+  location            = var.location
+  resource_group_name = local.resource_group.name
+  isolation_scope     = "Regional"
+  tags                = local.tags
+}
+
+resource "azurerm_container_registry" "acr" {
+  name                = substr("cr${replace(local.name, "-", "")}${local.token}", 0, 50)
+  location            = var.location
+  resource_group_name = local.resource_group.name
+  sku                 = "Basic"
+  admin_enabled       = false
+  tags                = local.tags
+}
+
+locals {
+  api_grants = {
+    acr   = { scope = azurerm_container_registry.acr.id, role = local.role.acr_pull }
+    table = { scope = azurerm_storage_account.st.id, role = local.role.table_contributor }
+    # The API talks to the project's voice agents. This role can't read, change or create any.
+    agent   = { scope = azapi_resource.project.id, role = local.role.agent_consumer }
+    metrics = { scope = azurerm_application_insights.appi.id, role = local.role.metrics_publisher }
+  }
+}
+
+resource "azurerm_role_assignment" "api" {
+  for_each           = local.api_grants
+  scope              = each.value.scope
+  role_definition_id = "${local.role_def}/${each.value.role}"
+  principal_id       = azurerm_user_assigned_identity.api.principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+resource "azurerm_container_app_environment" "env" {
+  name                = "cae-${local.name}-${local.token}"
+  location            = var.location
+  resource_group_name = local.resource_group.name
+  # Logs flow through the diagnostic setting below, so no workspace shared key is handed to the platform.
+  logs_destination = "azure-monitor"
+  tags             = local.tags
+  workload_profile {
+    name                  = "Consumption"
+    workload_profile_type = "Consumption"
+  }
+}
+
+resource "azurerm_monitor_diagnostic_setting" "env_logs" {
+  name                           = "to-log-analytics"
+  target_resource_id             = azurerm_container_app_environment.env.id
+  log_analytics_workspace_id     = azurerm_log_analytics_workspace.law.id
+  log_analytics_destination_type = "Dedicated" # ContainerAppConsoleLogs / ContainerAppSystemLogs tables
+  enabled_log {
+    category_group = "allLogs"
+  }
+  lifecycle {
+    ignore_changes = [log_analytics_destination_type] # Azure doesn't echo it back for this resource type
+  }
+}
+
+locals {
+  settings = {
+    AUTH_MODE                 = "container-apps"
+    AZURE_CLIENT_ID           = azurerm_user_assigned_identity.api.client_id
+    AZURE_TENANT_ID           = data.azurerm_client_config.current.tenant_id
+    MCP_AUDIENCE              = "${local.client_id},api://${local.client_id}"
+    MCP_CALLER_OBJECT_IDS     = azapi_resource.project.identity[0].principal_id
+    FOUNDRY_PROJECT_ENDPOINT  = local.project_endpoint
+    VOICE_AGENT_NAME          = var.voice_agent_name
+    STORAGE_TABLE_ENDPOINT    = azurerm_storage_account.st.primary_table_endpoint
+    CALLER_ACCESS             = var.caller_access
+    DEMO_MODE                 = tostring(var.demo_mode)
+    RETENTION_DAYS            = tostring(var.retention_days)
+    TRANSCRIPT_RETENTION_DAYS = tostring(min(var.transcript_retention_days, var.retention_days))
+    MAX_LIVE_CALLS            = tostring(var.max_live_calls)
+    MAX_AI_MINUTES            = tostring(var.max_ai_minutes)
+    TELEPHONY_PROVIDER        = var.telephony_provider
+    TELEPHONY_IDENTIFIER      = var.telephony_identifier
+    TRANSFER_TO               = var.transfer_to
+    OTEL_SERVICE_NAME         = "call-center-api"
+  }
+}
+
+resource "azurerm_container_app" "api" {
+  name                         = local.app_name
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  resource_group_name          = local.resource_group.name
+  revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
+  tags                         = merge(local.tags, { "azd-service-name" = "api" })
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.api.id]
+  }
+
+  registry {
+    server   = azurerm_container_registry.acr.login_server
+    identity = azurerm_user_assigned_identity.api.id
+  }
+
+  # Not a secret: the name tells the platform to sign in with this identity instead of a client secret.
+  secret {
+    name  = "override-use-mi-fic-assertion-client-id"
+    value = azurerm_user_assigned_identity.api.client_id
+  }
+
+  ingress {
+    external_enabled           = true
+    target_port                = 8080
+    transport                  = "auto"
+    allow_insecure_connections = false
+    traffic_weight {
+      percentage      = 100
+      latest_revision = true
+    }
+  }
+
+  template {
+    # One replica: live calls and the pages that follow them share the memory of one process
+    # (docs/production-readiness.md explains what to change before adding more).
+    min_replicas = 1
+    max_replicas = 1
+    container {
+      name = "api"
+      # Until azd has deployed the API, a sample that answers on the same port and health address.
+      image  = var.api_exists && var.api_image_name != "" ? var.api_image_name : "mcr.microsoft.com/dotnet/samples:aspnetapp"
+      cpu    = 1 # sized for 20 live calls, see perf/README.md
+      memory = "2Gi"
+
+      liveness_probe {
+        transport               = "HTTP"
+        path                    = "/healthz"
+        port                    = 8080
+        interval_seconds        = 30
+        failure_count_threshold = 5
+        initial_delay           = 10
+      }
+
+      dynamic "env" {
+        for_each = { for name, value in local.settings : name => value if value != "" } # empty means the default
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+      env { # on its own: the provider treats it as sensitive, which would hide every setting in a plan
+        name  = "APPLICATIONINSIGHTS_CONNECTION_STRING"
+        value = azurerm_application_insights.appi.connection_string
+      }
+    }
+  }
+
+  depends_on = [azurerm_role_assignment.api]
+}
+
+# The platform signs people in and tells the API who they are. The API decides what each of them may do, on every
+# request. The excluded paths have their own check (/mcp) or say nothing worth protecting (/healthz, /readyz).
+resource "azapi_resource" "sign_in" {
+  type      = "Microsoft.App/containerApps/authConfigs@2025-07-01"
+  name      = "current"
+  parent_id = azurerm_container_app.api.id
+  body = {
+    properties = {
+      platform         = { enabled = true }
+      globalValidation = { unauthenticatedClientAction = "AllowAnonymous", excludedPaths = ["/mcp", "/healthz", "/readyz"] }
+      identityProviders = {
+        azureActiveDirectory = {
+          enabled = true
+          registration = {
+            clientId                = local.client_id
+            clientSecretSettingName = "override-use-mi-fic-assertion-client-id"
+            openIdIssuer            = local.issuer
+          }
+          validation = { allowedAudiences = ["api://${local.client_id}"] }
+        }
+      }
+      login = { tokenStore = { enabled = false } }
+    }
+  }
+}

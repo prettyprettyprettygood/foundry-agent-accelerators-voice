@@ -8,11 +8,13 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 from conftest import PACKS, ROOT
 
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "scripts" / "hooks")]
 
 import azd_env  # noqa: E402
+import select_iac  # noqa: E402
 import select_scenario  # noqa: E402
 import voice_agent  # noqa: E402
 
@@ -49,6 +51,26 @@ def test_the_check_finds_mistakes_in_a_scenario(scenarios, monkeypatch, capsys):
     assert run(monkeypatch, "--check") == 1
     found = capsys.readouterr().out
     assert "retail-orders" in found and "defaultQueue" in found and "card-services/instructions.md" in found
+
+
+def test_switching_the_infrastructure_changes_two_lines(tmp_path, monkeypatch, capsys):
+    shutil.copy(ROOT / "azure.yaml", tmp_path)
+    before = (tmp_path / "azure.yaml").read_text(encoding="utf-8")
+    monkeypatch.setattr(select_iac, "PROJECT", tmp_path / "azure.yaml")
+    known: dict[str, str] = {}
+    monkeypatch.setattr(select_iac, "values", lambda: known)
+
+    def choose(*arguments: str) -> str:
+        monkeypatch.setattr(sys, "argv", ["select_iac.py", *arguments])
+        assert select_iac.main() == 0
+        return capsys.readouterr().out
+
+    assert "uses bicep" in choose() and "Careful" not in choose("terraform")
+    after = yaml.safe_load((tmp_path / "azure.yaml").read_text(encoding="utf-8"))["infra"]
+    assert after == {"provider": "terraform", "path": "infra/terraform"} and (ROOT / after["path"]).is_dir()
+    known.update(AZURE_ENV_NAME="dev", AZURE_RESOURCE_GROUP="rg-dev")
+    assert "terraform created the environment dev" in choose("bicep")
+    assert (tmp_path / "azure.yaml").read_text(encoding="utf-8") == before
 
 
 class Azd:

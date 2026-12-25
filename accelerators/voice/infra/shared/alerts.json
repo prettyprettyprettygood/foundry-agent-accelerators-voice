@@ -1,0 +1,86 @@
+[
+  {
+    "name": "api-silent",
+    "severity": 1,
+    "scope": "metrics",
+    "every": "PT5M",
+    "window": "PT15M",
+    "description": "The API has stopped reporting, so it's probably not running (runbook: docs/operations.md#the-api-is-silent).",
+    "query": [
+      "customMetrics",
+      "| where name == \"voice.live_calls\"",
+      "| summarize reports = count()",
+      "| where reports == 0"
+    ]
+  },
+  {
+    "name": "assistant-lost",
+    "severity": 1,
+    "scope": "metrics",
+    "every": "PT5M",
+    "window": "PT15M",
+    "description": "Callers lost the assistant, or it never answered (runbook: docs/operations.md#callers-lose-the-assistant).",
+    "query": [
+      "customMetrics",
+      "| where name == \"voice.handoffs\" and tostring(customDimensions.reason) == \"technical_problem\"",
+      "| summarize calls = sum(valueSum)",
+      "| where calls > 2"
+    ]
+  },
+  {
+    "name": "tools-failing",
+    "severity": 2,
+    "scope": "metrics",
+    "every": "PT15M",
+    "window": "PT30M",
+    "description": "The assistant's tools end in errors (runbook: docs/operations.md#tools-fail).",
+    "query": [
+      "customMetrics",
+      "| where name == \"voice.tool.duration\" and tostring(customDimensions.status) == \"error\"",
+      "| summarize failures = sum(valueCount)",
+      "| where failures > 2"
+    ]
+  },
+  {
+    "name": "nobody-free",
+    "severity": 2,
+    "scope": "metrics",
+    "every": "PT15M",
+    "window": "PT30M",
+    "description": "Callers waited for a person and nobody picked up (runbook: docs/operations.md#nobody-picks-up).",
+    "query": [
+      "customMetrics",
+      "| where name == \"voice.call.duration\" and tostring(customDimensions.reason) == \"nobody was free\"",
+      "| summarize calls = sum(valueCount)",
+      "| where calls > 2"
+    ]
+  },
+  {
+    "name": "slow-answers",
+    "severity": 3,
+    "scope": "metrics",
+    "every": "PT15M",
+    "window": "PT30M",
+    "description": "Callers wait more than three seconds on average for an answer (runbook: docs/operations.md#answers-are-slow).",
+    "query": [
+      "customMetrics",
+      "| where name == \"voice.first_audio\"",
+      "| summarize answers = sum(valueCount), average_ms = sum(valueSum) / sum(valueCount)",
+      "| where answers >= 10 and average_ms > 3000"
+    ]
+  },
+  {
+    "name": "api-errors",
+    "severity": 3,
+    "scope": "logs",
+    "every": "PT15M",
+    "window": "PT30M",
+    "description": "The API logs errors (runbook: docs/operations.md#the-api-logs-errors).",
+    "query": [
+      "ContainerAppConsoleLogs",
+      "| where Log has \" ERROR \"",
+      "| summarize errors = count()",
+      "| where errors > 5"
+    ]
+  }
+]

@@ -1,0 +1,209 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "name": "intro",
+      "content": {
+        "json": "## Call center operations\nHow calls, tools and hand-offs are doing. For one call, open the supervisor page: it has the timeline, the decisions and the ID of the conversation in Foundry, which leads to the trace. Runbooks are in `docs/operations.md`."
+      }
+    },
+    {
+      "type": 9,
+      "name": "parameters",
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "style": "pills",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "parameters": [
+          {
+            "id": "5d0c3f0e-6d0f-4b43-9a0b-6c3f3f1f7a11",
+            "version": "KqlParameterItem/1.0",
+            "name": "TimeRange",
+            "label": "Time range",
+            "type": 4,
+            "isRequired": true,
+            "value": {
+              "durationMs": 86400000
+            },
+            "typeSettings": {
+              "allowCustom": true,
+              "selectableValues": [
+                {
+                  "durationMs": 3600000
+                },
+                {
+                  "durationMs": 14400000
+                },
+                {
+                  "durationMs": 86400000
+                },
+                {
+                  "durationMs": 604800000
+                },
+                {
+                  "durationMs": 2592000000
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 3,
+      "name": "calls",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Calls",
+        "query": "customMetrics\n| where name == \"voice.call.duration\"\n| summarize calls = sum(valueCount) by bin(timestamp, {TimeRange:grain}), channel = tostring(customDimensions.channel)",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "barchart"
+      }
+    },
+    {
+      "type": 3,
+      "name": "live-calls",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Calls from the web page at the same time (MAX_LIVE_CALLS is the limit)",
+        "query": "customMetrics\n| where name == \"voice.live_calls\"\n| summarize calls = max(value) by bin(timestamp, {TimeRange:grain})",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 3,
+      "name": "endings",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Why calls ended",
+        "query": "customMetrics\n| where name == \"voice.call.duration\"\n| summarize calls = sum(valueCount), average_minutes = round(sum(valueSum) / sum(valueCount) / 60, 1), longest_minutes = round(max(valueMax) / 60, 1) by because = tostring(customDimensions.reason), channel = tostring(customDimensions.channel)\n| order by calls desc",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 3,
+      "name": "answers",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Until the assistant speaks, in ms (calls from the web page)",
+        "query": "customMetrics\n| where name == \"voice.first_audio\"\n| summarize average = sum(valueSum) / sum(valueCount), slowest = max(valueMax) by bin(timestamp, {TimeRange:grain})",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 3,
+      "name": "handoffs",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Why callers needed a person",
+        "query": "customMetrics\n| where name == \"voice.handoffs\"\n| summarize requests = sum(valueSum) by because = tostring(customDimensions.reason), queue = tostring(customDimensions.queue)\n| order by requests desc",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 3,
+      "name": "actions",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Proposed changes, by every status they reached",
+        "query": "customMetrics\n| where name == \"voice.actions\"\n| summarize changes = sum(valueSum) by action = tostring(customDimensions.action), status = tostring(customDimensions.status)\n| order by action asc, changes desc",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 3,
+      "name": "tools",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "The assistant's tools",
+        "query": "customMetrics\n| where name == \"voice.tool.duration\"\n| extend status = tostring(customDimensions.status)\n| summarize calls = sum(valueCount), average_ms = round(sum(valueSum) / sum(valueCount)), slowest_ms = round(max(valueMax)), errors = sumif(valueCount, status == \"error\") by tool = tostring(customDimensions.tool)\n| order by calls desc",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 3,
+      "name": "agent-failures",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Failed steps in the voice agent's traces",
+        "query": "union dependencies, requests\n| where success == false and isnotempty(customDimensions[\"gen_ai.operation.name\"])\n| summarize failures = count(), last_seen = max(timestamp) by step = tostring(customDimensions[\"gen_ai.operation.name\"]), name, resultCode\n| order by failures desc",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 3,
+      "name": "tokens",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Model tokens (calls from the web page)",
+        "query": "customMetrics\n| where name == \"voice.tokens\"\n| summarize tokens = sum(valueSum) by bin(timestamp, {TimeRange:grain}), part = tostring(customDimensions.kind)",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "barchart"
+      }
+    },
+    {
+      "type": 3,
+      "name": "cost",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Cost per call as Foundry estimates it (not your bill)",
+        "query": "union dependencies, requests\n| mv-expand part = bag_keys(customDimensions) to typeof(string)\n| where part startswith \"microsoft.foundry.voice.estimated_cost\"\n| summarize cost = max(todouble(customDimensions[part])) by operation_Id, part\n| where isnotnull(cost)\n| summarize calls = count(), average = round(avg(cost), 4), highest = round(max(cost), 4), total = round(sum(cost), 2) by part\n| order by total desc",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 3,
+      "name": "exceptions",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Exceptions",
+        "query": "exceptions\n| summarize times = count(), last_seen = max(timestamp) by cloud_RoleName, type, outerMessage\n| top 20 by times",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    }
+  ],
+  "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+}

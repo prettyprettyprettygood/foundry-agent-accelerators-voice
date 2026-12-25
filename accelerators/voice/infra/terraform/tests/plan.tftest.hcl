@@ -1,0 +1,159 @@
+# What Terraform would create, checked without Azure: terraform init -backend=false && terraform test
+# The providers are mocked, so nothing is signed in to and nothing is created.
+
+mock_provider "azuread" {
+  mock_data "azuread_client_config" {
+    defaults = { object_id = "11111111-1111-1111-1111-111111111111" }
+  }
+  mock_data "azuread_service_principal" {
+    defaults = {
+      client_id = "00000003-0000-0000-c000-000000000000"
+      oauth2_permission_scope_ids = {
+        openid  = "aaaaaaaa-0000-0000-0000-000000000001"
+        profile = "aaaaaaaa-0000-0000-0000-000000000002"
+        email   = "aaaaaaaa-0000-0000-0000-000000000003"
+      }
+    }
+  }
+  mock_resource "azuread_application" {
+    defaults = { id = "/applications/44444444-4444-4444-4444-444444444444", client_id = "55555555-5555-5555-5555-555555555555" }
+  }
+  mock_resource "azuread_service_principal" {
+    defaults = { object_id = "66666666-6666-6666-6666-666666666666" }
+  }
+}
+
+mock_provider "azapi" {
+  mock_resource "azapi_resource" {
+    defaults = {
+      id       = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/a/projects/p"
+      identity = { principal_id = "77777777-7777-7777-7777-777777777777", tenant_id = "00000000-0000-0000-0000-000000000002" }
+    }
+  }
+}
+
+mock_provider "azurerm" {
+  mock_data "azurerm_client_config" {
+    defaults = { tenant_id = "00000000-0000-0000-0000-000000000002" }
+  }
+  mock_data "azurerm_subscription" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001", subscription_id = "00000000-0000-0000-0000-000000000001" }
+  }
+  mock_data "azurerm_resource_group" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/shared-rg" }
+  }
+  mock_resource "azurerm_resource_group" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-callcenter" }
+  }
+  mock_resource "azurerm_log_analytics_workspace" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/log" }
+  }
+  mock_resource "azurerm_application_insights" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Insights/components/appi" }
+  }
+  mock_resource "azurerm_container_app_environment" {
+    defaults = {
+      id             = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.App/managedEnvironments/cae"
+      default_domain = "kind-sky-1234.eastus2.azurecontainerapps.io"
+    }
+  }
+  mock_resource "azurerm_container_app" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.App/containerApps/ca" }
+  }
+  mock_resource "azurerm_user_assigned_identity" {
+    defaults = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id"
+      client_id    = "88888888-8888-8888-8888-888888888888"
+      principal_id = "99999999-9999-9999-9999-999999999999"
+    }
+  }
+  mock_resource "azurerm_container_registry" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.ContainerRegistry/registries/cr", login_server = "cr.azurecr.io" }
+  }
+  mock_resource "azurerm_storage_account" {
+    defaults = {
+      id                     = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st"
+      primary_table_endpoint = "https://st.table.core.windows.net/"
+    }
+  }
+  mock_resource "azurerm_monitor_action_group" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Insights/actionGroups/ag" }
+  }
+}
+
+run "a_new_environment" {
+  command = apply
+  variables {
+    environment_name = "callcenter"
+    location         = "eastus2"
+    principal_id     = "11111111-1111-1111-1111-111111111111"
+  }
+
+  assert {
+    condition     = azurerm_container_app.api.name == "ca-callcenter-api" && length(azurerm_resource_group.rg) == 1
+    error_message = "A new environment gets its own resource group and readable names."
+  }
+  assert {
+    condition     = local.settings.AUTH_MODE == "container-apps" && local.settings.MCP_CALLER_OBJECT_IDS == "77777777-7777-7777-7777-777777777777"
+    error_message = "People sign in, and only the Foundry project's identity may call the tools."
+  }
+  assert {
+    condition     = local.settings.MCP_AUDIENCE == "55555555-5555-5555-5555-555555555555,api://55555555-5555-5555-5555-555555555555"
+    error_message = "Tokens must be meant for our own app registration."
+  }
+  assert {
+    condition     = azurerm_container_app.api.template[0].min_replicas == 1 && azurerm_container_app.api.template[0].max_replicas == 1
+    error_message = "Live calls share the memory of one replica."
+  }
+}
+
+run "a_shared_resource_group_and_difficult_values" {
+  command   = apply
+  state_key = "shared"
+  variables {
+    environment_name          = "_My.Company--Call_Center-(Production)-W."
+    location                  = "westus3"
+    existing_resource_group   = "shared-rg"
+    existing_entra_client_id  = "22222222-2222-2222-2222-222222222222"
+    resource_tags             = "Owner=me, CostCenter=12=3"
+    api_image_name            = "crx.azurecr.io/api:1"
+    api_exists                = true
+    demo_mode                 = false
+    retention_days            = 10
+    transcript_retention_days = 90
+  }
+
+  assert {
+    condition     = can(regex("^ca(-[a-z0-9]+)+$", azurerm_container_app.api.name)) && length(azurerm_container_app.api.name) <= 32
+    error_message = "Container Apps doesn't accept this name: ${azurerm_container_app.api.name}"
+  }
+  assert {
+    condition     = can(regex("^[a-z0-9]{3,24}$", azurerm_storage_account.st.name)) && endswith(azurerm_storage_account.st.name, local.token)
+    error_message = "Storage doesn't accept this name, or it isn't unique: ${azurerm_storage_account.st.name}"
+  }
+  assert {
+    condition     = length(azurerm_resource_group.rg) == 0 && length(azapi_resource_action.purge) == 0 && length(azuread_application.api) == 0
+    error_message = "A shared resource group and your own app registration aren't ours to create or delete."
+  }
+  assert {
+    condition     = azurerm_container_app.api.tags.CostCenter == "12=3" && azurerm_container_app.api.tags["azd-service-name"] == "api"
+    error_message = "Extra tags are added, whatever their values contain."
+  }
+  assert {
+    condition     = local.settings.TRANSCRIPT_RETENTION_DAYS == "10" && local.settings.DEMO_MODE == "false"
+    error_message = "A transcript never outlives its call."
+  }
+  assert {
+    condition     = azurerm_container_app.api.template[0].container[0].image == "crx.azurecr.io/api:1"
+    error_message = "Provisioning again keeps the deployed image."
+  }
+}
+
+run "a_region_without_voice_agents" {
+  command = plan
+  variables {
+    environment_name = "callcenter"
+    location         = "polandcentral"
+  }
+  expect_failures = [var.location]
+}

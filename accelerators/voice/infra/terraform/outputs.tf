@@ -1,0 +1,20 @@
+# Same names as infra/bicep/main.bicep outputs: azd stores them as env values for azure.yaml, the hooks and the evals.
+output "AZURE_LOCATION" { value = var.location }
+output "AZURE_TENANT_ID" { value = data.azurerm_client_config.current.tenant_id }
+output "AZURE_RESOURCE_GROUP" { value = local.resource_group.name }
+output "AZURE_AI_ACCOUNT_NAME" { value = azapi_resource.account.name }
+output "AZURE_AI_ACCOUNT_ID" { value = azapi_resource.account.id }
+output "AZURE_AI_PROJECT_NAME" { value = azapi_resource.project.name }
+output "AZURE_AI_PROJECT_ENDPOINT" { value = local.project_endpoint }
+output "FOUNDRY_PROJECT_ENDPOINT" { value = local.project_endpoint } # read by the azd agents extension
+output "AZURE_AI_PROJECT_ID" { value = azapi_resource.project.id }
+output "AZURE_CONTAINER_REGISTRY_ENDPOINT" { value = azurerm_container_registry.acr.login_server }
+output "AZURE_CONTAINER_REGISTRY_NAME" { value = azurerm_container_registry.acr.name }
+output "AZURE_APPLICATION_INSIGHTS_RESOURCE_ID" { value = azurerm_application_insights.appi.id }
+output "AZURE_LOG_ANALYTICS_WORKSPACE_RESOURCE_ID" { value = azurerm_log_analytics_workspace.law.id }
+output "API_URL" { value = "https://${azurerm_container_app.api.ingress[0].fqdn}" }
+output "API_CONTAINER_APP_NAME" { value = azurerm_container_app.api.name }
+output "API_IDENTITY_PRINCIPAL_ID" { value = azurerm_user_assigned_identity.api.principal_id }
+output "ENTRA_CLIENT_ID" { value = local.client_id }
+output "SIGN_IN_REDIRECT_URI" { value = local.redirect_uri }
+output "MCP_CONNECTION_NAME" { value = azapi_resource.tools_connection.name }

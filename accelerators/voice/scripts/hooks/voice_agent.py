@@ -23,6 +23,7 @@ from _common import ROOT, env, log, stop
 
 AGENT, SCENARIOS, TARGET = ROOT / "src" / "agent", ROOT / "scenarios", ROOT / ".azure" / "voice-agent.yaml"
 MODEL = "gpt-realtime-2.1"
+DATA_ZONE_ONLY = ("southcentralus", "westcentralus", "westus", "westus3")  # offer it as {MODEL}-datazone, and only so
 PROMPT = ("Personality", "Environment", "Tone", "Goal", "What callers want", "Good to know", "Guardrails")
 FROM_SCENARIO = ("Personality", "What callers want", "Good to know")
 FROM_BASE = tuple(name for name in PROMPT if name not in FROM_SCENARIO)
@@ -55,7 +56,8 @@ def settings(voice: Mapping[str, Any], model_name: str) -> str:
 
 
 def model(values: Mapping[str, str]) -> str:
-    name = _value(values, "VOICE_MODEL") or MODEL
+    offered = f"{MODEL}-datazone" if _value(values, "AZURE_LOCATION") in DATA_ZONE_ONLY else MODEL
+    name = _value(values, "VOICE_MODEL") or offered
     if "realtime" not in name:
         stop(f"VOICE_MODEL is {name}. The assistant needs a speech-to-speech model, such as {MODEL}. "
              "docs/customization.md explains how to use a text model instead.")
