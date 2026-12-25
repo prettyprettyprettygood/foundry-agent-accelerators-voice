@@ -113,6 +113,7 @@ Nobody has deployed this version to Azure yet. This is what was checked, and how
 | Storage | The tests also run against Azurite, Microsoft's storage emulator |
 | Alerts and workbook | Every query ran in the Kusto emulator, with made-up telemetry |
 | Pipeline | Checked with a linter, and its steps tried one by one without Azure |
+| Dev container | Built on a Mac, and every check in the [contribution guide](../CONTRIBUTING.md) run in it. Not tried in a codespace |
 
 Only a real deployment can show whether Azure accepts the templates, how the assistant sounds, how well it follows its
 instructions, how long callers wait for an answer, and whether phone calls work. Expect to fix something the first time.

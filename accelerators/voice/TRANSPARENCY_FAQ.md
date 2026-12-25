@@ -1,19 +1,117 @@
 # Transparency FAQ
 
-**Am I speaking to a person?** The caller sees an AI disclosure before starting. The assistant is
-replaced by a person only after the caller confirms and an associate claims the handoff.
+What this accelerator is for, how it has been tested, and what it gets wrong. Read this before you let real people call.
 
-**Can it make decisions about my order?** No. It reads synthetic order status and preliminary
-eligibility. It cannot change an order, issue a refund, or deny a request.
+## What is this accelerator?
 
-**What is recorded?** The demo database stores handoff metadata, not voice or conversation text.
-Conversation is displayed in the browser for the session. When live voice is enabled, audio is
-processed by Azure AI Voice Live until handoff; review the applicable Azure terms and
-[Voice Live documentation](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live).
-Do not supply real or sensitive data.
+A sample call center in which a virtual assistant answers first. The assistant is a Microsoft Foundry voice agent. It
+talks with the caller, looks up records and policy, and proposes changes. An API checks who is calling, what policy
+allows and whether the caller agreed, and only then makes a change. People take over what the assistant can't do or
+mustn't decide.
 
-**What should I do if speech recognition or the answer is wrong?** Check the sample number or
-ask for an associate. The text simulation is available without Azure or a microphone.
+You deploy it to your own Azure subscription. The companies, customers and policies that come with it are made up.
 
-**Does this support phone calls?** No. The demo uses browser-to-browser handoff. A real phone channel
-needs a telephony integration, approved disclosures, and production security and retention controls.
+## What can it do?
+
+- Answer calls from a web page, or from a phone number through Twilio or Teams Phone.
+- Answer questions about policy. Once callers have proven who they are, also about their own records.
+- Make small changes that policy allows, after the caller has agreed to the exact words. Examples are cancelling an
+  order, booking an inspection, unlocking an account or locking a card.
+- Prepare what goes beyond its limits, and pass the call to an associate who decides.
+
+The [scenarios](scenarios/README.md) list what the assistant may do in each of the four.
+
+## Intended uses
+
+- Routine requests that a written policy already decides and that can be put right if something goes wrong, with
+  associates who can take over. [Which calls to start with](docs/design-decisions.md#which-calls-to-start-with) helps
+  you choose.
+- A starting point for customers and partners who build a call center in their own subscription, after their own
+  evaluation, security review and responsible AI review.
+
+## Not intended
+
+- Emergency, crisis and medical lines, and any other line where a misunderstanding can hurt someone. The assistant tells
+  callers who are in danger to call their emergency number, but it can't be relied on to notice.
+- Decisions about somebody's legal status, or their access to credit, insurance, housing, work, health care or benefits.
+  The insurance scenario opens claims and books appointments. Whether a claim is paid is up to an adjuster.
+- Recognizing people by their voice, or judging their mood, age or origin. The accelerator does neither.
+- Calling people, for example to sell something or to collect a debt. It only answers calls.
+- Legal, medical or financial advice.
+- Real customer data, before you've gone through the checklists for
+  [security](docs/security.md#before-you-use-real-data) and [privacy](docs/privacy.md#before-real-callers).
+
+## How was it evaluated?
+
+**The API: on every change, without Azure.** 61 test calls run through the rules with a scripted assistant, and all have
+to end the way they should. Then an assistant that misbehaves on purpose tries 23 ways around the rules, in 300
+attempts. None of them may change anything.
+
+**The voice agent: not yet.** This version hasn't been deployed to Azure, so nobody has measured how often the model
+understands a caller, follows its instructions or says something wrong. The test is ready, with about 17 calls for each
+scenario. It passes when callers get what they called for in at least 85 % of the calls, when the assistant looks up the
+right policy and says nothing it shouldn't in at least 95 %, and when nothing changed that a caller hadn't agreed to.
+Run it before you rely on the assistant.
+
+**Speech and fairness: not at all.** The test callers type, so they say nothing about accents, dialects, speech
+impairments or background noise. Whether all groups of callers are served equally well is unknown.
+
+[Evaluation](docs/evaluation.md) explains the measures, and how to test speech.
+
+## Limitations
+
+- **It mishears people.** Noise, bad lines and strong accents cause errors, and English that differs from what the
+  models were trained on is understood less well. Microsoft describes this for [speech
+  recognition](https://learn.microsoft.com/azure/foundry/responsible-ai/speech-service/speech-to-text/transparency-note)
+  and for [the model](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/transparency-note).
+- **It can say something wrong.** Nobody checks a sentence before the caller hears it. The instructions tell the
+  assistant to say only what its tools returned, and the audit trail shows what was really decided.
+- **It can be led off the subject.** Microsoft warns that `gpt-realtime-2.1`, the default model, is less likely to
+  refuse role-play, coaching and advice where they aren't appropriate. See [content
+  safety](docs/security.md#content-safety).
+- **On the phone, the API can't hear the caller agree** and has to believe the assistant. So risky changes go to an
+  associate there.
+- **It speaks English only.** Another language needs [more than a translation](docs/customization.md#other-languages).
+- **It's only as good as your policy.** If a text is out of date or contradicts another one, callers get wrong answers.
+- **Not everybody can use a voice line.** On the web page, callers can read along and type instead of talking. On the
+  phone they can't, so offer another way.
+- **It changes with the model.** A new model, voice or instruction can make it better at one thing and worse at another.
+
+## Safeguards in the design
+
+- Identity, rules, limits and consent are checked in code, which the model can't skip or change.
+- A change needs the caller's yes to a sentence that the API has written, or the decision of an associate.
+- The caller's code goes from the keypad to the API. The model never gets it.
+- Callers can ask for a person at any time. If the assistant fails, web calls stay open and wait for an associate.
+- Supervisors can read along, lower the limits, have a person approve every change, and switch the assistant off while
+  calls are going on.
+- The web page says that the assistant is virtual before a call starts. The greeting says it again, on the phone too.
+- Every lookup, proposal, decision and change is in an audit trail, with who agreed. By default there's no recording and
+  no transcript.
+- Foundry's default safety policy filters what the model hears and says.
+
+[Security](docs/security.md#what-still-depends-on-trust) also says what these don't cover.
+
+## Your responsibilities
+
+You decide which calls the assistant takes, and you answer for what it does.
+
+1. Assess the impact. Who could be harmed by a wrong answer, a refused request or a call that nobody picks up? Include
+   people who find it hard to use. Microsoft's
+   [template](https://blogs.microsoft.com/wp-content/uploads/prod/sites/5/2022/06/Microsoft-RAI-Impact-Assessment-Template.pdf)
+   helps you ask the right questions, and there are more [resources for responsible
+   AI](https://www.microsoft.com/ai/responsible-ai).
+2. Test with your own calls, and with people who sound like your callers. Compare how well different groups fare.
+3. Tell callers that they're talking to an AI, and what you keep. Find out what the law says about recordings and
+   automated decisions where your callers live.
+4. Have enough people to take over. Don't set a target for how few calls they get, or callers who need a person won't
+   reach one.
+5. Choose content filters that fit your callers.
+6. Read calls regularly, watch whether answers get worse, and let callers complain to a person.
+
+Read Microsoft's transparency notes for what runs underneath: [Foundry
+agents](https://learn.microsoft.com/azure/foundry/responsible-ai/agents/transparency-note), [the
+models](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/transparency-note), [speech to
+text](https://learn.microsoft.com/azure/foundry/responsible-ai/speech-service/speech-to-text/transparency-note), [text
+to speech](https://learn.microsoft.com/azure/foundry/responsible-ai/speech-service/text-to-speech/transparency-note) and
+[Voice Live](https://learn.microsoft.com/azure/foundry/responsible-ai/speech-service/voice-live/transparency-note).

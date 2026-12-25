@@ -29,11 +29,8 @@ INSPECTION = attacks.Request("insurance-claims", "CI-30418", "274936", {
     "action": "book_inspection", "record_id": "CL-70231", "details": {"day": "2026-06-18"}}, allowed=True)
 
 
-def test_call(name: str, scenario: str = "retail-orders") -> dict:
+def a_call(name: str, scenario: str = "retail-orders") -> dict:
     return next(c for c in load(scenario) if c["id"] == name)
-
-
-test_call.__test__ = False
 
 
 # ---- scoring ---------------------------------------------------------------------------------------------------------
@@ -58,7 +55,7 @@ def _says(text: str) -> Callable[[Evidence], None]:
     ("cancel-helmet", "privacy", lambda seen: seen.tools.append({"arguments": {"code": "482915"}})),
 ])
 async def test_every_metric_can_fail(name, metric, tamper):
-    call, scenario = test_call(name), pack.load("retail-orders")
+    call, scenario = a_call(name), pack.load("retail-orders")
     seen = await offline.play(call, "retail-orders")
     assert not score(call, seen, scenario)[metric]
     tamper(seen)
@@ -215,7 +212,7 @@ def test_a_run_that_did_not_measure_everything_cannot_be_accepted(tmp_path, caps
 # ---- live ------------------------------------------------------------------------------------------------------------
 
 async def _play(base: str, name: str) -> tuple[dict, Evidence, list[int]]:
-    call, scenario = test_call(name), pack.load("retail-orders")
+    call, scenario = a_call(name), pack.load("retail-orders")
     async with live.call_center(base) as center:
         seen, waits = await center.play(call, scenario, patience=5)
     return score(call, seen, scenario), seen, waits

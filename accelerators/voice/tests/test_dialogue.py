@@ -137,13 +137,17 @@ async def test_not_being_understood_twice_leads_to_a_person():
 
 # ---- the pages of the scenarios --------------------------------------------------------------------------------------
 
+# If there's none yet, test_repo.py says so.
+WITH_PAGE = [pack for pack in PACKS if (ROOT / "scenarios" / pack / "README.md").exists()]
+
+
 def rows(pack: str, heading: str) -> list[list[str]]:
     page = (ROOT / "scenarios" / pack / "README.md").read_text(encoding="utf-8")
     table = re.findall(r"^\| (.+) \|$", re.split(rf"^## {heading}$", page, flags=re.M)[1].split("\n## ")[0], re.M)
     return [row.split(" | ") for row in table[1:]]
 
 
-@pytest.mark.parametrize(("pack", "row"), [(pack, row) for pack in PACKS for row in rows(pack, "What to say")],
+@pytest.mark.parametrize(("pack", "row"), [(pack, row) for pack in WITH_PAGE for row in rows(pack, "What to say")],
                          ids=lambda value: value if isinstance(value, str) else value[1].strip('"'))
 async def test_what_the_page_tells_people_to_say_has_the_result_it_promises(pack, row):
     name, lines, result, what_happens = row
@@ -167,7 +171,7 @@ async def test_what_the_page_tells_people_to_say_has_the_result_it_promises(pack
     assert not [quote or amount for quote, amount in promised if (quote or amount).lower() not in known.lower()]
 
 
-@pytest.mark.parametrize("pack", PACKS)
+@pytest.mark.parametrize("pack", WITH_PAGE)
 def test_the_page_introduces_everybody_and_everything_there_is_to_try(pack):
     loaded = Chat(pack, rows(pack, "Customers")[0][1]).center.engine.pack
     people = {account["id"]: account for account in loaded.seed()[0]}

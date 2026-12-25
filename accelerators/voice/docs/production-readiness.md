@@ -97,7 +97,8 @@ second and a half, the assistant says "One moment, please."
 - [ ] The checklists for [security](security.md#before-you-use-real-data) and [privacy](privacy.md#before-real-callers)
       are done.
 - [ ] Every rule has a test call. The offline and the live evaluations pass, and people who sound like your callers have
-      [tried it out loud](evaluation.md#test-speech-and-noise).
+      [tried it out loud](evaluation.md#test-speech-and-noise), also with questions that have nothing to do with your
+      company.
 - [ ] Associates have practiced at the desk. During opening hours there's somebody for every queue, and somebody calls
       back.
 - [ ] Supervisors have switched the assistant off and on again, and know when to do it.

@@ -30,6 +30,11 @@ def text(name: str) -> str:
     return (ROOT / name).read_text(encoding="utf-8")
 
 
+def sources(*folders: str) -> list[Path]:
+    kinds = (".py", ".yaml", ".json", ".js", ".html", ".md", ".bicep", ".tf")
+    return [path for folder in folders for path in (ROOT / folder).rglob("*") if path.suffix in kinds]
+
+
 def options() -> dict[str, str]:
     """The options azd passes on, by Terraform's name: {"caller_access": "${CALLER_ACCESS=authenticated}", ...}"""
     given = json.loads(text("infra/bicep/main.parameters.json"))["parameters"]
@@ -178,15 +183,32 @@ def test_pictures_show_what_the_script_draws(name, theme):
 
 
 def test_code_mentions_pages_that_exist():
-    folders = ("src", "scripts", "infra", "evals", "scenarios")
-    sources = [path for folder in folders for path in (ROOT / folder).rglob("*")
-               if path.suffix in (".py", ".yaml", ".json", ".js", ".html", ".md", ".bicep", ".tf")]
-    for path in [*sources, ROOT / "azure.yaml"]:
+    for path in [*sources("src", "scripts", "infra", "evals", "scenarios"), ROOT / "azure.yaml"]:
         for name, _, anchor in re.findall(r"\b(docs/[\w-]+\.md)(#([\w-]+))?", path.read_text(encoding="utf-8")):
             assert (ROOT / name).exists(), f"{path.relative_to(ROOT)} mentions {name}"
             assert not anchor or anchor in anchors(ROOT / name), f"{path.relative_to(ROOT)} mentions {name}#{anchor}"
 
 
+def test_coding_agents_find_every_skill():
+    """They skip a skill without a word if they can't read its first lines."""
+    listed = re.findall(r"\| `([\w-]+)` \| \[", text("AGENTS.md"))
+    assert sorted(listed) == sorted(path.parent.name for path in ROOT.glob(".claude/skills/*/SKILL.md"))
+    for name in listed:
+        about = yaml.safe_load(text(f".claude/skills/{name}/SKILL.md").split("---\n")[1])
+        assert about["name"] == name and 0 < len(about["description"]) <= 1024
+
+
 @pytest.mark.parametrize("pack", PACKS)
 def test_every_scenario_is_introduced(pack):
-    assert f"`{pack}`" in text("scenarios/README.md")
+    assert f"`{pack}`" in text("scenarios/README.md"), "it needs a row in the first table"
+    assert (ROOT / "scenarios" / pack / "README.md").exists(), "it needs a page like the other scenarios"
+
+
+@pytest.mark.parametrize("pack", PACKS)
+def test_only_the_scenario_knows_its_business(pack):
+    """If the app or the infrastructure did too, another scenario would need changes there."""
+    own = json.loads(text(f"scenarios/{pack}/pack.json"))
+    names = [pack, own["company"], own["assistant"], own["agentName"], *own["actions"], *own["limits"]]
+    for path in sources("src", "infra"):
+        found = re.search(rf"\b({'|'.join(map(re.escape, names))})\b", path.read_text(encoding="utf-8"))
+        assert not found, f"{path.relative_to(ROOT)} mentions {found[0]}"

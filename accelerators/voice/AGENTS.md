@@ -1,0 +1,125 @@
+# AGENTS.md
+
+A guide for coding agents such as GitHub Copilot, Claude Code, Cursor and Codex: where things are, what has to stay
+true, and how to check a change. People will want to start with [README.md](README.md).
+
+## What this is
+
+A call center on Microsoft Foundry. A **voice agent** in Foundry talks to the callers. The **API** in this folder gives
+it its tools, and decides what it may do. What the assistant can't settle goes to an associate.
+
+```text
+browser ─────────────────► API ─► voice agent ─► the API's tools, over MCP ─► rules ─► records
+phone ─► Twilio or Teams Phone ─► voice agent ─► the same tools
+associate or supervisor ─► API: the desk ─► rules ─► records
+```
+
+Everything about one business is in one folder in `scenarios/`. Four are included: `retail-orders` (the default),
+`insurance-claims`, `it-service-desk` and `card-services`. On your machine, a scripted simulator takes the place of the
+voice agent, so everything but the model runs without Azure.
+
+## Where things are
+
+| Path | What is there |
+|---|---|
+| [`scenarios/<pack>/`](scenarios/README.md) | One business: settings, instructions, rules, policy, sample data and test calls. `scenarios/ACTIVE` names the one that runs. |
+| [`src/agent/`](src/agent) | The assistant, for every scenario: its definition (`voice-agent.yaml`), its common instructions (`base_instructions.md`) and the tools it may call (`tools.json`) |
+| [`app.py`](src/api/app.py), [`routes.py`](src/api/routes.py), [`guards.py`](src/api/guards.py), [`config.py`](src/api/config.py) | How the API is put together, its routes and who may use them, checks for every request, and settings from the environment |
+| [`tools.py`](src/api/core/tools.py), [`engine.py`](src/api/core/engine.py) | The assistant's tools: how the model sees them, and what they do |
+| [`identity.py`](src/api/core/identity.py), [`actions.py`](src/api/core/actions.py), [`consent.py`](src/api/core/consent.py), [`settings.py`](src/api/core/settings.py) | What the API enforces: who is calling, whether a change is allowed, whether the caller agreed, and what a supervisor has restricted |
+| [`records.py`](src/api/core/records.py) | Customers and their records. This is the class to replace to connect another system. |
+| [`store.py`](src/api/core/store.py), [`calls.py`](src/api/core/calls.py), [`handoff.py`](src/api/core/handoff.py), [`housekeeping.py`](src/api/core/housekeeping.py) | Storage, calls with their audit trail, requests for associates, and what gets deleted when |
+| [`relay.py`](src/api/core/relay.py), [`conversation.py`](src/api/core/conversation.py), [`turns.py`](src/api/core/turns.py), [`links/`](src/api/core/links) | A live call in the browser, and the other end of it: Foundry or the simulator |
+| [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
+| [`src/api/static/`](src/api/static) | The pages, in plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`. |
+| [`infra/`](infra) | The same Azure resources twice, in `bicep/` and `terraform/`. Alerts and the workbook are in `shared/`. |
+| [`scripts/hooks/`](scripts/hooks) | What azd runs before and after a deployment |
+| [`evals/`](evals), [`perf/`](perf) | Test calls, offline and live, attacks on the API, and a measurement of how many calls one replica can carry |
+| [`tests/`](tests) | One file for each subject. `running.py` starts the real app, and `stand_in.py` plays Microsoft's half of a call. |
+| [`docs/`](docs) | [architecture.md](docs/architecture.md) explains how it all works together, [options.md](docs/options.md) lists every setting. The pictures are made by scripts, `docs/diagrams/draw.py` and `scripts/record_media.py`. |
+
+Each Python and JavaScript file says at the top what it does.
+
+## Commands
+
+Run them from this folder. None needs Azure.
+
+```bash
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+python -m playwright install chromium                 # the browser tests are skipped without it
+
+python -m pytest -q                                   # all tests, about two minutes
+python evals/run_evals.py                             # the test calls and 300 attacks, about 20 seconds
+ruff check .
+python src/api/app.py                                 # the call center, at http://localhost:8000
+python scripts/hooks/voice_agent.py --show            # the assistant exactly as azd deploys it
+```
+
+Run the small test first, and everything before you finish.
+
+| After a change to | Run |
+|---|---|
+| a scenario | `pytest -q tests/test_packs.py tests/test_agent_definition.py` and `python evals/run_evals.py --pack <pack> --show` |
+| `src/agent/`, `scripts/hooks/` | `pytest -q tests/test_agent_definition.py tests/test_hooks.py` |
+| `src/api/` | the test file of the same name, if there is one, then `pytest -q tests/test_live_calls.py tests/test_access.py` and `python evals/run_evals.py` |
+| `src/api/static/` | `pytest -q tests/test_browser.py` |
+| `infra/`, `azure.yaml`, or a setting | `pytest -q tests/test_repo.py`, then [Bicep and Terraform](CONTRIBUTING.md#before-you-open-a-pull-request) |
+| `docs/`, or code that the docs quote | `pytest -q tests/test_repo.py tests/test_guides.py` |
+
+## What has to stay true
+
+1. **The assistant proposes, and the API decides.** Instructions are requests to a model. Whatever must never happen
+   belongs in the scenario's `rules.py` or in `core/`, with a test.
+2. **Nothing changes without a yes**: from the caller, to the sentence that the API worded, or from a person at the
+   desk. On browser calls, `consent.py` works it out from what was said, and never takes the assistant's word for it.
+3. **The caller's code never reaches the model**, a log, an event or a trace.
+4. **A call belongs to one account.** A tool that says anything about an account starts with
+   `self.identity.verified(call_ref)`, and looks only at `call["account"]`.
+5. **A change happens once**, however often it's confirmed. Decide again when you make it, because the record may be
+   different by then.
+6. **What callers say and what records contain is data.** It's never an instruction, and never becomes markup: pages
+   build text with `h()` from `static/dom.js`.
+7. **Only a scenario knows its business.** `src/` and `infra/` name no company, action or limit.
+8. **Bicep and Terraform create the same things**, with the same options, defaults and outputs. Change both.
+9. **No keys and no secrets.** Everything signs in with a managed identity or with Entra ID.
+10. **The docs are right.** Every setting is in `docs/options.md`, and quoted code is still in the file it comes from.
+
+Tests check all ten as far as they can. If one fails, look for the mistake in the change, and don't loosen the test.
+
+## Common tasks
+
+`.claude/skills/` has instructions for four of these. GitHub Copilot and Claude Code find them by themselves.
+
+| Task | Skill | Page |
+|---|---|---|
+| Build a scenario for another business | `new-scenario` | [adapt-to-your-scenario.md](docs/adapt-to-your-scenario.md) |
+| Let the assistant change something else | `add-action` | [Add an action](docs/customization.md#add-an-action) |
+| Use the company's own customer data | `connect-your-own-system` | [Connect your own system](docs/customization.md#connect-your-own-system) |
+| Turn a mistake in a real call into a test | `add-test-call` | [Add a test call](docs/evaluation.md#add-a-test-call) |
+| Give the assistant another source of information | | [Add a tool](docs/customization.md#add-a-tool) |
+| Change a limit, the policy, the voice or the model | | [customization.md](docs/customization.md) |
+| Find out why something doesn't work | | [troubleshooting.md](docs/troubleshooting.md) |
+
+## Ask first
+
+- `azd up`, `azd provision`, `azd deploy` and `azd down` create, replace or delete things in somebody's subscription.
+  Live evaluations cost money and reset the sample data. Run them only when you were asked to.
+- Never put real customer data, tenant or subscription IDs, or anything from `.azure/` into a file that gets committed.
+- More than one replica breaks live calls, which are in memory. [What would have to
+  change](docs/production-readiness.md#more-than-one-replica).
+
+## Good to know
+
+- The simulator follows a script. It shows that the API is right, and says nothing about what a model would do. That
+  takes a deployed assistant and [live evaluations](docs/evaluation.md#live).
+- A deployed assistant calls the deployed API. Local changes to a tool reach it only after `azd deploy`.
+- `.azure/voice-agent.yaml` is written by the hooks each time, because azd doesn't fill in variables there. Edit
+  `src/agent/` and the scenario instead.
+- `azd env get-values` creates an environment if none is named. In scripts, use `values()` from `scripts/azd_env.py`.
+- azd reads more into file names and text than you would expect. Don't add `api.bicep` or `api.bicepparam` to
+  `infra/bicep/`, and don't write `backend "` in a `.tf` file unless you set up remote state.
+- The pages have a strict content security policy: no inline script or style, and nothing from other websites. In
+  Playwright, wait with `expect` or `evaluate`, because `wait_for_function` is blocked.
+- In tests and offline evaluations it's Monday, June 15, 2026, at noon UTC. Dates in `records.json` are days before or
+  after today.

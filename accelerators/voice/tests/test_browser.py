@@ -86,6 +86,8 @@ async def test_a_caller_cancels_an_order(browser, scheme):
         await expect(page.locator("#disclosure")).to_contain_text("virtual assistant, not a person")
         await accessible(page)
         await page.get_by_role("button", name="Start call").click()
+        suggested = page.get_by_role("button", name="My account number is")
+        await expect(suggested).to_be_visible()
         await say(page, "Please cancel order SO-48215")
         await say(page, "AW-10427")
         await expect(page.locator("#code")).to_be_focused()
@@ -99,6 +101,8 @@ async def test_a_caller_cancels_an_order(browser, scheme):
         await page.get_by_role("button", name="Yes, go ahead").click()
         await expect(page.locator(".receipt")).to_contain_text("SO-48215, reference")
         await expect(page.locator("#steps")).to_contain_text("Done: Cancel order")
+        await expect(page.locator("#chips")).to_be_visible()
+        await expect(suggested).to_have_count(0)
         assert SAMPLE not in await page.inner_text("body")
 
         await page.get_by_role("button", name="Hang up").click()
@@ -118,7 +122,9 @@ async def test_people_take_over_and_finish_the_job(browser, scheme):
         await caller.get_by_role("button", name="Start call").click()
         await verify(caller)
         await say(caller, "I want to return the boots from order SO-46002")
-        await say(caller, "They're the wrong size")
+        typed = "They're <b>the wrong size</b>"  # and it stays text, on every page
+        await say(caller, typed)
+        await expect(caller.locator(".captions")).to_contain_text(typed)
         await caller.get_by_role("button", name="Talk to a person").click()
 
         await desk.locator(".ticket").click()
@@ -127,6 +133,7 @@ async def test_people_take_over_and_finish_the_job(browser, scheme):
         await desk.locator("#message").fill("Hi Casey, let me look at that.")
         await desk.keyboard.press("Enter")
         await expect(caller.locator(".captions")).to_contain_text("Hi Casey, let me look at that.")
+        await expect(desk.locator("#conversation")).to_contain_text(typed)
         await accessible(desk)
 
         helmet, dialog = desk.locator("#records details", has_text="SO-48215"), desk.get_by_role("dialog")
@@ -150,6 +157,7 @@ async def test_people_take_over_and_finish_the_job(browser, scheme):
         await expect(supervisor.locator("#lines")).to_contain_text("1 associate at the desk")
         await supervisor.get_by_role("button", name="Read along").click()
         await expect(supervisor.locator("#said")).to_contain_text("Hi Casey, let me look at that.")
+        await expect(supervisor.locator("#said")).to_contain_text(typed)
         await accessible(supervisor)
         await supervisor.keyboard.press("Escape")
         limit = supervisor.locator("#limits input").first

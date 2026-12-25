@@ -266,9 +266,9 @@ doesn't need them.
 }
 ```
 
-`scenarios/city-power/calls.json` has the test calls. In the offline evaluation, the caller says the `requests` and
-`answers`. In the live one, a model plays the caller and only gets the `goal`. [All
-keys](evaluation.md#add-a-test-call).
+`scenarios/city-power/calls.json` has the test calls. The caller says the `requests`, and the `answers` when the
+assistant asks something that matches. They work with the scripted assistant and with the real one. The `goal` is for
+people who read the report. [All keys](evaluation.md#add-a-test-call).
 
 ```json
 [
@@ -382,11 +382,13 @@ python src/api/app.py
    the included scenarios (`cp -r scenarios/card-services scenarios/<yours>`) and change its `id`.
 2. **Go in this order:** the policy, the rules with their tests, the test calls, and the instructions at the end. Each
    step shows you what is missing in the one before.
-3. **Add a test call** for every way a call can end, and later for every mistake you find in a real one. The included
-   scenarios have 16 or 17 each.
-4. **Deploy it** with `azd up`, or with `azd deploy` if the call center is already running. Talk to it, and run the
+3. **Add a test call** for every way a call can end, one for a request that has nothing to do with your business, and
+   later one for every mistake you find in a real call. The included scenarios have 17 or 18 each.
+4. **Introduce it** to your colleagues in a `README.md` like the ones in the other folders, and in a row in
+   [`scenarios/README.md`](../scenarios/README.md). The tests try out what the page tells people to say.
+5. **Deploy it** with `azd up`, or with `azd deploy` if the call center is already running. Talk to it, and run the
    [live evaluations](evaluation.md#live). Only they tell you what the model makes of your instructions.
-5. **Connect your system** in place of the sample data. That's [one class](customization.md#connect-your-own-system),
+6. **Connect your system** in place of the sample data. That's [one class](customization.md#connect-your-own-system),
    and the tests check yours.
 
 You don't change anything about the identity check, the read-back, the yes, the limits, the hand-offs, the audit trail,

@@ -168,6 +168,7 @@ LOCAL = {**OURS, "host": "localhost:8000", "origin": "http://localhost:8000"}
     ("http", "GET", "/", {}, True, 403),  # a domain name that points at this machine
     ("http", "GET", "/", LOCAL, True, None),
     ("http", "GET", "/", {**LOCAL, "host": "[::1]:8000"}, True, None),
+    ("http", "POST", "/api/desk/x", {**LOCAL, "x-forwarded-host": "x-8000.app.github.dev"}, True, None),  # a codespace
 ])
 def test_requests_must_come_from_our_own_pages(kind, method, path, changes, local, status):
     headers = {k: v for k, v in {**OURS, **changes}.items() if v is not None}

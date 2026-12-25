@@ -1,3 +1,5 @@
+"""What the tests share: people who work here, and a call center in a box."""
+
 from __future__ import annotations
 
 import sys

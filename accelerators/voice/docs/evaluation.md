@@ -152,6 +152,6 @@ Nothing replaces a few calls by people who talk like your customers.
 
 ## In CI
 
-`.github/workflows/voice-ci.yml` runs the tests and the offline evaluation for every pull request. The deployment
-[pipeline](deployment.md#deploy-from-a-pipeline) runs the smoke calls against the agent it has just deployed, and fails
-if they do.
+In the accelerators' repository, `.github/workflows/voice-ci.yml` runs the tests and the offline evaluation for every
+pull request. In your own repository, the [deployment pipeline](deployment.md#deploy-from-a-pipeline) runs both before it
+deploys. Then it makes the smoke calls to the agent that it has just deployed, and fails if one of them does.
