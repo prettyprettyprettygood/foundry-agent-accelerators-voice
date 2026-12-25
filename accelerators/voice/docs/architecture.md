@@ -36,10 +36,10 @@ in the API's settings. [Security](security.md#how-each-connection-signs-in) list
 The page opens a WebSocket to the API, and the API opens one to the voice agent. The sound goes through the API in both
 directions. That's a detour, and there are four reasons for it:
 
-- **The code stays away from the model.** The keypad on the page sends it to the API, which checks it. The agent only
-  gets to know whether it was right.
-- **The API knows what was said.** It accepts a yes only if the caller heard the whole sentence and then agreed to it.
-  The model can't claim a yes that nobody gave.
+- **The code stays away from the model.** The caller types it on a keypad on the page, which sends it to the API. The
+  agent only gets to know whether it was right.
+- **The API knows what was said.** It accepts a yes only if the agent said the sentence word for word, the caller heard
+  all of it, and then agreed. The model can't claim a yes that nobody gave.
 - **An associate can join.** The API closes the connection to the agent and connects the two people. The caller stays in
   the same call.
 - **Browsers need no access to Foundry.** The API signs in to it with its own identity.
@@ -77,6 +77,7 @@ stateDiagram-v2
     [*] --> Waiting: the caller is on the line
     [*] --> Callback: nobody can join this call
     Waiting --> Callback: the caller hangs up,<br>or nobody is free
+    Waiting --> Resolved: the same, but there's<br>no number to call
     Waiting --> Active: an associate takes it
     Callback --> Active: an associate takes it
     Active --> Waiting: put back, or the<br>associate's page is gone
@@ -84,8 +85,9 @@ stateDiagram-v2
     Resolved --> [*]
 ```
 
-A request that is put back after the caller has hung up becomes a callback. If the account has no phone number, there's
-nobody to call back, so the request is closed.
+The number to call is the one on a verified caller's account, or one that a caller on the phone has left with the
+assistant. If an associate puts a request back after the caller has hung up, it becomes a callback even without a
+number, because somebody has already started on it and a colleague has to finish it.
 
 The desk shows who is calling and whether they were verified, the reason, the change that is ready to approve, their
 records, and the policy passages behind it. All of that comes from the API's own data. The one thing the model wrote is
@@ -101,7 +103,7 @@ Everything is in one table, `voicecalls`, as JSON documents:
 | What | Partition | Kept |
 |---|---|---|
 | Calls: when, who, what was decided, timings | `call:<date>` | For `RETENTION_DAYS`, 30 by default |
-| The key that the agent uses for a call, only as a hash | `reference` | As long as the call |
+| The key that the agent uses for a call, only as a hash | `reference` | Until the call ends |
 | What was proposed, how the caller agreed, and the reference number | `proposal:<call>` | As long as the call |
 | The audit trail | `audit:<call>` | As long as the call |
 | What was said in a web call | `transcript:<call>` | Not at all, unless you set `TRANSCRIPT_RETENTION_DAYS` |
@@ -140,9 +142,9 @@ kinds of events as Foundry and calls the same tools, so only the model and the s
 | The voice agent, in a web call | "We lost our assistant. Please stay on the line while we get an associate." | The call stays open and goes to the queue. |
 | A tool | A short wait | The agent tries once more, then gets a person. A change can't happen twice. |
 | Table Storage | New calls don't start, and the assistant can't look anything up or change anything | The API logs errors. More than five in half an hour set off an alert. `/readyz` shows whether storage answers. |
-| The API, during an update | Web calls end. In a phone call, a tool can fail for a moment. | Calls are closed properly. Callers who were waiting for a person get a callback. |
+| The API, during an update | Web calls end. In a phone call, a tool can fail for a moment. | Calls are closed properly. Callers who were waiting for a person get a callback, if there's a number to call. |
 | The associate's page | "Kim Akers had to leave the call. Another associate will be with you soon." | After 15 seconds without the page, the call goes back to the queue. |
-| Nobody picks up for 10 minutes | "Nobody is free right now. We'll call you back at the number on your account." | The request becomes a callback. If that happens to more than two callers in half an hour, there's an alert. |
+| Nobody picks up for 10 minutes | "Nobody is free right now. We'll call you back at the number on your account." Without a number, it ends with "Please try again later." | The request becomes a callback, or is closed if there's no number to call. If that happens to more than two callers in half an hour, there's an alert. |
 | The caller's connection | The call is over | Without a yes, nothing has changed. |
 
 [Operations](operations.md#alerts) says what to do about each alert.
@@ -150,8 +152,8 @@ kinds of events as Foundry and calls the same tools, so only the model and the s
 ## Why there is one replica
 
 Who is on the line, what was said, and which desks are open is in the memory of the process. That keeps the design
-small, and one replica handled [100 web calls at once](../scripts/perf/README.md) in a load test. The price is that an
-update ends the web calls of that moment. Phone calls carry on, because their state is in storage.
+small, and in a load test on an Apple M5 Pro, one replica handled [100 web calls at once](../scripts/perf/README.md).
+The price is that an update ends the web calls of that moment. Phone calls carry on, because their state is in storage.
 
 [More than one replica](production-readiness.md#more-than-one-replica) explains what has to change if you need a second
 one.

@@ -7,7 +7,8 @@ inspected, or to get a rental car while theirs is in the shop.
 python scripts/select_scenario.py insurance-claims
 ```
 
-Emma can open a claim, but she can't turn one down. Whenever the rules don't allow her to open it, a person looks at it.
+Emma can open a claim, but she can't turn one down. Whenever the rules don't allow her to open it, a person looks at it,
+unless there's a claim for that car and day already.
 
 ## Who decides
 

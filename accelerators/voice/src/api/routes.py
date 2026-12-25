@@ -132,7 +132,7 @@ def config(request: Request, here: Here, who: CallerId) -> dict[str, Any]:
     return {
         **{k: meta[k] for k in ("company", "assistant", "title", "industry", "summary", "greeting")},
         "account": {k: meta["account"][k] for k in ("label", "example")},
-        "actions": {name: spec["label"] for name, spec in pack.actions.items()},
+        "actions": _labels(pack.actions),
         "speaks": here.config.backend == FOUNDRY, "phone_number": here.config.phone_number,
         "keeps_transcripts": here.config.transcript_days > 0,
         "roles": sorted(user.roles) if user else [],
@@ -140,9 +140,13 @@ def config(request: Request, here: Here, who: CallerId) -> dict[str, Any]:
     }
 
 
+def _labels(entries: dict[str, dict[str, Any]]) -> dict[str, str]:
+    return {name: entry["label"] for name, entry in entries.items()}
+
+
 def _demo(pack: Pack) -> dict[str, Any]:
     accounts = {account["id"]: account for account in pack.seed()[0]}
-    return {"suggestions": pack.demo["suggestions"],
+    return {"suggestions": pack.demo["suggestions"], "reasons": _labels(pack.reasons), "resolutions": RESOLUTIONS,
             "callers": [{**{k: accounts[caller["account"]][k] for k in ("id", "name", "code")},
                          "about": caller["about"], "try": caller["try"]} for caller in pack.demo["callers"]]}
 
@@ -194,7 +198,7 @@ def desk_setup(here: Here, user: Associate) -> dict[str, Any]:
     meta = here.engine.pack.meta
     return {"user": _person(user), "company": meta["company"], "assistant": meta["assistant"],
             "time_zone": meta["timeZone"], "account": meta["account"], "resolutions": RESOLUTIONS,
-            "queues": {name: spec["label"] for name, spec in meta["queues"].items()}, "demo": here.config.demo,
+            "queues": _labels(meta["queues"]), "reasons": _labels(here.engine.pack.reasons), "demo": here.config.demo,
             "actions": {name: {"label": spec["label"], "params": spec.get("params", {})}
                         for name, spec in meta["actions"].items()}}
 
@@ -279,7 +283,7 @@ def supervisor_setup(here: Here, user: Supervisor) -> dict[str, Any]:
                         for name, spec in meta["actions"].items()},
             "limits": {name: {k: spec.get(k) for k in ("label", "max", "unit")}
                        for name, spec in meta.get("limits", {}).items()},
-            "reasons": {name: spec["label"] for name, spec in here.engine.pack.reasons.items()},
+            "reasons": _labels(here.engine.pack.reasons),
             "resolutions": RESOLUTIONS, "keeps_transcripts": here.config.transcript_days > 0,
             "demo": here.config.demo, "max_live_calls": here.config.max_live_calls}
 

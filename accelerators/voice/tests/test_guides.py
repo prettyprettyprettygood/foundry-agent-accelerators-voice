@@ -72,15 +72,17 @@ async def test_your_own_system_works_for_a_whole_call(tmp_path):
 
 
 def test_the_scenario_in_the_guide_works(tmp_path):
-    for name in ("evals", "scenarios", "scripts", "src", "tests"):
-        shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy(ROOT / "pyproject.toml", tmp_path)
+    here = tmp_path / "accelerators" / "voice"
+    shutil.copytree(ROOT, here, ignore=shutil.ignore_patterns(".*", "__pycache__", "results", "node_modules", "venv"))
 
     page = (ROOT / "docs" / ADAPT).read_text(encoding="utf-8")
     for path, text in re.findall(r"^`(scenarios/city-power/\S+)`.*?^```\w+\n(.*?)^```", page, re.M | re.S):
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / path).write_text(text, encoding="utf-8")
-    packs = tmp_path / "tests" / "test_packs.py"
+        (here / path).parent.mkdir(parents=True, exist_ok=True)
+        (here / path).write_text(text, encoding="utf-8")
+    overview, row = here / "scenarios" / "README.md", code(ADAPT, "Write the scenario", "markdown")[-1]
+    table, rest = overview.read_text(encoding="utf-8").split("|\n\n", 1)
+    overview.write_text(f"{table}|\n{row}\n{rest}", encoding="utf-8")
+    packs = here / "tests" / "test_packs.py"
     tables, cases = packs.read_text(encoding="utf-8"), code(ADAPT, "Write the scenario")[1:]
     for name, rows in zip(("RULES", "LIMITS"), cases, strict=True):
         assert f"\n{name} = {{\n" in tables
@@ -88,11 +90,16 @@ def test_the_scenario_in_the_guide_works(tmp_path):
     packs.write_text(tables, encoding="utf-8")
 
     checks, demo = code(ADAPT, "Check it", "bash")
-    said = {command: follow(command, tmp_path) for command in [*lines(checks), lines(demo)[0]]}
+    said = {command: follow(command, here) for command in [*lines(checks), lines(demo)[0]]}
     assert "5 scenarios are fine" in said["python scripts/select_scenario.py --check"]
     conversation = same_reference(code(ADAPT, "Check it", "text")[0]).split("\n")
     printed = same_reference(said["python evals/run_evals.py --pack city-power --show"]).split("\n")
     assert {line for line in conversation if line} <= {line.strip() for line in printed}
+
+    rules = here / "scenarios" / "city-power" / "rules.py"
+    rules.write_text(rules.read_text(encoding="utf-8").replace("MOST_DAYS = 14", "MOST_DAYS = 100"), encoding="utf-8")
+    with pytest.raises(AssertionError, match="refuse PAY-1.1"):
+        follow("pytest -k city-power", here)
 
 
 def lines(block: str) -> list[str]:

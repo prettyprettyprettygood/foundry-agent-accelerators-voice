@@ -7,7 +7,7 @@ Fixes, new scenarios and clearer docs are welcome.
 You need Python 3.11 or later. Run everything from `accelerators/voice`.
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv                    # on Windows: python -m venv .venv
 source .venv/bin/activate                # on Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
 python -m playwright install chromium    # the browser for the tests of the pages

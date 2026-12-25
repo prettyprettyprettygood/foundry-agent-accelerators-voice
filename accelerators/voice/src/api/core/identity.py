@@ -1,4 +1,5 @@
-"""Who is calling. The code never reaches the model on browser calls, and arrives as a secret reference on phone calls.
+"""Who is calling. A code from the keypad never reaches the model: the page sends it straight to us, and on the phone
+Foundry fills it in when it calls our tool.
 
 Attempts are counted before the code is checked, so parallel guesses can't outrun the limits. Replies never say which
 part was wrong, whether the account exists, or whether it is locked.

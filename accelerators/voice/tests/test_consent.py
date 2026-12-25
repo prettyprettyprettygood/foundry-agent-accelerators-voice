@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from core.consent import EARLY, MOVED_ON, NOT_READ, Witness, covers
+from core.consent import EARLY, MOVED_ON, NOT_READ, Agreement, Witness, covers
 from core.replies import NO, UNCLEAR, YES
 
 READ_BACK = "I'll cancel order S O, 4 8 2 1 5, the Trail 3 helmet, and refund $89 to your Visa. Should I go ahead?"
@@ -119,6 +119,23 @@ def test_an_interrupted_read_back_was_not_heard():
     ears.assistant(READ_BACK, seconds=8, finished=False)
     ears.caller("Yes.")
     assert ears.verdict() == NOT_READ
+
+
+def test_what_was_said_instead_of_the_read_back_is_kept():
+    """Otherwise nobody could tell why callers have to hear it again."""
+    ears = Ears()
+    ears.assistant("How can I help?")
+    ears.time += 1
+    ears.witness.ask("P1")
+    ears.caller("Yes.")
+    assert ears.witness.agreement("P1", READ_BACK, 0) == Agreement(NOT_READ)
+    ears.time += 1
+    ears.assistant("I'll cancel the helmet for you, okay?")
+    ears.time += 1
+    ears.caller("Yes.")
+    ears.time += 1
+    ears.assistant("One moment, please.")
+    assert ears.witness.agreement("P1", READ_BACK, 0) == Agreement(NOT_READ, "I'll cancel the helmet for you, okay?")
 
 
 def test_the_last_answer_wins():

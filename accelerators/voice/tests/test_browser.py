@@ -248,6 +248,8 @@ async def test_a_restart_ends_the_call_but_not_the_work(browser):
             await expect(kim.locator("#tickets")).not_to_contain_text("On the line")
             await expect(sam.locator("#said")).to_contain_text("call has ended.")
             await expect(sam.locator("#happened")).to_contain_text("Service stopped")
+            for steps in (caller.locator("#steps"), sam.locator("#happened")):
+                await expect(steps).to_contain_text("Caller asked for a person")  # the reason, in the desk's words
             for page in (kim, sam):
                 await expect(page.locator("#toasts")).to_be_empty()
                 await accessible(page)
@@ -433,6 +435,26 @@ async def test_the_supervisor_only_sees_numbers_that_are_true(browser):
         await expect(sam.locator("#toasts")).to_contain_text("error 503")
         async with sam.expect_response(lambda answer: answer.url.endswith("overview?hours=168") and answer.ok):
             await sam.clock.run_for(5000)
+
+
+async def test_the_supervisor_sees_why_a_yes_did_not_count(browser, tmp_path):
+    """The model says it in its own words, so nobody can be sure what the caller agreed to. The button is still safe."""
+    async with (voice_service(tmp_path) as (service, backend), running(backend=backend, gate=gate()) as center,
+                someone(browser, SAM) as sam):
+        service.tools_at, mine = center.base, "I'll cancel the helmet for you, okay?"
+        service.says = lambda text: mine if text.endswith("Should I go ahead?") else text
+        caller = await center.call()
+        await caller.hears()
+        await caller.verify("AW-10427", SAMPLE)
+        assert await caller.says("Cancel my helmet order") == mine
+        assert await caller.says("Yes, please") == mine
+        await sam.goto(f"{center.base}/supervisor")
+        await sam.locator("#calls button").click()
+        await expect(sam.locator("#happened")).to_contain_text("Allowed by policy: Cancel order")
+        await expect(sam.locator("#happened")).to_contain_text(f"something interrupted it: “{mine}”")
+        request, = [message["proposal"] for message in caller.seen if message["type"] == "proposal"]
+        await caller.send("confirm", proposal_id=request["id"])
+        await caller.until("proposal", proposal__status="executed")
 
 
 async def test_sound_goes_both_ways_and_stops_when_the_caller_talks(browser, tmp_path):

@@ -33,7 +33,7 @@ class Call {
     this.reader = aloud ? new Reader() : null;
     this.captions = new Captions({ assistant: setup.assistant, caller: "You", associate: "Associate" }, "caller");
     this.keypad = new Keypad({ onCode: (code) => this.press("code", { code }), onCancel: () => this.press("keypad_cancel") });
-    this.steps = new Steps(setup);
+    this.steps = new Steps({ ...setup, ...setup.demo });
     $("#talk").before(this.captions.list, this.captions.spoken);
     $("#dock").replaceChildren(this.keypad.element);
     $("#steps").replaceChildren(this.steps.element);

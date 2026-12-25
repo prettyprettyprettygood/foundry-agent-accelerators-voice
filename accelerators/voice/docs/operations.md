@@ -21,12 +21,12 @@ group=$(azd env get-value AZURE_RESOURCE_GROUP)
 
 ### Find one call
 
-Every call has an ID such as `261224-7KQ2MD`, which begins with the date. The supervisor page lists the calls, and
-**Details** shows each step: who was verified, what was proposed, who agreed, and why something went to a person. The
-API writes the same ID into its log when a call fails.
+Every call has an ID such as `261224-7KQ2MD`, which begins with the date. The supervisor page lists the calls. Select
+one, and **What happened** shows each step: who was verified, what was proposed, who agreed, and why something went to a
+person. The API writes the same ID into its log when a call fails.
 
-For a call from the web page, the details also have a **Conversation ID**. That's Foundry's name for the call. To see
-what the model did, run this in Application Insights, under **Logs**:
+A call from the web page also has a **Conversation ID** there. That's Foundry's name for the call. To see what the model
+did, run this in Application Insights, under **Logs**:
 
 ```kusto
 let session = toscalar(
@@ -52,7 +52,7 @@ change is in the audit trail.
 | To | Do this | What happens |
 |---|---|---|
 | Stop all changes by the assistant | Turn off "Ava makes changes" | From that moment every request waits for an associate, also in calls that are going on |
-| Stop one kind of change | Set it to "Always with approval" | The same, for this kind only |
+| Stop one kind of change | Set it to "With approval" | The same, for this kind only |
 | Allow only smaller amounts | Lower the limit | Anything above it waits for an associate |
 | Stop the assistant from talking to callers | Turn off "Ava answers calls" | New web calls go to associates at once. Phone calls are still answered, but the assistant hands them over at once. Calls that are going on carry on |
 
@@ -169,7 +169,7 @@ front of it.
 ### Nobody picks up
 
 These callers waited ten minutes on the web page. They were told that somebody will call them back, or to try again
-later if their account has no number.
+later if they weren't verified or their account has no number.
 
 1. Somebody has to open `/desk` and take calls. "Ring for new calls" makes the page ring.
 2. Call back the people in the group "To call back".
@@ -191,7 +191,8 @@ only.
 2. If the tools are quick, open the agent's **Monitor** tab in Foundry. It shows separately how long speech recognition,
    the model and the voice take.
 3. If it's the model, try `gpt-realtime-2.1-mini` in a second environment and [compare the
-   runs](evaluation.md#compare-runs). A region closer to your callers may help too.
+   runs](evaluation.md#compare-runs). Four regions don't have it, and Microsoft may process its speech anywhere in the
+   world: see [`VOICE_MODEL`](options.md). A region closer to your callers may help too.
 
 ### The API logs errors
 
@@ -210,9 +211,29 @@ ContainerAppConsoleLogs
 | `POST /api/… failed, error id by3qgbez` | Somebody saw "Something went wrong on our side" with this ID. The traceback follows. |
 | `tool … failed` | See [Tools fail](#tools-fail). |
 | `delete_old failed and will be tried again in a minute` | Old calls aren't deleted while this goes on. If it lasts, you keep data longer than you promised. |
-| `call … failed` | Something broke on our side and ended the call. The desk has a ticket for it, and the caller gets a callback if their account has a number. |
+| `call … failed` | Something broke on our side and ended the call. If there's a number to call, the desk has a callback for it. If not, the caller was asked to try again later. |
 | `call … couldn't be closed properly` | The call still counts as open. Housekeeping closes it a little later. |
 | `ignored an event that wasn't in the expected shape` | Foundry sends something new. Update `azure-ai-projects` and run the [live calls](evaluation.md#live). |
+
+### The assistant reads the same thing out again
+
+No alert tells you about this one. Callers say yes, and hear the whole request again instead of "That's done."
+
+In calls from the web page, the API compares what the assistant read out with what the caller answered. If it can't tell
+that the caller agreed to exactly this, it changes nothing and has the assistant ask again. Once in a while that's
+right: people do answer too early. The workbook shows how often it happens and why, under "Answers to a read-back that
+didn't count as a yes". For a single call, [**What happened**](#find-one-call) on the supervisor page has the reason and
+the words in question.
+
+| Reason in the workbook | What happened | What to do if it happens often |
+|---|---|---|
+| not read back word for word | The model used its own words, or the caller or a noise interrupted it | See what the assistant said instead. If the model changes the sentence, make step 5 of the goal in `src/agent/base_instructions.md` stricter or try another model, and run the [live calls](evaluation.md#live) before and after. If the sentence just stops, see "The assistant stops in the middle of a sentence" in [Troubleshooting](troubleshooting.md#calls-from-the-web-page). |
+| answered before the end | The caller said yes while the assistant was still reading | Shorten that read-back in the scenario's `rules.py`. |
+| the yes was to something else | The assistant had asked another question in between, or the caller had said no first | Read a few of these calls. The assistant may be asking two things at once. |
+| not a clear yes | "I guess so", a yes with a condition, or another language | These callers only hear "Just to be sure, should I go ahead?". If yours say yes in words that the API doesn't know, add them to `src/api/core/replies.py`, with a case in `tests/test_replies.py`. |
+
+The button on the caller's screen works whatever the assistant said, because the page shows the whole request next to
+it.
 
 ## Release a change
 
@@ -227,7 +248,7 @@ one of them, the assistant may follow instructions that the API doesn't know.
 
 1. Run `pytest` and `python evals/run_evals.py` first. They need no Azure.
 2. Wait until nobody is under "On the line now" on the supervisor page. A new version of the API ends the web calls that
-   are going on. Callers who were waiting for a person get a callback if their account has a number.
+   are going on. Callers who were waiting for a person get a callback if there's a number to call.
 3. Deploy.
 4. Make the short set of live calls: `python evals/run_evals.py --live --tier smoke`. They need `DEMO_MODE`, use the
    real model, and put the sample data back.
@@ -260,9 +281,10 @@ agent gets a new version with the old content.
 | 100 new voice connections a minute | [Foundry's quota](https://learn.microsoft.com/azure/ai-services/speech-service/speech-services-quotas-and-limits), shared by all voice agents in the Foundry resource | Callers lose the assistant at the start of the call |
 | 60 minutes for each call | Foundry | The session ends |
 
-One replica with 1 vCPU used 14 % of a processor core with 20 calls in our [load test](../scripts/perf/README.md), so
-there's room to raise `MAX_LIVE_CALLS`. Raise it in steps, and watch the container app's CPU. More replicas need a
-change in the code first: [Production readiness](production-readiness.md) says which.
+In our [load test](../scripts/perf/README.md), 20 calls used 14 % of one core of an Apple M5 Pro. We haven't measured a
+cloud vCPU, which is probably slower. There should be room to raise `MAX_LIVE_CALLS`, but do it in steps and watch the
+container app's CPU. More replicas need a change in the code first: [Production readiness](production-readiness.md) says
+which.
 
 Foundry doesn't limit the calls at the same time, only the new ones. The **Monitor** tab shows how much of the quota you
 use, and **Request quota** next to it asks for more. There's a limit on tokens too, which grows with that quota.

@@ -36,8 +36,9 @@ def wait_until_started(values: Mapping[str, str]) -> None:
         return "" if newest == ready else f"{newest} hasn't started. Until it does, {ready or 'nothing'} answers"
 
     if problem := wait(started, STARTING):
-        stop(f"The new version isn't running: {problem}. Its log says why:\n"
-             f"  az containerapp logs show --name {app} --resource-group {group} --type system")
+        show = f"  az containerapp logs show --name {app} --resource-group {group} --type"
+        stop(f"The new version isn't running: {problem}. The log of the app or of the platform says why:\n"
+             f"{show} console\n{show} system")
 
 
 def wait_until_answering(url: str, scenario: str) -> None:

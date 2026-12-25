@@ -97,7 +97,7 @@ doesn't use.
 |---|---|---|
 | Who can call | People in your tenant, unless you [open the page to everyone](security.md#a-caller-page-for-the-public) | Anyone who has the number |
 | Verification code | Typed on the page's keypad, straight to the API | Typed on the phone's keypad. Foundry keeps it from the model and fills it in when it calls our tool |
-| The caller's yes | The API checks what the assistant read back and what the caller answered | The assistant reports the yes. The API only makes sure that there was time to say it |
+| The caller's yes | The API checks what the assistant read back and what the caller answered | The assistant reports the yes. The API only refuses one that comes in the first two seconds |
 | Changes | As the scenario and the supervisor allow | Actions that the pack marks with `"phone": "assist"` always go to an associate, such as sending an order to another address |
 | Getting a person | An associate joins the same call | A transfer or a callback |
 | Supervisor | Can read along and take over | Sees the steps and decisions. The conversation itself doesn't pass through the API |

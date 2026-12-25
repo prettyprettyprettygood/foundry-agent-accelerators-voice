@@ -137,6 +137,20 @@
     },
     {
       "type": 3,
+      "name": "rejected",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Answers to a read-back that didn't count as a yes (calls from the web page)",
+        "query": "customMetrics\n| where name == \"voice.rejected_answers\"\n| extend why = tostring(customDimensions.why)\n| extend because = case(why == \"not_read\", \"not read back word for word\", why == \"early\", \"answered before the end\", why == \"moved_on\", \"the yes was to something else\", \"not a clear yes\")\n| summarize answers = sum(valueSum) by because\n| order by answers desc",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 3,
       "name": "tools",
       "customWidth": "50",
       "content": {
@@ -165,6 +179,20 @@
     },
     {
       "type": 3,
+      "name": "exceptions",
+      "customWidth": "50",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Exceptions",
+        "query": "exceptions\n| summarize times = count(), last_seen = max(timestamp) by cloud_RoleName, type, outerMessage\n| top 20 by times",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 3,
       "name": "tokens",
       "customWidth": "50",
       "content": {
@@ -185,19 +213,6 @@
         "version": "KqlItem/1.0",
         "title": "Cost per call as Foundry estimates it (not your bill)",
         "query": "union dependencies, requests\n| mv-expand part = bag_keys(customDimensions) to typeof(string)\n| where part startswith \"microsoft.foundry.voice.estimated_cost\"\n| summarize cost = max(todouble(customDimensions[part])) by operation_Id, part\n| where isnotnull(cost)\n| summarize calls = count(), average = round(avg(cost), 4), highest = round(max(cost), 4), total = round(sum(cost), 2) by part\n| order by total desc",
-        "timeContextFromParameter": "TimeRange",
-        "queryType": 0,
-        "resourceType": "microsoft.insights/components",
-        "visualization": "table"
-      }
-    },
-    {
-      "type": 3,
-      "name": "exceptions",
-      "content": {
-        "version": "KqlItem/1.0",
-        "title": "Exceptions",
-        "query": "exceptions\n| summarize times = count(), last_seen = max(timestamp) by cloud_RoleName, type, outerMessage\n| top 20 by times",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
         "resourceType": "microsoft.insights/components",

@@ -26,7 +26,7 @@ default.
 
 | Setting | Default | Values | What it changes |
 |---|---|---|---|
-| `VOICE_MODEL` | `gpt-realtime-2.1` | a managed speech-to-speech model, such as `gpt-realtime-2.1-mini` | The model that listens and answers. In `southcentralus`, `westcentralus`, `westus` and `westus3` the default is `gpt-realtime-2.1-datazone`, because those regions offer nothing else. The choice affects [cost](cost.md#what-you-can-change) and [where speech is processed](privacy.md#where-speech-is-processed). |
+| `VOICE_MODEL` | `gpt-realtime-2.1` | a managed speech-to-speech model, such as `gpt-realtime-2.1-mini` | The model that listens and answers. In `southcentralus`, `westcentralus`, `westus` and `westus3` the default is `gpt-realtime-2.1-datazone`, because those regions offer no other one. The choice affects [cost](cost.md#what-you-can-change) and [where speech is processed](privacy.md#where-speech-is-processed). |
 | `VOICE_AGENT_NAME` | none | up to 63 letters, digits and hyphens | The agent's name in Foundry. Empty means the scenario's own name, such as `adventure-works-voice`. With a name of your own, a [change of scenario](customization.md#switch-to-another-scenario) updates the same agent and keeps its phone number. |
 | `MAX_AI_MINUTES` | `20` | 1 to 55 | How long a caller in the browser can talk to the assistant before a person is asked to take over. Foundry ends any session after 60 minutes. |
 | `MAX_LIVE_CALLS` | `20` | 1 to 200 | How many callers can be on the web page at once. The next one is told that all lines are busy. Phone calls don't count, because their audio doesn't pass through the API. Every call, phone or browser, uses a connection from your [Foundry resource's quota](operations.md#capacity). |
@@ -46,8 +46,8 @@ Leave these empty for browser calls only. [telephony.md](telephony.md) has the s
 
 | Setting | Default | Values | What it changes |
 |---|---|---|---|
-| `RETENTION_DAYS` | `30` | 1 to 365 | Days to keep a call with its audit trail, requests and ticket. |
-| `TRANSCRIPT_RETENTION_DAYS` | `0` | 0 to 365 | Days to keep what was said in browser calls. `0` means it's never stored. A transcript is deleted with its call, so more than `RETENTION_DAYS` has no effect. |
+| `RETENTION_DAYS` | `30` | 1 to 365 | Days to keep a call with its audit trail, requests and ticket. When callers ask, the assistant tells them the number in passage CAL-1.2 of the scenario's `knowledge/calls.md`, so change it there too. |
+| `TRANSCRIPT_RETENTION_DAYS` | `0` | 0 to 365 | Days to keep what was said in browser calls. `0` means it's never stored. A transcript is deleted with its call, so this can't be more than `RETENTION_DAYS`. The API doesn't start if it is. |
 | `STORAGE_SKU` | `Standard_LRS` | `Standard_LRS`, `Standard_ZRS` | Copies of your data in one datacenter, or in three availability zones. Set it before the first `azd up`. An existing account needs a [conversion](https://learn.microsoft.com/azure/storage/common/redundancy-migration#perform-a-conversion), which Azure does separately. |
 
 ## Azure

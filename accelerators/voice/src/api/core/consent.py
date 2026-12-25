@@ -131,7 +131,7 @@ class Witness:
                 read = [t for t in reversed(self._assistant) if since is not None and t.started >= since
                         and t.finished and covers(read_back, t.text or "")]
                 if not read:
-                    return Agreement(NOT_READ)
+                    return Agreement(NOT_READ, self._said_instead(since))
                 # Saying it all again after the yes ("Sure, I'll cancel order ...") doesn't take the yes back.
                 heard = next((t for t in read if self._replies_to(t)), read[0])
                 replies = self._replies_to(heard)
@@ -146,6 +146,12 @@ class Witness:
                 if remaining <= 0:
                     return Agreement(UNCLEAR, heard.text)
                 self._changed.wait(remaining)
+
+    def _said_instead(self, since: float | None) -> str | None:
+        """What the caller answered to. It shows operators how the model strays from the read-back."""
+        answered = self._caller[-1].started if self._caller else self._clock()
+        said = [t.text for t in self._assistant if since is not None and since <= t.started <= answered and t.text]
+        return said[-1] if said else None
 
     def _replies_to(self, heard: Turn) -> list[Turn]:
         """What the caller has said since then."""

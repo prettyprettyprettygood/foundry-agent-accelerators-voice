@@ -12,8 +12,8 @@ asked for, what was decided, and who agreed.
 |---|---|---|---|
 | Customers and their records | Table Storage, or [your own system](customization.md#connect-your-own-system) | Until you delete them | Associates, for every caller who needs a person. The assistant and the caller, after verification |
 | Each call: time, account, how the caller was verified, the assistant's one-sentence summary, response times | Table Storage | `RETENTION_DAYS`, 30 by default | Supervisors. Associates see it on tickets |
-| The audit trail of the call: every lookup, decision, change and person. It includes the first 200 characters of questions about policy, and up to 400 characters each of the sentence that was read back and of the caller's answer | Table Storage | Same as the call | Supervisors. Associates see it on tickets |
-| Requests for a person, with the notes of associates | Table Storage | Same as the call | Associates and supervisors |
+| The audit trail of the call: every lookup, decision, change and person. It includes the first 200 characters of questions about policy, and up to 400 characters each of what the assistant read back and what the caller answered | Table Storage | Same as the call | Supervisors. Associates see it on tickets |
+| Requests for a person, with the notes of associates, and the number that a caller leaves for a callback | Table Storage | Same as the call | Associates and supervisors |
 | Transcripts | Nowhere by default. With `TRANSCRIPT_RETENTION_DAYS`, in Table Storage, for calls from the browser | That many days | Supervisors |
 | Audio | Nowhere | | |
 | Changes to the supervisor's settings, with names | Table Storage | `RETENTION_DAYS` | Supervisors |
@@ -51,7 +51,8 @@ az monitor log-analytics workspace table update --resource-group <group> --works
   --name AppDependencies --retention-time 30 --total-retention-time 30
 ```
 
-Do the same for `AppRequests`, `AppTraces` and `AppExceptions`.
+Do the same for `AppGenAIContent`, which gets the messages and tool arguments if there are any, and for `AppRequests`,
+`AppTraces`, `AppEvents` and `AppExceptions`.
 
 ### What Microsoft keeps
 
@@ -105,8 +106,11 @@ azd env set TRANSCRIPT_RETENTION_DAYS 14
 azd up
 ```
 
+The caller page then says so by itself. The assistant doesn't: when somebody asks what you keep, it answers with CAL-1.2
+from `knowledge/calls.md` in the scenario, so mention the transcript there too.
+
 Transcripts can't be kept longer than the calls. Supervisors read them in a call's details. Digits that a caller types
-on the keypad never appear in them, but everything a caller says does.
+on the keypad never appear in them. Everything that a caller says does, but long numbers are dots there too.
 
 Phone calls don't pass through the API, so it has no transcript of them. Foundry can keep the audio and the transcript
 of all calls if you set `store: true` in `src/agent/voice-agent.yaml`. It then keeps them for 60 days, and the details
@@ -116,7 +120,8 @@ states only allow recordings that everybody on the call knows about, or has agre
 ## Find or delete a customer's data
 
 There is no page for it. All calls of an account are in the table `voicecalls` of the storage account, under
-`call:<date>`, and each call has its account number in `account`.
+`call:<date>`. The column `data` of each call has its account number, as `account` in the JSON. The table can't be
+filtered by it, so go through all calls.
 
 - **To delete a customer**, delete the account and the records in your system. The calls disappear after
   `RETENTION_DAYS`. If you need it sooner, delete the entries of each call. `purge` in `src/api/core/calls.py` shows

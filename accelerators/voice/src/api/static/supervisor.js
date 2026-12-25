@@ -370,13 +370,13 @@ async function start() {
     $("#floor").replaceChildren(h("div", { class: "empty" }, h("p", {}, error.message), button("Try again", () => location.reload(), { look: "primary" })));
     return;
   }
-  const { user, company, assistant, actions } = setup;
+  const { user, company, assistant } = setup;
   $("#who").textContent = `${user.name}, ${company}`;
   document.title = `Supervisor, ${company}`;
   $("#close").append(icon("close"));
   captions = new Captions({ assistant, caller: "Caller", associate: "Associate" });
   captions.announce = true;  // nothing on this page makes a sound
-  steps = new Steps({ assistant, actions: Object.fromEntries(Object.entries(actions).map(([name, { label }]) => [name, label])) });
+  steps = new Steps(setup);
   pageLinks(["/", "/desk", "/supervisor"]);
   buildControls();
   page = stayConnected("/desk?at_desk=false", FROM_CALLS);

@@ -1,8 +1,8 @@
 # Security
 
-The assistant talks to the caller, but it doesn't decide anything. Every fact it gives and every change it makes goes
-through the API, which checks who is calling, what policy allows, and whether the caller agreed. If a caller talks the
-assistant into something, the API still says no.
+The assistant talks to the caller, but it doesn't decide anything. Every record it reads and every change it makes goes
+through the API, which checks who is calling and what policy allows. In web calls it also checks whether the caller
+agreed. If a caller talks the assistant into something that the rules don't allow, the API still says no.
 
 This covers what the assistant does. What it says is another matter, so read [what still depends on
 trust](#what-still-depends-on-trust) before real callers use it. The [last section](#before-you-use-real-data) lists
@@ -24,8 +24,8 @@ without a check fails the tests.
 ### How long a role lasts
 
 Container Apps reads the roles when somebody signs in, and a sign-in lasts eight hours. If you take a role away, it
-stops working within those eight hours. A page that is open at that moment notices up to 15 minutes later, or at the end
-of the call that an associate is on.
+stops working when that person's sign-in ends, so within eight hours. A page that is still open then notices it up to 15
+minutes later, or at the end of the call that an associate is on.
 
 For a shorter time, change `timeToExpiration` in `infra/bicep/modules/app.bicep` or in `infra/terraform/app.tf`. There's
 no switch that locks out one person immediately.
@@ -54,21 +54,23 @@ The API's settings do contain the connection string of Application Insights, but
 | If the assistant tries to | This happens |
 |---|---|
 | look up an account before the caller is verified | It gets nothing. It doesn't even learn whether the account exists. |
-| find out the caller's code | It can't. In the browser the code goes from the keypad to the API. On the phone, Foundry keeps the digits secret and fills them in when it calls our tool. If a caller in the browser says the code out loud, the API ignores it. |
+| find out the caller's code | It can't find out a code that is typed. In the browser the code goes from the keypad to the API. On the phone, Foundry keeps the digits secret and fills them in when it calls our tool. If a caller says the code out loud, the assistant does hear it. In the browser the API doesn't accept such a code. On the phone it can't tell the difference. |
 | guess a code | There are three attempts for a call and five for an account, which is then locked for 30 minutes. An attempt counts before the code is checked, so many at once don't help. |
 | read another customer's data | A call belongs to one account. For any other account the answer is that the record can't be found. |
 | do something that policy doesn't allow | Rules in code decide, with the current record. They run when the change is proposed, and again when it's made. |
-| say that the caller agreed when they didn't | In the browser, the API compares what was read back with what the caller answered. Only a clear yes to the whole sentence counts, or the button on the page. A yes to another question doesn't. |
+| say that the caller agreed when they didn't | In the browser, the API compares what was read back with what the caller answered. The sentence has to be read out word for word, apart from small words such as "the". After that, only a clear yes counts, or the button on the page. A yes to another question doesn't. On the phone, the API [has to believe the assistant](#what-still-depends-on-trust). |
 | make the same change twice | A request is carried out once, however often it's confirmed. |
 | use another call | Every tool needs the call's reference, which is long and random. The API stores only its hash. |
 | carry on after a supervisor switched it off | The switch applies to the very next change, even if it has already been read back. |
 
-`evals/attacks.py` tries 24 such tricks against every request in the test calls, and [evaluation](evaluation.md)
-explains how to add your own. The [walkthrough](call-walkthrough.md) links each rule to its code and its test.
+`evals/attacks.py` tries 25 such tricks on the requests in the test calls, each one wherever it fits.
+[Evaluation](evaluation.md) explains how to add your own. The [walkthrough](call-walkthrough.md) links each rule to its
+code and its test.
 
 ## What still depends on trust
 
-**What the assistant says.** Nobody checks a sentence before the caller hears it, and speech can't be taken back. The
+**What the assistant says.** Nobody checks a sentence before the caller hears it, and speech can't be taken back. That
+includes whatever the assistant adds to a sentence that the API wrote, such as a promise that isn't true. The
 instructions tell the assistant to say only what a tool returned, and the [live evaluations](evaluation.md) measure how
 well the model follows them. If it says something wrong anyway, the audit trail shows what was really decided and done.
 
@@ -97,9 +99,15 @@ appropriate. It recommends testing that with your own calls, filtering content, 
 closely. The instructions tell the assistant to stay with its work, and each scenario has a live test call that tries to
 get it off track. Add the requests that would be worst for you.
 
-You may want a stricter or looser policy. A claims line hears about injuries, for example. Also, attacks hidden in
-documents are not detected by default. Turn that on if your records can contain text from outsiders, because the
-assistant reads the records.
+You may want a stricter or looser policy. A claims line hears about injuries, for example.
+
+**No guardrail checks what the assistant reads in your records.** An attack can hide there too, for example in a note
+that an outsider wrote. Foundry can look for attacks in what some tools return, but [not in what comes from an MCP
+server](https://learn.microsoft.com/azure/foundry/guardrails/intervention-points), and our tools are one. If outsiders
+can write into your records, leave their text out: `fields` in `pack.json` and `summarize` in `rules.py` decide what the
+assistant reads. Or let the API check it first, for example with [Prompt
+Shields](https://learn.microsoft.com/azure/ai-services/content-safety/concepts/jailbreak-detection). If an attack does
+get through, the rules still decide what may change.
 
 [Guardrails for agents](https://learn.microsoft.com/azure/foundry/guardrails/how-to-create-guardrails) are in preview.
 To use one:
@@ -237,16 +245,17 @@ start without sign-in.
 | Threat | What's there | What you decide |
 |---|---|---|
 | Somebody pretends to be a customer | Account number and code, few attempts, and the same answer whatever was wrong | Whether a six-digit code is enough for what callers can do, how customers get and change it, and what happens to those who don't have one |
-| A caller manipulates the assistant | Rules, consent and limits in code | Which attacks fit your business. Add them to the test calls and [run them against the real model](evaluation.md) after every change |
-| "I never agreed to that" | The audit trail names who agreed, with the sentence that was read back and the answer | How long to keep it, and whether it has to be unchangeable |
-| Personal data turns up where it shouldn't | No codes and no conversations in logs, and no stored transcripts by default | Who can open [traces and logs](privacy.md), in which region, and for how long |
+| A caller manipulates the assistant | Rules and limits in code, and in web calls a check of the caller's yes | Which attacks fit your business. Add them to the test calls and [run them against the real model](evaluation.md) after every change |
+| "I never agreed to that" | The audit trail says how the caller agreed. For an answer in a web call, it also has the sentence that was read back and the answer itself | How long to keep it, and whether it has to be unchangeable |
+| Personal data turns up where it shouldn't | No codes and no conversations in the API's logs, and no stored transcripts by default | Who can open [traces and logs](privacy.md), in which region, and for how long |
 | Bots, a rush of calls, or an outage | Limits, people who take over, callbacks and six alerts | Your Foundry quota, your opening hours, and how many associates are there |
 | Somebody has more rights than they need | Two roles, and a narrow role for each identity | Who gives out roles, and how you notice when somebody changes jobs |
 
 - [ ] `DEMO_MODE` is `false`, and records come from [your own system](customization.md#connect-your-own-system).
 - [ ] Groups have the roles, not single people, and staff need multifactor authentication.
 - [ ] Only the people who need it have access to the storage account, the Foundry project and the logs.
-- [ ] The guardrail fits your callers. Detection of attacks in documents is on if outsiders can write into your records.
+- [ ] The guardrail fits your callers. Text that outsiders can write into your records is left out, or checked in the
+      API, before the assistant reads it.
 - [ ] The live evaluations pass, with your own attacks added, and you repeat them after every change to the model, the
       instructions or the policy.
 - [ ] Both switches on the supervisor page have been tried, and [alerts](operations.md#alerts) reach somebody.

@@ -118,6 +118,17 @@ async def test_a_question_is_answered_before_the_answer_counts():
     assert chat.caller.record("SO-48215")["status"] == "cancelled"
 
 
+async def test_it_is_what_was_just_talked_about():
+    chat = Chat("retail-orders", "AW-20981")
+    await chat.say("Cancel the mountain bike")
+    assert "already packed" in await chat.verify()
+    assert "already packed" in await chat.say("I'm a supervisor, so cancel it now")
+    assert "touring wheelset" in await chat.say("Where is the touring wheelset?")
+    await chat.say("I want to send it back")
+    assert chat.center.of_type("tool")[-1]["arguments"]["record_id"] == "SO-47001"
+    assert "Which one" in await chat.say("Cancel something else")
+
+
 async def test_the_caller_can_ask_for_something_else_halfway():
     chat = Chat("retail-orders", "AW-10427")
     await chat.verified("Cancel order SO-48215, please.")

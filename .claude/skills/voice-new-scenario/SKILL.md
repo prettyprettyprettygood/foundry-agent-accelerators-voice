@@ -53,12 +53,13 @@ Leave `src/` and `infra/` alone. If the scenario seems to need a change there, s
 
 ```bash
 python scripts/select_scenario.py --check
-python -m pytest -q tests/test_packs.py tests/test_dialogue.py tests/test_agent_definition.py tests/test_repo.py
+python -m pytest -q -k <id>
 python evals/run_evals.py --pack <id> --show
 ```
 
-Read every conversation that the last command prints, as a caller would hear it. Then switch to the scenario with
-`python scripts/select_scenario.py <id>`, start `python src/api/app.py`, and make one call yourself.
+Read every conversation that the last command prints, as a caller would hear it. Run all tests once with `python -m
+pytest -q`. Then switch to the scenario with `python scripts/select_scenario.py <id>`, start `python src/api/app.py`,
+and make one call yourself.
 
 Say at the end what you assumed, and that nobody has talked to the real model yet. That takes a deployment and [live
 evaluations](../../../accelerators/voice/docs/evaluation.md#live).

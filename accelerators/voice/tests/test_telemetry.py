@@ -54,7 +54,9 @@ def test_metrics_say_what_happened_and_nothing_about_who(center):
     reader = InMemoryMetricReader()
     meters = Meters(lambda: 3, provider=MeterProvider([reader]))
     caller = center.verified_call()
-    caller.agrees_to(caller.tool("propose_action", action="cancel_order", record_id="SO-48215"))
+    cancel = caller.tool("propose_action", action="cancel_order", record_id="SO-48215")
+    caller.tool("confirm_action", proposal_id=cancel["proposal_id"])  # before anything was read back
+    caller.agrees_to(cancel)
     boots = caller.tool("propose_action", action="start_return", record_id="SO-46002",
                         details={"item": "boots", "reason": "changed_mind"})
     ticket = caller.tool("request_handoff", reason="caller_request", summary="Casey wants to talk about boots.")
@@ -71,6 +73,8 @@ def test_metrics_say_what_happened_and_nothing_about_who(center):
     done = {tuple(sorted(point.attributes.items())): point.value for point in found["voice.actions"]}
     assert done[(("action", "cancel_order"), ("status", "executed"), ("who", "ai"))] == 1
     assert done[(("action", "start_return"), ("status", "declined"), ("who", "associate"))] == 1
+    rejected, = found["voice.rejected_answers"]
+    assert rejected.value == 1 and rejected.attributes == {"why": "not_read"}
     asked, = found["voice.handoffs"]
     assert asked.value == 1 and asked.attributes == {"reason": "caller_request", "queue": "returns"}
     everything = str([point.attributes for points in found.values() for point in points])

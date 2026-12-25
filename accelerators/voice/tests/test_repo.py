@@ -64,8 +64,9 @@ def test_bicep_and_terraform_report_the_same_things():
 def test_bicep_and_terraform_accept_the_same_regions():
     bicep = re.findall(r"^  '([a-z0-9]+)'$", text("infra/bicep/main.bicep"), re.M)
     assert bicep == re.findall(r'^      "([a-z0-9]+)",$', text("infra/terraform/variables.tf"), re.M)
-    assert set(voice_agent.DATA_ZONE_ONLY) < set(bicep)
-    assert not [region for region in bicep if f"`{region}`" not in text("docs/deployment.md")]
+    chosen = {region: voice_agent.model({"AZURE_LOCATION": region}) for region in bicep}
+    table = re.findall(r"^\| `(gpt-\S+)` \| (.+) \|$", text("docs/deployment.md"), re.M)
+    assert {region: model for model, regions in table for region in re.findall(r"`(\w+)`", regions)} == chosen
 
 
 def test_the_api_gets_every_setting_it_reads():

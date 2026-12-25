@@ -27,7 +27,7 @@ center that worked before.
 | The region is "not part of the allowed value(s)" | Foundry voice agents aren't available there | Choose [one of these regions](deployment.md#regions). |
 | `FlagMustBeSetForRestore`, or a resource that "has been soft-deleted" | An environment of the same name was deleted without `--purge`. Foundry keeps the name for 48 hours. | Find it with `az cognitiveservices account list-deleted`. Then `az cognitiveservices account purge --name <name> --resource-group <group> --location <region>`. |
 | "Another object with the same value for property uniqueName already exists" | Somebody deleted the app registration by hand. Microsoft Entra ID keeps it for 30 days, and its unique name too. | [Restore it, or delete it for good](https://learn.microsoft.com/entra/identity-platform/howto-restore-app). |
-| "The new version isn't running" | The new container didn't start. If there was an older one, it still answers. | Run the command from the message. If the log says "The call center can't start.", the setting to correct comes next. |
+| "The new version isn't running" | The new container didn't start. If there was an older one, it still answers. | Run both commands from the message. If the app's log says "The call center can't start.", the setting to correct comes next. |
 | "… isn't ready: HTTP Error 500" | The API runs, but can't read its storage. New permissions can take several minutes to work. | Wait a little, then run `azd hooks run postdeploy`. If that doesn't help, [read the log](operations.md#the-api-is-silent). |
 | "Anyone can open the associate desk!" | The sign-in settings of the container app are gone. Without them, the app believes whoever claims to be a supervisor. | Run both commands from the message at once. |
 | "Didn't find new changes." although you changed something | azd compares the templates with the last deployment, and your change isn't in there | If you changed the [assistant](options.md#the-assistant) or the scenario, run `azd deploy`. If something was changed or deleted in the portal, `azd provision --no-state` puts it back. |
@@ -42,7 +42,7 @@ center that worked before.
 | `AADSTS50011` | The registration doesn't know the address that you came from: it's your own registration, or a new domain | Add `https://<address>/.auth/login/aad/callback` as a redirect URI for the platform **Web**. |
 | `AADSTS50105` | **Assignment required** is turned on for the enterprise application | Assign the person or their group. The assistant's tools [need a role as well](security.md#sign-in) then. |
 | An error page after the password, with your own registration | It lacks something that Container Apps needs | Compare it with [these settings](security.md#your-own-app-registration), the federated credential above all. |
-| "You need to sign in again." | A sign-in lasts eight hours | Load the page again. |
+| "You need to sign in again.", or "Your sign-in has ended." at the top of the desk | A sign-in lasts eight hours | Load the page again. During a call, use the link **Sign in again** instead: it opens another tab, and the call goes on. |
 
 ## Calls from the web page
 
@@ -52,11 +52,21 @@ center that worked before.
 | "Another app is using the microphone." | A video call, for example | Close the other program. |
 | You hear the assistant, but it doesn't hear you | The browser uses another microphone | Choose the right one in the browser's settings for this page. |
 | The assistant stops in the middle of a sentence | It took a noise for the caller, or its own voice from the loudspeaker | Use a headset. To make it less sensitive for everybody, raise `threshold` in `src/agent/voice-agent.yaml` and run `azd deploy`. |
-| It asks for the code again, although the caller said it | Codes that are spoken never count | Type it on the keypad of the page, or of the phone. |
-| It keeps asking whether it should go ahead | The answer wasn't a clear yes, had something else in it, or came too early. "Behind the call" shows which. | Listen to the end and say "yes, go ahead", or press the button. Only English is understood. [Other languages](customization.md#other-languages) need a change in the code. |
+| It asks for the code again, although the caller said it | In web calls, codes that are spoken never count | Type it on the page's keypad. |
+| It asks "Just to be sure, should I go ahead?" | The answer wasn't a clear yes, or had something else in it | Say "yes, go ahead", or press the button. Only English is understood. [Other languages](customization.md#other-languages) need a change in the code. |
+| It reads the same sentence out again | The API didn't take the yes. It came before the end, it was the answer to something else, or the assistant hadn't read the sentence word for word. **Behind the call** says which. It's only there in demo mode; otherwise a supervisor selects the call and finds the reason under **What happened**. | Listen to the end, or press the button, which always works. If it happens often, the workbook counts [how often and why](operations.md#the-assistant-reads-the-same-thing-out-again). |
 | "All our lines are busy right now." | Someone has two calls open already, `MAX_LIVE_CALLS` is reached, or there were 60 new calls in a minute | Close other tabs with a call. For more calls, see [capacity](operations.md#capacity). |
 | Every call goes straight to an associate | **Ava answers calls** is turned off, or the assistant can't be reached | Look at **Controls** on the supervisor page. If it's on, [find out why the assistant is lost](operations.md#callers-lose-the-assistant). |
 | The call ends by itself | Nobody said anything for a minute, or the API was restarted | The page says which. |
+
+## At the desk
+
+| What you see | Why | What to do |
+|---|---|---|
+| "You're on a call. Finish it or put it back first." | You can only be on one call at a time | Finish it, or put it back in the queue. You can claim callbacks during a call. |
+| "The caller is on the line, but this page isn't." | You have the desk open twice. The call stays in the window that joined it. | Go on in that window, or select **Join the call** to have the call in this one. |
+| "The caller's microphone is off. They can hear you, but they'll write." | The caller chose to type, or the browser blocks their microphone. There's a similar note if they can't play sound. | Do what the note says. It changes when their sound or microphone comes on. |
+| "The caller isn't on the line any more." | They hung up before you joined | If the ticket is under "To call back", call them. |
 
 ## What the assistant says and does
 

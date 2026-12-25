@@ -53,10 +53,13 @@ With `gpt-realtime-2.1-mini`, the same call costs about $0.07. Microsoft's price
 transcription costs extra, so this counts it. Long calls cost more per minute than short ones, because the model reads
 the whole conversation again before each answer.
 
-**Phone calls** also cost what Twilio or your phone company charges. The assistant's part is the same.
+**Phone calls** also cost what Twilio or your phone company charges. With Teams Phone, Azure Communication Services
+[charges by the
+minute](https://learn.microsoft.com/azure/communication-services/concepts/interop/tpe/teams-phone-extensibility-connectivity-cost)
+as well. The assistant's part is the same.
 
-**Evaluations** with `--live` are real calls, only short ones. By the same calculation, all 69 cost about $3 and the 20
-of the smoke tier about $1. Offline evaluations cost nothing.
+**Evaluations** with `--live` are real calls, only short ones. By the same calculation, the 17 or 18 calls of a scenario
+cost about $0.75, and the 5 of its smoke tier about $0.25. Offline evaluations cost nothing.
 
 ## Measure your own calls
 
@@ -73,16 +76,18 @@ Write down the model, the scenario and the date with every number, or nobody can
 
 - **The model** makes the biggest difference: `azd env set VOICE_MODEL gpt-realtime-2.1-mini`, then `azd deploy`. Run
   the [live evaluations](evaluation.md#live) with both models before you decide. A cheaper model that misunderstands
-  more callers sends more of them to people, and that costs more.
+  more callers sends more of them to people, and that costs more. `southcentralus`, `westcentralus`, `westus` and
+  `westus3` don't offer the mini model, and Microsoft may process its speech in any region of the world.
 - **How much the assistant says.** Its voice is a third of the price of a call. The instructions already ask for one or
   two short sentences. Keep it that way when you change them, in `src/agent/base_instructions.md` and in the scenario.
 - **What it has to read.** Instructions and tools are read again before every answer. A rule that you can check in code
   belongs into `rules.py`, where it costs nothing and always applies.
 - **How long a quiet line stays open.** The assistant asks after 30 seconds of silence and then hangs up.
   `MAX_AI_MINUTES` ends long conversations, 20 minutes by default.
-- **The size of the API.** One vCPU leaves plenty of room for 20 calls at a time ([load test](../scripts/perf/README.md)). For a
-  demo with a few calls, 0.25 vCPU and 0.5 GiB are enough, and cost about $6 a month at rest. The size is in
-  `infra/bicep/modules/app.bicep` and `infra/terraform/app.tf`.
+- **The size of the API.** One vCPU should leave plenty of room for 20 calls at a time: they used 14 % of one core of an
+  Apple M5 Pro in our [load test](../scripts/perf/README.md). For a demo with a few calls, 0.25 vCPU and 0.5 GiB are
+  enough, and cost about $6 a month at rest. The size is in `infra/bicep/modules/app.bicep` and
+  `infra/terraform/app.tf`.
 - **The alerts.** `every` in `infra/shared/alerts.json` says how often each one runs.
 
 Don't let the API scale to zero to save money. It has to run to answer the assistant's tools on phone calls, to turn

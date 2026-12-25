@@ -10,12 +10,12 @@ Run every command from `accelerators/voice`, the folder with `azure.yaml`.
 | You need | Why |
 |---|---|
 | An Azure subscription where you're **Owner**, or **Contributor** together with **User Access Administrator** or **Role Based Access Control Administrator** | The deployment creates resources and gives their identities access to each other. |
-| Permission to register applications in Microsoft Entra ID | People sign in to the call center with an app registration that the deployment creates. In most tenants every member may do this. If yours doesn't allow it, ask for the **Cloud Application Administrator** role or [bring a registration](security.md#your-own-app-registration). |
+| Permission to register applications in Microsoft Entra ID | People sign in to the call center with an app registration that the deployment creates. In most tenants every member may do this. If yours doesn't allow it, ask for the **Application Developer** role or [bring a registration](security.md#your-own-app-registration). |
 | [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) (`azd`) 1.37.0 or later | It runs the deployment. The first time, it offers to install the `azure.ai.agents` extension, 1.2.0 or later. If you have an older one, run `azd extension upgrade azure.ai.agents`. |
 | Python 3.11 or later | The deployment runs a few Python scripts. They don't need any packages. |
 
-You don't need Docker, because Azure builds the image. You need the Azure CLI and Terraform only for the [Terraform
-flavor](#bicep-or-terraform).
+You don't need Docker, because Azure builds the image. With Bicep, `azd up` works without the Azure CLI, but several
+commands in these docs use it. The [Terraform flavor](#bicep-or-terraform) needs Terraform and the Azure CLI.
 
 ## Regions
 
@@ -33,7 +33,8 @@ stays in the EU.
 Microsoft adds regions over time. Compare the lists for [voice
 agents](https://learn.microsoft.com/azure/foundry/agents/concepts/limits-quotas-regions#supported-regions) and for
 [models](https://learn.microsoft.com/azure/ai-services/speech-service/regions?tabs=voice-live), then add a region to
-`infra/bicep/main.bicep`, to `infra/terraform/variables.tf` and to this table. A test keeps the three lists equal.
+`infra/bicep/main.bicep`, to `infra/terraform/variables.tf` and to this table. If it has only the `-datazone` model, add
+it to `DATA_ZONE_ONLY` in `scripts/hooks/voice_agent.py` too. A test keeps the lists equal.
 
 ## Deploy
 
@@ -55,8 +56,9 @@ azd asks for a subscription and a region, and then:
 You can run `azd up` again at any time. Provisioning doesn't change which version of the API is running, only the
 deployment step does.
 
-Two choices can't be changed later: the region, and how many copies Azure Storage keeps (`STORAGE_SKU`). For everything
-else, see [options](options.md).
+Four choices have to be made before the first `azd up`, because another one doesn't change them: the region, [the
+resource group](#use-an-existing-resource-group), [Bicep or Terraform](#bicep-or-terraform), and how many copies Azure
+Storage keeps (`STORAGE_SKU`). For everything else, see [options](options.md).
 
 ## Check that it works
 
@@ -204,8 +206,13 @@ assistant take a few calls. It does nothing until you have set it up in your cop
 
 2. Run `azd pipeline config`. You need admin rights on the repository. azd creates an identity for the pipeline, gives
    it **Contributor** and **User Access Administrator** on the subscription, and stores your settings as variables of
-   the repository. There's no secret: GitHub signs in with a federated credential. Say no when azd offers to add
-   `azure-dev.yml`, because `voice-deploy.yml` takes its place, and use the subjects that it detects.
+   the repository. There's no secret: GitHub signs in with a federated credential. Answer its questions like this:
+
+   - How to authenticate: **Federated Service Principal (SP + OIDC)**. Step 4 needs an app registration, and the managed
+     identity that azd recommends doesn't have one.
+   - Whether to add `azure-dev.yml`: no, because `voice-deploy.yml` takes its place.
+   - Which subjects to use: the ones that it detects.
+
 3. In the settings of the repository, create an
    [environment](https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
    with the name `voice`, and let only the branch `main` deploy to it. If someone should approve each deployment, add
@@ -276,7 +283,8 @@ What stays:
 
 | What | When | How to delete it |
 |---|---|---|
-| The app registration | Bicep | `azd down` prints the command. If you keep it, the next deployment of the environment uses it again. |
+| The app registration | Bicep | `azd down` prints the command, unless `EXISTING_ENTRA_CLIENT_ID` is set. Then it's `az ad app delete --id <client ID>`. If you keep it, the next deployment of the environment uses it again. |
+| The pipeline's identity | You ran `azd pipeline config` | Delete its app registration, which starts with `az-dev-`. Until then it may change everything in the subscription. |
 | All Azure resources | Bicep with `EXISTING_RESOURCE_GROUP` | `azd down` stops before it deletes anything. After a failed deployment, azd would take your group for its own and delete all of it. Filter the group by the tag `azd-env-name` with the name of your environment, and delete what you find. |
 | Settings at the phone provider | Twilio or Teams Phone | [Disconnect a line](telephony.md#disconnect-a-line) |
 

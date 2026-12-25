@@ -471,7 +471,7 @@ async function start() {
   $("#filter").append(...Object.entries({ "": "All queues", ...queues }).map(([value, label]) => h("option", { value }, label)));
   $("#filter").value = localStorage.getItem("desk-queue") in queues ? localStorage.getItem("desk-queue") : "";
   captions = new Captions({ assistant, caller: "Caller", associate: "You" }, "associate");
-  steps = new Steps({ assistant, actions: Object.fromEntries(Object.entries(setup.actions).map(([name, { label }]) => [name, label])) });
+  steps = new Steps(setup);
   pageLinks(["/", "/desk", ...(user.supervisor ? ["/supervisor"] : [])]);
   desk = stayConnected("/desk", FROM_DESK);
 }

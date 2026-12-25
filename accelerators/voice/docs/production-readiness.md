@@ -9,17 +9,17 @@ replace, what to keep, and what else changes when real people call.
 | Area | What's here | Before real callers | Keep |
 |---|---|---|---|
 | **Customers and records** | Made-up customers in the call center's own table | [Connect your own system](customization.md#connect-your-own-system) | The API decides on current data. The same request, sent twice, changes something once. |
-| **Who is calling** | An account number and a six-digit code | The proof that your organization accepts, such as a code by text message, or a sign-in on your website | The model never gets the secret. The API counts attempts, and doesn't say what was wrong. |
+| **Who is calling** | An account number and a six-digit code | The proof that your organization accepts, such as a code by text message, or a sign-in on your website | The secret is typed, so that the model doesn't get it. The API counts attempts, and doesn't say what was wrong. |
 | **Rules** | Examples in `scenarios/<scenario>/rules.py` | The rules of your business. Each one has an owner and a [test call](evaluation.md#add-a-test-call). | Rules are code. An instruction to the model is never the only thing that stops a change. |
-| **The caller's yes** | On the web page, the API compares the answer with what was read back, in English. On the phone, it has to believe the assistant. | Decide what may be completed [on the phone](telephony.md#what-is-different-on-the-phone). For everything else, a person decides, or the caller confirms in your app. | The API words the question, and nothing changes before the yes. |
-| **The assistant** | Instructions and voices for companies that don't exist | Your own words, tried with the accents, names and noise of your callers. A model that [processes speech where you're allowed to](privacy.md#where-speech-is-processed). | A new model, new instructions and new policy go live only after the evaluations pass. |
-| **The desk** | One page for one team: a queue, callbacks and approvals. No shifts, no skills, no numbers for each person. | Enough people for the queues. Or your own contact center software: `src/api/core/handoff.py` creates the tickets, and `src/api/core/desk.py` has everything that a person can do with them. | One person owns a ticket and approves in their own name. A request that nobody picks up becomes a callback. |
+| **The caller's yes** | On the web page, the API compares the answer with what was read back, in English. On the phone, it has to believe the assistant. | Decide what may be completed [on the phone](telephony.md#what-is-different-on-the-phone). For everything else, a person decides, or the caller confirms in your app. | The API words the question, and in web calls it checks the answer itself. |
+| **The assistant** | Instructions and voices for companies that don't exist | Your own words, tried with the accents, names and noise of your callers. A model that [processes speech where you're allowed to](privacy.md#where-speech-is-processed). | A new model, new instructions or new policy go live after the live evaluations have passed in a test environment. Nothing here enforces that. |
+| **The desk** | One page for one team: a queue, callbacks and approvals. No shifts, no skills, no numbers for each person. | Enough people for the queues. Or your own contact center software: `src/api/core/handoff.py` creates the tickets, and `src/api/core/desk.py` has everything that a person can do with them. | One person owns a ticket and approves in their own name. A request that nobody picks up becomes a callback if there's a number to call. |
 | **The phone line** | One number, no recording, and no transfer with Twilio | Opening hours, what to say in an emergency, unwanted calls, and the notices that your country requires | Callers hear at once that they talk to an assistant, and can always ask for a person. |
-| **Calls and audit trail** | One table in one region, [without a backup](operations.md#data-and-backup) | A copy that nobody can change, if you have to prove something later | Each change says who agreed, to which words, and which rule allowed it. |
-| **The API** | One replica. A restart ends the calls from the web page. | [More than one replica](#more-than-one-replica), when you need it | If the assistant fails, the caller gets a person or a callback. |
+| **Calls and audit trail** | One table in one region, [without a backup](operations.md#data-and-backup) | A copy that nobody can change, if you have to prove something later | Each change has the sentence that the API wrote, how the caller agreed, and which rule allowed it. |
+| **The API** | One replica. A restart ends the calls from the web page. | [More than one replica](#more-than-one-replica), when you need it | If the assistant fails, the caller gets a person, or a callback if there's a number to call. |
 | **Access** | Public addresses, sign-in with Microsoft Entra ID, no keys | Your own address, a proxy that filters, multifactor authentication for staff | Two roles for people, a narrow role for each service, and no keys. |
 | **Monitoring** | A workbook, and six alerts that nobody gets until you set `ALERT_EMAIL` | Somebody who is on call, and limits that fit your number of calls | What callers say stays out of logs and metrics. |
-| **Releases** | `azd up` from your computer, or a [pipeline](deployment.md#deploy-from-a-pipeline) | A test environment with live evaluations, and an approval before production | The offline evaluations pass before anything is deployed. |
+| **Releases** | `azd up` from your computer, or a [pipeline](deployment.md#deploy-from-a-pipeline) | A test environment with live evaluations, and an approval before production | The offline evaluations pass before anything is deployed. The pipeline sees to that. Before `azd up` from your computer, run them yourself. |
 
 ## Your own address
 
@@ -49,16 +49,17 @@ Azure Front Door, or a proxy of your own, can keep out bots and limit requests. 
 
 | What | Why | What to do |
 |---|---|---|
-| The host name | The API accepts live calls and changes only from its own pages, so `Origin` and `Host` must be the same. With another name the page opens, but every call fails with "This connection must come from one of our pages." | Give the container app the address that visitors see, as described above, and let the proxy pass on the original `Host`. |
-| Long connections | Calls, the desk and the supervisor page use WebSockets. [Front Door supports them](https://learn.microsoft.com/azure/frontdoor/standard-premium/websocket), but doesn't promise to keep one open. | Nothing, but know what happens: the pages for staff connect again by themselves, and a web call that loses its connection is over. If the caller was waiting for a person, the request becomes a callback. |
+| The host name | The API accepts live calls and changes only from its own pages, so `Origin` and `Host` must be the same. With another name the page opens, but every call ends at once with "The connection was lost." | Give the container app the address that visitors see, as described above, and let the proxy pass on the original `Host`. |
+| Long connections | Calls, the desk and the supervisor page use WebSockets. [Front Door supports them](https://learn.microsoft.com/azure/frontdoor/standard-premium/websocket), but doesn't promise to keep one open. | Nothing, but know what happens: the pages for staff connect again by themselves, and a web call that loses its connection is over. If the caller was waiting for a person and there's a number to call, the request becomes a callback. |
 | The caller's address | Callers who don't sign in get two calls at a time for each address. Behind a proxy, all of them seem to come from the same one. | Change `_caller` in `src/api/routes.py` so that it reads the address from the proxy's header. Front Door sends it as [`X-Azure-SocketIP`](https://learn.microsoft.com/azure/frontdoor/front-door-http-headers-protocol). |
 | The way around it | The container app still answers on its own address. The voice agent needs that for its tools. | To send everybody else through Front Door, refuse requests in `src/api/guards.py` that don't have the [ID of your Front Door](https://learn.microsoft.com/azure/frontdoor/origin-security) in `X-Azure-FDID`. Leave out `/mcp`, which has its own check, and `/healthz` and `/readyz`. |
 
 ## More than one replica
 
-One replica took 100 web calls with less than half a processor core in our [load test](../scripts/perf/README.md), and phone
-calls hardly need it, because their audio goes straight to Foundry. So load is rarely the reason for a second one. The
-other reason is that a restart ends the web calls of that moment.
+In our [load test](../scripts/perf/README.md), 100 web calls used less than half a core of an Apple M5 Pro. A cloud vCPU
+is probably slower, and we haven't measured one. Phone calls hardly need the API, because their audio goes straight to
+Foundry. So load is rarely the reason for a second replica. The other reason is that a restart ends the web calls of
+that moment.
 
 A second replica doesn't work without changes, because these live in the memory of the process:
 
@@ -84,9 +85,9 @@ minute](https://learn.microsoft.com/azure/ai-services/speech-service/speech-serv
 resource. Every call needs one, from the web page or the phone, and all voice agents in the resource share them. The API
 stops at 60 new calls a minute. Ask Foundry for more before you raise that number.
 
-Keep the API and its storage in the same region, as the templates do. A tool call reads and writes the table up to 17
-times, one after the other, while the caller waits. The same goes for your own system: if an answer takes longer than a
-second and a half, the assistant says "One moment, please."
+Keep the API and its storage in the same region, as the templates do. Preparing or making a change takes 16 to 20
+requests to the table, one after the other, while the caller waits. Your own system adds to that. If an answer takes
+longer than a second and a half, the assistant says "One moment, please."
 
 ## Go-live checklist
 

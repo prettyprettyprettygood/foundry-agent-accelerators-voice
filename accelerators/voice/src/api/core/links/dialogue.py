@@ -23,6 +23,7 @@ _PERSON = re.compile(r"(?<![\w-])(?<!my )(person|human|agent|associate|represent
 _GOODBYE = re.compile(r"\b(good)?bye\b|\bthat'?s (all|it|everything)\b|\bnothing else\b|\ball set\b|\bno,? thank", re.I)
 _LEAVING = re.compile(r"\b(good)?bye\b|\b(never ?mind|forget (about )?it)\b", re.I)
 _NUMBER = re.compile(r"\b[a-z]{0,4}-?\d{4,}\b", re.I)
+_IT = re.compile(r"\b(it|them)\b", re.I)
 
 
 def _words(text: str) -> set[str]:
@@ -62,6 +63,7 @@ class Dialogue:
         self._misses = 0
         self._request: Request | None = None
         self._proposal, self._read_back, self._asked, self._today = "", "", "", date.min
+        self._it = ""  # the record we last talked about
         self._answer: Callable[[str], Awaitable[str]] | None = None  # who takes the caller's next answer
         self.over = False
 
@@ -154,14 +156,17 @@ class Dialogue:
         kinds = self._pack.actions[action]["kinds"] if action else list(self._pack.meta["records"])
         candidates = [r for r in found["records"] if r["kind"] in kinds]
         chosen = self._choose(candidates, request.said)
+        if chosen is None and _IT.search(request.said):
+            chosen = next((r for r in candidates if r["record_id"] == self._it), None)
         if not action:
             shown = chosen or next(iter(candidates), None)
+            self._it = shown["record_id"] if shown else ""
             return self._anything_else(shown["summary"] if shown else "I don't see anything on your account.")
         if chosen is None:
             self._answer = self._take_record
             listed = " ".join(r["summary"] for r in candidates[:3])
             return f"Which one do you mean? {listed}" if listed else "I don't see anything on your account for that."
-        request.record = chosen["record_id"]
+        request.record = self._it = chosen["record_id"]
         self._take_details(request.said)
         named = _in_common(request.said, chosen["summary"])
         for name, spec in self._pack.actions[action].get("params", {}).items():

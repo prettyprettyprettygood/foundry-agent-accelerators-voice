@@ -127,7 +127,7 @@ LIMITS = {
         ("fee_amount", "waive_fee", "FE-30871", {}, 29),
     ],
 }
-CASES = [pytest.param(name, *case, id=f"{case[0]} {case[1]} {case[3]} {case[4]}")
+CASES = [pytest.param(name, *case, id=f"{name} {case[0]} {case[1]} {case[3]} {case[4]}")
          for name, cases in RULES.items() for case in cases]
 
 

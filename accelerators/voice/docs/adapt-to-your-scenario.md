@@ -253,7 +253,7 @@ doesn't need them.
 ```json
 {
   "callers": [
-    { "account": "CP-50417", "about": "A bill that's due this week.", "try": ["I need more time to pay my bill"] },
+    { "account": "CP-50417", "about": "A bill that's due in five days.", "try": ["I need more time to pay my bill"] },
     { "account": "CP-61830", "about": "A bill above the assistant's limit.", "try": ["Can I pay next week?"] }
   ],
   "suggestions": ["How much more time can I get?", "There's a power line down", "I'd like to speak to a person"],
@@ -351,13 +351,51 @@ And this into `LIMITS`, so that a test turns each limit down and checks that an 
 "city-power": [("bill_amount", "move_due_date", "BL-6021", {"day": "2026-06-29"}, 86.4)],
 ```
 
-Finally, add a line about it to [scenarios/README.md](../scenarios/README.md).
+`scenarios/city-power/README.md` introduces the scenario to people: who decides what, the sample customers, and what to
+say as which of them. The tests read it too. It has to name the limits, and every sentence has to have the result that
+the page promises.
+
+```markdown
+# Electricity bills
+
+Jenny answers for City Power & Light. People call because they can't pay their electricity bill yet, or because a power
+line is down.
+
+## Who decides
+
+| Callers want to | Jenny does it | An associate decides | Policy says no |
+|---|---|---|---|
+| Pay later | Once, by up to 14 days, for a bill of up to $300 ([PAY-1.1](knowledge/payments.md#pay-11-more-time-to-pay)) | If the bill is larger or overdue, or its date was moved before ([PAY-1.2](knowledge/payments.md#pay-12-when-an-associate-decides)) | For a later day, or if it's already paid |
+
+Supervisors can raise the amount to $500 while calls are going on. If somebody reports a power line on the ground, Jenny
+tells them to stay away and gets a person at once.
+
+## Customers
+
+| Name | Account | Code | What they have |
+|---|---|---|---|
+| Isaiah Langer | CP-50417 | 204816 | A bill that's due in five days. |
+| Lidia Holloway | CP-61830 | 593174 | A bill above the assistant's limit. |
+
+## What to say
+
+| Customer | Say | Result | What happens |
+|---|---|---|---|
+| Isaiah | "I need more time to pay my bill", "Two weeks from now" | Done | He has two weeks to pay the $86.40, and "there's no late fee". |
+| Lidia | "Can I pay next week?", "Next Friday" | Needs an associate | Her bill is above $300. |
+```
+
+And this row goes into the first table of [scenarios/README.md](../scenarios/README.md):
+
+```markdown
+| [`city-power`](city-power/README.md) | Pay an electricity bill later, report a power line on the ground | Jenny, at City Power & Light |
+```
 
 ## Check it
 
 ```bash
 python scripts/select_scenario.py --check              # are the files complete, and do they fit together?
-pytest tests/test_packs.py                             # do the rules decide what the policy says?
+pytest -k city-power                                   # do the rules follow the policy, and is the page right?
 python evals/run_evals.py --pack city-power --show     # does every test call end the way it should?
 ```
 
@@ -395,8 +433,7 @@ python src/api/app.py
    step shows you what is missing in the one before.
 3. **Add a test call** for every way a call can end, one for a request that has nothing to do with your business, and
    later one for every mistake you find in a real call. The included scenarios have 17 or 18 each.
-4. **Introduce it** to your colleagues in a `README.md` like the ones in the other folders, and in a row in
-   [`scenarios/README.md`](../scenarios/README.md). The tests try out what the page tells people to say.
+4. **Introduce it** to your colleagues in its `README.md`. The tests try out what the page tells people to say.
 5. **Deploy it** with `azd up`, or with `azd deploy` if the call center is already running. Talk to it, and run the
    [live evaluations](evaluation.md#live). Only they tell you what the model makes of your instructions.
 6. **Connect your system** in place of the sample data. That's [one class](customization.md#connect-your-own-system),

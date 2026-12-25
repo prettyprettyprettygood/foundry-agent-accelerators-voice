@@ -1,8 +1,8 @@
 # Microsoft Foundry Voice Call Center Accelerator
 
 **Resolve routine calls. Give people the exceptions.** A voice agent answers the call, finds out what the caller needs
-and proposes a change. Your API checks who is calling and what policy allows, and makes the change only after the caller
-has said yes. When a call needs a person, an associate gets it with everything prepared.
+and proposes a change. Your API checks who is calling and what policy allows, and writes the sentence that the caller
+has to agree to. When a call needs a person, an associate gets it with everything prepared.
 
 [See it run](#see-it-run) · [Quickstart](#quickstart) · [Adapt it](#adapt-it-to-your-scenario) ·
 [Production path](docs/production-readiness.md)
@@ -14,7 +14,7 @@ lock a lost card, unlock an account. Callers still wait in a queue for that, and
 where somebody has to think.
 
 An assistant can take these calls right away and at any hour, as long as it can't do more than policy allows. That's
-what this accelerator is about. The model leads the conversation, but it can't change anything by itself.
+what this accelerator is about. The model leads the conversation, but every change goes through the rules in your API.
 
 Start with [one kind of call](docs/design-decisions.md#which-calls-to-start-with), and let associates approve every
 change. Compare that with how it goes today: **Do callers get help sooner? Do fewer of them call again? How often does
@@ -56,7 +56,8 @@ doesn't use an AI model. The rules, the desk and the audit trail are the real on
    change, and get a person.
 2. **The API decides.** It checks the caller's identity, the rules and the limits, and it words the sentence that the
    caller has to agree to. Right before the change it checks the rules again. The model can't skip any of that, whatever
-   a caller talks it into.
+   a caller talks it into. In the browser the API also makes sure that the caller really agreed. On the phone it [has to
+   believe the assistant](docs/telephony.md#what-is-different-on-the-phone) about that.
 3. **People own the exceptions.** The desk shows an associate who is calling, why, and what is ready to approve. In the
    browser they join the same call. On the phone, callers are transferred or called back, depending on the [phone
    line](docs/telephony.md#choose-a-line).
@@ -77,7 +78,7 @@ Clone the repository and run every command from `accelerators/voice`.
 You need Python 3.11 or later, and nothing in Azure.
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv          # on Windows: python -m venv .venv
 source .venv/bin/activate      # on Windows: .venv\Scripts\activate
 pip install -r src/api/requirements.txt
 python src/api/app.py
@@ -132,8 +133,8 @@ In Azure, [`azd deploy`](docs/customization.md#switch-to-another-scenario) does 
 To write your own, follow the [guide](docs/adapt-to-your-scenario.md), which builds a small scenario from the first file
 to the last test. Or ask your coding assistant for a new scenario: the repository has a skill for that,
 **voice-new-scenario**. The sample records stand in for your order system or CRM until you [connect
-it](docs/customization.md#connect-your-own-system). That takes one class, and the assistant, the rules and the pages stay
-the same.
+it](docs/customization.md#connect-your-own-system). That takes one class, and the assistant, the rules and the pages
+stay the same.
 
 Each scenario comes with test calls that try to get around its rules, too. They run without Azure in less than a minute,
 or [against the real voice agent](docs/evaluation.md) before you release a change.

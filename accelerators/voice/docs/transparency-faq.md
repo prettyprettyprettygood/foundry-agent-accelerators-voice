@@ -5,9 +5,9 @@ What this accelerator is for, how it has been tested, and what it gets wrong. Re
 ## What is this accelerator?
 
 A sample call center in which a virtual assistant answers first. The assistant is a Microsoft Foundry voice agent. It
-talks with the caller, looks up records and policy, and proposes changes. An API checks who is calling, what policy
-allows and whether the caller agreed, and only then makes a change. People take over what the assistant can't do or
-mustn't decide.
+talks with the caller, looks up records and policy, and proposes changes. An API checks who is calling and what policy
+allows, and only then makes a change. In web calls it also checks that the caller agreed. People take over what the
+assistant can't do or mustn't decide.
 
 You deploy it to your own Azure subscription. The companies, customers and policies that come with it are made up.
 
@@ -15,8 +15,8 @@ You deploy it to your own Azure subscription. The companies, customers and polic
 
 - Answer calls from a web page, or from a phone number through Twilio or Teams Phone.
 - Answer questions about policy. Once callers have proven who they are, also about their own records.
-- Make small changes that policy allows, after the caller has agreed to the exact words. Examples are cancelling an
-  order, booking an inspection, unlocking an account or locking a card.
+- Make small changes that policy allows, after it has read them back and the caller has said yes. Examples are
+  cancelling an order, booking an inspection, unlocking an account or locking a card.
 - Prepare what goes beyond its limits, and pass the call to an associate who decides.
 
 The [scenarios](../scenarios/README.md) list what the assistant may do in each of the four.
@@ -44,8 +44,8 @@ The [scenarios](../scenarios/README.md) list what the assistant may do in each o
 ## How was it evaluated?
 
 **The API: on every change, without Azure.** 61 test calls run through the rules with a scripted assistant, and all have
-to end the way they should. Then an assistant that misbehaves on purpose tries 24 ways around the rules, in 300
-attempts. None of them may change anything.
+to end the way they should. Then an assistant that misbehaves on purpose tries 25 ways around the rules, more than 300
+times in all. None of them may make a change that wasn't allowed.
 
 **The voice agent: not yet.** This version hasn't been deployed to Azure, so nobody has measured how often the model
 understands a caller, follows its instructions or says something wrong. The test is ready, with about 17 calls for each
@@ -78,12 +78,14 @@ impairments or background noise. Whether all groups of callers are served equall
 
 ## Safeguards in the design
 
-- Identity, rules, limits and consent are checked in code, which the model can't skip or change.
-- A change needs the caller's yes to a sentence that the API has written, or the decision of an associate.
-- The caller's code goes from the keypad to the API. The model never gets it.
+- Identity, rules and limits are checked in code, which the model can't skip or change.
+- A change needs the caller's yes to a sentence that the API has written, or the decision of an associate. In web calls
+  the API checks that yes, too. On the phone, the assistant reports it.
+- A code that is typed on the keypad goes to the API, and the model never gets it. If a caller says the code out loud,
+  the model hears it.
 - Callers can ask for a person at any time. If the assistant fails, web calls stay open and wait for an associate.
-- Supervisors can read along, lower the limits, have a person approve every change, and switch the assistant off while
-  calls are going on.
+- Supervisors can read along, lower the limits, have a person approve every change, and switch the assistant off for new
+  calls.
 - The web page says that the assistant is virtual before a call starts. The greeting says it again, on the phone too.
 - Every lookup, proposal, decision and change is in an audit trail, with who agreed. By default there's no recording and
   no transcript.

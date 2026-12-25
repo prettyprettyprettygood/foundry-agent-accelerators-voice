@@ -78,6 +78,7 @@ class Credential:
 class VoiceService:
     def __init__(self, word: bytes) -> None:
         self.word = word         # what every word sounds like
+        self.says: Callable[[str], str] = str  # the words it uses. A careless model changes some of them
         self.tools_at = ""       # our app's address, known once it runs
         self.requests: list[web.Request] = []
         self.received: list[dict[str, Any]] = []
@@ -128,7 +129,7 @@ class VoiceService:
         listening = asyncio.create_task(listen())
         with contextlib.suppress(ConnectionResetError):  # our app hung up first
             async for event in link:
-                for spoken in _spoken(event, self.word):
+                for spoken in _spoken(event, self.word, self.says):
                     await socket.send_json(spoken)
         await asyncio.sleep(self.goodbye_takes)
         await socket.close()
@@ -149,13 +150,13 @@ class VoiceService:
         await self.link.send({"type": "response.create"})
 
 
-def _spoken(event: dict[str, Any], word: bytes) -> list[dict[str, Any]]:
+def _spoken(event: dict[str, Any], word: bytes, says: Callable[[str], str]) -> list[dict[str, Any]]:
     """The simulator writes its answers. A voice agent says them, and sends the transcript next to the audio."""
     if event["type"] == "response.output_text.delta":
         audio = {**event, "type": "response.output_audio.delta", "delta": base64.b64encode(word).decode()}
         return [{**event, "type": "response.output_audio_transcript.delta"}, audio]
     if event["type"] == "response.output_text.done":
-        return [{**event, "type": "response.output_audio_transcript.done", "transcript": event["text"]}]
+        return [{**event, "type": "response.output_audio_transcript.done", "transcript": says(event["text"])}]
     return [event]
 
 

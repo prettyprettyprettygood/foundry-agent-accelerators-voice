@@ -22,7 +22,7 @@ need an edit are in [options.md](options.md). For a call center about something 
 | Pages, colors, icon | `src/api/static/` | Plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`, for light and dark. |
 
 If you work with a coding agent, `.claude/skills/` at the root of the repository has instructions for the longer tasks.
-GitHub Copilot and Claude Code find them by themselves.
+GitHub Copilot and Claude Code find them by themselves when you open the repository.
 
 An instruction is a request to the model, and a rule is enforced. Write down in `instructions.md` how the assistant
 should talk. Whatever must never happen belongs in `rules.py`.
@@ -92,8 +92,9 @@ passage has a heading such as `## ORD-2.1 Cancelling an order`. The block at the
 So you can deploy next month's policy today. Keep the section numbers, or change them in `rules.py` too.
 
 Search compares words and runs inside the API, which is quick and enough for a few dozen pages. Write passages with the
-words that callers use: "extension" and "more time to pay", if that's what they ask for. For more pages, keep the two
-functions `search` and `section` in `src/api/core/knowledge.py` and ask your own index there, such as Azure AI Search.
+words that callers use: "extension" and "more time to pay", if that's what they ask for. For more pages, let `search` in
+`src/api/core/knowledge.py` ask your own index, such as Azure AI Search. Keep `section` and `passages` as they are,
+because the rules and the checks need them.
 
 ## Add an action
 
@@ -122,10 +123,11 @@ if action == "cancel_order":
             f"{record['payment']}. Should I go ahead?")
 ```
 
-Put in everything they agree to: what, for how much, until when. The API makes sure that the assistant said all of it.
-Right before the change it asks for the sentence again. If the amount is a different one by then, for example, nothing
-happens, and the caller hears the new sentence first. So leave out what changes by itself, such as the time. Stay below
-50 words, because people have to remember it. `apply` returns what changes:
+Put in everything they agree to: what, for how much, until when. In calls from the web page, the API makes sure that the
+assistant said all of it, word for word except for little words such as "the". Right before the change it asks for the
+sentence again. If the amount is a different one by then, for example, nothing happens, and the caller hears the new
+sentence first. So leave out what changes by itself, such as the time. Stay below 50 words, because people have to
+remember it. `apply` returns what changes:
 
 <!-- from scenarios/retail-orders/rules.py -->
 ```python
@@ -196,8 +198,9 @@ azd env set VOICE_MODEL gpt-realtime-2.1-mini
 azd deploy
 ```
 
-Then [compare it](evaluation.md#compare-runs) with the model you had. A smaller model costs about half as much for a
-call ([numbers](cost.md#what-a-call-costs)), and it may miss an instruction more often.
+Then [compare it](evaluation.md#compare-runs) with the model you had. The mini model costs about half as much for a call
+([numbers](cost.md#what-a-call-costs)), and it may miss an instruction more often. `southcentralus`, `westcentralus`,
+`westus` and `westus3` don't offer it, and Microsoft may process its speech in any region of the world.
 
 `VOICE_MODEL` takes the speech-to-speech models that Foundry manages. They hear the caller directly and answer the
 soonest. [Microsoft recommends

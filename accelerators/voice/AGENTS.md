@@ -45,12 +45,12 @@ Each Python and JavaScript file says at the top what it does.
 Run them from this folder. None needs Azure.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+python3 -m venv .venv && source .venv/bin/activate    # Windows: python -m venv .venv, then .venv\Scripts\activate
 pip install -r requirements-dev.txt
 python -m playwright install chromium                 # the browser tests are skipped without it
 
 python -m pytest -q                                   # all tests, about two minutes
-python evals/run_evals.py                             # the test calls and 300 attacks, about 20 seconds
+python evals/run_evals.py                             # the test calls and over 300 attacks, about 20 seconds
 ruff check .
 python src/api/app.py                                 # the call center, at http://localhost:8000
 python scripts/hooks/voice_agent.py --show            # the assistant exactly as azd deploys it
@@ -72,8 +72,10 @@ Run the small test first, and everything before you finish.
 1. **The assistant proposes, and the API decides.** Instructions are requests to a model. Whatever must never happen
    belongs in the scenario's `rules.py` or in `core/`, with a test.
 2. **Nothing changes without a yes**: from the caller, to the sentence that the API worded, or from a person at the
-   desk. On browser calls, `consent.py` works it out from what was said, and never takes the assistant's word for it.
-3. **The caller's code never reaches the model**, a log, an event or a trace.
+   desk. On browser calls, `consent.py` works it out from what was said, and never takes the assistant's word for it. On
+   the phone the API can't hear the caller, so risky actions go to a person there.
+3. **A code from the keypad never reaches the model**, a log, an event or a trace. The model does hear a code that a
+   caller says out loud, so whatever is saved of a conversation goes through `mask_numbers` first.
 4. **A call belongs to one account.** A tool that says anything about an account starts with
    `self.identity.verified(call_ref)`, and looks only at `call["account"]`.
 5. **A change happens once**, however often it's confirmed. Decide again when you make it, because the record may be
@@ -90,7 +92,7 @@ Tests check all ten as far as they can. If one fails, look for the mistake in th
 ## Common tasks
 
 `.claude/skills/` at the root of the repository has instructions for four of these. GitHub Copilot and Claude Code find
-them by themselves.
+them by themselves when you open the repository.
 
 | Task | Skill | Page |
 |---|---|---|

@@ -1,5 +1,6 @@
 /** Turns the audit log and the assistant's tool calls into steps a person can follow. */
 
+import { readable } from "./captions.js";
 import { clock, grouped, h, words } from "./dom.js";
 
 const OUTCOME = {
@@ -8,14 +9,15 @@ const OUTCOME = {
   refuse: ["Not allowed by policy", "bad"],
 };
 
+const said = (text) => (text ? `: “${readable(text)}”` : ".");
 const NOT_A_YES = {
-  unclear: "The answer wasn't a clear yes.",
-  early: "The caller answered before hearing all of it.",
-  not_read: "The assistant left out part of what it should have read back.",
-  moved_on: "The yes was to another question, or came after a no.",
+  unclear: (d) => `The answer wasn't a clear yes${said(d.caller_said)}`,
+  early: () => "The caller answered before hearing all of it.",
+  not_read: (d) => `It wasn't read back word for word, or something interrupted it${said(d.assistant_said)}`,
+  moved_on: () => "The yes was to another question, or came after a no.",
 };
 
-/** For each audit event: title, note and tone. `names` has the action labels and the assistant's name. */
+/** For each audit event: title, note and tone. `names` has the assistant's name, and turns IDs into labels. */
 const EVENTS = {
   call_started: (d) => ["Call started", d.channel === "phone" ? "By phone" : "In the browser"],
   code_requested: () => ["Asked for the code", "It's typed on a keypad. The assistant never sees it.", "ai"],
@@ -29,17 +31,18 @@ const EVENTS = {
   record_not_found: (d) => ["Couldn't find a record", d.record, "warn"],
   action_proposed: (d, names) => [`${OUTCOME[d.outcome][0]}: ${names.action(d.action)}`, `${d.record}. ${d.reason}`,
     OUTCOME[d.outcome][1], d.policy],
-  confirmation_rejected: (d) => ["Didn't take that as a yes", NOT_A_YES[d.why], "warn"],
+  confirmation_rejected: (d) => ["Didn't take that as a yes", NOT_A_YES[d.why](d), "warn"],
   action_declined: (d) => [d.method === "discarded" ? "Discarded the request" : "The caller said no", "Nothing was changed."],
   recheck_blocked: (d) => ["Stopped at the last check", d.reason, "bad"],
   action_completed: (d, names) => [`${d.exception ? "Exception to policy" : "Done"}: ${names.action(d.action)}`,
     [`${d.record}, reference ${grouped(d.reference)}`, d.note].filter(Boolean).join(". "), d.exception ? "warn" : "ok"],
-  handoff_requested: (d) => (d.reason === "supervisor" ? ["Stepped in", "", "warn"] : ["Asked for an associate", words(d.reason), "warn"]),
+  handoff_requested: (d, names) => (d.reason === "supervisor" ? ["Stepped in", "", "warn"]
+    : ["Asked for an associate", names.reason(d.reason), "warn"]),
   moved_to_callback: () => ["Moved to callbacks", "", "warn"],
   caller_left: () => ["The caller hung up while waiting", "", "warn"],
   ticket_claimed: () => ["Took the call", "", "ok"],
   ticket_released: () => ["Put the call back in the queue", "", "warn"],
-  ticket_resolved: (d) => [`Finished: ${words(d.resolution)}`, d.note, "ok"],
+  ticket_resolved: (d, names) => [`Finished: ${names.resolution(d.resolution)}`, d.note, "ok"],
   call_watched: () => ["Started reading along"],
   stray_call_closed: () => ["Closed a duplicate call record"],
   wrapped_up: (d, names) => [`${names.assistant} wrapped up`, words(d.outcome), "ai"],
@@ -49,9 +52,10 @@ const EVENTS = {
 };
 
 export class Steps {
-  /** `actions` maps action ids to labels, `assistant` is what the assistant is called. */
-  constructor({ actions, assistant }) {
-    this.names = { assistant, action: (id) => actions[id] ?? words(id) };
+  /** Takes a page's setup: what the assistant is called, and the labels of actions, reasons and resolutions by ID. */
+  constructor({ assistant, actions, reasons, resolutions }) {
+    const names = (labels = {}) => (id) => labels[id]?.label ?? labels[id] ?? words(id);
+    this.names = { assistant, action: names(actions), reason: names(reasons), resolution: names(resolutions) };
     this.element = h("ol", { class: "steps" });
     this.started = null;  // when the call began, by the server's clock
   }
