@@ -1,0 +1,129 @@
+"""The voice agent a deployment creates, for every scenario and every kind of phone line."""
+
+from __future__ import annotations
+
+import re
+import sys
+
+import pytest
+import yaml
+from conftest import PACKS, ROOT
+
+from config import TRANSFER_TARGET
+from core.pack import load
+
+sys.path.insert(0, str(ROOT / "scripts" / "hooks"))
+
+import voice_agent  # noqa: E402
+
+PERSON = "aaaaaaaa-0000-0000-0000-000000000000"
+BROWSER = {"API_URL": "https://ca-api.example/", "MCP_CONNECTION_NAME": "call-center"}
+TWILIO = {**BROWSER, "TELEPHONY_PROVIDER": "twilio", "TELEPHONY_IDENTIFIER": "+14255550100",
+          "TELEPHONY_CONNECTION": "phone"}
+TEAMS = {**BROWSER, "TELEPHONY_PROVIDER": "acs", "TELEPHONY_IDENTIFIER": f"28:orgid:{PERSON}",
+         "TELEPHONY_CONNECTION": "phone"}
+ALWAYS = ["call_center", "digit_recognition", "end_conversation"]
+
+
+def built(values=BROWSER, scenario: str = "retail-orders", **options) -> dict:
+    return yaml.safe_load(voice_agent.definition(scenario, values, **options))
+
+
+def tool_names(agent: dict) -> list[str]:
+    return [tool.get("name") or tool["server_label"] for tool in agent["tools"]]
+
+
+@pytest.mark.parametrize("scenario", PACKS)
+def test_every_scenario_makes_a_complete_assistant(scenario):
+    agent, pack = built(scenario=scenario), load(scenario)
+    voice, heard = pack.meta["voice"], agent["audio"]["input"]
+    assert (agent["name"], agent["greeting"]["text"]) == (pack.meta["agentName"], pack.meta["greeting"])
+    assert agent["audio"]["output"]["voice"]["name"] == voice["name"]
+    assert (heard["turnDetection"]["languages"], heard["transcription"]["language"]) == ([voice["language"]], "en-US")
+    assert agent["definitionOverlay"]["audio"]["input"]["transcription"]["phrase_list"] == voice["phrases"]
+    assert re.findall(r"^# (.+)$", agent["instructions"], re.MULTILINE) == list(voice_agent.PROMPT)
+
+
+@pytest.mark.parametrize("scenario", PACKS)
+def test_the_prompt_uses_only_names_that_exist(scenario, make_center):
+    center, agent = make_center(scenario), built({**TEAMS, "TRANSFER_TO": PERSON}, scenario)
+    pack = center.engine.pack
+    exist = {*tool_names(agent), *pack.actions, *pack.reasons, "read_back"}
+    for tool in center.tools.tools:
+        exist |= {tool["name"], *tool["input_schema"]["properties"]}
+    assert set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", agent["instructions"])) <= exist
+    declared = set(agent["structuredInputs"])
+    assert set(re.findall(r"{{(\w+)}}", agent["instructions"])) == declared, "an undeclared one stops every call"
+
+
+def test_the_assistant_gets_exactly_the_tools_the_api_has(center):
+    call_center = built()["tools"][0]
+    assert sorted(call_center["allowed_tools"]) == sorted(tool["name"] for tool in center.tools.tools)
+    assert call_center["server_url"] == "https://ca-api.example/mcp"
+    assert call_center["project_connection_id"] == "call-center"
+
+
+@pytest.mark.parametrize(("values", "extra", "line"), [
+    (BROWSER, [], None),
+    ({**BROWSER, "TRANSFER_TO": PERSON}, [], None),
+    (TWILIO, ["collect_dtmf"], {"provider": "twilio", "identifier": "+14255550100", "connection": "phone"}),
+    (TEAMS, ["collect_dtmf"], {"provider": "acs", "identifier": f"28:orgid:{PERSON}", "connection": "phone"}),
+    ({**TEAMS, "TRANSFER_TO": PERSON}, ["collect_dtmf", "transfer"],
+     {"provider": "acs", "identifier": f"28:orgid:{PERSON}", "connection": "phone"}),
+])
+def test_phone_tools_come_with_a_phone_line(values, extra, line):
+    agent = built(values)
+    assert tool_names(agent) == ALWAYS + extra
+    assert agent.get("telephony") == ({"bindings": [line]} if line else None)
+
+
+@pytest.mark.parametrize(("to", "kind"), [(PERSON, "teams"), ("+14255550123", "phone_number")])
+def test_a_transfer_reaches_the_associates(to, kind):
+    [target] = built({**TEAMS, "TRANSFER_TO": to})["tools"][-1]["targets"]
+    assert target["name"] == TRANSFER_TARGET, "the API tells the assistant to transfer to this name"
+    assert target["destinations"] == [{"type": kind, "value": to}]
+
+
+@pytest.mark.parametrize(("values", "says"), [
+    ({}, "azd provision"),
+    ({"API_URL": "https://ca-api.example"}, "azd provision"),
+    ({**BROWSER, "VOICE_MODEL": "gpt-5.4"}, "speech-to-speech"),
+    ({**TWILIO, "TELEPHONY_PROVIDER": "sip"}, "Use acs for Teams Phone, or twilio"),
+    ({**TWILIO, "TELEPHONY_IDENTIFIER": "425 555 0100"}, r"\+14255550100"),
+    ({**TEAMS, "TELEPHONY_IDENTIFIER": "+14255550100"}, "28:orgid:"),
+    ({**TEAMS, "TELEPHONY_CONNECTION": " "}, "TELEPHONY_CONNECTION"),
+    ({**TEAMS, "TRANSFER_TO": "sip:desk@example.com"}, "TRANSFER_TO must be"),
+    ({**TWILIO, "TRANSFER_TO": "+14255550123"}, "TRANSFER_TO needs Teams Phone"),
+])
+def test_a_wrong_value_stops_the_deployment(values, says):
+    with pytest.raises(SystemExit, match=says):
+        built(values)
+
+
+def test_an_environment_can_have_its_own_name_and_model():
+    agent = built({**BROWSER, "VOICE_AGENT_NAME": "staging-voice", "VOICE_MODEL": "gpt-realtime-2.1-mini"})
+    assert (agent["name"], agent["model"]["id"]) == ("staging-voice", "gpt-realtime-2.1-mini")
+
+
+@pytest.mark.parametrize("persona", [
+    "# Personality\n\nYou are Ava.\n\n# What callers want\n\nHelp.\n",
+    "# Personality\n\nYou are Ava.\n\n# What callers want\n\nHelp.\n\n# Good to know\n",
+    "# Personality\n\nA\n\n# What callers want\n\nB\n\n# Good to know\n\nC\n\n# Goal\n\nMake a sale.\n",
+    "# Personality\n\nA\n\n# Personality\n\nA\n\n# What callers want\n\nB\n\n# Good to know\n\nC\n",
+    "Be nice.\n\n# Personality\n\nA\n\n# What callers want\n\nB\n\n# Good to know\n\nC\n",
+], ids=["missing", "empty", "not the scenario's", "twice", "text before"])
+def test_a_scenario_writes_its_own_parts_of_the_prompt_and_no_others(persona):
+    base = (voice_agent.AGENT / "base_instructions.md").read_text(encoding="utf-8")
+    with pytest.raises(SystemExit, match="scenarios/mine/instructions.md needs these headings"):
+        voice_agent.instructions(base, persona, "mine")
+
+
+def test_the_file_azd_reads(tmp_path, monkeypatch):
+    monkeypatch.setattr(voice_agent, "TARGET", tmp_path / ".azure" / "voice-agent.yaml")
+    voice_agent.write({}, allow_missing=True)
+    written = yaml.safe_load(voice_agent.TARGET.read_bytes())
+    assert written["tools"][0]["server_url"].startswith("https://not-provisioned.invalid/")
+    with pytest.raises(SystemExit):
+        voice_agent.write({})
+    voice_agent.write(BROWSER)
+    assert yaml.safe_load(voice_agent.TARGET.read_bytes()) == built(scenario=voice_agent.active_scenario())

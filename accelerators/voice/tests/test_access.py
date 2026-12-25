@@ -1,0 +1,168 @@
+"""Who gets in: people, their roles, other websites, and the voice agent."""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+
+import pytest
+from conftest import KIM, SAM
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+from running import signed_in_as
+from stand_in import PROJECT, TENANT, gate, token
+from starlette.websockets import WebSocketDisconnect
+
+import routes
+from app import create_app
+from config import AUTHENTICATED, CONTAINER_APPS, OFF, PUBLIC, Config
+from core.auth import NotAllowed, signed_in
+from core.desk import User
+from guards import MAX_BODY, refusal
+
+HERE = "https://voice.example"
+PAT = User("pat", "Pat Doe", frozenset())  # signed in, but not on the team
+OURS = {"host": "voice.example", "origin": HERE, "x-voice-page": "1", "content-length": "2"}
+
+
+@pytest.fixture
+def site():
+    """A deployed app: people sign in at the ingress."""
+    def build(**settings) -> TestClient:
+        return TestClient(create_app(Config(**{"sign_in": CONTAINER_APPS, **settings})), base_url=HERE,
+                          raise_server_exceptions=False, follow_redirects=False)
+    return build
+
+
+# ---- people ----------------------------------------------------------------------------------------------------------
+
+def test_the_sign_in_header_gives_a_person_and_their_roles():
+    user = signed_in(signed_in_as(SAM))
+    assert (user.id, user.name, user.is_supervisor) == ("sam", "Sam Centrell", True)
+
+
+@pytest.mark.parametrize("principal", [b"", b"[]", b'{"claims": []}', b'{"claims": [{"typ": "name", "val": "X"}]}'])
+def test_a_header_without_a_person_is_nobody(principal):
+    assert signed_in({"x-ms-client-principal": base64.b64encode(principal).decode()}) is None
+    assert signed_in({"x-ms-client-principal": "%%%"}) is None and signed_in({}) is None
+
+
+def _endpoints():
+    for router in (routes.pages, routes.api, routes.sockets):
+        for route in router.routes:
+            for method in getattr(route, "methods", None) or ("WEBSOCKET",):
+                yield method, route.path
+
+
+FOR_STAFF = ("/api/desk", "/api/supervisor", "/ws/desk")
+STAFF = [(method, path) for method, path in _endpoints() if path.startswith(FOR_STAFF)]
+OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/healthz", "/readyz", "/api/config")}
+
+
+def test_every_route_is_either_known_to_be_open_or_checked_below():
+    assert set(_endpoints()) - set(STAFF) == OPEN | {("WEBSOCKET", "/ws/call")}
+
+
+@pytest.mark.parametrize(("method", "path"), STAFF)
+def test_staff_routes_need_a_role(site, method, path):
+    with site() as client:
+        path = path.replace("{ticket_id}", "T-00000").replace("{call_id}", "none")
+        for user in (None, PAT, KIM) if path.startswith("/api/supervisor") else (None, PAT):
+            headers = {**OURS, **signed_in_as(user)}
+            headers.pop("content-length")
+            if method == "WEBSOCKET":
+                with pytest.raises(WebSocketDisconnect), client.websocket_connect(path, headers=headers):
+                    pass
+            else:
+                body = {} if method == "GET" else {"json": {}}
+                assert client.request(method, path, headers=headers, **body).status_code == (403 if user else 401)
+
+
+def test_pages_send_people_to_sign_in_or_tell_them_they_lack_a_role(site):
+    with site() as client:
+        for path in ("/", "/desk", "/supervisor"):
+            assert client.get(path).headers["location"] == f"/.auth/login/aad?post_login_redirect_uri={path}"
+        assert client.get("/desk", headers=signed_in_as(KIM)).status_code == 200
+        assert client.get("/supervisor", headers=signed_in_as(KIM)).status_code == 403
+
+
+@pytest.mark.parametrize(("access", "signed_in_user", "status"), [
+    (AUTHENTICATED, None, 401), (AUTHENTICATED, KIM, 200), (PUBLIC, None, 200), (OFF, KIM, 403)])
+def test_who_may_call_from_the_browser(site, access, signed_in_user, status):
+    with site(caller_access=access) as client:
+        assert client.get("/api/config", headers=signed_in_as(signed_in_user)).status_code == status
+
+
+def test_sample_data_and_codes_are_only_there_in_demo_mode(site):
+    with site(caller_access=PUBLIC, demo=False) as client:
+        config = client.get("/api/config").json()
+        assert config["demo"] is None and "482915" not in json.dumps(config)
+        assert client.post("/api/supervisor/reset", json={}, headers={**signed_in_as(SAM), "origin": HERE,
+                                                                      "x-voice-page": "1"}).status_code == 404
+
+
+def test_errors_are_sentences_and_never_details(site, monkeypatch):
+    with site() as client:
+        headers = {**signed_in_as(KIM), "origin": HERE, "x-voice-page": "1"}
+        missing = client.get("/api/desk/tickets/T-00000", headers=headers)
+        assert missing.status_code == 404 and missing.json()["detail"].endswith(".")
+        wrong = client.post("/api/desk/tickets/T-00000/resolve", headers=headers, json={"resolution": "x", "extra": 1})
+        assert wrong.status_code == 422 and wrong.json()["detail"].startswith("extra: ")
+        monkeypatch.setattr(client.app.state.center.desk, "queue", lambda: 1 / 0)
+        broken = client.get("/api/desk/queue", headers=headers)
+        assert broken.status_code == 500 and "Error id" in broken.json()["detail"]
+        assert "division" not in broken.text and "content-security-policy" in broken.headers
+
+
+# ---- other websites --------------------------------------------------------------------------------------------------
+
+LOCAL = {**OURS, "host": "localhost:8000", "origin": "http://localhost:8000"}
+
+
+@pytest.mark.parametrize(("kind", "method", "path", "changes", "local", "status"), [
+    ("http", "GET", "/", {"origin": None, "x-voice-page": None}, False, None),
+    ("http", "POST", "/api/desk/x", {}, False, None),
+    ("http", "POST", "/api/desk/x", {"origin": "https://evil.example"}, False, 403),
+    ("http", "POST", "/api/desk/x", {"origin": "null"}, False, 403),
+    ("http", "POST", "/api/desk/x", {"x-voice-page": None}, False, 403),
+    ("http", "POST", "/api/desk/x", {"sec-fetch-site": "cross-site"}, False, 403),
+    ("http", "POST", "/api/desk/x", {"content-length": None}, False, 411),
+    ("http", "POST", "/api/desk/x", {"content-length": str(MAX_BODY + 1)}, False, 413),
+    ("http", "POST", "/mcp", {"origin": None, "x-voice-page": None}, False, None),
+    ("http", "POST", "/mcp", {"origin": "https://evil.example"}, False, 403),
+    ("websocket", "", "/ws/call", {}, False, None),
+    ("websocket", "", "/ws/call", {"origin": None}, False, 403),
+    ("websocket", "", "/ws/call", {"origin": "https://evil.example"}, False, 403),
+    ("http", "GET", "/", {}, True, 403),  # a domain name that points at this machine
+    ("http", "GET", "/", LOCAL, True, None),
+    ("http", "GET", "/", {**LOCAL, "host": "[::1]:8000"}, True, None),
+])
+def test_requests_must_come_from_our_own_pages(kind, method, path, changes, local, status):
+    headers = {k: v for k, v in {**OURS, **changes}.items() if v is not None}
+    refused = refusal(kind, method, path, headers, local=local)
+    assert (refused[0] if refused else None) == status
+
+
+# ---- the voice agent -------------------------------------------------------------------------------------------------
+
+def test_the_projects_token_is_accepted_in_both_versions():
+    assert gate().check(f"Bearer {token()}") == PROJECT
+    first_version = token(iss=f"https://sts.windows.net/{TENANT}/", aud="api://app-1")
+    assert gate().check(f"Bearer {first_version}") == PROJECT
+
+
+@pytest.mark.parametrize(("bearer", "status"), [
+    (None, 401), ("", 401), ("nonsense", 401),
+    (token(key=rsa.generate_private_key(public_exponent=65537, key_size=2048)), 401),
+    (token(aud="another-app"), 401),
+    (token(iss="https://login.microsoftonline.com/another-tenant/v2.0"), 401),
+    (token(exp=int(time.time()) - 600), 401),
+    (token(oid=None), 401),
+    (token(oid="someone-else"), 403),
+    (token(tid="another-tenant"), 403),
+])
+def test_other_tokens_are_not(bearer, status):
+    with pytest.raises(NotAllowed) as refused:
+        gate().check(f"Bearer {bearer}" if bearer is not None else None)
+    assert refused.value.status == status

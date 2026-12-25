@@ -1,0 +1,73 @@
+# How the assistant listens, thinks and speaks.
+#
+# azd doesn't replace variables in a voice agent definition, so scripts/hooks/voice_agent.py fills in the marked values.
+# It also adds the name, the prompt, the greeting and the tools, and writes .azure/voice-agent.yaml, which azure.yaml
+# points to. To see the finished definition: python scripts/hooks/voice_agent.py --show
+kind: voice
+modelType: managed  # Foundry runs the model: nothing to deploy, no quota to request
+model:
+  id: ${model}  # VOICE_MODEL
+
+# The API sends a browser call's reference here. A phone call starts without one and gets it from begin_call.
+structuredInputs:
+  call_ref:
+    description: Reference of the call in progress
+    defaultValue: "none"
+    schema:
+      type: string
+
+audio:
+  input:
+    format:
+      type: audio/pcm
+      rate: 24000
+    turnDetection:
+      type: azure_semantic_vad  # waits for the end of a thought, not just for silence
+      languages: ${languages}
+      threshold: 0.5
+      prefixPaddingMs: 300
+      silenceDurationMs: 600  # people pause in the middle of an account number
+      removeFillerWords: true  # "mm-hm" doesn't cut the assistant off
+      createResponse: true
+      interruptResponse: true
+      autoTruncate: true  # after an interruption, the model remembers only what the caller heard
+    noiseReduction:
+      type: azure_deep_noise_suppression
+    echoCancellation:
+      type: server_echo_cancellation
+    # For the captions, the associate's view, the consent check and digit_recognition. The model itself hears the audio.
+    transcription:
+      model: azure-speech
+      language: ${language}
+  output:
+    format:
+      type: audio/pcm
+      rate: 24000
+    voice:
+      type: azure-standard
+      name: ${voice}
+outputModalities:
+  - audio
+
+toolChoice: auto
+maxOutputTokens: 4096  # stops a runaway answer; far above a normal one, because the model's reasoning counts too
+store: false  # true keeps every conversation in Foundry for 60 days, with its audio
+
+# Settings azd has no field for yet, in the service's own names.
+definitionOverlay:
+  # What callers hear when an answer is slow. Keep these neutral: nothing is done yet.
+  interim_response:
+    type: static_interim_response
+    triggers:
+      - latency
+    latency_threshold_ms: 1500
+    texts:
+      - One moment, please.
+      - Let me check.
+      - Just a second.
+  audio:
+    input:
+      transcription:
+        phrase_list: ${phrases}
+    output:
+      voice_temperature: 0.7  # steadier than the default of 1, for amounts and dates

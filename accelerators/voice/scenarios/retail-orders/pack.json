@@ -1,0 +1,108 @@
+{
+  "id": "retail-orders",
+  "title": "Retail orders",
+  "industry": "Retail",
+  "summary": "Order status, cancellations, address changes and returns for an outdoor retailer.",
+  "company": "Adventure Works",
+  "assistant": "Ava",
+  "agentName": "adventure-works-voice",
+  "greeting": "Hi, this is Ava, the Adventure Works virtual assistant. I can check an order, cancel or redirect it, or start a return. What can I do for you?",
+  "account": {
+    "label": "Account number",
+    "hint": "the account number, which is A W and five digits",
+    "example": "AW-10427",
+    "pattern": "AW\\d{5}"
+  },
+  "records": {
+    "order": {
+      "label": "Order",
+      "plural": "orders",
+      "fields": {
+        "status": "Status",
+        "date": "Ordered on",
+        "items": "Items",
+        "total": "Total in dollars",
+        "arrives": "Expected on",
+        "delivered": "Delivered on",
+        "ship_to": "Going to",
+        "payment": "Paid with"
+      }
+    },
+    "return": {
+      "label": "Return",
+      "plural": "returns",
+      "fields": {
+        "status": "Status",
+        "date": "Started on",
+        "order": "Order",
+        "item": "Item",
+        "refund": "Refund in dollars",
+        "payment": "Refund goes to"
+      }
+    }
+  },
+  "actions": {
+    "cancel_order": {
+      "label": "Cancel order",
+      "description": "Stop an order that hasn't shipped and refund it.",
+      "kinds": ["order"],
+      "done": "That's cancelled. The refund is on its way."
+    },
+    "change_address": {
+      "label": "Change delivery address",
+      "description": "Send an order to another address that is already saved on the account.",
+      "kinds": ["order"],
+      "phone": "assist",
+      "done": "Done. Order {record} now goes to your {saved_address} address.",
+      "params": {
+        "saved_address": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Name of the saved address, such as home or work.",
+          "ask": "Which of your saved addresses should it go to?"
+        }
+      }
+    },
+    "start_return": {
+      "label": "Start a return",
+      "description": "Send back one item from a delivered order.",
+      "kinds": ["order"],
+      "done": "Your return is set up, and the label is on its way to your email.",
+      "params": {
+        "item": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "The item to send back, as named on the order.",
+          "ask": "Which item would you like to send back?"
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["changed_mind", "wrong_size", "damaged", "wrong_item", "not_as_described"],
+          "description": "Why it's coming back.",
+          "ask": "What's the reason for the return?"
+        }
+      }
+    }
+  },
+  "limits": {
+    "cancel_amount": { "label": "Largest order the assistant can cancel", "value": 500, "max": 1000, "unit": "USD" },
+    "return_amount": { "label": "Largest return the assistant can approve", "value": 300, "max": 500, "unit": "USD" }
+  },
+  "queues": {
+    "orders": { "label": "Orders", "slaMinutes": 5 },
+    "returns": { "label": "Returns", "slaMinutes": 10 },
+    "care": { "label": "Customer care", "slaMinutes": 5 }
+  },
+  "defaultQueue": "care",
+  "reasons": {
+    "delivery_problem": {
+      "label": "Missing or late parcel", "queue": "orders", "priority": 2,
+      "say": "I'm sorry your order isn't where it should be."
+    }
+  },
+  "voice": {
+    "name": "en-US-Ava:DragonHDLatestNeural",
+    "language": "en-US",
+    "phrases": ["Adventure Works", "SO", "AW", "helmet", "panniers", "derailleur"]
+  }
+}

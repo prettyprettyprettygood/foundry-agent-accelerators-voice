@@ -1,0 +1,47 @@
+{
+  "accounts": [
+    { "id": "FB-20417", "name": "Nestor Wilke", "code": "351846", "phone": "+1 555 0117" },
+    {
+      "id": "FB-33760", "name": "Johanna Lorenz", "code": "907215", "phone": "+1 555 0138",
+      "desk_note": "Security called on two unusual sign-ins this morning. She hasn't answered yet."
+    },
+    { "id": "FB-48125", "name": "Grady Archie", "code": "628493", "phone": "+1 555 0174" }
+  ],
+  "records": [
+    {
+      "id": "AC-2041", "account": "FB-20417", "kind": "sign_in", "date": "@-6", "status": "locked",
+      "locked_by": "too many wrong passwords", "last_unlock": "@-40", "second_factor": "phone"
+    },
+    {
+      "id": "LT-5582", "account": "FB-20417", "kind": "device", "date": "@-320", "name": "work laptop",
+      "updates": "up to date", "software": ["screen recorder"]
+    },
+    {
+      "id": "AC-3376", "account": "FB-33760", "kind": "sign_in", "date": "@-88", "status": "locked",
+      "locked_by": "a security hold", "second_factor": "phone",
+      "desk_note": "Held after sign-ins from two countries within an hour."
+    },
+    {
+      "id": "LT-6120", "account": "FB-33760", "kind": "device", "date": "@-510", "name": "design workstation",
+      "updates": "overdue", "software": ["CAD suite"]
+    },
+    {
+      "id": "IT-40112", "account": "FB-33760", "kind": "ticket", "date": "@-2", "status": "with a technician",
+      "device_id": "LT-6120", "device": "design workstation", "area": "hardware",
+      "problem": "The second screen flickers after an hour.", "impact": "slowed_down",
+      "desk_note": "A replacement screen is in the mail room."
+    },
+    {
+      "id": "AC-4812", "account": "FB-48125", "kind": "sign_in", "date": "@-30", "status": "active",
+      "locked_by": "", "last_unlock": "@-200", "second_factor": "phone"
+    },
+    {
+      "id": "LT-7043", "account": "FB-48125", "kind": "device", "date": "@-150", "name": "travel laptop",
+      "updates": "up to date", "software": []
+    },
+    {
+      "id": "TB-1190", "account": "FB-48125", "kind": "device", "date": "@-60", "name": "warehouse tablet",
+      "updates": "up to date", "software": []
+    }
+  ]
+}

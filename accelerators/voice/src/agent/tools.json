@@ -1,0 +1,57 @@
+{
+  "always": [
+    {
+      "type": "mcp",
+      "server_label": "call_center",
+      "server_description": "Verifies callers, reads their records and our policy, makes changes, and brings in associates.",
+      "allowed_tools": [
+        "begin_call",
+        "verify_caller",
+        "search_policy",
+        "lookup_records",
+        "propose_action",
+        "confirm_action",
+        "request_handoff",
+        "wrap_up"
+      ],
+      "require_approval": "never",
+      "response_scheduling": "when_idle"
+    },
+    {
+      "type": "system",
+      "name": "digit_recognition",
+      "description": "Returns the transcript of what the caller said last. Call it with no arguments and without saying anything, right after the caller says or corrects an account number or another long number, even when you are sure what you heard. Then use the number in the transcript, with every zero and repeated digit. If the transcript is empty or incomplete, ask for the number again. Not needed for numbers the caller typed, or for a yes or no."
+    },
+    {
+      "type": "system",
+      "name": "end_conversation",
+      "description": "Hang up. Use it in the same response as your goodbye, after wrap_up, when the caller needs nothing else."
+    }
+  ],
+  "phone": [
+    {
+      "type": "system",
+      "name": "collect_dtmf",
+      "description": "Collect the caller's six-digit code from the phone's keypad. Use it only when verify_caller tells you to, with the settings it gives you.",
+      "timeout_seconds": 90
+    }
+  ],
+  "transfer": [
+    {
+      "type": "system",
+      "name": "transfer",
+      "description": "Transfer the phone call to an associate. Use it only when request_handoff tells you to.",
+      "timeout_seconds": 60,
+      "targets": [
+        {
+          "name": "associates",
+          "description": "The associates who take over calls the assistant can't finish.",
+          "routing": {
+            "strategy": "sequential",
+            "ring_timeout_seconds": 20
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,309 @@
+"""Every page, API route and socket, and who may use it.
+
+Routes for people are plain functions, so FastAPI runs them on worker threads while they wait for storage. Anything
+that touches live calls runs on the event loop instead.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
+from fastapi.responses import FileResponse, RedirectResponse, Response
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.requests import HTTPConnection
+
+from config import AUTHENTICATED, FOUNDRY, OFF, Config
+from core.auth import LOCAL_USER, signed_in
+from core.desk import ASSOCIATE, RESOLUTIONS, SUPERVISOR, Desk, User
+from core.engine import Engine
+from core.line import Line
+from core.pack import ASSIST, Pack
+from core.switchboard import Headset, Switchboard
+
+STATIC = Path(__file__).parent / "static"
+SIGN_IN = "/.auth/login/aad?post_login_redirect_uri="
+
+pages, api, sockets = APIRouter(), APIRouter(prefix="/api"), APIRouter(prefix="/ws")
+
+
+@dataclass(frozen=True)
+class Center:
+    config: Config
+    engine: Engine
+    desk: Desk
+    board: Switchboard
+
+
+# ---- who is asking ---------------------------------------------------------------------------------------------------
+
+def center(connection: HTTPConnection) -> Center:
+    return connection.app.state.center
+
+
+def visitor(connection: HTTPConnection) -> User | None:
+    """The person who signed in, if anyone did. On a developer's machine everybody is the local user."""
+    return LOCAL_USER if center(connection).config.local else signed_in(connection.headers)
+
+
+def _needs(*roles: str) -> Callable[..., User]:
+    def check(connection: HTTPConnection) -> User:
+        user = visitor(connection)
+        if user is None:
+            raise HTTPException(401, "Sign in to continue.")
+        if not user.roles.intersection(roles):
+            raise HTTPException(403, f"This needs the {' or '.join(roles)} role.")
+        return user
+    return check
+
+
+def _caller(connection: HTTPConnection) -> str:
+    """Who a call counts against, so that one visitor can't take up every line."""
+    access, user = center(connection).config.caller_access, visitor(connection)
+    if access == OFF:
+        raise HTTPException(403, "This call center doesn't take calls from the browser.")
+    if access == AUTHENTICATED and user is None:
+        raise HTTPException(401, "Sign in to continue.")
+    if user:
+        return user.id
+    hops = connection.headers.getlist("x-forwarded-for")
+    nearest = hops[-1].split(",")[-1].strip() if hops else ""  # added by our own ingress; earlier ones can be made up
+    return nearest or (connection.client.host if connection.client else "unknown")
+
+
+Here = Annotated[Center, Depends(center)]
+CallerId = Annotated[str, Depends(_caller)]
+Associate = Annotated[User, Depends(_needs(ASSOCIATE, SUPERVISOR))]
+Supervisor = Annotated[User, Depends(_needs(SUPERVISOR))]
+Hours = Annotated[int, Query(ge=1, le=168)]
+
+
+# ---- pages -----------------------------------------------------------------------------------------------------------
+
+@pages.get("/")
+def caller_page(request: Request, here: Here) -> Response:
+    if here.config.caller_access == OFF:
+        return RedirectResponse("/desk", 302)
+    if here.config.caller_access == AUTHENTICATED and visitor(request) is None:
+        return RedirectResponse(f"{SIGN_IN}/", 302)
+    return FileResponse(STATIC / "index.html")
+
+
+@pages.get("/desk")
+def desk_page(request: Request) -> Response:
+    return _staff_page(request, "/desk", "desk.html", {ASSOCIATE, SUPERVISOR})
+
+
+@pages.get("/supervisor")
+def supervisor_page(request: Request) -> Response:
+    return _staff_page(request, "/supervisor", "supervisor.html", {SUPERVISOR})
+
+
+def _staff_page(request: Request, path: str, name: str, roles: set[str]) -> Response:
+    user = visitor(request)
+    if user is None:
+        return RedirectResponse(f"{SIGN_IN}{path}", 302)
+    if not user.roles & roles:
+        return FileResponse(STATIC / "denied.html", 403)
+    return FileResponse(STATIC / name)
+
+
+@pages.get("/healthz")  # the placeholder image of the first deployment has the same path, so one probe fits both
+async def alive() -> dict[str, str]:
+    return {"status": "alive"}
+
+
+@pages.get("/readyz")
+def ready(here: Here) -> dict[str, str]:
+    here.engine.settings.current()  # reads from storage, so this fails when storage does
+    return {"status": "ready", "scenario": here.engine.pack.id, "backend": here.config.backend}
+
+
+# ---- the caller's page -----------------------------------------------------------------------------------------------
+
+@api.get("/config")
+def config(request: Request, here: Here, who: CallerId) -> dict[str, Any]:
+    pack, user = here.engine.pack, visitor(request)
+    meta = pack.meta
+    return {
+        **{k: meta[k] for k in ("company", "assistant", "title", "industry", "summary", "greeting")},
+        "account": {k: meta["account"][k] for k in ("label", "example")},
+        "actions": {name: spec["label"] for name, spec in pack.actions.items()},
+        "speaks": here.config.backend == FOUNDRY, "phone_number": here.config.phone_number,
+        "keeps_transcripts": here.config.transcript_days > 0,
+        "roles": sorted(user.roles) if user else [],
+        "demo": _demo(pack) if here.config.demo else None,
+    }
+
+
+def _demo(pack: Pack) -> dict[str, Any]:
+    accounts = {account["id"]: account for account in pack.seed()[0]}
+    return {"suggestions": pack.demo["suggestions"],
+            "callers": [{**{k: accounts[caller["account"]][k] for k in ("id", "name", "code")},
+                         "about": caller["about"], "try": caller["try"]} for caller in pack.demo["callers"]]}
+
+
+@sockets.websocket("/call")
+async def call_socket(socket: WebSocket, here: Here, who: CallerId) -> None:
+    async with Line(socket).open() as line:
+        await here.board.answer(line, who)
+
+
+# ---- the desk --------------------------------------------------------------------------------------------------------
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Resolve(Body):
+    resolution: str = Field(max_length=40)
+    note: str = Field("", max_length=1000)
+
+
+class Verify(Body):
+    account_number: str = Field(max_length=60)
+    how: str = Field(max_length=200)
+
+
+class Approve(Body):
+    proposal_id: str = Field(max_length=20)
+    note: str = Field("", max_length=1000)
+
+
+class Discard(Body):
+    proposal_id: str = Field(max_length=20)
+
+
+class Act(Body):
+    action: str = Field(max_length=60)
+    record_id: str = Field(max_length=60)
+    details: dict[str, str | int | float | bool | None] = {}
+    note: str = Field("", max_length=1000)
+
+
+def _person(user: User) -> dict[str, Any]:
+    return {"id": user.id, "name": user.name, "supervisor": user.is_supervisor}
+
+
+@api.get("/desk")
+def desk_setup(here: Here, user: Associate) -> dict[str, Any]:
+    meta = here.engine.pack.meta
+    return {"user": _person(user), "company": meta["company"], "assistant": meta["assistant"],
+            "account": meta["account"], "resolutions": RESOLUTIONS,
+            "queues": {name: spec["label"] for name, spec in meta["queues"].items()}, "demo": here.config.demo,
+            "actions": {name: {"label": spec["label"], "params": spec.get("params", {})}
+                        for name, spec in meta["actions"].items()}}
+
+
+@api.get("/desk/queue")
+def queue(here: Here, user: Associate) -> list[dict[str, Any]]:
+    return [{**card, "on_the_line": card["call_id"] in here.board.calls} for card in here.desk.queue()]
+
+
+@api.get("/desk/tickets/{ticket_id}")
+def ticket(ticket_id: str, here: Here, user: Associate) -> dict[str, Any]:
+    return here.desk.brief(ticket_id)
+
+
+@api.post("/desk/tickets/{ticket_id}/claim")
+def claim(ticket_id: str, here: Here, user: Associate) -> dict[str, Any]:
+    return here.desk.claim(ticket_id, user)
+
+
+@api.post("/desk/tickets/{ticket_id}/release")
+def release(ticket_id: str, here: Here, user: Associate) -> dict[str, Any]:
+    return here.desk.release(ticket_id, user)
+
+
+@api.post("/desk/tickets/{ticket_id}/resolve", status_code=204)
+def resolve(ticket_id: str, body: Resolve, here: Here, user: Associate) -> None:
+    here.desk.resolve(ticket_id, user, body.resolution, body.note)
+
+
+@api.post("/desk/tickets/{ticket_id}/verify")
+def verify(ticket_id: str, body: Verify, here: Here, user: Associate) -> dict[str, Any]:
+    return here.desk.verify(ticket_id, user, body.account_number, body.how)
+
+
+@api.post("/desk/tickets/{ticket_id}/approve")
+def approve(ticket_id: str, body: Approve, here: Here, user: Associate) -> dict[str, Any]:
+    return here.desk.approve(ticket_id, user, body.proposal_id, body.note)
+
+
+@api.post("/desk/tickets/{ticket_id}/discard")
+def discard(ticket_id: str, body: Discard, here: Here, user: Associate) -> dict[str, Any]:
+    return here.desk.discard(ticket_id, user, body.proposal_id)
+
+
+@api.post("/desk/tickets/{ticket_id}/act")
+def act(ticket_id: str, body: Act, here: Here, user: Associate) -> dict[str, Any]:
+    return here.desk.act(ticket_id, user, body.action, body.record_id, body.details, body.note)
+
+
+@sockets.websocket("/desk")
+async def desk_socket(socket: WebSocket, here: Here, user: Associate, at_desk: bool = True) -> None:
+    async with Line(socket).open() as line:
+        await Headset(here.board, line, user, at_desk).run()
+
+
+# ---- supervising -----------------------------------------------------------------------------------------------------
+
+class Settings(Body):
+    ai_calls: bool | None = None
+    ai_actions: bool | None = None
+    modes: dict[str, str] | None = None
+    limits: dict[str, float] | None = None
+
+
+@api.get("/supervisor")
+def supervisor_setup(here: Here, user: Supervisor) -> dict[str, Any]:
+    meta = here.engine.pack.meta
+    return {"user": _person(user), "company": meta["company"], "assistant": meta["assistant"],
+            "actions": {name: {"label": spec["label"], "always_assist": spec.get("mode") == ASSIST}
+                        for name, spec in meta["actions"].items()},
+            "limits": {name: {k: spec.get(k) for k in ("label", "max", "unit")}
+                       for name, spec in meta.get("limits", {}).items()},
+            "reasons": {name: spec["label"] for name, spec in here.engine.pack.reasons.items()},
+            "resolutions": RESOLUTIONS, "keeps_transcripts": here.config.transcript_days > 0,
+            "demo": here.config.demo, "max_live_calls": here.config.max_live_calls}
+
+
+@api.get("/supervisor/live")
+async def live_calls(here: Here, user: Supervisor) -> dict[str, Any]:
+    return {"calls": here.board.live(), "associates": sum(open > 0 for open in here.board.associates.values())}
+
+
+@api.get("/supervisor/overview")
+def overview(here: Here, user: Supervisor, hours: Hours = 24) -> dict[str, Any]:
+    return here.desk.overview(hours)
+
+
+@api.get("/supervisor/calls")
+def calls(here: Here, user: Supervisor, hours: Hours = 24) -> list[dict[str, Any]]:
+    return here.desk.recent_calls(hours)
+
+
+@api.get("/supervisor/calls/{call_id}")
+def call_detail(call_id: str, here: Here, user: Supervisor) -> dict[str, Any]:
+    return here.desk.call_detail(call_id)
+
+
+@api.post("/supervisor/calls/{call_id}/take-over")
+def take_over(call_id: str, here: Here, user: Supervisor) -> dict[str, Any]:
+    return here.desk.take_over(call_id, user)
+
+
+@api.patch("/supervisor/settings")
+def change_settings(body: Settings, here: Here, user: Supervisor) -> dict[str, Any]:
+    return here.desk.change_settings(user, body.model_dump(exclude_none=True))
+
+
+@api.post("/supervisor/reset", status_code=204)
+def reset(here: Here, user: Supervisor) -> None:
+    """Put the sample data back between demos."""
+    if not here.config.demo:
+        raise HTTPException(404, "There's no sample data to put back.")
+    here.engine.reset_demo()

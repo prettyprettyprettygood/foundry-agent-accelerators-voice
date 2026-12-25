@@ -1,0 +1,212 @@
+"""The assistant proposes, the API decides, and every change happens exactly once."""
+
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from core.errors import DeskError
+
+
+def cancel(caller, record="48215"):
+    return caller.tool("propose_action", action="cancel_order", record_id=record)
+
+
+def redirect(caller, address="work"):
+    return caller.tool("propose_action", action="change_address", record_id="48215", details={"saved_address": address})
+
+
+def test_nothing_changes_until_the_caller_agrees(center):
+    caller = center.verified_call()
+    proposal = cancel(caller)
+    assert proposal["status"] == "needs_confirmation"
+    assert caller.record("48215")["status"] == "processing"
+    done = caller.agrees_to(proposal)
+    assert done["status"] == "done" and len(done["reference"]) == 8
+    assert caller.record("48215")["status"] == "cancelled"
+    assert caller.proposal()["evidence"]["caller_said"] == "Yes, please."
+
+
+def test_the_model_cannot_confirm_on_the_callers_behalf(center):
+    caller = center.verified_call()
+    proposal = cancel(caller)
+    assert caller.tool("confirm_action", proposal_id="P1")["code"] == "read_back_first"
+    caller.hears("Great, I'll take care of that.")
+    caller.says("Yes.")
+    assert caller.tool("confirm_action", proposal_id="P1")["code"] == "read_back_first"
+    caller.hears(proposal["read_back"])
+    assert caller.tool("confirm_action", proposal_id="P1")["code"] == "not_confirmed"
+    assert caller.record("48215")["status"] == "processing"
+
+
+def test_no_means_no(center):
+    caller = center.verified_call()
+    proposal = cancel(caller)
+    assert caller.agrees_to(proposal, "No, leave it.")["status"] == "declined"
+    caller.says("Yes.")
+    assert caller.tool("confirm_action", proposal_id="P1")["code"] == "proposal_declined"
+
+
+def test_a_no_at_the_same_moment_does_not_hide_a_change(center, monkeypatch):
+    caller = center.verified_call()
+    cancel(caller)
+    actions, before = center.engine.actions, caller.proposal()
+    actions.confirm_on_screen(caller.id, "P1")
+    monkeypatch.setattr(actions, "get", lambda *_: before)  # the "no" was read just before the change was saved
+    assert actions.decline(caller.id, "P1", {"method": "on-screen button"})["status"] == "done"
+    assert caller.doc["proposals"]["P1"]["status"] == "executed"
+    assert "action_declined" not in caller.audit()
+
+
+def test_confirming_twice_changes_the_record_once(center):
+    caller = center.verified_call()
+    proposal = caller.tool("propose_action", action="start_return", record_id="47130",
+                           details={"item": "socks", "reason": "changed_mind"})
+    first = caller.agrees_to(proposal)
+    assert caller.tool("confirm_action", proposal_id="P1") == first
+    assert len([r for r in center.engine.records.all("AW-10427") if r["kind"] == "return"]) == 1
+
+
+def test_parallel_confirmations_change_the_record_once(center):
+    caller = center.verified_call()
+    proposal = caller.tool("propose_action", action="start_return", record_id="47130",
+                           details={"item": "jacket", "reason": "changed_mind"})
+    caller.hears(proposal["read_back"])
+    caller.says("Yes.")
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda _: caller.tool("confirm_action", proposal_id="P1"), range(8)))
+    assert {r.get("reference") for r in results if r["status"] == "done"} == {caller.proposal()["reference"]}
+    assert len([r for r in center.engine.records.all("AW-10427") if r["kind"] == "return"]) == 1
+
+
+def test_two_calls_cannot_return_the_same_item(center):
+    callers = [center.verified_call(), center.verified_call()]
+    for caller in callers:
+        caller.tool("propose_action", action="start_return", record_id="47130",
+                    details={"item": "jacket", "reason": "changed_mind"})
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda c: c.agrees_to({"proposal_id": "P1", "read_back": c.proposal()["read_back"]}),
+                                callers))
+    assert sorted(r["status"] for r in results) == ["done", "refused"]
+    assert len([r for r in center.engine.records.all("AW-10427") if r["kind"] == "return"]) == 1
+
+
+def test_the_decision_is_made_again_when_the_record_changes(center):
+    caller = center.verified_call()
+    proposal = cancel(caller)
+    order = center.store.get("record:AW10427", "SO48215")
+    center.store.put("record:AW10427", "SO48215", {**order, "status": "shipped"})
+    refused = caller.agrees_to(proposal)
+    assert refused["code"] == "no_longer_allowed" and "already shipped" in refused["say"]
+    assert caller.proposal()["status"] == "not_eligible"
+    assert caller.record("48215")["status"] == "shipped"
+
+
+def test_a_record_that_disappears_is_a_normal_refusal(center):
+    caller = center.verified_call()
+    proposal = cancel(caller)
+    center.store.delete("record:AW10427", "SO48215")
+    assert caller.agrees_to(proposal)["code"] == "not_found"
+
+
+def test_a_supervisor_pause_takes_effect_before_the_change(center):
+    caller = center.verified_call()
+    proposal = cancel(caller)
+    center.engine.settings.change("Sam", {"ai_actions": False})
+    assert caller.agrees_to(proposal)["code"] == "no_longer_allowed"
+    assert caller.proposal()["status"] == "needs_associate"
+
+
+def test_proposals_expire(center):
+    caller = center.verified_call()
+    proposal = cancel(caller)
+    center.clock.tick(minutes=6)
+    assert caller.agrees_to(proposal)["code"] == "proposal_expired"
+
+
+def test_a_new_request_replaces_the_open_one(center):
+    caller = center.verified_call()
+    cancel(caller)
+    second = redirect(caller)
+    assert (caller.proposal("P1")["status"], second["proposal_id"]) == ("superseded", "P2")
+    caller.hears(caller.proposal("P1")["read_back"])
+    caller.says("Yes.")
+    assert caller.tool("confirm_action", proposal_id="P1")["code"] == "proposal_superseded"
+
+
+def test_repeating_a_request_reuses_the_open_proposal(center):
+    caller = center.verified_call()
+    assert cancel(caller)["proposal_id"] == cancel(caller)["proposal_id"] == "P1"
+
+
+def test_the_caller_can_confirm_on_screen(center):
+    caller = center.verified_call()
+    cancel(caller)
+    assert center.engine.actions.confirm_on_screen(caller.id, "P1")["status"] == "done"
+    assert caller.proposal()["evidence"] == {"method": "on-screen button"}
+
+
+@pytest.mark.parametrize("change, reason", [
+    ({"limits": {"cancel_amount": 50}}, "above $50"),
+    ({"modes": {"cancel_order": "assist"}}, "associate's approval"),
+    ({"ai_actions": False}, "paused"),
+])
+def test_settings_make_the_assistant_more_cautious(center, change, reason):
+    center.engine.settings.change("Sam", change)
+    caller = center.verified_call()
+    assert cancel(caller)["status"] == "needs_associate"
+    assert reason in caller.proposal()["decision"]["reason"]
+
+
+def test_a_supervisor_cannot_hand_the_assistant_what_the_pack_keeps_for_people(make_center):
+    settings = make_center("it-service-desk").engine.settings
+    with pytest.raises(DeskError, match="always needs an associate"):
+        settings.change("Sam", {"modes": {"reset_second_factor": "autonomous"}})
+    assert settings.current()["modes"]["reset_second_factor"] == "assist"
+
+
+def test_a_stricter_pack_overrules_what_was_saved_before(center):
+    settings, meta = center.engine.settings, center.engine.pack.meta
+    settings.change("Sam", {"limits": {"cancel_amount": 900}, "modes": {"cancel_order": "autonomous"}})
+    meta["limits"]["cancel_amount"].update(value=100, max=200)
+    meta["actions"]["cancel_order"]["mode"] = "assist"
+    now = settings.current()
+    assert (now["limits"]["cancel_amount"], now["modes"]["cancel_order"]) == (200, "assist")
+
+
+def test_no_policy_in_force_means_no_action(center):
+    knowledge = center.engine.pack.knowledge
+    knowledge.passages()
+    knowledge._passages = [p for p in knowledge._passages if p["section"] != "ORD-2.1"]
+    caller = center.verified_call()
+    assert cancel(caller)["status"] == "needs_associate"
+    assert "not in force" in caller.proposal()["decision"]["reason"]
+
+
+def test_risky_actions_need_a_person_on_the_phone(center):
+    caller = center.verified_call(channel="phone")
+    assert redirect(caller)["status"] == "needs_associate"
+
+
+def test_phone_confirmation_needs_time_to_have_been_spoken(center):
+    caller = center.verified_call(channel="phone")
+    cancel(caller)
+    assert caller.tool("confirm_action", proposal_id="P1")["code"] == "not_confirmed"
+    center.clock.tick(seconds=9)
+    assert caller.tool("confirm_action", proposal_id="P1")["status"] == "done"
+    assert caller.proposal()["evidence"] == {"method": "reported by the assistant"}
+
+
+def test_missing_and_invalid_details_become_a_question(center):
+    caller = center.verified_call()
+    asked = caller.tool("propose_action", action="start_return", record_id="47130", details={"item": "jacket"})
+    assert asked == {"status": "details_needed", "say": "What's the reason for the return?",
+                     "next": "Ask that, then call propose_action again."}
+
+
+def test_a_saved_address_is_stored_by_name_however_the_caller_put_it(center):
+    caller = center.verified_call("AW-31556", "615839")
+    asked = caller.tool("propose_action", action="change_address", record_id="SO-48377",
+                        details={"saved_address": "My cabin, please"})
+    assert "9 Ridge Road" in asked["read_back"]
+    assert caller.agrees_to(asked)["status"] == "done"
+    assert caller.record("SO-48377")["ship_to"] == "cabin"

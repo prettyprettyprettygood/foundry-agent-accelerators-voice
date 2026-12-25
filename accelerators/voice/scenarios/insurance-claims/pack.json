@@ -1,0 +1,131 @@
+{
+  "id": "insurance-claims",
+  "title": "Car insurance claims",
+  "industry": "Insurance",
+  "summary": "New claims, claim status, inspections and rental cars for a car insurer.",
+  "company": "Contoso Insurance",
+  "assistant": "Emma",
+  "agentName": "contoso-insurance-voice",
+  "greeting": "Hi, this is Emma, the Contoso Insurance virtual assistant. If anyone is hurt, please hang up and call your emergency number first. Otherwise, I can open a claim, check on one, or book an inspection. How can I help?",
+  "account": {
+    "label": "Policy number",
+    "hint": "the policy number, which is C I and five digits",
+    "example": "CI-30418",
+    "pattern": "CI\\d{5}"
+  },
+  "records": {
+    "vehicle": {
+      "label": "Vehicle",
+      "plural": "vehicles",
+      "fields": {
+        "name": "Vehicle",
+        "status": "Status",
+        "date": "Insured since",
+        "coverage": "Coverage",
+        "deductible": "Deductible in dollars",
+        "rental_coverage": "Rental coverage"
+      }
+    },
+    "claim": {
+      "label": "Claim",
+      "plural": "claims",
+      "fields": {
+        "status": "Status",
+        "date": "Opened on",
+        "vehicle": "Vehicle",
+        "incident": "What happened",
+        "happened_on": "Happened on",
+        "injuries": "Anyone hurt",
+        "deductible": "Deductible in dollars",
+        "inspection": "Inspection",
+        "ready": "Ready on",
+        "rental_days": "Rental days"
+      }
+    }
+  },
+  "actions": {
+    "open_claim": {
+      "label": "Open a claim",
+      "description": "Report new damage to one of the caller's vehicles, or its theft.",
+      "kinds": ["vehicle"],
+      "done": "Your claim is open. We've texted you a link for photos.",
+      "params": {
+        "happened_on": {
+          "type": "string",
+          "format": "date",
+          "latest": "today",
+          "description": "The day it happened, as YYYY-MM-DD. Work it out from today's date in lookup_records.",
+          "ask": "What day did it happen?"
+        },
+        "incident": {
+          "type": "string",
+          "enum": ["collision", "glass", "weather", "theft", "vandalism", "animal"],
+          "description": "What kind of damage it is.",
+          "ask": "What happened to the car?"
+        },
+        "injuries": {
+          "type": "string",
+          "enum": ["no", "yes"],
+          "description": "Whether anyone was hurt. Always ask. Never assume.",
+          "ask": "Was anyone hurt?"
+        }
+      }
+    },
+    "book_inspection": {
+      "label": "Book an inspection",
+      "description": "Choose or change the day we look at the damage on an open claim.",
+      "kinds": ["claim"],
+      "done": "You're booked for {day}. Please bring your key and your registration.",
+      "params": {
+        "day": {
+          "type": "string",
+          "format": "date",
+          "earliest": "today",
+          "description": "The day the caller wants, as YYYY-MM-DD. The claim's summary lists the open days.",
+          "ask": "Which day would you like to come in?"
+        }
+      }
+    },
+    "arrange_rental": {
+      "label": "Arrange a rental car",
+      "description": "Reserve a rental car while the caller's own car is in repair.",
+      "kinds": ["claim"],
+      "phone": "assist",
+      "done": "Your rental car is reserved for {days} days. We'll text you the pickup address.",
+      "params": {
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "description": "How many days the caller needs a car.",
+          "ask": "How many days will you need a car?"
+        }
+      }
+    }
+  },
+  "limits": {
+    "claim_age_days": { "label": "Oldest incident the assistant can open a claim for", "value": 30, "max": 90, "unit": "days" },
+    "rental_days": { "label": "Longest rental the assistant can arrange", "value": 7, "max": 14, "unit": "days" }
+  },
+  "queues": {
+    "injury": { "label": "Injuries", "slaMinutes": 1 },
+    "claims": { "label": "Claims", "slaMinutes": 10 },
+    "policy": { "label": "Policies", "slaMinutes": 10 }
+  },
+  "defaultQueue": "claims",
+  "reasons": {
+    "injury": {
+      "label": "Someone was hurt", "queue": "injury", "priority": 1,
+      "say": "I'm sorry to hear that. If anyone needs help right now, please call 911 first."
+    },
+    "stranded": {
+      "label": "Stranded or in an unsafe place", "queue": "claims", "priority": 1,
+      "say": "I'm sorry you're stuck. Please wait somewhere safe, away from traffic."
+    }
+  },
+  "voice": {
+    "name": "en-US-Emma:DragonHDLatestNeural",
+    "language": "en-US",
+    "phrases": ["Contoso Insurance", "CI", "CL", "windshield", "deductible", "comprehensive", "adjuster"]
+  }
+}

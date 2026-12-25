@@ -1,0 +1,19 @@
+---
+id: calls
+title: Calls and privacy
+version: 1.0
+status: published
+effective: 2026-01-05
+owner: Privacy Office
+---
+
+# Calls and privacy
+
+## CAL-1.1 Virtual assistant
+
+A virtual assistant answers first. Say "associate" at any time to reach a person. We never ask for a full card number on
+a call.
+
+## CAL-1.2 What we keep from a call
+
+We keep a record of what was requested and done for 30 days. We don't record the audio.

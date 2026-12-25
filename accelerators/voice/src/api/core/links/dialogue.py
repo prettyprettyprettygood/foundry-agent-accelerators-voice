@@ -1,0 +1,275 @@
+"""What the stand-in says: keyword intents from the pack's demo.json instead of a language model.
+
+It plays the assistant just well enough to exercise everything around it. It calls the same tools in the same order as
+the real one, and the engine gives it no more trust.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import date
+
+from ..consent import NO, YES, classify
+from ..handoff import KEEP_TALKING
+from ..pack import Pack
+from ..speech import digits, heard_date, identifier, numbers
+
+UseTool = Callable[..., Awaitable[dict]]
+
+_PERSON = re.compile(r"(?<![\w-])(?<!my )(person|human|agent|associate|representative|operator|manager)\b"
+                     r"|\b(speak|talk) (to|with) (some|any)(one|body)\b", re.I)
+_GOODBYE = re.compile(r"\b(good)?bye\b|\bthat'?s (all|it|everything)\b|\bnothing else\b|\ball set\b|\bno,? thank", re.I)
+_LEAVING = re.compile(r"\b(good)?bye\b|\b(never ?mind|forget (about )?it)\b", re.I)
+_NUMBER = re.compile(r"\b[a-z]{0,4}-?\d{4,}\b", re.I)
+
+
+def _words(text: str) -> set[str]:
+    return {word.rstrip("s") for word in re.findall(r"[a-z]{4,}", text.lower())}
+
+
+def _in_common(said: str, summary: str) -> str:
+    """The caller's words that describe the record: "Return my hiking boots, please" becomes "hiking boots"."""
+    known = _words(summary)
+    return " ".join(word for word in re.findall(r"[A-Za-z]+", said) if word.lower().rstrip("s") in known)
+
+
+def _any_words(spec: dict) -> bool:
+    return spec["type"] == "string" and not {"enum", "format"} & set(spec)
+
+
+def _count(said: str, least: int, most: int) -> int | None:
+    """A quantity in the range that makes sense, so an order number isn't taken for a number of days."""
+    times = 7 if re.search(r"\bweeks?\b", said, re.I) else 1
+    found = [int(n) * times for n in numbers(said)] or ([times] if times > 1 else [])
+    return next((n for n in found if least <= n <= most), None)
+
+
+@dataclass
+class Request:
+    intent: dict
+    said: str
+    record: str | None = None
+    details: dict = field(default_factory=dict)
+
+
+class Dialogue:
+    def __init__(self, pack: Pack, use_tool: UseTool):
+        self._pack, self._tool = pack, use_tool
+        self._intents = [(re.compile(i["match"], re.I), i) for i in pack.demo["intents"]]
+        self._verified = self._waiting = False
+        self._misses = 0
+        self._request: Request | None = None
+        self._proposal, self._today = "", date.min
+        self._answer: Callable[[str], Awaitable[str]] | None = None  # who takes the caller's next answer
+        self.over = False
+
+    async def hear(self, said: str) -> str:
+        """The caller said something. Returns the reply."""
+        answer, self._answer = self._answer, None
+        if _PERSON.search(said):
+            return await self._hand_off("caller_request", f"Asked for a person: \"{said}\"")
+        if answer in (self._take_account, self._take_record, self._take_detail) and _LEAVING.search(said):
+            return await self._goodbye()
+        return await (answer or self._start)(said)
+
+    async def told(self, note: dict) -> str:
+        """Something happened on the caller's screen. Notes have the same shape as tool results."""
+        event, status, say = note["event"], note["status"], note["say"]
+        if event == "keypad" and status == "verified":
+            self._verified, self._answer = True, None
+            return f"{say} {await self._continue() if self._request else 'What can I do for you?'}"
+        if event == "keypad" and note.get("attempts_left"):
+            self._answer = self._take_account
+        elif event == "keypad":
+            return await self._hand_off("verification_failed", "Couldn't be verified.")
+        elif event == "proposal":
+            return self._anything_else(say)
+        elif event == "handoff":
+            self._waiting = True
+        return say
+
+    # ---- understanding ---------------------------------------------------------------------------------------------
+
+    def _intent(self, said: str) -> dict | None:
+        return next((intent for pattern, intent in self._intents if pattern.search(said)), None)
+
+    def _detail(self, name: str, said: str) -> str | int | None:
+        """One detail of an action, if the caller said it. demo.json maps values to patterns, or "said" to any words."""
+        spec = self._pack.actions[self._request.intent["action"]]["params"][name]
+        if spec.get("format") == "date":
+            day = heard_date(said, self._today, past="latest" in spec)
+            return day.isoformat() if day else None
+        if spec["type"] == "integer":
+            return _count(said, spec.get("minimum", 0), spec.get("maximum", 10**6))
+        values = (self._request.intent.get("details") or {}).get(name) or {}
+        if values == "said":
+            return said[-spec.get("maxLength", 200):]
+        return next((value for value, pattern in values.items() if re.search(pattern, said, re.I)), None)
+
+    # ---- one request, from the first sentence to the answer --------------------------------------------------------
+
+    async def _start(self, said: str) -> str:
+        intent = self._intent(said)
+        if intent is None and not self._verified and any(map(self._pack.account_number, _NUMBER.findall(said))):
+            return await self._take_account(said)
+        if intent is None:
+            return await self._goodbye() if _GOODBYE.search(said) else self._lost()
+        self._misses = 0
+        if intent.get("policy"):
+            return self._anything_else(await self._look_up(said))
+        if intent.get("handoff"):
+            return await self._hand_off(intent["handoff"], f"The caller said: \"{said}\"")
+        number = next((n for n in _NUMBER.findall(said) if identifier(n) != self._pack.account_number(n)), None)
+        self._request = Request(intent, said, number)
+        return await self._continue()
+
+    async def _look_up(self, question: str) -> str:
+        found = await self._tool("search_policy", question=question)
+        return found["passages"][0]["text"] if found["status"] == "ok" else found["say"]
+
+    def _lost(self) -> str:
+        if self._waiting:
+            return KEEP_TALKING
+        self._misses += 1
+        if self._misses > 1:
+            self._answer = self._take_offer
+            return "I'm still not sure I follow. Would you like me to get an associate?"
+        return f"I didn't get that. {self._pack.meta['greeting'].partition('. ')[2]}"
+
+    async def _continue(self) -> str:
+        if not self._verified:
+            self._answer = self._take_account
+            return f"I can help with that. First I need to verify you. What's {self._pack.meta['account']['hint']}?"
+        request = self._request
+        found = await self._tool("lookup_records", **({"record_id": request.record} if request.record else {}))
+        if found["status"] != "ok":
+            self._answer = self._take_record
+            return found["say"]
+        self._today, action = date.fromisoformat(found["today"]), request.intent.get("action")
+        kinds = self._pack.actions[action]["kinds"] if action else list(self._pack.meta["records"])
+        candidates = [r for r in found["records"] if r["kind"] in kinds]
+        chosen = self._choose(candidates, request.said)
+        if not action:
+            shown = chosen or next(iter(candidates), None)
+            return self._anything_else(shown["summary"] if shown else "I don't see anything on your account.")
+        if chosen is None:
+            self._answer = self._take_record
+            listed = " ".join(r["summary"] for r in candidates[:3])
+            return f"Which one do you mean? {listed}" if listed else "I don't see anything on your account for that."
+        request.record = chosen["record_id"]
+        self._take_details(request.said)
+        named = _in_common(request.said, chosen["summary"])
+        for name, spec in self._pack.actions[action].get("params", {}).items():
+            if named and _any_words(spec) and name not in (request.intent.get("details") or {}):
+                request.details.setdefault(name, named[:spec.get("maxLength", 200)])
+        return await self._propose()
+
+    def _take_details(self, said: str) -> bool:
+        """Note every detail the caller gave. True when that changes what they asked for."""
+        details = self._request.details
+        heard = {name: self._detail(name, said) for name in self._pack.actions[self._request.intent["action"]]
+                 .get("params", {})}
+        new = {name: value for name, value in heard.items() if value is not None and value != details.get(name)}
+        details.update(new)
+        return bool(new)
+
+    @staticmethod
+    def _choose(records: list[dict], said: str) -> dict | None:
+        """The only candidate, or the one described with words the caller used."""
+        if len(records) < 2:
+            return records[0] if records else None
+        described = [_words(r["summary"]) for r in records]
+        scores = [len(_words(said) & (words - set.intersection(*described))) for words in described]
+        return records[scores.index(max(scores))] if max(scores) and scores.count(max(scores)) == 1 else None
+
+    async def _propose(self) -> str:
+        request = self._request
+        result = await self._tool("propose_action", action=request.intent["action"], record_id=request.record,
+                                  details=request.details)
+        if result["status"] == "details_needed":
+            self._answer = self._take_detail
+        elif result["status"] == "needs_confirmation":
+            self._proposal, self._answer = result["proposal_id"], self._take_decision
+            return result["read_back"]
+        elif result["say"].endswith("?"):
+            self._answer = self._take_choice
+        else:
+            self._answer = self._take_offer
+            offer = "connect you" if result["status"] == "needs_associate" else "get an associate"
+            return f"{result['say']} Would you like me to {offer}?"
+        return result["say"]
+
+    # ---- answers to our own questions ------------------------------------------------------------------------------
+
+    async def _take_account(self, said: str) -> str:
+        result = await self._tool("verify_caller", account_number=digits(said) or said)
+        if result.get("code") == "invalid_number":
+            self._answer = self._take_account
+        elif result.get("code") == "verification_failed":
+            return await self._hand_off("verification_failed", "Couldn't be verified.")
+        return result["say"]
+
+    async def _take_record(self, said: str) -> str:
+        number = _NUMBER.search(said)
+        self._request.record = number.group() if number else None
+        self._request.said += f" {said}"
+        return await self._continue()
+
+    async def _take_detail(self, said: str) -> str:
+        request, params = self._request, self._pack.actions[self._request.intent["action"]]["params"]
+        missing = next(name for name in params if name not in request.details)
+        value, other = self._detail(missing, said), self._intent(said)
+        if value is None and other and other["id"] != request.intent["id"]:
+            return await self._start(said)
+        if value is not None or _any_words(params[missing]):
+            request.details[missing] = said if value is None else value
+        return await self._propose()
+
+    async def _take_decision(self, said: str) -> str:
+        intent = self._intent(said) if classify(said) not in (YES, NO) else None
+        if intent and intent.get("policy"):
+            self._answer = self._take_decision
+            return f"{await self._look_up(said)} So, should I go ahead?"
+        if intent:
+            return await self._start(said)
+        result = await self._tool("confirm_action", proposal_id=self._proposal)
+        if result.get("code") in ("not_confirmed", "read_back_first"):
+            self._answer = self._take_decision
+            return result["say"]
+        return self._anything_else(result["say"])
+
+    async def _take_choice(self, said: str) -> str:
+        """We can't do what they asked, but we named what we can do."""
+        return await (self._propose() if self._take_details(said) else self._take_offer(said))
+
+    async def _take_offer(self, said: str) -> str:
+        if classify(said) == YES:
+            return await self._hand_off("policy_review", f"The caller said: \"{self._request.said}\""
+                                        if self._request else "The assistant didn't understand the request.")
+        return self._anything_else("No problem.") if classify(said) == NO else await self._start(said)
+
+    async def _take_anything_else(self, said: str) -> str:
+        if self._intent(said) is None:
+            if classify(said) == NO:
+                return await self._goodbye()
+            if classify(said) == YES:
+                return "Sure. What else can I do for you?"
+        return await self._start(said)
+
+    def _anything_else(self, said: str) -> str:
+        self._request, self._answer = None, self._take_anything_else
+        return f"{said} Is there anything else?"
+
+    # ---- endings ---------------------------------------------------------------------------------------------------
+
+    async def _hand_off(self, reason: str, summary: str) -> str:
+        self._waiting = True
+        return (await self._tool("request_handoff", reason=reason, summary=summary))["say"]
+
+    async def _goodbye(self) -> str:
+        outcome = "not_resolved" if self._request else "resolved"
+        result = await self._tool("wrap_up", outcome=outcome, summary="Finished by the simulator.")
+        self.over = True
+        return result["say"]

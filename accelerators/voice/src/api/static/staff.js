@@ -1,0 +1,100 @@
+/** What the desk and the supervisor's page share: live updates, times that keep counting, and readable records. */
+
+import { api, connect } from "./api.js";
+import { readable } from "./captions.js";
+import { $, clock, grouped, h, toast, words } from "./dom.js";
+
+/** Keeps a socket for staff open. `on.opened` runs after every connection, so that's the place to load everything. */
+export function stayConnected(path, on) {
+  let socket, wait = 1000;
+  const open = () => {
+    socket = connect(path, {
+      ...on,
+      opened: () => {
+        wait = 1000;
+        $("#offline").hidden = true;
+        on.opened();
+      },
+      closed: () => {
+        $("#offline").hidden = false;
+        setTimeout(async () => {
+          await api("GET", "/desk").catch(() => {});  // goes to the sign-in page if that's why the socket closed
+          open();
+        }, wait);
+        wait = Math.min(wait * 2, 15000);
+      },
+    });
+  };
+  open();
+  return { send: (type, fields) => socket.send(type, fields), audio: (pcm) => socket.audio(pcm) };
+}
+
+/** Runs `work` once after a burst of events instead of once for each. While the connection is down it fails in silence:
+ * `#offline` already says so, and everything loads again afterwards. */
+export function soon(work, wait = 150) {
+  let timer;
+  return () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => work()?.catch((error) => error.status && toast(error.message, "bad")), wait);
+  };
+}
+
+/** How long ago something happened. It keeps counting, and turns red when `due` has passed. */
+export function ago(iso, due) {
+  const time = h("time", { class: "ago", datetime: iso, title: new Date(iso).toLocaleString(), data: { since: iso, ...(due && { due }) } });
+  count(time);
+  return time;
+}
+
+function count(time) {
+  const { since, due } = time.dataset, now = Date.now();
+  time.textContent = clock((now - new Date(since)) / 1000);
+  time.classList.toggle("late", due !== undefined && now > new Date(due));
+}
+setInterval(() => document.querySelectorAll("[data-since]").forEach(count), 1000);
+
+const MONEY = " in dollars";
+export const dollars = (amount) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
+export const date = (iso) => new Date(`${iso}T00:00`).toLocaleDateString("en-US", { dateStyle: "medium" });
+
+function readableFact(label, value) {
+  if (Array.isArray(value)) return value.map((each) => (each.name ? `${each.name} (${dollars(each.price)})` : words(each))).join(", ") || "None";
+  if (typeof value === "number" && label.endsWith(MONEY)) return dollars(value);
+  if (/^\d{4}-\d\d-\d\d$/.test(value)) return date(value);
+  return /^[a-z_]+$/.test(value) ? words(value) : String(value);
+}
+
+const STATUS = {
+  awaiting_confirmation: ["Waiting for the caller's yes", "warn"],
+  needs_associate: ["Needs an associate's approval", "warn"],
+  not_eligible: ["Not allowed by policy", "bad"],
+  executed: ["Done", "ok"],
+  declined: ["The caller said no", ""],
+  expired: ["Never confirmed", ""],
+};
+const READY = ["awaiting_confirmation", "needs_associate", "not_eligible", "expired"];
+
+/** What was asked for on a call, the newest first. `todo` returns what this page offers for one that isn't settled. */
+export function requests(proposals, call, todo = () => null) {
+  return proposals.filter((proposal) => proposal.status in STATUS).reverse().map((proposal) => {
+    const { label, read_back, reason, policy, reference, evidence, by } = proposal;
+    const late = proposal.status === "awaiting_confirmation" && (call.status === "ended" || new Date(proposal.expires_at) < new Date());
+    const status = late ? "expired" : proposal.status;
+    const person = by?.split(":")[1];
+    const [state, tone] = status === "not_eligible" && proposal.final ? ["Not possible", ""]
+      : status === "declined" && person ? ["Discarded", ""] : STATUS[status];
+    return h("article", { class: "item", data: { tone } },
+      h("div", { class: "top" }, h("b", {}, label), h("span", { class: `tag ${tone}` }, person ? `${state} by ${person}` : state)),
+      h("p", {}, `“${readable(read_back)}”`), h("p", { class: "mute" }, reason),
+      h("div", { class: "tags" }, policy.map((section) => h("span", { class: "tag vio" }, section)),
+        reference && h("span", { class: "tag" }, `Reference ${grouped(reference)}`)),
+      evidence?.caller_said && h("p", { class: "mute small" }, `The caller said: “${readable(evidence.caller_said)}”`),
+      READY.includes(status) && !proposal.final && todo(proposal));
+  });
+}
+
+/** What a record says, the way a person would write it. */
+export function facts(record) {
+  return h("dl", { class: "facts" }, Object.entries(record).map(([label, value]) => [
+    h("dt", {}, label.replace(MONEY, "")), h("dd", {}, readableFact(label, value))]));
+}

@@ -1,0 +1,107 @@
+"""Verification holds up against guessing, and the code never leaks."""
+
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from core.errors import Refusal
+
+CODE = "482915"
+
+
+def test_nothing_about_an_account_before_verification(center):
+    caller = center.browser_call()
+    for tool, arguments in {"lookup_records": {}, "propose_action": {"action": "cancel_order", "record_id": "48215"},
+                            "confirm_action": {"proposal_id": "P1"}}.items():
+        assert caller.tool(tool, **arguments)["code"] == "verification_required"
+
+
+def test_the_code_never_leaves_the_api(center):
+    caller = center.browser_call()
+    caller.tool("verify_caller", account_number="AW 10427", code=CODE)
+    assert caller.doc["verification"]["status"] == "requested", "a spoken code is ignored on browser calls"
+    assert center.engine.identity.submit(caller.id, CODE)["status"] == "verified"
+    assert CODE not in repr(center.events)
+    assert CODE not in repr(center.store._rows)
+
+
+@pytest.mark.parametrize("spoken", ["AW-10427", "aw 10427", "10427", "A W 1 0 4 2 7"])
+def test_account_numbers_as_callers_say_them(center, spoken):
+    assert center.browser_call().tool("verify_caller", account_number=spoken)["status"] == "waiting_for_keypad"
+
+
+def test_a_number_that_cannot_exist_costs_no_attempt(center):
+    caller = center.browser_call()
+    assert caller.tool("verify_caller", account_number="12")["code"] == "invalid_number"
+    assert caller.doc["verification"]["attempts"] == 0
+
+
+def test_wrong_code_and_unknown_account_look_the_same(center):
+    wrong = center.browser_call().verify("AW-10427", "000000")
+    unknown = center.browser_call().verify("AW-99999", "000000")
+    assert wrong == unknown
+
+
+def test_three_attempts_per_call(center):
+    caller = center.browser_call()
+    assert [caller.verify("AW-10427", "000000")["attempts_left"] for _ in range(3)] == [2, 1, 0]
+    assert caller.tool("verify_caller", account_number="AW-10427")["code"] == "verification_failed"
+    with pytest.raises(Refusal):
+        center.engine.identity.submit(caller.id, CODE)
+    assert caller.doc["verification"]["status"] == "failed"
+
+
+def test_an_account_locks_across_calls_and_unlocks_later(center):
+    for _ in range(5):
+        center.browser_call().verify("AW-10427", "000000")
+    assert center.browser_call().verify("AW-10427", CODE)["status"] == "not_verified"
+    center.clock.tick(minutes=31)
+    assert center.browser_call().verify("AW-10427", CODE)["status"] == "verified"
+
+
+def test_parallel_guesses_cannot_outrun_the_limits(center):
+    calls = [center.browser_call() for _ in range(12)]
+    for call in calls:
+        call.tool("verify_caller", account_number="AW-10427")
+    with ThreadPoolExecutor(12) as pool:
+        list(pool.map(lambda c: center.engine.identity.submit(c.id, "000000"), calls))
+    guard = center.store.get("attempts", "AW10427")
+    assert guard["failed"] == 5 and guard["locked_until"]
+
+
+def test_one_account_per_call(center):
+    caller = center.verified_call()
+    assert caller.tool("verify_caller", account_number="AW-20981")["code"] == "other_account"
+    assert caller.doc["account"] == "AW-10427"
+
+
+def test_records_of_another_account_do_not_exist(center):
+    caller = center.verified_call()
+    assert caller.tool("lookup_records", record_id="SO-48102")["code"] == "not_found"
+    assert caller.tool("propose_action", action="cancel_order", record_id="SO-48102")["code"] == "not_found"
+
+
+def test_closing_the_keypad_withdraws_the_request(center):
+    caller = center.browser_call()
+    caller.tool("verify_caller", account_number="AW-10427")
+    center.engine.identity.cancel(caller.id)
+    with pytest.raises(Refusal):
+        center.engine.identity.submit(caller.id, CODE)
+
+
+def test_phone_callers_hear_their_number_and_use_their_keypad(center):
+    caller = center.phone_call()
+    asked = caller.tool("verify_caller", account_number="10427")
+    assert asked["status"] == "code_needed" and "A W, 1 0 4 2 7" in asked["say"], "a misheard number can be corrected"
+    assert "secret true" in asked["next"] and '{"type":"fixed_length","length":6}' in asked["next"]
+    unread = caller.tool("verify_caller", account_number="10427", code="{{verification_code}}")
+    assert unread["status"] == "code_needed" and caller.doc["verification"]["attempts"] == 0
+    assert caller.verify("AW-10427", CODE)["status"] == "verified"
+
+
+def test_a_reference_is_the_only_key_to_a_call(center):
+    caller = center.verified_call()
+    assert center.tools.call("lookup_records", {"call_ref": caller.id})["code"] == "unknown_call"
+    center.engine.end_call(caller.id, "hung up")
+    assert caller.tool("lookup_records")["code"] == "unknown_call"
+    assert caller.ref not in repr(center.store._rows), "only a hash of the reference is stored"

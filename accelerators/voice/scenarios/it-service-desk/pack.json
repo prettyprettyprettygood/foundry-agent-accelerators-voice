@@ -1,0 +1,125 @@
+{
+  "id": "it-service-desk",
+  "title": "IT service desk",
+  "industry": "Internal IT",
+  "summary": "Locked accounts, software requests, new tickets and ticket status for employees.",
+  "company": "Fabrikam",
+  "assistant": "Andrew",
+  "agentName": "fabrikam-it-voice",
+  "greeting": "Hi, this is Andrew, the Fabrikam service desk's virtual assistant. I can unlock your account, get you software, or open a ticket. What's going on?",
+  "account": {
+    "label": "Employee number",
+    "hint": "your employee number, which is F B and five digits",
+    "example": "FB-20417",
+    "pattern": "FB\\d{5}"
+  },
+  "records": {
+    "sign_in": {
+      "label": "Sign-in",
+      "plural": "sign-in status",
+      "fields": {
+        "status": "Status",
+        "locked_by": "Locked because of",
+        "date": "Password changed on",
+        "last_unlock": "Last unlocked on",
+        "second_factor": "Second factor"
+      }
+    },
+    "device": {
+      "label": "Device",
+      "plural": "devices",
+      "fields": { "name": "Device", "updates": "Updates", "date": "Issued on", "software": "Installed software" }
+    },
+    "ticket": {
+      "label": "Ticket",
+      "plural": "tickets",
+      "fields": {
+        "status": "Status",
+        "date": "Opened on",
+        "device": "Device",
+        "area": "Area",
+        "problem": "Problem",
+        "impact": "Impact"
+      }
+    }
+  },
+  "actions": {
+    "unlock_account": {
+      "label": "Unlock an account",
+      "description": "Unlock the caller's own account after too many wrong passwords.",
+      "kinds": ["sign_in"],
+      "done": "Your account is unlocked. Wait a minute, and then sign in with your current password."
+    },
+    "reset_second_factor": {
+      "label": "Reset the second factor",
+      "description": "Set up sign-in approval again, for example after a new phone. Always needs an associate.",
+      "kinds": ["sign_in"],
+      "mode": "assist",
+      "done": "Your sign-in approval is reset. You'll be asked to set it up again the next time you sign in."
+    },
+    "request_software": {
+      "label": "Request software",
+      "description": "Install software from the catalog on one of the caller's devices.",
+      "kinds": ["device"],
+      "done": "It's on its way. The installation starts within the hour, and you can keep working.",
+      "params": {
+        "software": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "The software the caller asked for, in their own words.",
+          "ask": "Which software do you need?"
+        }
+      }
+    },
+    "open_ticket": {
+      "label": "Open a ticket",
+      "description": "Report a problem with one of the caller's devices that a technician has to fix.",
+      "kinds": ["device"],
+      "done": "Your ticket is open, and you'll get a confirmation by email.",
+      "params": {
+        "area": {
+          "type": "string",
+          "enum": ["network", "hardware", "software", "printing"],
+          "description": "What kind of problem it is. Work it out from what the caller says.",
+          "ask": "Is that a problem with the network, the hardware, an app, or printing?"
+        },
+        "problem": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "One sentence for the technician about what goes wrong. Never include a password.",
+          "ask": "What happens when it goes wrong?"
+        },
+        "impact": {
+          "type": "string",
+          "enum": ["can_work", "slowed_down", "cannot_work", "whole_team"],
+          "description": "How badly it affects the caller's work, or whether a whole team is affected.",
+          "ask": "Can you still work, or is this stopping you?"
+        }
+      }
+    }
+  },
+  "limits": {
+    "software_cost": { "label": "Most expensive software the assistant can order", "value": 100, "max": 500, "unit": "USD" }
+  },
+  "queues": {
+    "service_desk": { "label": "Service desk", "slaMinutes": 10 },
+    "security": { "label": "Security", "slaMinutes": 5 },
+    "major": { "label": "Major incidents", "slaMinutes": 2 }
+  },
+  "defaultQueue": "service_desk",
+  "reasons": {
+    "security_incident": {
+      "label": "Possible security incident", "queue": "security", "priority": 1,
+      "say": "Thanks for telling us right away. Please leave the device on, and don't click anything else."
+    },
+    "outage": {
+      "label": "Several people affected", "queue": "major", "priority": 1,
+      "say": "Thanks for letting us know. That sounds bigger than one computer."
+    }
+  },
+  "voice": {
+    "name": "en-US-Andrew:DragonHDLatestNeural",
+    "language": "en-US",
+    "phrases": ["Fabrikam", "FB", "VPN", "authenticator", "service desk", "data workbench", "diagram editor"]
+  }
+}

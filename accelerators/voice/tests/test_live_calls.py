@@ -1,0 +1,344 @@
+"""Whole calls through the real server: a caller's page, the desk, and the voice agent's stand-in."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from functools import partial
+
+import aiohttp
+import pytest
+from conftest import KIM, LEE, SAM
+from running import SILENCE, eventually, running
+
+from core.links import LinkError
+from core.links.simulator import Simulator
+from core.relay import Patience
+
+
+async def waiting_ticket(center) -> dict:
+    return next(t for t in await center.ask(KIM, "GET", "/api/desk/queue") if t["status"] == "waiting")
+
+
+async def claimed(center, user=KIM) -> dict:
+    ticket = await waiting_ticket(center)
+    return await center.ask(user, "POST", f"/api/desk/tickets/{ticket['id']}/claim")
+
+
+async def audit(center, call_id: str) -> list[str]:
+    detail = await center.ask(SAM, "GET", f"/api/supervisor/calls/{call_id}")
+    return [entry["event"] for entry in detail["timeline"]]
+
+
+async def ended_because(center, call_id: str) -> str:
+    return (await center.ask(SAM, "GET", f"/api/supervisor/calls/{call_id}"))["call"]["ended_because"]
+
+
+# ---- the assistant's part --------------------------------------------------------------------------------------------
+
+async def test_a_caller_verifies_agrees_and_hangs_up():
+    async with running() as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        assert "virtual assistant" in await caller.hears()
+        assert "verify you" in await caller.says("Cancel my helmet order")
+        assert "Should I go ahead?" in await caller.verify()
+        await caller.send("text", text="Yes, please.")
+        await caller.until("proposal", proposal__status="executed")
+        assert "cancelled" in await caller.hears()
+        await caller.send("hang_up")
+        assert (await caller.until("ended"))["call_back"] is False
+        assert await caller.closed() == 1000
+        assert await ended_because(center, call["id"]) == "caller hung up"
+
+
+async def test_a_wrong_code_keeps_the_keypad_open_and_never_shows_up_anywhere():
+    async with running(transcript_days=1) as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.says("Cancel my helmet order")
+        await caller.send("text", text="AW-10427")
+        await caller.until("keypad", open=True)
+        await caller.send("code", code="593017")
+        assert (await caller.until("keypad", open=True, attempts_left=2))["error"]
+        await caller.send("code", code="482915")
+        await caller.until("keypad", open=False)
+        await caller.hears()
+        everything = json.dumps([caller.seen, await center.ask(SAM, "GET", f"/api/supervisor/calls/{call['id']}")])
+        assert "593017" not in everything and "482915" not in everything
+
+
+async def test_the_buttons_on_the_card_agree_and_decline():
+    async with running() as center:
+        caller = await center.call()
+        await caller.hears()
+        await caller.says("Cancel my helmet order")
+        await caller.verify()
+        proposal = next(m["proposal"] for m in caller.seen if m["type"] == "proposal")
+        await caller.send("decline", proposal_id=proposal["id"])
+        await caller.until("proposal", proposal__status="declined")
+        await caller.hears()
+        await caller.says("Cancel my helmet order")
+        second = [m["proposal"] for m in caller.seen if m["type"] == "proposal"][-1]
+        assert second["id"] != proposal["id"]
+        await caller.send("confirm", proposal_id=second["id"])
+        await caller.until("proposal", proposal__status="executed")
+
+
+class SlowToPickUp(Simulator):
+    def __init__(self, picks_up, *rest, **options):
+        super().__init__(*rest, **options)
+        self._picks_up = picks_up
+
+    async def connect(self, call_id, call_ref):
+        await self._picks_up.wait()
+        return await super().connect(call_id, call_ref)
+
+
+async def test_a_caller_does_not_have_to_wait_for_the_assistant_to_pick_up():
+    picks_up = asyncio.Event()
+    async with running(backend=partial(SlowToPickUp, picks_up, pace=0)) as center:
+        caller = await center.call()
+        await caller.send("text", text="What's your return policy?")
+        await caller.until("caption", speaker="caller")
+        await caller.send("person")
+        await caller.until("status", stage="waiting", assistant=False)
+        picks_up.set()
+        await caller.until("status", stage="waiting", assistant=True)
+        assert "virtual assistant" in await caller.hears(), "the greeting is played in full"
+        answer = await caller.hears()
+        assert "within 30 days" in answer and "An associate is on the way" in answer
+
+
+async def test_the_assistant_hangs_up_after_goodbye():
+    async with running() as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.says("What's your return policy?")
+        assert "Goodbye" in await caller.says("No, that's all")
+        await caller.until("ended")
+        assert await ended_because(center, call["id"]) == "finished"
+
+
+async def test_a_quiet_caller_is_asked_once_and_then_the_call_ends():
+    async with running(patience=Patience(quiet=0.3)) as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        assert await caller.hears() == "Are you still there?"
+        assert "couldn't hear you" in (await caller.until("ended"))["text"]
+        assert await ended_because(center, call["id"]) == "no answer from the caller"
+
+
+# ---- people ----------------------------------------------------------------------------------------------------------
+
+async def test_a_caller_who_types_gets_more_time():
+    async with running(patience=Patience(quiet=0.2, keypad=1)) as center:
+        page = await center.call()
+        await page.send("sound", on=False)
+        await page.hears()
+        with pytest.raises(AssertionError):
+            await page.until("ended", seconds=0.7)
+        assert "Are you still there?" not in [m.get("text") for m in page.seen]
+        assert "still there" in await page.hears()
+
+
+async def test_an_associate_takes_the_call_and_finishes_it():
+    async with running() as center:
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.hears()
+        await caller.send("person")
+        await caller.until("status", stage="waiting", assistant=True)
+        assert (await desk.until("event", event__type="handoff"))["event"]["status"] == "waiting"
+        ticket = await claimed(center)
+        await caller.until("status", stage="associate", assistant=False)
+        await desk.send("join", ticket=ticket["id"])
+        assert (await desk.until("joined"))["captions"]
+        await caller.until("status", on_the_line=True, associate="Kim Akers")
+        await caller.connection.send_bytes(SILENCE)
+        assert await desk.audio() == SILENCE
+        await desk.connection.send_bytes(SILENCE)
+        assert await caller.audio() == SILENCE
+        await desk.send("text", text="Hi, this is Kim.")
+        assert (await caller.until("caption", speaker="associate"))["text"] == "Hi, this is Kim."
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/resolve", {"resolution": "completed"})
+        await caller.until("ended")
+        assert await ended_because(center, ticket["call_id"]) == "associate finished"
+
+
+async def test_a_lost_associate_puts_the_caller_back_in_the_queue():
+    async with running(patience=Patience(associate=0.3)) as center:
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        await desk.send("join", ticket=(await claimed(center))["id"])
+        await caller.until("status", on_the_line=True)
+        await desk.connection.close()
+        assert "had to leave" in (await caller.until("notice"))["text"]
+        await caller.until("status", stage="waiting", on_the_line=False)
+        assert (await claimed(center, LEE))["claimed_by"]["name"] == "Lee Gu"
+
+
+async def test_a_released_ticket_silences_the_associate_who_had_it():
+    async with running() as center:
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        ticket = await claimed(center)
+        await desk.send("join", ticket=ticket["id"])
+        await desk.until("joined")
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/release")
+        await desk.until("released", call_id=ticket["call_id"])
+        await desk.send("text", text="You shouldn't see this.")
+        await caller.send("text", text="Is anyone there?")
+        await caller.until("caption", speaker="caller", text="Is anyone there?")
+        await desk.send("join", ticket=ticket["id"])
+        assert "Claim this ticket first" in (await desk.until("notice"))["text"]
+        assert not [m for m in caller.seen if m["type"] == "caption" and m["speaker"] == "associate"]
+        assert not [m for m in desk.seen if m["type"] == "caption" and m["text"] == "Is anyone there?"]
+
+
+async def test_nobody_free_becomes_a_callback_for_a_known_caller():
+    async with running(patience=Patience(person=0.4)) as center:
+        caller = await center.call()
+        await caller.hears()
+        await caller.says("Cancel my helmet order")
+        await caller.verify()
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        await caller.send("hang_up")
+        assert "call you back" in (await caller.until("ended", call_back=True))["text"]
+        assert [t["status"] for t in await center.ask(KIM, "GET", "/api/desk/queue")] == ["callback"]
+
+
+async def test_the_assistant_breaks_the_news_when_nobody_is_free():
+    async with running(patience=Patience(person=0.3)) as center:
+        caller = await center.call()
+        await caller.hears()
+        await caller.send("person")
+        await caller.hears()
+        assert "Nobody is free" in await caller.hears()
+
+
+async def test_only_an_open_desk_counts_as_someone_who_can_answer():
+    async with running() as center:
+        overview = await center.http.ws_connect(f"{center.base}/ws/desk?at_desk=false", headers=center.headers(SAM))
+        await overview.send_json({"type": "leave"})
+        desks = [await center.desk(KIM), await center.desk(KIM), await center.desk(LEE)]
+        await eventually(lambda: len(+center.center.board.associates) == 2)
+        for desk in desks[:2]:
+            await desk.connection.close()
+        await eventually(lambda: len(+center.center.board.associates) == 1)
+        assert (await center.ask(SAM, "GET", "/api/supervisor/live"))["associates"] == 1
+
+
+async def test_a_supervisor_reads_along_and_steps_in():
+    async with running() as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        for user, page in ((SAM, await center.desk(SAM)), (KIM, await center.desk(KIM))):
+            await page.send("watch", call_id=call["id"])
+            if user is KIM:
+                assert "Only supervisors" in (await page.until("notice"))["text"]
+            else:
+                assert (await page.until("watching"))["captions"]
+                await caller.send("text", text="Where is my order?")
+                await page.until("caption", speaker="caller", text="Where is my order?")
+        assert "call_watched" in await audit(center, call["id"])
+        assert (await center.api(KIM, "POST", f"/api/supervisor/calls/{call['id']}/take-over"))[0] == 403
+        ticket = await center.ask(SAM, "POST", f"/api/supervisor/calls/{call['id']}/take-over")
+        assert ticket["claimed_by"]["name"] == "Sam Centrell"
+        await caller.until("status", stage="associate", assistant=False)
+
+
+async def test_calls_go_straight_to_people_when_the_assistant_is_off():
+    async with running() as center:
+        await center.ask(SAM, "PATCH", "/api/supervisor/settings", {"ai_calls": False})
+        caller = await center.call()
+        assert "isn't available" in (await caller.until("notice"))["text"]
+        await caller.until("status", stage="waiting", assistant=False)
+
+
+# ---- when things break -----------------------------------------------------------------------------------------------
+
+class Unreachable:
+    name = "unreachable"
+
+    async def connect(self, call_id, call_ref):
+        raise LinkError("The voice agent refused the session: HTTP 404.")
+
+    async def close(self):
+        pass
+
+
+async def test_a_caller_reaches_a_person_when_the_voice_agent_is_down():
+    async with running(backend=lambda *_: Unreachable()) as center:
+        caller = await center.call()
+        assert "lost our assistant" in (await caller.until("notice"))["text"]
+        await caller.until("status", stage="waiting", assistant=False)
+        ticket = await waiting_ticket(center)
+        assert ticket["reason"] == "technical_problem" and "HTTP 404" in ticket["summary"]
+
+
+async def test_a_restart_ends_calls_properly():
+    async with running() as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await center.stop()
+        assert await caller.closed() == 1012
+        await eventually(lambda: center.engine.calls.get(call["id"])["status"] == "ended")
+        assert center.engine.calls.get(call["id"])["ended_because"] == "service stopped"
+
+
+async def test_an_associate_who_comes_back_too_late_hears_why():
+    async with running() as center:
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        ticket = await claimed(center)
+        await caller.send("hang_up")
+        await caller.until("ended")
+        await desk.send("join", ticket=ticket["id"])
+        assert await desk.until("caller_left", call_id=ticket["call_id"], reason="caller hung up")
+
+
+async def test_one_visitor_cannot_take_every_line():
+    async with running(max_live_calls=3) as center:
+        first, second = await center.call(), await center.call()
+        await first.until("call")
+        await second.until("call")
+        assert "busy" in (await (await center.call()).until("ended"))["text"]
+        await (await center.call(address="203.0.113.9")).until("call")
+        assert "busy" in (await (await center.call(address="203.0.113.10")).until("ended"))["text"]
+        await first.send("hang_up")
+        await first.until("ended")
+        await first.closed()
+        await (await center.call(address="203.0.113.10")).until("call")
+
+
+TOO_LONG = json.dumps({"type": "text", "text": "x" * 5000})
+
+
+@pytest.mark.parametrize("message", ["not json", "[]", "{}", '{"type": 3}', TOO_LONG])
+async def test_a_page_that_sends_nonsense_is_disconnected(message):
+    async with running() as center:
+        caller = await center.call()
+        await caller.until("call")
+        await caller.connection.send_str(message)
+        assert await caller.closed() == 1003
+
+
+async def test_a_page_that_floods_us_is_disconnected():
+    async with running() as center:
+        caller = await center.call()
+        await caller.until("call")
+        for _ in range(60):
+            try:
+                await caller.send("keypad_cancel")
+            except aiohttp.ClientConnectionResetError:
+                break
+        assert await caller.closed() == 1008

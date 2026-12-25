@@ -1,0 +1,7 @@
+-r src/api/requirements.txt
+pytest>=9.2.0
+pytest-asyncio>=1.5.0
+pyyaml>=6.0.5
+playwright>=1.66.0
+axe-playwright-python>=0.1.10
+ruff>=0.17.7

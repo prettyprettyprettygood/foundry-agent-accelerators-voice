@@ -1,0 +1,252 @@
+"""People finish what the assistant can't, under their own name and within their own authority."""
+
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from conftest import KIM, LEE, SAM
+
+from core.errors import DeskError
+
+
+def handed_off(center, **options):
+    """A caller outside the return window who asked for a review."""
+    caller = center.verified_call(**options)
+    caller.tool("propose_action", action="start_return", record_id="46002",
+                details={"item": "boots", "reason": "wrong_size"})
+    ticket = caller.tool("request_handoff", reason="policy_review", summary="Wants to return boots.")["ticket"]
+    return caller, ticket
+
+
+def fails(status, function, *arguments):
+    with pytest.raises(DeskError) as error:
+        function(*arguments)
+    assert error.value.status == status
+    return error.value.message
+
+
+def test_a_brief_answers_who_what_and_why(center):
+    caller, ticket = handed_off(center)
+    brief = center.desk.brief(ticket)
+    assert brief["caller"]["name"] == "Casey Jensen" and brief["caller"]["verified"]
+    assert brief["proposals"][0]["reason"] == "It was delivered 47 days ago, and the window is 30 days."
+    assert [p["section"] for p in brief["policy"]] == ["RET-1.1", "RET-1.4"]
+    boots = next(r for r in brief["records"] if r["id"] == "SO-46002")
+    assert "restock" in boots["note"], "internal notes reach associates"
+    assert "restock" not in repr(caller.tool("lookup_records")), "and never the model"
+    assert brief["ticket"]["queue_label"] == "Returns" and brief["ticket"]["summary_by"] == "ai"
+
+
+def test_a_ticket_says_what_the_call_was_about_when_the_assistant_did_not_write_it(center):
+    def summary(caller):
+        return center.engine.hand_off(caller.id, "caller_request", "The caller pressed Talk to a person.",
+                                      "caller")["summary"]
+
+    asked = center.verified_call()
+    asked.tool("propose_action", action="cancel_order", record_id="48215")
+    assert summary(asked) == "Last request: Cancel order, SO-48215. The caller pressed Talk to a person."
+    wondered = center.verified_call("AW-20981", "730264")
+    wondered.tool("lookup_records")
+    wondered.tool("lookup_records", record_id="48102")
+    assert summary(wondered) == "They were talking about SO-48102. The caller pressed Talk to a person."
+    assert summary(center.browser_call()) == "The caller pressed Talk to a person."
+
+
+def test_only_one_associate_gets_a_ticket(center):
+    _, ticket = handed_off(center)
+
+    def claim(user):
+        try:
+            return center.desk.claim(ticket, user)["claimed_by"]["id"]
+        except DeskError as error:
+            return error.status
+    with ThreadPoolExecutor(2) as pool:
+        assert 409 in list(pool.map(claim, (KIM, LEE)))
+
+
+def test_nothing_happens_on_a_ticket_someone_else_has(center):
+    _, ticket = handed_off(center)
+    center.desk.claim(ticket, KIM)
+    fails(409, center.desk.approve, ticket, LEE, "P1", "")
+    fails(409, center.desk.resolve, ticket, LEE, "completed", "")
+    fails(409, center.desk.release, ticket, LEE)
+
+
+def test_going_against_policy_takes_a_supervisor_and_a_reason(center):
+    caller, ticket = handed_off(center)
+    center.desk.claim(ticket, KIM)
+    assert "supervisor" in fails(403, center.desk.approve, ticket, KIM, "P1", "They were told to wait.")
+    center.desk.release(ticket, KIM)
+    center.desk.claim(ticket, SAM)
+    fails(422, center.desk.approve, ticket, SAM, "P1", "ok")
+    brief = center.desk.approve(ticket, SAM, "P1", "Told on day 33 to wait for a restock.")
+    assert brief["proposals"][0]["status"] == "executed"
+    completed = next(e for e in brief["timeline"] if e["event"] == "action_completed")
+    assert completed["actor"] == "supervisor:Sam Centrell" and completed["detail"]["exception"] is True
+
+
+def test_an_associate_may_approve_what_policy_leaves_to_people(center):
+    caller = center.verified_call("AW-20981", "730264")
+    result = caller.tool("propose_action", action="start_return", record_id="47001",
+                         details={"item": "wheelset", "reason": "changed_mind"})
+    assert result["status"] == "needs_associate"
+    ticket = caller.tool("request_handoff", reason="policy_review", summary="Large return.")["ticket"]
+    center.desk.claim(ticket, KIM)
+    brief = center.desk.approve(ticket, KIM, "P1", "")
+    assert brief["proposals"][0]["status"] == "executed"
+    completed = next(e for e in brief["timeline"] if e["event"] == "action_completed")
+    assert completed["detail"]["exception"] is False
+
+
+def test_an_associate_can_act_for_the_caller(center):
+    caller, ticket = handed_off(center)
+    center.desk.claim(ticket, KIM)
+    fails(422, center.desk.act, ticket, KIM, "cancel_order", "SO-00000", {}, "")
+    brief = center.desk.act(ticket, KIM, "cancel_order", "SO-48215", {}, "Asked during the call.")
+    assert caller.record("48215")["status"] == "cancelled"
+    assert [p["status"] for p in brief["proposals"]] == ["not_eligible", "executed"]
+
+
+def test_an_associate_sees_why_something_needs_a_person_before_it_happens(center):
+    caller, ticket = handed_off(center)
+    center.desk.claim(ticket, KIM)
+    typo = center.desk.act(ticket, KIM, "change_address", "SO-48215", {"saved_address": "wrok"}, "")["proposals"][-1]
+    assert typo["status"] == "needs_associate" and "isn't saved" in typo["reason"]
+    assert "wrok, a new address" in typo["read_back"] and caller.record("48215")["ship_to"] == "home"
+    center.desk.approve(ticket, KIM, typo["id"], "")
+    assert caller.record("48215")["ship_to"] == "wrok"
+
+    late = center.desk.act(ticket, KIM, "cancel_order", "SO-47130", {}, "")["proposals"][-1]
+    assert late["status"] == "not_eligible" and caller.record("47130")["status"] == "delivered"
+    fails(403, center.desk.approve, ticket, KIM, late["id"], "They really want this.")
+
+
+def test_a_discarded_request_is_gone_for_good(center):
+    caller, ticket = handed_off(center)
+    center.desk.claim(ticket, KIM)
+    fails(409, center.desk.discard, ticket, LEE, "P1")
+    typo = center.desk.act(ticket, KIM, "change_address", "SO-48215", {"saved_address": "wrok"}, "")["proposals"][-1]
+    dropped = center.desk.discard(ticket, KIM, typo["id"])["proposals"][-1]
+    assert (dropped["status"], dropped["by"]) == ("declined", "associate:Kim Akers")
+    fails(409, center.desk.approve, ticket, KIM, typo["id"], "")
+    assert caller.record("48215")["ship_to"] == "home"
+
+    done = center.desk.act(ticket, KIM, "cancel_order", "SO-48215", {}, "")["proposals"][-1]
+    fails(409, center.desk.discard, ticket, KIM, done["id"])
+
+
+def test_nobody_can_make_an_exception_to_what_is_already_done(center):
+    caller, ticket = handed_off(center)
+    center.desk.claim(ticket, SAM)
+    late = center.desk.act(ticket, SAM, "cancel_order", "SO-47130", {}, "")["proposals"][-1]
+    center.desk.approve(ticket, SAM, late["id"], "A gesture for a loyal customer.")
+    before = len(center.desk.brief(ticket)["proposals"])
+    fails(409, center.desk.act, ticket, SAM, "cancel_order", "SO-47130", {}, "And another refund, please.")
+    kayak = {"item": "kayak", "reason": "damaged"}
+    fails(409, center.desk.act, ticket, SAM, "start_return", "SO-46002", kayak, "They say it was in the box.")
+    assert len(center.desk.brief(ticket)["proposals"]) == before
+
+
+def test_an_associate_can_verify_another_way(center):
+    caller = center.browser_call()
+    ticket = caller.tool("request_handoff", reason="verification_failed", summary="Lost their code.")["ticket"]
+    center.desk.claim(ticket, KIM)
+    fails(409, center.desk.act, ticket, KIM, "cancel_order", "SO-48215", {}, "")
+    fails(422, center.desk.verify, ticket, KIM, "AW-10427", "ok")
+    fails(404, center.desk.verify, ticket, KIM, "AW-99999", "Photo ID on file")
+    brief = center.desk.verify(ticket, KIM, "AW-10427", "Photo ID on file")
+    assert brief["caller"]["method"] == "Photo ID on file (Kim Akers)"
+
+
+def test_declining_needs_a_reason(center):
+    caller, ticket = handed_off(center)
+    center.desk.claim(ticket, KIM)
+    fails(422, center.desk.resolve, ticket, KIM, "declined", " ")
+    center.desk.resolve(ticket, KIM, "declined", "Boots show wear.")
+    assert center.desk.queue() == []
+    assert caller.doc["handoff"]["resolution"] == "declined"
+    fails(404, center.desk.brief, ticket)
+
+
+def test_a_call_has_one_open_ticket(center):
+    caller = center.verified_call()
+    with ThreadPoolExecutor(6) as pool:
+        tickets = {t["ticket"] for t in pool.map(
+            lambda n: caller.tool("request_handoff", reason="caller_request", summary=f"Ask {n}"), range(6))}
+    assert len(tickets) == 1 and len(center.desk.queue()) == 1
+
+
+def test_a_caller_who_leaves_gets_a_callback(center):
+    caller, ticket = handed_off(center)
+    center.engine.end_call(caller.id, "hung up")
+    assert center.desk.queue()[0]["status"] == "callback"
+    center.desk.claim(ticket, KIM)
+    center.desk.release(ticket, KIM)
+    assert center.desk.queue()[0]["status"] == "callback"
+
+
+def test_a_caller_nobody_can_reach_is_reported_not_queued(center):
+    caller = center.browser_call()
+    caller.tool("request_handoff", reason="caller_request", summary="Wants a person.")
+    center.engine.end_call(caller.id, "hung up")
+    assert center.desk.queue() == []
+    assert caller.doc["handoff"]["resolution"] == "caller_left"
+
+
+def test_live_callers_come_before_callbacks_and_urgent_before_routine(center):
+    first, _ = handed_off(center)
+    center.engine.end_call(first.id, "hung up")
+    center.clock.tick(minutes=1)
+    routine = center.browser_call()
+    routine.tool("request_handoff", reason="caller_request", summary="A question.")
+    center.clock.tick(minutes=1)
+    urgent = center.browser_call()
+    urgent.tool("request_handoff", reason="urgent", summary="Cracked frame.")
+    assert [t["call_id"] for t in center.desk.queue()] == [urgent.id, routine.id, first.id]
+
+
+def test_a_supervisor_can_step_into_a_live_call(center):
+    caller = center.browser_call()
+    ticket = center.desk.take_over(caller.id, SAM)
+    assert ticket["status"] == "active" and ticket["reason"] == "supervisor"
+    fails(409, center.desk.take_over, center.phone_call().id, SAM)
+
+
+def test_a_supervisor_sees_why_a_change_was_made_and_how_the_caller_agreed(center):
+    caller = center.verified_call()
+    caller.agrees_to(caller.tool("propose_action", action="cancel_order", record_id="48215"))
+    [request] = center.desk.call_detail(caller.id)["proposals"]
+    assert request["reason"] == "The order hasn't been packed." and request["by"] == "ai"
+    assert "Should I go ahead?" in request["evidence"]["assistant_said"] and request["evidence"]["caller_said"]
+
+
+def test_the_list_of_calls_is_cut_but_the_numbers_are_not(center, monkeypatch):
+    monkeypatch.setattr("core.desk.MOST_CALLS", 2)
+    calls = []
+    for _ in range(3):
+        calls.append(center.browser_call().id)
+        center.clock.tick(seconds=2)
+    assert [call["id"] for call in center.desk.recent_calls(24)] == [calls[2], calls[1]]
+    assert center.desk.overview(24)["calls"]["total"] == 3
+
+
+def test_the_overview_does_not_flatter(center):
+    alone = center.verified_call()
+    alone.agrees_to(alone.tool("propose_action", action="cancel_order", record_id="48215"))
+    alone.tool("wrap_up", outcome="resolved", summary="Cancelled an order.")
+    center.clock.tick(minutes=2)
+    center.engine.end_call(alone.id, "hung up", metrics={"turns": 6, "first_audio_ms": [500, 700, 900]})
+    gave_up = center.browser_call()
+    center.engine.end_call(gave_up.id, "hung up")
+    helped, ticket = handed_off(center)
+    helped.tool("wrap_up", outcome="resolved", summary="Handed over.")
+    center.clock.tick(seconds=30)
+    center.desk.claim(ticket, KIM)
+    center.engine.end_call(helped.id, "hung up")
+    center.browser_call()
+
+    overview = center.desk.overview(24)
+    assert overview["calls"]["total"] == 4 and overview["calls"]["active"] == 1
+    assert overview["calls"]["resolved_alone"] == 1, "a call that needed a person is not a success for the assistant"
+    assert (overview["calls"]["handed_off"], overview["calls"]["no_outcome"]) == (1, 1)
+    assert overview["handoffs"]["typical_wait_seconds"] == 30
+    assert overview["voice"]["first_audio_ms"] == {"p50": 700, "p95": 900, "samples": 3}

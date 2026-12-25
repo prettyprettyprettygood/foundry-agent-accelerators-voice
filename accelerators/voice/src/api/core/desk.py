@@ -1,0 +1,311 @@
+"""What people do: work tickets, take over calls and run the operation.
+
+Associates work under the same rules as the assistant, with more authority: they may approve what policy leaves to a
+person. Going against policy takes a supervisor and a written reason. Every step is audited under a name.
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from .actions import Authority
+from .calls import BROWSER, call_seconds, seconds_between
+from .decisions import ALLOW, HUMAN, REFUSE, Decision
+from .engine import Engine
+from .errors import DeskError, Refusal
+from .handoff import ACTIVE, CALLBACK, RESOLVED, WAITING
+
+ASSOCIATE, SUPERVISOR = "Associate", "Supervisor"
+RESOLUTIONS = {"completed": "Completed", "declined": "Declined", "called_back": "Called back", "no_answer": "No answer",
+               "not_needed": "No longer needed", "caller_left": "Caller left"}
+MOST_CALLS = 200  # in the list for supervisors. The numbers above it cover every call
+_ORDER = {ACTIVE: 0, WAITING: 1, CALLBACK: 2}
+
+
+@dataclass(frozen=True)
+class User:
+    id: str
+    name: str
+    roles: frozenset[str]
+
+    @property
+    def actor(self) -> str:
+        return f"{'supervisor' if self.is_supervisor else 'associate'}:{self.name}"
+
+    @property
+    def is_supervisor(self) -> bool:
+        return SUPERVISOR in self.roles
+
+
+class Desk:
+    def __init__(self, engine: Engine):
+        self._engine, self._pack = engine, engine.pack
+        self._calls, self._actions, self._handoffs = engine.calls, engine.actions, engine.handoffs
+
+    # ---- reading ---------------------------------------------------------------------------------------------------
+
+    def queue(self) -> list[dict]:
+        tickets = sorted(self._handoffs.open(), key=lambda t: (_ORDER[t["status"]], t["priority"], t["created_at"]))
+        return [self._card(t) for t in tickets]
+
+    def _card(self, ticket: dict) -> dict:
+        shown = ("id", "call_id", "channel", "status", "reason", "queue", "priority", "created_at", "due_at",
+                 "claimed_by", "summary", "summary_by", "callback_number")
+        return {**{k: ticket[k] for k in shown}, "queue_label": self._pack.queues[ticket["queue"]]["label"],
+                "reason_label": self._pack.reasons[ticket["reason"]]["label"]}
+
+    def brief(self, ticket_id: str) -> dict:
+        """What an associate needs in the first few seconds, taken from server state.
+
+        The assistant's summary is included and labeled as such, because it's the one part a model wrote.
+        """
+        ticket = self._handoffs.get(ticket_id)
+        call = self._calls.get(ticket["call_id"])
+        account = self._engine.records.account(call["account"]) if call["account"] else None
+        records = self._engine.records.all(call["account"]) if account else ()
+        context = self._actions.context(records)
+        proposals = self._requests(call["id"])
+        discussed = {*call["records"], *(p["record_id"] for p in proposals)}
+        cited = dict.fromkeys([s for p in reversed(proposals) for s in p["policy"]] or call["policy"][:4])
+        passages = [p for section in cited if (p := self._pack.knowledge.section(section))]
+        return {
+            "ticket": self._card(ticket),
+            "call": {k: call[k] for k in ("id", "channel", "status", "started_at", "ended_at", "outcome")},
+            "caller": {"verified": call["verification"]["status"] == "verified",
+                       "method": call["verification"]["method"], "account": call["account"],
+                       "name": account["name"] if account else None, "phone": (account or {}).get("phone"),
+                       "note": (account or {}).get("desk_note")},
+            "records": [{"id": r["id"], "kind": r["kind"], "label": self._pack.meta["records"][r["kind"]]["label"],
+                         "summary": self._pack.rules.summarize(r, context), "facts": self._pack.facts(r),
+                         "note": r.get("desk_note"), "discussed": r["id"] in discussed,
+                         "actions": [a for a in self._pack.actions if self._pack.applies(a, r)]} for r in records],
+            "proposals": proposals,
+            "policy": [{k: p[k] for k in ("section", "title", "text", "version", "effective")} for p in passages],
+            "timeline": self._calls.audit(call["id"]),
+        }
+
+    def _requests(self, call_id: str) -> list[dict]:
+        """Everything that was asked for on a call, with what policy said and how the caller agreed."""
+        return [{**self._actions.public(p), "reason": p["decision"]["reason"], "facts": p["decision"]["facts"],
+                 "details": p["details"], "evidence": p.get("evidence"), "by": p.get("by")}
+                for p in self._actions.all(call_id)]
+
+    # ---- working a ticket ------------------------------------------------------------------------------------------
+
+    def claim(self, ticket_id: str, user: User) -> dict:
+        def take(ticket: dict) -> None:
+            owner = ticket["claimed_by"]
+            if owner and owner["id"] != user.id:
+                raise DeskError(409, f"{owner['name']} already has this one.")
+            ticket.update(status=ACTIVE, claimed_by={"id": user.id, "name": user.name},
+                          claimed_at=ticket["claimed_at"] or self._calls.now())
+        ticket = self._handoffs.change(ticket_id, take)
+        self._calls.log(ticket["call_id"], user.actor, "ticket_claimed", ticket=ticket_id)
+        return self._card(ticket)
+
+    def release(self, ticket_id: str, user: User) -> dict:
+        """Put it back in the queue."""
+        return self._give_back(self._owned(ticket_id, user), user.actor)
+
+    def disconnected(self, ticket_id: str) -> None:
+        """The associate's page went away in the middle of a call, so someone else should take it."""
+        ticket = self._handoffs.get(ticket_id)
+        if ticket["claimed_by"]:
+            self._give_back(ticket, "system")
+
+    def _give_back(self, ticket: dict, actor: str) -> dict:
+        owner, call = ticket["claimed_by"]["id"], self._calls.get(ticket["call_id"])
+        status = WAITING if call["status"] == "active" and call["channel"] == BROWSER else CALLBACK
+
+        def give_back(t: dict) -> None:
+            if (t["claimed_by"] or {}).get("id") != owner:
+                raise DeskError(409, "Someone else has this ticket now.")
+            t.update(status=status, claimed_by=None, claimed_at=None)
+        ticket = self._handoffs.change(ticket["id"], give_back)
+        self._calls.log(ticket["call_id"], actor, "ticket_released", ticket=ticket["id"])
+        return self._card(ticket)
+
+    def resolve(self, ticket_id: str, user: User, resolution: str, note: str) -> None:
+        if resolution not in RESOLUTIONS:
+            raise DeskError(422, f"Choose one of: {', '.join(RESOLUTIONS)}.")
+        if resolution == "declined" and not note.strip():
+            raise DeskError(422, "Write down why this was declined. A person owns that decision.")
+
+        def close(ticket: dict) -> None:
+            self._check_owner(ticket, user)
+            ticket.update(status=RESOLVED, resolution=resolution, note=note.strip()[:1000],
+                          resolved_at=self._calls.now())
+        ticket = self._handoffs.change(ticket_id, close)
+        self._calls.log(ticket["call_id"], user.actor, "ticket_resolved", ticket=ticket_id, resolution=resolution,
+                        note=note.strip()[:1000])
+
+    def verify(self, ticket_id: str, user: User, account_number: str, how: str) -> dict:
+        ticket = self._owned(ticket_id, user)
+        if len(how.strip()) < 5:
+            raise DeskError(422, "Say how you confirmed the caller's identity.")
+        if self._engine.identity.vouch(ticket["call_id"], user.actor, account_number, how.strip()[:200]) is None:
+            raise DeskError(404, "No account has that number.")
+        return self.brief(ticket_id)
+
+    def approve(self, ticket_id: str, user: User, proposal_id: str, note: str) -> dict:
+        """Complete what the assistant or an associate prepared."""
+        ticket = self._owned(ticket_id, user)
+        proposal = self._request(ticket, proposal_id)
+        if proposal["status"] in ("declined", "superseded"):
+            raise DeskError(409, "That request isn't open anymore. Start it again from the record.")
+        if proposal["status"] != "executed":
+            self._complete(ticket, user, proposal, note)
+        return self.brief(ticket_id)
+
+    def discard(self, ticket_id: str, user: User, proposal_id: str) -> dict:
+        ticket = self._owned(ticket_id, user)
+        proposal = self._request(ticket, proposal_id)
+        if self._actions.discard(ticket["call_id"], proposal["id"], user.actor)["status"] == "executed":
+            raise DeskError(409, "That's already done.")
+        return self.brief(ticket_id)
+
+    def _request(self, ticket: dict, proposal_id: str) -> dict:
+        try:
+            return self._actions.get(ticket["call_id"], proposal_id)
+        except Refusal as refusal:
+            raise DeskError(404, "That request doesn't exist.") from refusal
+
+    def act(self, ticket_id: str, user: User, action: str, record_id: str, details: dict, note: str) -> dict:
+        """Start an action on the caller's behalf. What policy allows is completed right away.
+
+        Anything else joins the open requests, with its reason. Approving it is a second step, so that nobody waves
+        something through without having seen why it needs a person.
+        """
+        ticket = self._owned(ticket_id, user)
+        call = self._calls.get(ticket["call_id"])
+        if call["verification"]["status"] != "verified":
+            raise DeskError(409, "Verify the caller first.")
+        record = self._engine.records.find(call["account"], record_id)
+        if record is None or action not in self._pack.actions or not self._pack.applies(action, record):
+            raise DeskError(422, "That action doesn't apply to this record.")
+        details = {k: v for k, v in details.items() if v not in (None, "")}
+        question = self._pack.check_details(action, details)
+        if question:
+            raise DeskError(422, question)
+        decision = self._decide(call, user, action, record, details)
+        proposal = self._actions.prepare(call, action, record, details, user.actor)
+        if decision.outcome == ALLOW:
+            self._complete(ticket, user, proposal, note)
+        return self.brief(ticket_id)
+
+    def _decide(self, call: dict, user: User, action: str, record: dict, details: dict) -> Decision:
+        records = self._engine.records.all(call["account"])
+        decision = self._actions.decide(call, action, record, details, records, user.actor)
+        if decision.final:
+            raise DeskError(409, decision.reason)
+        return decision
+
+    def _complete(self, ticket: dict, user: User, proposal: dict, note: str) -> None:
+        """Going against policy takes a supervisor and a reason. Everything else is up to the associate."""
+        call = self._calls.get(ticket["call_id"])
+        record = self._engine.records.find(call["account"], proposal["record_id"])
+        decision, outcomes = self._decide(call, user, proposal["action"], record, proposal["details"]), (ALLOW, HUMAN)
+        if decision.outcome == REFUSE:
+            if not user.is_supervisor:
+                cited = ", ".join(decision.policy)
+                raise DeskError(403, f"{decision.reason} ({cited}) A supervisor can make an exception.")
+            if len(note.strip()) < 10:
+                raise DeskError(422, "Write down why you're making an exception to policy.")
+            outcomes = (ALLOW, HUMAN, REFUSE)
+        try:
+            self._actions.execute(call, proposal, Authority(user.actor, outcomes, note.strip()[:1000]),
+                                  {"method": "associate"})
+        except Refusal as refusal:
+            raise DeskError(409, refusal.say) from refusal
+
+    def _owned(self, ticket_id: str, user: User) -> dict:
+        ticket = self._handoffs.get(ticket_id)
+        self._check_owner(ticket, user)
+        return ticket
+
+    @staticmethod
+    def _check_owner(ticket: dict, user: User) -> None:
+        if (ticket["claimed_by"] or {}).get("id") != user.id:
+            raise DeskError(409, "Claim this ticket first.")
+
+    # ---- supervising -----------------------------------------------------------------------------------------------
+
+    def take_over(self, call_id: str, user: User) -> dict:
+        """Step into a live call. The assistant leaves as soon as the ticket is claimed."""
+        call = self._calls.get(call_id)
+        if call["status"] == "ended" or call["channel"] != BROWSER:
+            raise DeskError(409, "Only live browser calls can be taken over.")
+        ticket = self._engine.hand_off(call_id, "supervisor", f"{user.name} stepped in.", user.actor)
+        return self.claim(ticket["id"], user)
+
+    def change_settings(self, user: User, change: dict[str, Any]) -> dict:
+        settings = self._engine.settings.change(user.name, change)
+        self._calls.log("settings", user.actor, "settings_changed", **change)
+        self._calls.publish({"type": "settings"})
+        return settings
+
+    def recent_calls(self, hours: int) -> list[dict]:
+        shown = ("id", "channel", "backend", "status", "started_at", "ended_at", "account", "handoff", "outcome",
+                 "proposals", "summary")
+        return [{**{k: c[k] for k in shown}, "verified": c["verification"]["status"] == "verified"}
+                for c in self._calls.since(hours)[:MOST_CALLS]]
+
+    def call_detail(self, call_id: str) -> dict:
+        call = self._calls.get(call_id)
+        return {"call": {k: v for k, v in call.items() if k not in ("_etag", "key")},
+                "proposals": self._requests(call_id),
+                "timeline": self._calls.audit(call_id), "transcript": self._calls.transcript(call_id)}
+
+    def overview(self, hours: int) -> dict:
+        calls = self._calls.since(hours)
+        ended = [c for c in calls if c["status"] == "ended"]
+        alone = [c for c in ended if not c["handoff"]]
+        asked = [c for c in calls if c["verification"]["status"] != "none"]
+        verified = sum(c["verification"]["status"] == "verified" for c in asked)
+        handoffs = [c["handoff"] for c in calls if c["handoff"]]
+        proposals = [p for c in calls for p in c["proposals"].values()]
+        done = [p for p in proposals if p["status"] == "executed"]
+        return {
+            "hours": hours,
+            "calls": {"total": len(calls), "active": len(calls) - len(ended),
+                      "by_channel": Counter(c["channel"] for c in calls),
+                      "average_seconds": _mean(map(call_seconds, ended)),
+                      "resolved_alone": sum(c["outcome"] == "resolved" for c in alone),
+                      "handed_off": len(ended) - len(alone),
+                      "no_outcome": sum(c["outcome"] is None for c in alone), "ended": len(ended)},
+            "verification": {"asked": len(asked), "verified": verified},
+            "actions": {"proposed": len(proposals), "by_status": Counter(p["status"] for p in proposals),
+                        "by_assistant": sum(p["by"] == "ai" for p in done),
+                        "by_people": sum(p["by"] != "ai" for p in done)},
+            "handoffs": {"total": len(handoffs), "open": sum(h["status"] != RESOLVED for h in handoffs),
+                         "by_reason": Counter(self._pack.reasons[h["reason"]]["label"] for h in handoffs),
+                         "typical_wait_seconds": _median(seconds_between(h["created_at"], h["claimed_at"])
+                                                         for h in handoffs if h["claimed_at"])},
+            "voice": {"turns": sum(c["metrics"].get("turns", 0) for c in calls),
+                      "interruptions": sum(c["metrics"].get("interruptions", 0) for c in calls),
+                      "first_audio_ms": _spread([ms for c in calls for ms in c["metrics"].get("first_audio_ms", [])])},
+            "settings": self._engine.settings.current(), "setting_changes": self._calls.audit("settings")[-20:],
+        }
+
+
+def _mean(values: Iterable[float]) -> int | None:
+    found = list(values)
+    return round(statistics.fmean(found)) if found else None
+
+
+def _median(values: Iterable[float]) -> int | None:
+    found = list(values)
+    return round(statistics.median(found)) if found else None
+
+
+def _spread(values: list[float]) -> dict[str, float] | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    return {"p50": ordered[math.ceil(len(ordered) * 0.5) - 1], "p95": ordered[math.ceil(len(ordered) * 0.95) - 1],
+            "samples": len(ordered)}

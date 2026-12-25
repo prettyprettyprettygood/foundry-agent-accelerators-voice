@@ -1,0 +1,346 @@
+"""The assistant's half of a call: the voice agent's events in; the caller's audio, text and screen events out.
+
+Everything runs on the event loop, and no handler waits. They update state and queue messages, so nobody's audio is held
+up by a slow page or a slow tool.
+
+Audio arrives faster than it plays, so this module keeps track of what the caller has heard. That matters twice: when
+they interrupt, the model has to know where it stopped, and a yes only counts after the question was heard. A caller
+who reads instead of listening has heard a line as soon as all of it is on the screen.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import time
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+import anyio
+
+from .calls import random_id
+from .captions import ASSISTANT, CALLER, Captions
+from .consent import Turn, Witness
+from .line import Line
+from .links import Link, LinkError
+from .turns import Floor
+
+log = logging.getLogger("voice.conversation")
+
+BYTES_PER_SECOND = 48_000  # PCM16 mono at 24 kHz
+STARTUP_SECONDS = 15.0
+TOOLS_SECONDS = 8.0        # after this, talk even if the service never said that its tools are ready
+GOODBYE_SECONDS = 5.0      # the service hangs up after end_conversation; if it doesn't, we do
+AUDIO_BACKLOG = 500        # messages waiting for the voice agent, about ten seconds
+AUDIO_HEAD_START = 5.0     # seconds of audio a page may send ahead of real time
+SAMPLES = 200
+HARMLESS = ("response_cancel_not_active",)
+
+
+@dataclass
+class Spoken:
+    """Something the assistant is saying, and how much of it has been heard."""
+
+    response: str | None
+    turn: Turn
+    text: str = ""
+    source: str = ""  # which events carry the words
+    dropped: bool = False
+
+
+@dataclass
+class Metrics:
+    turns: int = 0
+    interruptions: int = 0
+    first_audio_ms: list[int] = field(default_factory=list)  # from the end of the caller's turn to the first sound
+    tokens: Counter = field(default_factory=Counter)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"turns": self.turns, "interruptions": self.interruptions, "first_audio_ms": self.first_audio_ms,
+                "tokens": dict(self.tokens)}
+
+
+class Conversation:
+    def __init__(self, link: Link, line: Line, captions: Captions, witness: Witness, metrics: Metrics, *,
+                 on_session: Callable[[str], None] = lambda conversation_id: None,
+                 on_tool: Callable[[Mapping[str, Any]], None] = lambda item: None,
+                 audible: bool = True, clock: Callable[[], float] = time.monotonic):
+        self._link, self._line, self._captions, self._witness, self.metrics = link, line, captions, witness, metrics
+        self._on_session, self._on_tool, self._clock, self.audible = on_session, on_tool, clock, audible
+        self.floor = Floor(clock)
+        self._outbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._held: list[dict[str, Any]] = []       # text that waits until the tools are ready
+        self._spoken: dict[str, Spoken] = {}
+        self._caller: dict[str, Turn] = {}
+        self._response: str | None = None
+        self._failures = 0
+        self._started_at = self._last = self._plays_until = clock()
+        self._session = self._tools_ready = self.said_goodbye = self._working = False
+        self._answered_at: float | None = None      # when the caller's turn ended, until we hear the reply
+        self._audio_seconds = 0.0
+        self._scope = anyio.CancelScope()
+        self._problem: str | None = None
+
+    # ---- running ---------------------------------------------------------------------------------------------------
+
+    async def run(self) -> None:
+        """Until the assistant says goodbye or `stop` is called. Raises `LinkError` when the session breaks."""
+        with self._scope:
+            async with anyio.create_task_group() as tasks:
+                for part in (self._read, self._write, self._keep_time):
+                    tasks.start_soon(self._guard, part)
+        if self._problem:
+            raise LinkError(self._problem)
+
+    def stop(self) -> None:
+        """A person takes over. Whatever the assistant was saying stops here."""
+        self._interrupt()
+        self._scope.cancel()
+
+    async def _guard(self, part: Callable) -> None:
+        try:
+            await part()
+        except LinkError as error:
+            if self.said_goodbye:
+                return  # the service hung up first, as it should: let the goodbye play to the end
+            self._problem = str(error)
+        self._scope.cancel()
+
+    async def _read(self) -> None:
+        async for event in self._link:
+            try:
+                self._on(event)
+            except (KeyError, TypeError, ValueError):
+                log.exception("ignored an event that wasn't in the expected shape: %s", event.get("type"))
+            self._move_on()
+        if not self.said_goodbye:
+            raise LinkError("The session ended without a goodbye.")
+        await anyio.sleep(max(0.0, self._plays_until - self._clock()) + 0.3)
+
+    async def _write(self) -> None:
+        while True:
+            await self._link.send(await self._outbox.get())
+
+    async def _keep_time(self) -> None:
+        while not (self.said_goodbye and self._clock() > self._plays_until + GOODBYE_SECONDS):
+            await anyio.sleep(0.25)
+            waited = self._clock() - self._started_at
+            if not self._session and waited > STARTUP_SECONDS:
+                raise LinkError("The session never started.")
+            if self._session and not self._tools_ready and waited > TOOLS_SECONDS:
+                log.warning("the voice agent never reported its tools as ready")
+                self._release_held()
+            self._move_on()
+
+    def _send(self, kind: str, **fields: Any) -> None:
+        self._outbox.put_nowait({"type": kind, **fields})
+
+    def _move_on(self) -> None:
+        """Ask for an answer when it's time to, and show the caller whether one is on its way."""
+        if self.floor.ask():
+            self._send("response.create")
+        if self.floor.taken != self._working:
+            self._working = self.floor.taken
+            self._line.send("working", on=self._working)
+
+    # ---- from the caller's page ------------------------------------------------------------------------------------
+
+    def hear(self, pcm: bytes) -> None:
+        """Microphone audio. A page can't send it faster than real time, because every second of it costs money."""
+        allowed = self._clock() - self._started_at + AUDIO_HEAD_START
+        if self._audio_seconds < allowed and self._outbox.qsize() < AUDIO_BACKLOG:
+            self._audio_seconds += len(pcm) / BYTES_PER_SECOND
+            self._send("input_audio_buffer.append", audio=base64.b64encode(pcm).decode())
+
+    def read(self, text: str) -> None:
+        """A typed message, which interrupts like speech does."""
+        self._witness.caller_typed(text)
+        self.hush()
+        self.metrics.turns += 1
+        self._answered_at = self._clock()
+        self._tell("user", text)
+
+    def note(self, event: str, result: dict[str, Any]) -> None:
+        """Tell the model what happened on the caller's screen, in the same shape as a tool result."""
+        self._tell("system", json.dumps({"event": event, **result}, ensure_ascii=False))
+
+    def hush(self) -> None:
+        """Stop speaking now: what the assistant was saying is out of date."""
+        if self.floor.answering:
+            self._send("response.cancel")
+        self._interrupt()
+
+    def _tell(self, role: str, text: str) -> None:
+        self._last = self._clock()
+        item = {"id": f"item_{random_id(20)}", "type": "message", "role": role,
+                "content": [{"type": "input_text", "text": text}]}
+        self._held.append(item)
+        if self._tools_ready:
+            self._release_held()
+
+    def _release_held(self) -> None:
+        self._tools_ready = True
+        for item in self._held:
+            self.floor.added(item["id"])
+            self._send("conversation.item.create", item=item)
+        self._held.clear()
+
+    def quiet_for(self) -> float:
+        """Seconds since anybody said or did anything."""
+        if self.floor.busy or self.floor.caller_talking:
+            return 0.0
+        return max(0.0, self._clock() - max(self._last, self._plays_until))
+
+    # ---- from the voice agent --------------------------------------------------------------------------------------
+
+    def _on(self, event: Mapping[str, Any]) -> None:
+        match event["type"]:
+            case "session.created":
+                self._session = True
+                self._on_session(event.get("conversation_id") or "")
+            case "response.created":
+                self._response_started(event["response"]["id"])
+            case "response.output_audio.delta":
+                self._audio(event)
+            case ("response.output_audio_transcript.delta" | "response.output_audio_transcript.done"
+                  | "response.output_text.delta" | "response.output_text.done"):
+                self._write_down(event)
+            case "response.done":
+                self._response_done(event["response"])
+            case "input_audio_buffer.speech_started":
+                self._speech_started(event["item_id"])
+            case "input_audio_buffer.speech_stopped":
+                self.floor.speech_stopped()
+                self._last = self._answered_at = self._clock()
+            case "conversation.item.input_audio_transcription.completed":
+                self._transcribed(event["item_id"], event["transcript"])
+            case "conversation.item.input_audio_transcription.failed":
+                self._transcribed(event["item_id"], "")
+            case "conversation.item.added" | "conversation.item.created" | "conversation.item.done":
+                self.floor.confirmed(event["item"].get("id") or "")
+                if event["type"].endswith("done") and event["item"]["type"] == "mcp_list_tools":
+                    self._release_held()
+            case "mcp_list_tools.completed":
+                self._release_held()
+            case "mcp_list_tools.failed":
+                raise LinkError("The voice agent couldn't load its tools.")
+            case "response.mcp_call_arguments.done":
+                self.floor.tool_requested()
+            case "response.mcp_call.in_progress":
+                self.floor.tool_started(event["item_id"])
+            case "response.mcp_call.completed" | "response.mcp_call.failed":
+                self.floor.tool_ended(event["item_id"])
+            case "response.output_item.done" if event["item"]["type"] == "mcp_call":
+                self._on_tool(event["item"])
+            case "response.system_tool_arguments.done" if event["name"] == "end_conversation":
+                self.said_goodbye = True
+            case "error":
+                self._error(event["error"])
+
+    def _error(self, error: Mapping[str, Any]) -> None:
+        code = error.get("code")
+        if code == "conversation_already_has_active_response":
+            self.floor.rejected()
+        elif code not in HARMLESS:
+            log.warning("the voice agent reported %s: %s", code, str(error.get("message"))[:200])
+
+    # ---- the assistant speaks --------------------------------------------------------------------------------------
+
+    def _response_started(self, response_id: str) -> None:
+        self.floor.response_started()
+        self._response, now = response_id, self._clock()
+        self._spoken = {k: s for k, s in self._spoken.items() if s.turn.settled is None or s.turn.left(now) > 0}
+
+    def _item(self, event: Mapping[str, Any]) -> Spoken:
+        """The item this event belongs to. The first event about it means the assistant starts to say something new."""
+        item_id = event["item_id"]
+        if item_id not in self._spoken:
+            self.floor.starts_to_speak()
+            starts = max(self._clock(), self._plays_until)
+            self._spoken[item_id] = Spoken(event.get("response_id"), self._witness.assistant_starts(starts))
+        return self._spoken[item_id]
+
+    def _audio(self, event: Mapping[str, Any]) -> None:
+        spoken, now = self._item(event), self._clock()
+        if spoken.dropped:
+            return
+        if self._answered_at is not None and len(self.metrics.first_audio_ms) < SAMPLES:
+            self.metrics.first_audio_ms.append(round((now - self._answered_at) * 1000))
+        self._answered_at = None
+        if not self.audible:
+            return
+        pcm = base64.b64decode(event["delta"])
+        if not spoken.turn.seconds:
+            spoken.turn.started = max(now, self._plays_until)
+        spoken.turn.seconds += len(pcm) / BYTES_PER_SECOND
+        self._plays_until = max(now, self._plays_until) + len(pcm) / BYTES_PER_SECOND
+        self._line.audio(pcm)
+
+    def _write_down(self, event: Mapping[str, Any]) -> None:
+        """A session can send the same words twice, as a transcript of the audio and as text. The first one counts."""
+        spoken, (_, source, step) = self._item(event), event["type"].split(".")
+        spoken.source = spoken.source or source
+        if spoken.dropped or source != spoken.source:
+            return
+        spoken.text = spoken.text + event["delta"] if step == "delta" else event.get("transcript") or event["text"]
+        self._captions.write(event["item_id"], ASSISTANT, spoken.text)
+
+    def _response_done(self, response: Mapping[str, Any]) -> None:
+        self.floor.response_ended()
+        self._last, status = self._clock(), response["status"]
+        for item_id, spoken in self._spoken.items():
+            if spoken.response == response["id"] and spoken.turn.settled is None:
+                finished = status == "completed" and not spoken.dropped
+                self._witness.settle(spoken.turn, spoken.text, finished=finished)
+                self._captions.write(item_id, ASSISTANT, spoken.text, final=True, cut=not finished)
+        self._count(response.get("usage") or {})
+        self._failures = self._failures + 1 if status == "failed" else 0
+        if self._failures > 1:
+            raise LinkError("The voice agent couldn't answer twice in a row.")
+
+    def _count(self, usage: Mapping[str, Any]) -> None:
+        for side in ("input", "output"):
+            details = usage.get(f"{side}_token_details") or {}
+            for kind in ("audio_tokens", "text_tokens", "cached_tokens"):
+                if details.get(kind):
+                    self.metrics.tokens[f"{side}_{kind}"] += details[kind]
+
+    # ---- the caller speaks -----------------------------------------------------------------------------------------
+
+    def _speech_started(self, item_id: str) -> None:
+        self.floor.speech_started()
+        self._caller[item_id] = self._witness.caller_starts()
+        if self._interrupt():
+            self.metrics.interruptions += 1
+        self._captions.write(item_id, CALLER, "")
+
+    def _transcribed(self, item_id: str, text: str) -> None:
+        turn = self._caller.pop(item_id, None)
+        if turn and text.strip():
+            self._witness.settle(turn, text)
+            self.metrics.turns += 1
+        elif turn:
+            self._witness.discard(turn)
+        self._captions.write(item_id, CALLER, text, final=True)
+
+    def _interrupt(self) -> bool:
+        """Silence the page, and tell the model how much of its answer was heard. False when it wasn't speaking."""
+        now, cut = self._clock(), False
+        for item_id, spoken in self._spoken.items():
+            unheard = spoken.turn.left(now) > 0 or (spoken.turn.settled is None and spoken.response == self._response)
+            if spoken.dropped or not unheard:
+                continue
+            cut = spoken.dropped = True
+            self._captions.interrupted(item_id)
+            if spoken.turn.seconds:
+                heard = min(max(0.0, now - spoken.turn.started), spoken.turn.seconds)
+                self._send("conversation.item.truncate", item_id=item_id, content_index=0,
+                           audio_end_ms=int(heard * 1000))
+        if cut:
+            self._line.send("flush")
+            self._plays_until = now
+        return cut

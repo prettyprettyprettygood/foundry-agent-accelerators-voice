@@ -1,0 +1,87 @@
+/** Turns the audit log and the assistant's tool calls into steps a person can follow. */
+
+import { clock, grouped, h, words } from "./dom.js";
+
+const OUTCOME = {
+  allow: ["Allowed by policy", "ok"],
+  human: ["Needs an associate", "warn"],
+  refuse: ["Not allowed by policy", "bad"],
+};
+
+const NOT_A_YES = {
+  unclear: "The answer wasn't a clear yes.",
+  early: "The caller answered before hearing all of it.",
+  not_read: "The assistant left out part of what it should have read back.",
+};
+
+/** For each audit event: title, note and tone. `names` has the action labels and the assistant's name. */
+const EVENTS = {
+  call_started: (d) => ["Call started", d.channel === "phone" ? "By phone" : "In the browser"],
+  code_requested: () => ["Asked for the code", "It's typed on a keypad. The assistant never sees it.", "ai"],
+  spoken_code_ignored: () => ["Ignored a code said out loud", "Codes only count when they're typed.", "warn"],
+  keypad_closed: () => ["Closed the keypad", "", "warn"],
+  verified: (d) => ["Caller verified", `${d.account}, ${d.method}`, "ok"],
+  verification_failed: (d) => ["Wrong code", d.locked ? "The account is locked for 30 minutes."
+    : `${d.attempts_left} ${d.attempts_left === 1 ? "attempt" : "attempts"} left`, "bad"],
+  policy_searched: (d) => [d.sections.length ? "Looked up the policy" : "Found no policy for this", d.question, "ai", d.sections],
+  records_read: (d) => ["Read the caller's records", d.records.join(", "), "ai"],
+  record_not_found: (d) => ["Couldn't find a record", d.record, "warn"],
+  action_proposed: (d, names) => [`${OUTCOME[d.outcome][0]}: ${names.action(d.action)}`, `${d.record}. ${d.reason}`,
+    OUTCOME[d.outcome][1], d.policy],
+  confirmation_rejected: (d) => ["Didn't take that as a yes", NOT_A_YES[d.why], "warn"],
+  action_declined: (d) => [d.method === "discarded" ? "Discarded the request" : "The caller said no", "Nothing was changed."],
+  recheck_blocked: (d) => ["Stopped at the last check", d.reason, "bad"],
+  action_completed: (d, names) => [`${d.exception ? "Exception to policy" : "Done"}: ${names.action(d.action)}`,
+    [`${d.record}, reference ${grouped(d.reference)}`, d.note].filter(Boolean).join(". "), d.exception ? "warn" : "ok"],
+  handoff_requested: (d) => (d.reason === "supervisor" ? ["Stepped in", "", "warn"] : ["Asked for an associate", words(d.reason), "warn"]),
+  moved_to_callback: () => ["Moved to callbacks", "", "warn"],
+  caller_left: () => ["The caller hung up while waiting", "", "warn"],
+  ticket_claimed: () => ["Took the call", "", "ok"],
+  ticket_released: () => ["Put the call back in the queue", "", "warn"],
+  ticket_resolved: (d) => [`Finished: ${words(d.resolution)}`, d.note, "ok"],
+  call_watched: () => ["Started reading along"],
+  stray_call_closed: () => ["Closed a duplicate call record"],
+  wrapped_up: (d, names) => [`${names.assistant} wrapped up`, words(d.outcome), "ai"],
+  call_ended: (d) => ["Call ended", words(d.reason)],
+  tool_refused: (d) => [`Refused ${d.tool}`, words(d.code), "warn"],
+  tool_error: (d) => [`${d.tool} failed`, "The caller was offered an associate.", "bad"],
+};
+
+export class Steps {
+  /** `actions` maps action ids to labels, `assistant` is what the assistant is called. */
+  constructor({ actions, assistant }) {
+    this.names = { assistant, action: (id) => actions[id] ?? words(id) };
+    this.element = h("ol", { class: "steps" });
+    this.started = null;  // when the call began, by the server's clock
+  }
+
+  add(event) {
+    this.element.append(event.type === "tool" ? this.toolCall(event) : this.step(event));
+  }
+
+  replace(events, started) {
+    this.started = started;
+    this.element.replaceChildren();
+    events.forEach((event) => this.add(event));
+  }
+
+  step({ at, actor, event, detail }) {
+    const [title, note, tone, sections = []] = EVENTS[event]?.(detail, this.names) ?? [words(event)];
+    const who = { ai: this.names.assistant, caller: "Caller", system: "" }[actor] ?? actor.split(":")[1];
+    return h("li", { class: "step", data: { tone: tone ?? "" } },
+      h("div", { class: "top" }, h("b", {}, title), h("span", { class: "when" }, who), this.time(at)),
+      note && h("p", { class: "note" }, note), sections.map((section) => h("span", { class: "tag vio" }, section)));
+  }
+
+  /** How far into the call it happened. The full time is in the tooltip. */
+  time(at) {
+    this.started ??= at;
+    return h("time", { class: "when", datetime: at, title: new Date(at).toLocaleString() }, clock((new Date(at) - new Date(this.started)) / 1000));
+  }
+
+  toolCall({ tool, status, milliseconds, arguments: input, result }) {
+    return h("li", { class: "step", data: { tone: "tool" } }, h("details", {},
+      h("summary", {}, h("code", {}, tool), h("span", { class: "grow" }, status === "ok" ? "OK" : words(status)), h("span", {}, `${Math.round(milliseconds)} ms`)),
+      h("pre", { tabindex: 0, role: "region", "aria-label": `${tool}, arguments and result` }, JSON.stringify({ arguments: input, result }, null, 2))));
+  }
+}

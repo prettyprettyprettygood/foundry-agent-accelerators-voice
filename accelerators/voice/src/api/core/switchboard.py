@@ -1,0 +1,147 @@
+"""Who is on the line right now. This lives in memory, which is why the app runs as a single replica."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections import Counter
+from typing import Any
+
+import anyio
+
+from .desk import User
+from .errors import DeskError, Refusal
+from .events import Subscription
+from .handoff import ACTIVE
+from .line import Line
+from .relay import CallRelay, Services
+
+log = logging.getLogger("voice.switchboard")
+
+CALLS_PER_CALLER = 2
+BUSY = "All our lines are busy right now. Please try again in a minute."
+
+
+class Switchboard:
+    def __init__(self, services: Services, max_calls: int):
+        self.services, self._max_calls = services, max_calls
+        self.calls: dict[str, CallRelay] = {}
+        self._callers: Counter[str] = Counter()
+        self.associates: Counter[str] = Counter()  # open desks for each person
+
+    async def answer(self, line: Line, who: str) -> None:
+        """Run one call. `who` is the caller's account or address, so that nobody can take up every line."""
+        if self._callers.total() >= self._max_calls or self._callers[who] >= CALLS_PER_CALLER:
+            line.send("ended", text=BUSY, call_back=False)
+            return
+        self._callers[who] += 1
+        call = CallRelay(self.services, line)
+        try:
+            self.calls[await call.open()] = call
+            await call.run()
+        except Refusal as refusal:
+            line.send("ended", text=refusal.say, call_back=False)
+        finally:
+            self.calls.pop(call.id, None)
+            self._callers[who] -= 1
+            self._callers += Counter()  # drops the zeros
+
+    def live(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        return [{"id": c.id, "stage": c.stage, "seconds": round(now - c.started), "ticket": c.ticket,
+                 "associate": c.associate, "turns": c.metrics.turns} for c in self.calls.values()]
+
+
+class Headset:
+    """One page for staff: live updates, and an associate's side of the call they are on.
+
+    The supervisor's page uses it too, to read along. It isn't `at_desk`, so nobody counts on it to answer calls.
+    """
+
+    def __init__(self, board: Switchboard, line: Line, user: User, at_desk: bool = True):
+        self._board, self._services, self._line, self._user = board, board.services, line, user
+        self._desks = 1 if at_desk else 0
+        self._call: CallRelay | None = None
+        self._watched: CallRelay | None = None
+
+    async def run(self) -> None:
+        self._board.associates[self._user.id] += self._desks
+        try:
+            with self._services.hub.subscribe(self._concerns_us) as events:
+                async with anyio.create_task_group() as tasks:
+                    tasks.start_soon(self._forward, events)
+                    await self._listen()
+                    tasks.cancel_scope.cancel()
+        finally:
+            self._leave()
+            self._board.associates[self._user.id] -= self._desks
+            self._board.associates += Counter()
+
+    def _concerns_us(self, event: dict[str, Any]) -> bool:
+        """The queue is everyone's business. What happens on a call is for the people on it, and for supervisors."""
+        if event["type"] in ("handoff", "settings", "refresh"):
+            return True
+        followed = {call.id for call in (self._call, self._watched) if call}
+        return event.get("call_id") in followed or (event["type"] == "activity" and self._user.is_supervisor)
+
+    async def _forward(self, events: Subscription) -> None:
+        async for event in events:
+            self._line.send("event", event=event)
+            if self._call and event["type"] == "handoff" and event["call_id"] == self._call.id:
+                if event["status"] != ACTIVE:  # released or closed, so what follows isn't ours to see
+                    self._call.release()
+                    self._leave()
+
+    async def _listen(self) -> None:
+        async for message in self._line.read():
+            if isinstance(message, bytes):
+                if self._call:
+                    self._call.from_associate(self._line, message)
+                continue
+            try:
+                await self._from_page(message)
+            except DeskError as error:
+                self._line.send("notice", text=error.message)
+
+    async def _from_page(self, message: dict[str, Any]) -> None:
+        match message:
+            case {"type": "join", "ticket": str(ticket)}:
+                await self._join(ticket)
+            case {"type": "text", "text": str(text)} if text.strip() and self._call:
+                self._call.from_associate(self._line, text.strip()[:1000])
+            case {"type": "watch", "call_id": str(call_id)}:
+                await self._watch(call_id)
+            case {"type": "leave"}:
+                self._leave()
+
+    async def _join(self, ticket_id: str) -> None:
+        ticket = await self._services.in_thread(self._services.engine.handoffs.get, ticket_id)
+        if (ticket["claimed_by"] or {}).get("id") != self._user.id:
+            raise DeskError(409, "Claim this ticket first.")
+        call = self._board.calls.get(ticket["call_id"])
+        if call is None:
+            ended = await self._services.in_thread(self._services.engine.calls.get, ticket["call_id"])
+            self._line.send("caller_left", call_id=ended["id"], reason=ended["ended_because"] or "connection lost")
+            return
+        self._leave()
+        self._call = call
+        self._line.send("joined", ticket=ticket_id, call_id=call.id, captions=call.join(self._line))
+
+    async def _watch(self, call_id: str) -> None:
+        """A supervisor reads along. Callers are told that calls may be monitored, and every look is audited."""
+        if not self._user.is_supervisor:
+            raise DeskError(403, "Only supervisors can follow a call.")
+        call = self._board.calls.get(call_id)
+        if call is None:
+            raise DeskError(404, "That call has ended.")
+        self._leave()
+        self._watched = call
+        self._line.send("watching", call_id=call.id, captions=call.captions.join(self._line))
+        await self._services.in_thread(self._services.engine.calls.log, call.id, self._user.actor, "call_watched")
+
+    def _leave(self) -> None:
+        if self._call:
+            self._call.leave(self._line)
+        if self._watched:
+            self._watched.captions.leave(self._line)
+        self._call = self._watched = None

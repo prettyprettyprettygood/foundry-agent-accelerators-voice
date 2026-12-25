@@ -1,0 +1,74 @@
+"""Choose the business the call center works for.
+
+    python scripts/select_scenario.py                     list the scenarios; * marks the active one
+    python scripts/select_scenario.py insurance-claims    switch to another one
+    python scripts/select_scenario.py --check             look for mistakes in every scenario
+
+A switch changes one file, scenarios/ACTIVE. The app, the assistant and the evals all read it. For a deployed
+environment, run `azd deploy` afterwards. See scenarios/README.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCENARIOS = ROOT / "scenarios"
+
+
+def available() -> dict[str, dict]:
+    return {file.parent.name: json.loads(file.read_text(encoding="utf-8"))
+            for file in sorted(SCENARIOS.glob("*/pack.json"))}
+
+
+def active() -> str:
+    return (SCENARIOS / "ACTIVE").read_text(encoding="utf-8").strip()
+
+
+def check() -> list[str]:
+    """Load every scenario the way the app does, and put its assistant together the way a deployment does."""
+    sys.path[:0] = [str(ROOT / "src" / "api"), str(ROOT / "scripts" / "hooks")]
+    try:
+        from core import pack
+    except ModuleNotFoundError as missing:
+        sys.exit(f"{missing.name} isn't installed. Run: pip install -r requirements-dev.txt")
+    import voice_agent
+
+    problems = []
+    for name in available():
+        try:
+            pack.load(name, root=SCENARIOS)
+            voice_agent.definition(name, {}, allow_missing=True)
+        except (pack.PackError, SystemExit) as problem:
+            problems.append(str(problem).removeprefix("[hook] "))
+    return problems
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("scenario", nargs="?", help="folder name under scenarios/")
+    parser.add_argument("--check", action="store_true", help="look for mistakes in every scenario")
+    options = parser.parse_args()
+    packs = available()
+    if options.check:
+        problems = check()
+        print("\n".join(problems) or f"{len(packs)} scenarios are fine: {', '.join(packs)}")
+        return 1 if problems else 0
+    if not options.scenario:
+        for name, pack in packs.items():
+            print(f"{'*' if name == active() else ' '} {name:18s} {pack['title']} ({pack['industry']})")
+        return 0
+    if options.scenario not in packs:
+        print(f"There is no scenario called {options.scenario}. Choose one of: {', '.join(packs)}", file=sys.stderr)
+        return 2
+    (SCENARIOS / "ACTIVE").write_bytes(f"{options.scenario}\n".encode())
+    print(f"The call center now works for {packs[options.scenario]['company']}.\n"
+          "next: restart the app, or run `azd deploy` for a deployed environment")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

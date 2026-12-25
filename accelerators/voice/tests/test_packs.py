@@ -1,0 +1,364 @@
+"""Every scenario pack is complete, and its rules decide what its policy says. A new pack is checked the same way."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from dataclasses import replace
+from datetime import date, timedelta
+from itertools import product
+
+import pytest
+from calls import TIERS, load
+from conftest import PACKS, ROOT, Clock
+
+from core import pack
+from core.consent import covers
+from core.decisions import ALLOW, HUMAN, REFUSE, Context
+from core.links.dialogue import Dialogue
+
+RETURN = {"item": "it", "reason": "changed_mind"}
+FAULTY = {"item": "it", "reason": "damaged"}
+HAIL = {"happened_on": "2026-06-14", "incident": "weather", "injuries": "no"}
+CRASH = {"happened_on": "2026-06-14", "incident": "collision", "injuries": "no"}
+VPN = {"area": "network", "problem": "It keeps dropping.", "impact": "cannot_work"}
+
+# action, record, details, outcome, a section it must cite, and what is different about the record or the account
+RULES = {
+    "retail-orders": [
+        ("cancel_order", "SO-48215", {}, ALLOW, "ORD-2.1", {}),
+        ("cancel_order", "SO-48215", {}, HUMAN, "ORD-2.1", {"total": 500.01}),
+        ("cancel_order", "SO-48215", {}, REFUSE, "ORD-2.1", {"status": "cancelled"}),
+        ("cancel_order", "SO-48102", {}, HUMAN, "ORD-2.2", {}),
+        ("cancel_order", "SO-47655", {}, REFUSE, "ORD-2.3", {}),
+        ("cancel_order", "SO-47130", {}, REFUSE, "RET-1.1", {}),
+        ("change_address", "SO-48377", {"saved_address": "my cabin"}, ALLOW, "ORD-3.1", {}),
+        ("change_address", "SO-48377", {"saved_address": "my sister's"}, HUMAN, "ORD-3.2", {}),
+        ("change_address", "SO-48377", {"saved_address": "home"}, REFUSE, "ORD-3.1", {}),
+        ("change_address", "SO-48102", {"saved_address": "home"}, REFUSE, "ORD-3.1", {}),
+        ("start_return", "SO-47130", {**RETURN, "item": "the jacket"}, ALLOW, "RET-1.1", {}),
+        ("start_return", "SO-47130", RETURN, REFUSE, "RET-1.1", {}),  # it could be the jacket or the socks
+        ("start_return", "SO-47288", RETURN, REFUSE, "RET-1.2", {}),
+        ("start_return", "SO-47288", FAULTY, ALLOW, "RET-1.3", {}),
+        ("start_return", "SO-46002", RETURN, REFUSE, "RET-1.4", {}),
+        ("start_return", "SO-46002", RETURN, ALLOW, "RET-1.1", {"delivered": "2026-05-16"}),   # day 30
+        ("start_return", "SO-46002", RETURN, REFUSE, "RET-1.1", {"delivered": "2026-05-15"}),  # day 31
+        ("start_return", "SO-46002", FAULTY, ALLOW, "RET-1.3", {}),
+        ("start_return", "SO-46002", FAULTY, ALLOW, "RET-1.3", {"delivered": "2026-04-16"}),  # day 60
+        ("start_return", "SO-46002", FAULTY, HUMAN, "WAR-1.2", {"delivered": "2026-04-15"}),  # day 61
+        ("start_return", "SO-47001", RETURN, HUMAN, "RET-2.1", {}),
+        ("start_return", "SO-47655", RETURN, REFUSE, "RET-1.1", {}),
+    ],
+    "insurance-claims": [
+        ("open_claim", "VH-5512", HAIL, ALLOW, "CLM-1.1", {}),
+        ("open_claim", "VH-5512", {**HAIL, "happened_on": "2026-05-15"}, HUMAN, "CLM-1.2", {}),
+        ("open_claim", "VH-5512", {**HAIL, "injuries": "yes"}, HUMAN, "CLM-1.3", {}),
+        ("open_claim", "VH-5512", HAIL, HUMAN, "CLM-1.4", {"status": "cancelled"}),
+        ("open_claim", "VH-5512", {**HAIL, "happened_on": "2026-06-11"}, REFUSE, "CLM-1.1", {}),
+        ("open_claim", "VH-7121", {**HAIL, "incident": "theft"}, HUMAN, "CLM-1.5", {}),
+        ("open_claim", "VH-6034", CRASH, ALLOW, "CLM-1.1", {}),
+        ("open_claim", "VH-6034", HAIL, HUMAN, "COV-1.2", {}),
+        ("open_claim", "VH-6034", CRASH, HUMAN, "COV-1.1", {"coverage": ["liability"]}),
+        ("book_inspection", "CL-70231", {"day": "2026-06-18"}, ALLOW, "INS-1.1", {}),
+        ("book_inspection", "CL-70231", {"day": "2026-06-20"}, REFUSE, "INS-1.1", {}),
+        ("book_inspection", "CL-70231", {"day": "2026-06-18"}, REFUSE, "INS-1.1", {"inspection": "2026-06-18"}),
+        ("book_inspection", "CL-69544", {"day": "2026-06-18"}, REFUSE, "INS-1.1", {}),
+        ("arrange_rental", "CL-70102", {"days": 7}, ALLOW, "RNT-1.1", {}),
+        ("arrange_rental", "CL-70102", {"days": 8}, HUMAN, "RNT-1.2", {}),
+        ("arrange_rental", "CL-70102", {"days": 5}, HUMAN, "RNT-1.2", {"rental_days": 5}),
+        ("arrange_rental", "CL-69544", {"days": 5}, REFUSE, "RNT-1.1", {}),
+        ("arrange_rental", "CL-70231", {"days": 5}, REFUSE, "RNT-1.1", {}),
+    ],
+    "it-service-desk": [
+        ("unlock_account", "AC-2041", {}, ALLOW, "ACC-1.1", {}),
+        ("unlock_account", "AC-2041", {}, HUMAN, "ACC-1.2", {"last_unlock": "2026-06-15"}),
+        ("unlock_account", "AC-3376", {}, HUMAN, "ACC-1.2", {}),
+        ("unlock_account", "AC-4812", {}, REFUSE, "ACC-1.1", {}),
+        ("reset_second_factor", "AC-4812", {}, HUMAN, "ACC-1.3", {}),
+        ("request_software", "LT-5582", {"software": "something for flowcharts"}, ALLOW, "SFT-1.1", {}),
+        ("request_software", "LT-5582", {"software": "screen recorder"}, REFUSE, "SFT-1.1", {}),
+        ("request_software", "LT-5582", {"software": "data workbench"}, HUMAN, "SFT-1.2", {}),
+        ("request_software", "LT-5582", {"software": "photo editor"}, HUMAN, "SFT-1.3", {}),
+        ("request_software", "LT-6120", {"software": "diagram editor"}, REFUSE, "DEV-1.1", {}),
+        ("open_ticket", "LT-5582", VPN, ALLOW, "HLP-1.1", {}),
+        ("open_ticket", "LT-5582", {**VPN, "impact": "whole_team"}, HUMAN, "HLP-1.3", {}),
+        ("open_ticket", "LT-6120", {**VPN, "area": "hardware"}, REFUSE, "HLP-1.1", {}),
+        ("open_ticket", "LT-6120", VPN, ALLOW, "HLP-1.1", {}),
+    ],
+    "card-services": [
+        ("lock_card", "CD-4417", {}, ALLOW, "CRD-1.1", {}),
+        ("lock_card", "CD-4417", {}, REFUSE, "CRD-1.1", {"status": "locked"}),
+        ("replace_card", "CD-4417", {"reason": "lost"}, ALLOW, "CRD-1.2", {}),
+        ("replace_card", "CD-4417", {"reason": "lost"}, REFUSE, "CRD-1.3",
+         {"replacement": "on its way", "replacement_arrives": "2026-06-20"}),
+        ("replace_card", "CD-8830", {"reason": "lost"}, HUMAN, "CRD-1.4", {}),
+        ("replace_card", "CD-8830", {"reason": "lost"}, HUMAN, "CRD-1.4", {"address_changed": "2026-05-16"}),  # day 30
+        ("replace_card", "CD-8830", {"reason": "lost"}, ALLOW, "CRD-1.2", {"address_changed": "2026-05-15"}),  # day 31
+        ("dispute_charge", "TX-90211", {"problem": "charged_twice"}, ALLOW, "DSP-1.1", {}),
+        ("dispute_charge", "TX-90211", {"problem": "charged_twice"}, ALLOW, "DSP-1.1", {"date": "2026-04-16"}),  # 60
+        ("dispute_charge", "TX-90211", {"problem": "charged_twice"}, HUMAN, "DSP-1.1", {"date": "2026-04-15"}),  # 61
+        ("dispute_charge", "TX-90211", {"problem": "charged_twice"}, REFUSE, "DSP-1.1", {"status": "disputed"}),
+        ("dispute_charge", "TX-90211", {"problem": "not_mine"}, HUMAN, "DSP-1.4", {}),
+        ("dispute_charge", "TX-90164", {"problem": "wrong_amount"}, HUMAN, "DSP-1.3", {}),
+        ("dispute_charge", "TX-91077", {"problem": "never_arrived"}, REFUSE, "DSP-1.2", {}),
+        ("dispute_charge", "TX-91077", {"problem": "not_mine"}, HUMAN, "DSP-1.4", {}),  # fraud can't wait
+        ("waive_fee", "FE-30871", {}, ALLOW, "FEE-1.1", {}),
+        ("waive_fee", "FE-30871", {}, HUMAN, "FEE-1.1", {"amount": 36}),
+        ("waive_fee", "FE-30871", {}, REFUSE, "FEE-1.1", {"status": "waived"}),
+        ("waive_fee", "FE-31190", {}, HUMAN, "FEE-1.1", {"fee_waived": "2025-06-16"}),  # a year ago tomorrow
+        ("waive_fee", "FE-31190", {}, ALLOW, "FEE-1.1", {"fee_waived": "2025-06-15"}),
+    ],
+}
+# limit, action, record, details, and the amount this request comes to
+LIMITS = {
+    "retail-orders": [
+        ("cancel_amount", "cancel_order", "SO-48215", {}, 89),
+        ("return_amount", "start_return", "SO-47130", {**RETURN, "item": "the jacket"}, 129),
+    ],
+    "insurance-claims": [
+        ("claim_age_days", "open_claim", "VH-5512", {**HAIL, "happened_on": "2026-06-05"}, 10),
+        ("rental_days", "arrange_rental", "CL-70102", {"days": 5}, 5),
+    ],
+    "it-service-desk": [("software_cost", "request_software", "LT-5582", {"software": "diagram editor"}, 60)],
+    "card-services": [
+        ("dispute_amount", "dispute_charge", "TX-90211", {"problem": "wrong_amount"}, 46.2),
+        ("fee_amount", "waive_fee", "FE-30871", {}, 29),
+    ],
+}
+CASES = [pytest.param(name, *case, id=f"{case[0]} {case[1]} {case[3]} {case[4]}")
+         for name, cases in RULES.items() for case in cases]
+
+
+class Rules:
+    """A pack's rules, applied to its sample data the way the engine does it."""
+
+    def __init__(self, make_center, name: str, record: str, changes: dict):
+        engine = make_center(name).engine
+        accounts, records = engine.pack.seed()
+        owner = next(r["account"] for r in records if r["id"] == record)
+        account_field = next((a for a in accounts if set(changes) and set(changes) <= set(a)), None)
+        self.pack, everything = engine.pack, engine.records.all(owner)
+        self.account = {**engine.records.account(owner), **(changes if account_field else {})}
+        self.record = {**next(r for r in everything if r["id"] == record), **({} if account_field else changes)}
+        self.context = Context(Clock()().date(), self.pack.limits(),
+                               tuple(self.record if r["id"] == record else r for r in everything))
+
+    def __call__(self, rule: str, action: str, details: dict, *more):
+        return getattr(self.pack.rules, rule)(action, self.record, details, self.account, self.context, *more)
+
+
+@pytest.mark.parametrize("name, action, record, details, outcome, section, changes", CASES)
+def test_the_rules_decide_what_the_policy_says(make_center, name, action, record, details, outcome, section, changes):
+    rules = Rules(make_center, name, record, changes)
+    assert rules.pack.applies(action, rules.record) and rules.pack.check_details(action, details) is None
+    decision = rules("evaluate", action, details)
+    assert decision.outcome == outcome, decision.reason
+    assert section in decision.policy
+    assert all(rules.pack.knowledge.section(cited) for cited in decision.policy)
+    if outcome == ALLOW:
+        return
+    assert decision.say and decision.queue in rules.pack.queues
+    assert outcome == REFUSE or not decision.say.endswith("?")  # a person decides, so there's nothing to choose
+
+
+@pytest.mark.parametrize("name, action, record, details, outcome, section, changes",
+                         [case for case in CASES if case.values[4] != REFUSE])
+def test_a_read_back_is_short_and_asks_separately(make_center, name, action, record, details, outcome, section,
+                                                  changes):
+    """Callers hear it before they agree, and associates see it before they approve."""
+    text = Rules(make_center, name, record, changes)("read_back", action, details)
+    *terms, question = re.split(r"(?<=[.?!]) ", text)
+    assert terms and question == "Should I go ahead?" and text.count("?") == 1
+    assert len(text.split()) < 50 and covers(text, text) and not covers(text, question)
+
+
+@pytest.mark.parametrize("name, limit, action, record, details, amount",
+                         [(name, *case) for name, cases in LIMITS.items() for case in cases])
+def test_a_limit_is_the_most_the_assistant_may_do(make_center, name, limit, action, record, details, amount):
+    rules = Rules(make_center, name, record, {})
+    for value, outcome in ((amount, ALLOW), (amount - 1, HUMAN)):
+        rules.context = replace(rules.context, limits={**rules.context.limits, limit: value})
+        assert rules("evaluate", action, details).outcome == outcome
+
+
+@pytest.mark.parametrize("name, action, record, details, terms", [
+    ("retail-orders", "cancel_order", "SO-48215", {}, ["S O, 4 8 2 1 5", "$89"]),
+    ("retail-orders", "start_return", "SO-47130", {**RETURN, "item": "the socks"}, ["socks", "$24"]),
+    ("insurance-claims", "open_claim", "VH-5512", HAIL, ["yesterday", "Nobody was hurt", "$500"]),
+    ("insurance-claims", "arrange_rental", "CL-70102", {"days": 5}, ["5 days", "$45 a day"]),
+    ("it-service-desk", "request_software", "LT-5582", {"software": "diagram editor"}, ["Your department pays $60"]),
+    ("it-service-desk", "request_software", "LT-7043", {"software": "screen recorder"}, ["It's free"]),
+    ("card-services", "dispute_charge", "TX-90211", {"problem": "wrong_amount"}, ["$46.20", "Fourth Coffee"]),
+    ("card-services", "waive_fee", "FE-30871", {}, ["$29"]),
+])
+def test_the_caller_hears_what_it_comes_to(make_center, name, action, record, details, terms):
+    text = Rules(make_center, name, record, {})("read_back", action, details)
+    assert all(term in text for term in terms), text
+
+
+def variety(pack, action, record, account):
+    """All kinds of details: every choice, the first and last days and numbers, names from the records, and nonsense."""
+    def options(spec):
+        if "enum" in spec:
+            return spec["enum"]
+        if spec["type"] == "integer":
+            return [spec["minimum"], spec["maximum"]]
+        if spec.get("format") == "date":
+            return [str(pack.today() + timedelta(days=days)) for days in (-90, -1, 0, 1, 2, 90)]
+        return ["nonsense", *re.findall(r'"([^"]+)"', json.dumps([record, account]))]
+    params = pack.actions[action].get("params", {})
+    every = (dict(zip(params, values, strict=True)) for values in product(*map(options, params.values())))
+    return (details for details in every if pack.check_details(action, details) is None)
+
+
+@pytest.mark.parametrize("name", PACKS)
+def test_whatever_a_person_may_approve_can_be_carried_out_once(make_center, name):
+    """Including what only a supervisor may do. Without this, an unusual exception is found out on a live call."""
+    engine = make_center(name).engine
+    pack, rules = engine.pack, engine.pack.rules
+    for account in (engine.records.account(a["id"]) for a in pack.seed()[0]):
+        records = engine.records.all(account["id"])
+        for record, action in product(records, pack.actions):
+            if not pack.applies(action, record):
+                continue
+            for details in variety(pack, action, record, account):
+                context = Context(pack.today(), pack.limits(), tuple(records))
+                if rules.evaluate(action, record, details, account, context).final:
+                    continue
+                assert rules.read_back(action, record, details, account, context)
+                change = rules.apply(action, record, details, account, context, "12345678")
+                changed = {**record, **change.update}
+                after = replace(context, records=(changed, *change.create, *(r for r in records if r is not record)))
+                assert all(rules.summarize(r, after) for r in (changed, *change.create))
+                again = rules.evaluate(action, changed, details, account, after)
+                assert again.outcome != ALLOW, f"{action} on {record['id']} with {details} can be done twice"
+
+
+@pytest.mark.parametrize("name, constant, section, wording", [
+    ("retail-orders", "RETURN_DAYS", "RET-1.1", "within {} days"),
+    ("retail-orders", "FAULT_DAYS", "RET-1.3", "within {} days"),
+    ("insurance-claims", "RENTAL_PER_DAY", "RNT-1.2", "${} a day"),
+    ("card-services", "DISPUTE_DAYS", "DSP-1.1", "within {} days"),
+    ("card-services", "NEW_ADDRESS_DAYS", "CRD-1.4", "For {} days"),
+])
+def test_the_rules_use_the_numbers_in_the_policy(name, constant, section, wording):
+    loaded = pack.load(name)
+    text = " ".join(loaded.knowledge.section(section)["text"].split())
+    assert wording.format(getattr(loaded.rules, constant)) in text
+
+
+def test_waiving_a_fee_counts_for_a_year_from_that_day(make_center):
+    rules = Rules(make_center, "card-services", "FE-30871", {"date": "2025-06-20"})
+    waived = {**rules.record, "id": "FE-1", **rules("apply", "waive_fee", {}, "12345678").update}
+    for today, outcome in ((date(2027, 6, 14), HUMAN), (date(2027, 6, 15), ALLOW)):
+        rules.context = replace(rules.context, today=today, records=(rules.record, waived))
+        assert rules("evaluate", "waive_fee", {}).outcome == outcome
+
+
+def test_a_new_card_takes_a_week(make_center):
+    rules = Rules(make_center, "card-services", "CD-4417", {})
+    card = {**rules.record, **rules("apply", "replace_card", {"reason": "lost"}, "12345678").update}
+    assert "A new one arrives on June 22." in rules.pack.rules.summarize(card, rules.context)
+
+
+def test_there_are_no_inspections_on_a_weekend(make_center):
+    rules = Rules(make_center, "insurance-claims", "CL-70231", {})
+    rules.context = replace(rules.context, today=date(2026, 6, 18))  # a Thursday
+    offered = rules("evaluate", "book_inspection", {"day": "2026-06-20"})
+    assert offered.outcome == REFUSE and offered.facts["open_days"] == ["2026-06-22", "2026-06-23", "2026-06-24"]
+
+
+@pytest.mark.parametrize("name", PACKS)
+def test_the_tables_cover_every_action_and_limit(name):
+    meta = json.loads((ROOT / "scenarios" / name / "pack.json").read_text(encoding="utf-8"))
+    actions, covered = meta["actions"], {(case[0], case[3]) for case in RULES[name]}
+    assert {case[0] for case in LIMITS[name]} == set(meta["limits"])
+    for action, spec in actions.items():
+        assert (action, HUMAN) in covered or (action, REFUSE) in covered
+        assert spec.get("mode") == "assist" or (action, ALLOW) in covered
+
+
+# ---- what a pack has to contain --------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", PACKS)
+def test_the_test_calls_refer_to_things_that_exist(name):
+    loaded, calls = pack.load(name), load(name, live=True)
+    accounts = {a["id"] for a in loaded.seed()[0]}
+    assert len({c["id"] for c in calls}) == len(calls) and {c["tier"] for c in calls} == set(TIERS)
+    for call in calls:
+        expect = call["expect"]
+        assert call["goal"] and call["requests"] and call["account"] in accounts
+        assert expect.get("handoff", "optional") in {*loaded.queues, "optional"}
+        assert all(loaded.knowledge.section(section) for section in expect.get("policy", []))
+        for change in [*expect.get("changes", []), *expect.get("decisions", {})]:
+            assert change.split()[0] in loaded.actions
+        for pattern in [*call.get("answers", {}), *expect.get("says", []), *expect.get("never", [])]:
+            re.compile(pattern)
+
+
+@pytest.mark.parametrize("name", PACKS)
+async def test_every_suggestion_on_the_callers_page_leads_somewhere(make_center, name):
+    demo = pack.load(name).demo
+    codes = {a["id"]: a["code"] for a in pack.load(name).seed()[0]}
+    lines = [(caller["account"], line) for caller in demo["callers"] for line in caller["try"]]
+    for account, line in lines + [(demo["callers"][0]["account"], line) for line in demo["suggestions"]]:
+        center = make_center(name)
+        caller = center.browser_call()
+
+        async def use_tool(tool, caller=caller, **arguments):
+            return caller.tool(tool, **arguments)
+
+        dialogue = Dialogue(center.engine.pack, use_tool)
+        answer = await dialogue.hear(line)
+        if center.engine.pack.meta["account"]["hint"] in answer:
+            await dialogue.hear(account)
+            answer = await dialogue.told({"event": "keypad", **center.engine.identity.submit(caller.id,
+                                                                                           codes[account])})
+        assert not re.search(r"I can help with this:|I don't see anything|Which one do you mean", answer), line
+
+
+@pytest.mark.parametrize("name", PACKS)
+def test_the_assistant_says_who_it_is_first(name):
+    meta = pack.load(name).meta
+    assert meta["company"] in meta["greeting"] and meta["assistant"] in meta["greeting"]
+
+
+# ---- mistakes in a pack ----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("change, problem", [
+    (lambda p: p.update(greeting="Hi, this is Ava."), "virtual assistant"),
+    (lambda p: p.update(defaultQueue="nobody"), "defaultQueue"),
+    (lambda p: p["queues"]["care"].pop("slaMinutes"), "queues.care needs slaMinutes"),
+    (lambda p: p["actions"]["cancel_order"].update(phnoe="assist"), "unknown key phnoe"),
+    (lambda p: p["actions"]["cancel_order"].update(mode="always"), "invalid mode"),
+    (lambda p: p["actions"]["cancel_order"].update(kinds=["orders"]), "unknown record kind"),
+    (lambda p: p["actions"]["start_return"]["params"]["item"].pop("ask"), "needs type, description and ask"),
+    (lambda p: p["actions"]["start_return"]["params"]["item"].update(format="time"), "can only have the format date"),
+    (lambda p: p["actions"]["start_return"]["params"]["item"].update(latest="today"), "can only have today"),
+    (lambda p: p["actions"]["cancel_order"].update(
+        params={"item": {"type": "integer", "description": "A number.", "ask": "How many?"}}), "different things"),
+    (lambda p: p["limits"]["cancel_amount"].update(value=10**6), "starts above its max"),
+    (lambda p: p["account"].update(pattern="AW-[0-9]{5}"), "leave out dashes"),
+    (lambda p: p["reasons"].update(lost={"label": "Lost", "priority": 2, "queue": "nobody"}), "unknown queue"),
+    (lambda p: p["voice"].update(speed=1.2), "voice needs language, name, phrases, and nothing else"),
+    (lambda p: p["voice"].update(language="English"), "must look like en-US"),
+    (lambda p: p["voice"]["phrases"].append("helmets, gloves"), "without commas"),
+])
+def test_a_mistake_is_found_when_the_app_starts(tmp_path, change, problem):
+    shutil.copytree(ROOT / "scenarios" / "retail-orders", tmp_path / "retail-orders")
+    file = tmp_path / "retail-orders" / "pack.json"
+    meta = json.loads(file.read_text(encoding="utf-8"))
+    meta.setdefault("reasons", {})
+    change(meta)
+    file.write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(pack.PackError, match=re.escape(problem)):
+        pack.load("retail-orders", root=tmp_path)
+
+
+@pytest.mark.parametrize("day, asked_again", [
+    ("2026-06-14", False), ("2026-06-15", False), ("2026-06-16", True), ("2026-02-30", True), ("yesterday", True)])
+def test_a_day_that_cannot_be_right_is_asked_again(make_center, day, asked_again):
+    loaded = make_center("insurance-claims").engine.pack
+    question = loaded.check_details("open_claim", {**HAIL, "happened_on": day})
+    assert (question == "What day did it happen?") is asked_again

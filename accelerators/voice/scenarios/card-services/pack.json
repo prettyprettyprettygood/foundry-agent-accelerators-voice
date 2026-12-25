@@ -1,0 +1,116 @@
+{
+  "id": "card-services",
+  "title": "Card services",
+  "industry": "Banking",
+  "summary": "Lost cards, charges you don't agree with, late fees and card status for a retail bank.",
+  "company": "Woodgrove Bank",
+  "assistant": "Brian",
+  "agentName": "woodgrove-cards-voice",
+  "greeting": "Hi, this is Brian, the Woodgrove Bank virtual assistant for cards. I can lock or replace a card, look into a charge, or help with a fee. What can I do for you?",
+  "account": {
+    "label": "Customer number",
+    "hint": "your customer number, which is W B and five digits",
+    "example": "WB-61204",
+    "pattern": "WB\\d{5}"
+  },
+  "records": {
+    "card": {
+      "label": "Card",
+      "plural": "cards",
+      "fields": {
+        "name": "Card",
+        "status": "Status",
+        "date": "Issued on",
+        "replacement": "Replacement",
+        "replacement_arrives": "Replacement arrives on"
+      }
+    },
+    "charge": {
+      "label": "Charge",
+      "plural": "recent charges",
+      "fields": {
+        "merchant": "Merchant",
+        "amount": "Amount in dollars",
+        "date": "Charged on",
+        "status": "Status",
+        "card": "Card",
+        "credit": "Temporary credit in dollars"
+      }
+    },
+    "fee": {
+      "label": "Fee",
+      "plural": "fees",
+      "fields": {
+        "name": "Fee", "amount": "Amount in dollars", "date": "Charged on", "status": "Status", "waived_on": "Waived on"
+      }
+    }
+  },
+  "actions": {
+    "lock_card": {
+      "label": "Lock a card",
+      "description": "Stop new purchases on a card right away, for example while the caller looks for it.",
+      "kinds": ["card"],
+      "done": "Your card is locked. Nobody can use it for new purchases."
+    },
+    "replace_card": {
+      "label": "Replace a card",
+      "description": "Close a lost, stolen or damaged card and send a new one to the address on file.",
+      "kinds": ["card"],
+      "phone": "assist",
+      "done": "Your old card is closed. The new one arrives in about a week.",
+      "params": {
+        "reason": {
+          "type": "string",
+          "enum": ["lost", "stolen", "damaged"],
+          "description": "Why the card needs replacing.",
+          "ask": "Was the card lost, stolen or damaged?"
+        }
+      }
+    },
+    "dispute_charge": {
+      "label": "Dispute a charge",
+      "description": "Question a charge that the caller says is wrong. Never decide who is right.",
+      "kinds": ["charge"],
+      "done": "Your dispute is open, and the credit shows up tomorrow. We'll write to you within ten business days.",
+      "params": {
+        "problem": {
+          "type": "string",
+          "enum": ["not_mine", "charged_twice", "wrong_amount", "never_arrived"],
+          "description": "What's wrong with the charge.",
+          "ask": "What's wrong with it? For example, were you charged twice, or did you never buy this?"
+        }
+      }
+    },
+    "waive_fee": {
+      "label": "Waive a fee",
+      "description": "Take a late fee off the caller's account as a courtesy.",
+      "kinds": ["fee"],
+      "done": "The fee is gone. You'll see it on your next statement."
+    }
+  },
+  "limits": {
+    "dispute_amount": { "label": "Largest charge the assistant can credit during a dispute", "value": 200, "max": 500, "unit": "USD" },
+    "fee_amount": { "label": "Largest fee the assistant can waive", "value": 35, "max": 50, "unit": "USD" }
+  },
+  "queues": {
+    "cards": { "label": "Cards", "slaMinutes": 5 },
+    "fraud": { "label": "Fraud", "slaMinutes": 2 },
+    "disputes": { "label": "Disputes and fees", "slaMinutes": 10 }
+  },
+  "defaultQueue": "cards",
+  "reasons": {
+    "fraud": {
+      "label": "Possible fraud", "queue": "fraud", "priority": 1,
+      "say": "I'm sorry. Let's deal with that right away."
+    },
+    "hardship": {
+      "label": "Trouble making payments", "queue": "disputes", "priority": 2,
+      "say": "Thank you for telling me. That can't be easy."
+    }
+  },
+  "voice": {
+    "name": "en-US-Brian:DragonHDLatestNeural",
+    "language": "en-US",
+    "phrases": ["Woodgrove Bank", "WB", "Fourth Coffee", "Margie's Travel", "Northwind Traders", "late fee", "dispute"]
+  }
+}

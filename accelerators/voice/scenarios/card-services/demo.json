@@ -1,0 +1,69 @@
+{
+  "callers": [
+    {
+      "account": "WB-61204",
+      "about": "A double charge at a coffee shop, a larger charge, and a first late fee.",
+      "try": ["Fourth Coffee charged me twice", "Can you take off the late fee?", "I can't find my card, please lock it"]
+    },
+    {
+      "account": "WB-72995",
+      "about": "A new address, and an expensive charge from a travel agency.",
+      "try": ["I lost my card", "The charge from Margie's Travel has the wrong amount", "Someone else is using my card"]
+    },
+    {
+      "account": "WB-84310",
+      "about": "A pending charge, and a second late fee within a year.",
+      "try": ["I never got my order from Alpine Ski House", "Please waive my late fee", "I'm having trouble making payments"]
+    }
+  ],
+  "suggestions": ["How do disputes work?", "How long does a new card take?", "I'd like to speak to a person"],
+  "intents": [
+    {
+      "id": "fraud",
+      "match": "\\b(someone|somebody|a stranger)\\b.*\\b(using|used|has|got into|opened)\\b|\\b(fraud\\w*|scam\\w*|hacked|identity theft)\\b",
+      "handoff": "fraud"
+    },
+    {
+      "id": "hardship",
+      "match": "\\b(trouble|can'?t|cannot|struggling|unable to)\\b.*\\b(pay|paying|payments?|afford)\\b|\\blost my job\\b",
+      "handoff": "hardship"
+    },
+    {
+      "id": "policy",
+      "match": "\\b(policy|how (long|soon|often|many|much|do|does)|what if|what happens|what('?s| is) (a|the|your))\\b",
+      "policy": true
+    },
+    { "id": "lock", "match": "\\b(lock|freeze|block|can'?t find|misplaced)\\b", "action": "lock_card" },
+    {
+      "id": "fee",
+      "match": "\\b(late |annual )?fees?\\b",
+      "action": "waive_fee"
+    },
+    {
+      "id": "replace",
+      "match": "\\b(lost|stolen|stole|replace\\w*|new card)\\b|\\bcard\\b.*\\b(damaged|broken|cracked|bent|snapped|doesn'?t work)\\b",
+      "action": "replace_card",
+      "details": {
+        "reason": {
+          "stolen": "\\b(stole|stolen|robbed|taken)\\b",
+          "lost": "\\b(lost|left it|dropped)\\b",
+          "damaged": "\\b(damaged|broken|cracked|bent|snapped|doesn'?t work)\\b"
+        }
+      }
+    },
+    {
+      "id": "dispute",
+      "match": "\\b(disput\\w*|charged|charges?|refund|wrong amount|didn'?t (buy|make)|never (got|came|arrived|received|bought)|money back)\\b",
+      "action": "dispute_charge",
+      "details": {
+        "problem": {
+          "charged_twice": "\\b(twice|two times|double)\\b",
+          "never_arrived": "\\bnever (got|came|arrived|received)\\b|\\b(didn'?t|did not) (arrive|come)\\b",
+          "wrong_amount": "\\bwrong (amount|price|total)\\b|\\btoo much\\b",
+          "not_mine": "\\b(didn'?t|did not|never) (buy|bought|make|made)\\b|\\bnot (mine|me)\\b|\\bdon'?t (know|recognize)\\b"
+        }
+      }
+    },
+    { "id": "status", "match": "\\b(cards?|status|balance|purchases?|statement|when|where)\\b", "lookup": true }
+  ]
+}

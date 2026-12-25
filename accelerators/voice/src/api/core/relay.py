@@ -1,0 +1,461 @@
+"""One browser call, from the first ring to the last word.
+
+    connecting -> assistant -> waiting -> associate
+                      |           |           |
+                      +-----------+-----------+--> ended
+
+The assistant stays with the caller while they wait. As soon as an associate claims the ticket, the assistant's session
+closes and this module connects the two people directly. When anything breaks, the caller stays on the line and a
+person is asked to take over.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections import deque
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+import anyio
+from anyio.abc import TaskGroup
+
+from .calls import BROWSER, random_id
+from .captions import ASSISTANT, ASSOCIATE, CALLER, Captions
+from .conversation import Conversation, Metrics
+from .desk import Desk
+from .engine import Engine
+from .errors import DeskError, Refusal
+from .events import Hub, Subscription
+from .handoff import ACTIVE, CALLBACK, KEEP_TALKING, ON_THE_WAY, RESOLVED, WAITING
+from .line import RESTARTING, Line
+from .links import Backend, LinkError
+
+log = logging.getLogger("voice.relay")
+
+CONNECTING = "connecting"
+MAX_TYPED = 500
+FAREWELL_SECONDS = 25.0
+
+RunInThread = Callable[..., Awaitable[Any]]
+
+
+@dataclass(frozen=True)
+class Patience:
+    """How long things may take, in seconds."""
+
+    quiet: float = 30.0       # until the assistant asks if the caller is still there, and again until it hangs up
+    keypad: float = 90.0      # the same, while the caller looks for their code, or types instead of talking
+    wrapped_up: float = 10.0  # until we hang up, if the assistant said goodbye but didn't
+    person: float = 600.0     # in the queue
+    associate: float = 15.0   # with a claimed ticket, but no associate's page on the line
+    assistant: float = 1200.0
+
+
+@dataclass(frozen=True)
+class Services:
+    """What every call and every desk page shares."""
+
+    engine: Engine
+    desk: Desk
+    backend: Backend
+    hub: Hub
+    in_thread: RunInThread
+    patience: Patience = field(default_factory=Patience)
+    keep_transcripts: bool = False
+    demo: bool = False
+
+
+class CallRelay:
+    def __init__(self, services: Services, line: Line):
+        self._services, self._line, self._engine = services, line, services.engine
+        self._in_thread, self._patience = services.in_thread, services.patience
+        self.id = self._reference = self._started_at = ""
+        self.stage, self.ticket, self.associate = CONNECTING, None, None
+        self.started = self._entered = time.monotonic()
+        self.captions = Captions(self._keep_line if services.keep_transcripts else None)
+        self.metrics = Metrics()
+        self._conversation: Conversation | None = None
+        self._headset: Line | None = None
+        self._early: deque[str] = deque(maxlen=20)  # typed before the assistant picked up
+        self._alone_since: float | None = None
+        self._keypad_open, self._sound = False, True
+        self._wrapped_up_at: int | None = None  # these two hold the number of turns so far, so talking resets them
+        self._nudged_at: int | None = None
+        self._leaving_at: float | None = None
+        self._over: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        self._tasks: TaskGroup | None = None
+
+    # ---- the life of a call ----------------------------------------------------------------------------------------
+
+    async def open(self) -> str:
+        """Register the call. Raises `Refusal` when too many are starting at once."""
+        call, self._reference = await self._in_thread(self._engine.calls.open, BROWSER, self._services.backend.name)
+        self.id, self._started_at = call["id"], call["started_at"]
+        return self.id
+
+    async def run(self) -> None:
+        reason = "service stopped"
+        try:
+            with self._services.hub.subscribe(self._concerns_us) as events:
+                async with anyio.create_task_group() as tasks:
+                    self._tasks = tasks
+                    self._line.send("call", id=self.id, started_at=self._started_at)
+                    self.captions.join(self._line)
+                    tasks.start_soon(self._follow, events)
+                    tasks.start_soon(self._listen)
+                    tasks.start_soon(self._watch)
+                    tasks.start_soon(self._begin)
+                    reason = await self._over
+                    tasks.cancel_scope.cancel()
+        except Exception:
+            log.exception("call %s failed", self.id)
+            reason = "error"
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self._close(reason)
+
+    def finish(self, reason: str) -> None:
+        if not self._over.done():
+            self._over.set_result(reason)
+
+    async def _close(self, reason: str) -> None:
+        call_back = False
+        try:
+            if reason == "error":
+                await self._request_person("technical_problem", "The call broke on our side.")
+            await self._in_thread(self._engine.end_call, self.id, reason, metrics=self.metrics.as_dict())
+            ended = await self._in_thread(self._engine.calls.get, self.id)
+            call_back = (ended["handoff"] or {}).get("status") == CALLBACK
+        except Exception:
+            log.exception("call %s couldn't be closed properly", self.id)
+        self._line.send("ended", text=_goodbye(reason, call_back), call_back=call_back)
+        if self._headset:
+            self._headset.send("caller_left", call_id=self.id, reason=reason)
+
+    async def _begin(self) -> None:
+        settings = await self._in_thread(self._engine.settings.current)
+        if settings["ai_calls"]:
+            await self._talk()
+        else:
+            self._notice("Our assistant isn't available right now, so an associate will help you.")
+            await self._request_person("caller_request", "The assistant is switched off, so this call came to you.")
+
+    async def _talk(self) -> None:
+        """The assistant's part. It ends with a goodbye, because a person takes over, or because it broke."""
+        link = conversation = None
+        try:
+            link = await self._services.backend.connect(self.id, self._reference)
+            if self.stage == ASSOCIATE:
+                return
+            conversation = self._conversation = Conversation(
+                link, self._line, self.captions, self._engine.calls.witness(self.id), self.metrics,
+                on_session=self._session_started, on_tool=self._tool_used, audible=self._sound)
+            for text in self._early:
+                conversation.read(text)
+            if self.stage == CONNECTING:
+                self._enter(ASSISTANT)
+            else:  # the caller already pressed "Talk to a person"
+                self._show_status()
+                conversation.note("handoff", {"status": "queued", "say": KEEP_TALKING, "next": "Say that, then go on."})
+            await conversation.run()
+        except LinkError as error:
+            log.warning("call %s lost the voice agent: %s", self.id, error)
+            if self.stage != ASSOCIATE:
+                self._line.send("flush")
+                self._notice("We lost our assistant. Please stay on the line while we get an associate.")
+                await self._request_person("technical_problem", f"The assistant stopped working. {error}")
+        finally:
+            self._conversation = None
+            self._show_status()
+            if link:
+                with anyio.move_on_after(3, shield=True):
+                    await link.close()
+        if conversation and conversation.said_goodbye and self.stage != ASSOCIATE:
+            self.finish("finished")
+
+    def _enter(self, stage: str) -> None:
+        self.stage, self._entered = stage, time.monotonic()
+        self._show_status()
+
+    def _show_status(self) -> None:
+        self._line.send("status", stage=self.stage, associate=self.associate, on_the_line=self._headset is not None,
+                        assistant=self._conversation is not None)
+
+    def _notice(self, text: str) -> None:
+        self._line.send("notice", text=text)
+
+    async def _request_person(self, reason: str, summary: str, actor: str = "system") -> None:
+        await self._in_thread(self._engine.hand_off, self.id, reason, summary, actor)
+
+    # ---- the caller's page -----------------------------------------------------------------------------------------
+
+    async def _listen(self) -> None:
+        async for message in self._line.read():
+            if isinstance(message, dict):
+                self._nudged_at = None
+                self._from_page(message)
+            elif self._headset:
+                self._headset.audio(message, live=True)
+            elif self._conversation:  # until then it's dropped, or an early "hello?" would cut off the greeting
+                self._conversation.hear(message)
+        self.finish("service stopped" if self._line.closed_with == RESTARTING else "caller hung up")
+
+    def _from_page(self, message: dict[str, Any]) -> None:
+        match message:
+            case {"type": "text", "text": str(text)} if text.strip():
+                self._typed(text.strip()[:MAX_TYPED])
+            case {"type": "sound", "on": bool(on)}:
+                self._sound = on
+                if self._conversation:
+                    self._conversation.audible = on
+            case {"type": "code", "code": str(code)}:
+                self._start(self._enter_code, code)
+            case {"type": "keypad_cancel"}:
+                self._start(self._close_keypad)
+            case {"type": "confirm", "proposal_id": str(proposal_id)}:
+                self._start(self._confirm, proposal_id)
+            case {"type": "decline", "proposal_id": str(proposal_id)}:
+                self._start(self._decline, proposal_id)
+            case {"type": "person"}:
+                self._start(self._ask_for_person)
+            case {"type": "hang_up"}:
+                self.finish("caller hung up")
+
+    def _start(self, work: Callable[..., Awaitable[None]], *args: Any) -> None:
+        """Run it on the side, so the caller's audio keeps flowing."""
+        if self._tasks:
+            self._tasks.start_soon(self._attempt, work, *args)
+
+    async def _attempt(self, work: Callable[..., Awaitable[None]], *args: Any) -> None:
+        try:
+            await work(*args)
+        except (Refusal, DeskError) as refusal:
+            self._notice(refusal.say if isinstance(refusal, Refusal) else refusal.message)
+        except Exception:
+            log.exception("call %s: %s failed", self.id, work.__name__)
+            self._notice("That didn't work. Please try again.")
+
+    def _typed(self, text: str) -> None:
+        self.captions.write(f"typed_{random_id(12)}", CALLER, text, final=True)
+        if self._conversation:
+            self._conversation.read(text)
+        elif self.stage != ASSOCIATE:
+            self._early.append(text)
+
+    async def _enter_code(self, code: str) -> None:
+        try:
+            result = await self._in_thread(self._engine.identity.submit, self.id, code)
+        except Refusal as refusal:
+            self._line.send("keypad", open=self._keypad_open, error=refusal.say)
+            return
+        if result.get("attempts_left"):
+            self._line.send("keypad", open=True, error=result["say"], attempts_left=result["attempts_left"])
+        self._tell_assistant("keypad", result)
+
+    async def _close_keypad(self) -> None:
+        await self._in_thread(self._engine.identity.cancel, self.id)
+        self._tell_assistant("keypad", {
+            "status": "closed", "say": "No problem. Without the code I can answer general questions, or get an "
+            "associate for you.", "next": "Say that, then wait."})
+
+    async def _confirm(self, proposal_id: str) -> None:
+        try:
+            result = await self._in_thread(self._engine.actions.confirm_on_screen, self.id, proposal_id)
+        except Refusal as refusal:
+            result = refusal.result()
+        self._tell_assistant("proposal", result)
+
+    async def _decline(self, proposal_id: str) -> None:
+        self._tell_assistant("proposal", await self._in_thread(
+            self._engine.actions.decline, self.id, proposal_id, {"method": "on-screen button"}))
+
+    async def _ask_for_person(self) -> None:
+        if self.ticket:
+            self._notice("An associate already knows you're waiting.")
+            return
+        await self._request_person("caller_request", "The caller pressed Talk to a person.", "caller")
+        self._tell_assistant("handoff", {
+            "status": "queued", "say": ON_THE_WAY, "next": "Say that, then stop. An associate joins this same call."})
+
+    def _tell_assistant(self, event: str, result: dict[str, Any]) -> None:
+        if self._conversation:
+            self._conversation.hush()
+            self._conversation.note(event, result)
+        else:
+            self._notice(result["say"])
+
+    # ---- what the engine did ---------------------------------------------------------------------------------------
+
+    def _concerns_us(self, event: dict[str, Any]) -> bool:
+        return event.get("call_id") == self.id or event["type"] == "refresh"
+
+    async def _follow(self, events: Subscription) -> None:
+        async for event in events:
+            match event["type"]:
+                case "keypad":
+                    self._keypad(event["open"], event.get("account"))
+                case "proposal":
+                    self._proposal(event["proposal"])
+                case "handoff":
+                    self._handoff(event["ticket"], event["status"], event["associate"])
+                case "refresh":
+                    await self._catch_up()
+                case "activity" if event["event"] == "wrapped_up":
+                    self._wrapped_up_at = self.metrics.turns
+            if self._services.demo and event["type"] in ("tool", "activity"):
+                self._line.send("behind", event=event)  # what happened behind the conversation
+
+    async def _catch_up(self) -> None:
+        """We missed events, so read where things stand."""
+        call = await self._in_thread(self._engine.calls.get, self.id)
+        self._keypad(call["verification"]["status"] == "requested", call["verification"]["candidate"])
+        for proposal in await self._in_thread(self._engine.actions.all, self.id):
+            self._proposal(self._engine.actions.public(proposal))
+        if ticket := call["handoff"]:
+            self._handoff(ticket["id"], ticket["status"], (ticket["claimed_by"] or {}).get("name"))
+
+    def _keypad(self, is_open: bool, account: str | None) -> None:
+        self._keypad_open = is_open
+        self._line.send("keypad", open=is_open, account=account)
+
+    def _proposal(self, proposal: dict[str, Any]) -> None:
+        if proposal["reference"]:
+            self.captions.references.add(proposal["reference"])
+        self._line.send("proposal", proposal=proposal)
+
+    def _handoff(self, ticket: str, status: str, associate: str | None) -> None:
+        self.ticket = ticket
+        if status == WAITING and self.stage != WAITING:
+            if self.stage == ASSOCIATE:
+                self._notice(f"{self.associate} had to leave the call. Another associate will be with you soon.")
+            self.release()
+            self.associate = None
+            self._enter(WAITING)
+        elif status == ACTIVE and self.stage != ASSOCIATE:
+            if self._conversation:
+                self._conversation.stop()
+                self._conversation = None
+            self.associate, self._alone_since = associate, None if self._headset else time.monotonic()
+            self._enter(ASSOCIATE)
+        elif status == RESOLVED:
+            self.release()
+            self.finish("associate finished")
+
+    def _session_started(self, conversation_id: str) -> None:
+        self._start(self._in_thread, self._engine.calls.edit, self.id,
+                    lambda call: call.update(conversation_id=conversation_id))
+
+    def _tool_used(self, item: Mapping[str, Any]) -> None:
+        """This call already has a reference. If the model starts another one, close it and repeat the right one."""
+        if item["name"] == "begin_call":
+            other = json.loads(item.get("output") or "{}").get("call_ref")
+            if other and other != self._reference:
+                self._start(self._close_stray, other)
+
+    async def _close_stray(self, reference: str) -> None:
+        stray = await self._in_thread(self._engine.calls.by_reference, reference)
+        if stray:
+            await self._in_thread(self._engine.end_call, stray["id"], "duplicate")
+            await self._in_thread(self._engine.calls.log, self.id, "system", "stray_call_closed", call=stray["id"])
+        if self._conversation:
+            self._conversation.note("call", {
+                "status": "ok", "call_ref": self._reference,
+                "next": "Use this call_ref with every tool. Don't call begin_call again. Then continue."})
+
+    # ---- the associate's page --------------------------------------------------------------------------------------
+
+    def join(self, headset: Line) -> list[dict[str, Any]]:
+        """An associate comes on the line. Returns what was said so far."""
+        self.release()  # if they opened the desk twice, the last page to join gets the call
+        self._headset, self._alone_since = headset, None
+        self._show_status()
+        return self.captions.join(headset)
+
+    def release(self) -> None:
+        """Take the associate's page off the line, and tell it so."""
+        if self._headset:
+            self._headset.send("released", call_id=self.id)
+            self.leave(self._headset)
+
+    def leave(self, headset: Line) -> None:
+        self.captions.leave(headset)
+        if self._headset is headset:
+            self._headset, self._alone_since = None, time.monotonic()
+            self._show_status()
+
+    def from_associate(self, headset: Line, message: bytes | str) -> None:
+        if headset is not self._headset:
+            return  # they released the ticket, or someone else has it now
+        if isinstance(message, bytes):
+            self._line.audio(message, live=True)
+        else:
+            self.captions.write(f"typed_{random_id(12)}", ASSOCIATE, message, final=True)
+
+    def _keep_line(self, speaker: str, text: str) -> None:
+        self._start(self._in_thread, self._engine.calls.keep_line, self.id, speaker, text)
+
+    # ---- time ------------------------------------------------------------------------------------------------------
+
+    async def _watch(self) -> None:
+        while True:
+            await anyio.sleep(0.25)
+            now = time.monotonic()
+            if self._leaving_at and now > self._leaving_at:
+                self.finish("nobody was free")
+            elif self.stage == ASSOCIATE and self._alone_since and now - self._alone_since > self._patience.associate:
+                self._alone_since = None
+                self._start(self._in_thread, self._services.desk.disconnected, self.ticket)
+            elif self.stage == WAITING and not self._leaving_at and now - self._entered > self._patience.person:
+                await self._attempt(self._nobody_free)
+            if self._conversation:
+                await self._attempt(self._check_assistant, self._conversation)
+
+    async def _check_assistant(self, conversation: Conversation) -> None:
+        if time.monotonic() - self.started > self._patience.assistant:
+            conversation.stop()
+            self._conversation = None
+            self._notice("I've done what I can on this call, so an associate will take it from here.")
+            await self._request_person("technical_problem", "The call reached the assistant's time limit.")
+        elif self.stage == ASSISTANT:
+            self._check_silence(conversation)
+
+    def _check_silence(self, conversation: Conversation) -> None:
+        patience, quiet = self._patience, conversation.quiet_for()
+        enough = patience.keypad if self._keypad_open or not self._sound else patience.quiet
+        if self._wrapped_up_at == self.metrics.turns and quiet > patience.wrapped_up:
+            self.finish("finished")
+        elif quiet > enough:
+            if self._nudged_at == self.metrics.turns:
+                self.finish("no answer from the caller")
+            else:
+                self._nudged_at = self.metrics.turns
+                conversation.note("quiet", {"status": "waiting", "say": "Are you still there?", "next": "Ask that."})
+
+    async def _nobody_free(self) -> None:
+        """The wait is over. Let the assistant break the news, if it's still on the line."""
+        call = await self._in_thread(self._engine.calls.get, self.id)
+        later = await self._in_thread(self._engine.can_call_back, call)
+        self._leaving_at = time.monotonic() + (FAREWELL_SECONDS if self._conversation else 0.0)
+        if self._conversation:
+            self._tell_assistant("handoff", {
+                "status": "nobody_free", "say": _goodbye("nobody was free", later),
+                "next": "Say that, say goodbye, and call end_conversation in the same response."})
+
+
+_LAST_WORDS = {
+    "nobody was free": "Nobody is free right now.",
+    "error": "Something went wrong on our side.",
+    "service stopped": "We had to end this call on our side.",
+    "no answer from the caller": "We couldn't hear you, so we ended the call.",
+}
+
+
+def _goodbye(reason: str, call_back: bool) -> str:
+    said = _LAST_WORDS.get(reason, "The call has ended.")
+    if call_back:
+        return f"{said} We'll call you back at the number on your account."
+    return f"{said} Please try again later." if reason in ("nobody was free", "error", "service stopped") else said

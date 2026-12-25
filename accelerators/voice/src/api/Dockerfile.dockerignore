@@ -1,0 +1,8 @@
+# Docker and azd read this file because it's next to the Dockerfile. The image gets the app and the scenarios only.
+*
+!src/api
+!scenarios
+src/api/Dockerfile*
+scenarios/README.md
+scenarios/*/calls.json
+**/__pycache__

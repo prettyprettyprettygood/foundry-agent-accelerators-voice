@@ -1,0 +1,70 @@
+"""Metrics and traces in Application Insights. Off unless a connection string is configured.
+
+The metrics come from the same events the pages see, so nothing else in the app has to think about telemetry. They
+carry names of tools, outcomes and reasons, and never anything a caller said.
+
+Automatic tracing would record a span for every WebSocket message. A call sends a hundred audio messages a second, so
+the call sockets are left out.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from opentelemetry import metrics
+
+from .events import Hub
+
+NOT_TRACED = "/ws/,/healthz,/readyz"
+
+
+def configure(app: Any, connection_string: str, credential: Any) -> None:
+    from azure.monitor.opentelemetry import configure_azure_monitor
+
+    configure_azure_monitor(connection_string=connection_string, credential=credential, logger_name="voice",
+                            enable_live_metrics=False, instrumentation_options={"fastapi": {"enabled": False}})
+    trace_requests(app)
+
+
+def trace_requests(app: Any, provider: Any = None) -> None:
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
+    FastAPIInstrumentor.instrument_app(app, excluded_urls=NOT_TRACED, exclude_spans=["send", "receive"],
+                                       tracer_provider=provider)
+
+
+class Meters:
+    """Turns events into metrics. Harmless without an exporter: OpenTelemetry then drops them."""
+
+    def __init__(self, live_calls: Callable[[], int], provider: metrics.MeterProvider | None = None):
+        meter = metrics.get_meter("voice", meter_provider=provider)
+        self._tools = meter.create_histogram("voice.tool.duration", "ms", "Time a tool took, by tool and status")
+        self._answers = meter.create_histogram("voice.first_audio", "ms", "End of the caller's turn to first sound")
+        self._calls = meter.create_histogram("voice.call.duration", "s", "Length of a call, by channel and reason")
+        self._tokens = meter.create_counter("voice.tokens", "{token}", "Model tokens for browser calls, by kind")
+        self._actions = meter.create_counter("voice.actions", "{action}", "Proposed actions, by status")
+        self._handoffs = meter.create_counter("voice.handoffs", "{ticket}", "Tickets, by status")
+        meter.create_observable_up_down_counter(
+            "voice.live_calls", [lambda options: [metrics.Observation(live_calls())]], "{call}", "Browser calls now")
+
+    async def follow(self, hub: Hub) -> None:
+        with hub.subscribe() as events:
+            async for event in events:
+                self.record(event)
+
+    def record(self, event: dict[str, Any]) -> None:
+        match event["type"]:
+            case "tool":
+                self._tools.record(event["milliseconds"], {"tool": event["tool"], "status": event["status"]})
+            case "proposal":
+                proposal = event["proposal"]
+                self._actions.add(1, {"action": proposal["action"], "status": proposal["status"]})
+            case "handoff":
+                self._handoffs.add(1, {"status": event["status"]})
+            case "ended":
+                self._calls.record(event["seconds"], {"channel": event["channel"], "reason": event["reason"]})
+                for milliseconds in event["metrics"].get("first_audio_ms", []):
+                    self._answers.record(milliseconds)
+                for kind, count in event["metrics"].get("tokens", {}).items():
+                    self._tokens.add(count, {"kind": kind})

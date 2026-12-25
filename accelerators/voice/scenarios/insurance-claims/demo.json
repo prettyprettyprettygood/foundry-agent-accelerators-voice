@@ -1,0 +1,63 @@
+{
+  "callers": [
+    {
+      "account": "CI-30418",
+      "about": "Full coverage, and a windshield claim that is waiting for an inspection.",
+      "try": ["Hail dented my car last night", "Book an inspection for my windshield claim", "I had an accident and my neck hurts"]
+    },
+    {
+      "account": "CI-41976",
+      "about": "A pickup in the shop, with no rental coverage and no comprehensive coverage.",
+      "try": ["When will my truck be ready?", "I need a rental car for five days", "A branch fell on my pickup yesterday"]
+    },
+    {
+      "account": "CI-52863",
+      "about": "Two cars, one of them in repair, and a policy that includes rental cars.",
+      "try": ["I need a rental car for five days", "I need a rental for two weeks", "My convertible was stolen last night"]
+    }
+  ],
+  "suggestions": ["What does comprehensive cover?", "How long does a claim take?", "I'd like to speak to a person"],
+  "intents": [
+    {
+      "id": "injury",
+      "match": "^(?!.*\\b(no|nobody|not|nothing|wasn'?t|weren'?t|isn'?t)\\b.*\\b(hurt|injur\\w*)).*\\b(hurts?|injur\\w*|ambulance|hospital|bleeding|concussion|whiplash)\\b",
+      "handoff": "injury"
+    },
+    {
+      "id": "stranded",
+      "match": "\\b(stranded|tow(ed|ing)?|side of the road|on the (highway|freeway)|won'?t (start|drive))\\b",
+      "handoff": "stranded"
+    },
+    {
+      "id": "policy",
+      "match": "\\b(policy cover|covers?|covered|how (long|soon|often|many|much|do|does)|what if|do (i|you) (have|need|pay)|what('?s| is) a)\\b",
+      "policy": true
+    },
+    { "id": "rental", "match": "\\b(rental|rent|loaner)\\b", "action": "arrange_rental" },
+    { "id": "inspection", "match": "\\b(inspect\\w*|appraisal|look at)\\b", "action": "book_inspection" },
+    {
+      "id": "claim",
+      "match": "\\b(hail|storm|flood\\w*|dent\\w*|scratch\\w*|crash\\w*|accident|collision|hit|stole|stolen|theft|keyed|vandal\\w*|deer|tree|branch|broke|cracked|smashed)\\b|\\b(open|start|file|make|new|report)\\b.*\\bclaim\\b",
+      "action": "open_claim",
+      "details": {
+        "incident": {
+          "theft": "\\b(stole|stolen|theft)\\b",
+          "vandalism": "\\b(keyed|vandal\\w*|slashed)\\b",
+          "animal": "\\b(deer|elk|dog|animal|raccoon)\\b",
+          "weather": "\\b(hail|storm|flood\\w*|wind|tree|branch|lightning)\\b",
+          "glass": "\\b(windshield|window|glass)\\b",
+          "collision": "\\b(crash\\w*|accident|collision|rear[- ]?ended|hit|ran into|bumped)\\b"
+        },
+        "injuries": {
+          "no": "\\b(no|nope|nobody|none|not|everyone'?s (fine|okay|ok))\\b",
+          "yes": "\\b(yes|yeah|hurt|injured)\\b"
+        }
+      }
+    },
+    {
+      "id": "status",
+      "match": "\\b(claim|status|repair\\w*|ready|when|where|car|truck|pickup|coverage|deductible)\\b",
+      "lookup": true
+    }
+  ]
+}

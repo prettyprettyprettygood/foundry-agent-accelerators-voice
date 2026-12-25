@@ -1,0 +1,82 @@
+"""The production path: our app, the official SDK, a TLS WebSocket, and tools called over MCP with a signed token."""
+
+from __future__ import annotations
+
+import base64
+import json
+
+import pytest
+from conftest import KIM, SAM
+from mcp.shared.exceptions import MCPError
+from running import eventually, running
+from stand_in import WORD, gate, mcp_client, token, voice_service
+
+
+async def test_a_spoken_call_from_greeting_to_goodbye(tmp_path):
+    async with voice_service(tmp_path) as (service, backend), running(backend=backend, gate=gate()) as center:
+        service.tools_at = center.base
+        caller = await center.call()
+        call = await caller.until("call")
+        assert "virtual assistant" in await caller.hears()
+
+        request = service.requests[0]
+        assert request.query["agent_session_id"] == call["id"]
+        assert request.headers["authorization"] == "Bearer token for https://ai.azure.com/.default"
+        assert request.headers["sec-websocket-protocol"] == "realtime"
+
+        await service.caller_says("Cancel my helmet order")
+        assert "verify you" in await caller.hears()
+        await service.caller_says("It's AW 1 0 4 2 7")
+        await caller.until("keypad", open=True)
+        await caller.send("code", code="482915")
+        await caller.until("proposal", proposal__status="awaiting_confirmation")
+        assert "Should I go ahead?" in await caller.hears()
+        await service.caller_says("Yes, please.")
+        done = await caller.until("proposal", proposal__status="executed")
+        assert "cancelled" in await caller.hears()
+        await service.caller_says("No, that's all, thanks")
+        await caller.until("ended")
+
+        detail = await center.ask(SAM, "GET", f"/api/supervisor/calls/{call['id']}")
+        assert detail["call"]["ended_because"] == "finished"
+        [action] = [entry for entry in detail["timeline"] if entry["event"] == "action_completed"]
+        assert done["proposal"]["reference"] in str(action)
+        assert "482915" not in str(service.received)
+
+
+async def test_audio_reaches_the_other_side_unchanged(tmp_path):
+    async with voice_service(tmp_path) as (service, backend), running(backend=backend, gate=gate()) as center:
+        service.tools_at = center.base
+        caller = await center.call()
+        assert await caller.audio() == WORD
+        await caller.connection.send_bytes(WORD)
+        sent = await eventually(lambda: [e for e in service.received if e["type"] == "input_audio_buffer.append"])
+        assert base64.b64decode(sent[0]["audio"]) == WORD
+
+
+async def test_a_refused_session_sends_the_caller_to_a_person_without_leaking_the_reference(tmp_path, caplog):
+    async with voice_service(tmp_path) as (service, backend), running(backend=backend, gate=gate()) as center:
+        service.tools_at, service.refuse_with = center.base, 403
+        caller = await center.call()
+        await caller.until("status", stage="waiting")
+        [ticket] = await center.ask(KIM, "GET", "/api/desk/queue")
+        assert ticket["reason"] == "technical_problem" and "HTTP 403" in ticket["summary"]
+        reference = json.loads(service.requests[0].query["structured_inputs"])["call_ref"]
+        assert reference and reference not in caplog.text + str(ticket)
+
+
+async def test_only_the_foundry_project_can_call_the_tools():
+    async with running(gate=gate()) as center:
+        async with mcp_client(center.base, token()) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            assert set(tools) >= {"begin_call", "verify_caller", "propose_action", "confirm_action"}
+            assert tools["search_policy"].annotations.read_only_hint
+            refused = await client.call_tool("lookup_records", {"call_ref": "not-a-call"})
+            assert '"status": "refused"' in refused.content[0].text and not refused.is_error
+        for bearer, status in ((None, 401), ("nonsense", 401), (token(oid="someone-else"), 403)):
+            with pytest.raises((MCPError, ExceptionGroup)):
+                async with mcp_client(center.base, bearer) as client:
+                    await client.list_tools()
+            headers = {"authorization": f"Bearer {bearer}"} if bearer else {}
+            async with center.http.post(f"{center.base}/mcp", json={}, headers=headers) as response:
+                assert response.status == status

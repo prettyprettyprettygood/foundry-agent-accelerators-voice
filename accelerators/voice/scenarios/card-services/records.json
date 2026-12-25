@@ -1,0 +1,37 @@
+{
+  "accounts": [
+    { "id": "WB-61204", "name": "Adele Vance", "code": "463829", "phone": "+1 555 0109" },
+    {
+      "id": "WB-72995", "name": "Pradeep Gupta", "code": "185560", "phone": "+1 555 0152", "address_changed": "@-9",
+      "desk_note": "The address was changed online nine days ago. Confirm it before anything is mailed."
+    },
+    {
+      "id": "WB-84310", "name": "Henrietta Mueller", "code": "739014", "phone": "+1 555 0187", "fee_waived": "@-120",
+      "desk_note": "Paid on time for eleven years before this spring."
+    }
+  ],
+  "records": [
+    { "id": "CD-4417", "account": "WB-61204", "kind": "card", "date": "@-420", "name": "cash back card", "status": "active" },
+    {
+      "id": "TX-90211", "account": "WB-61204", "kind": "charge", "date": "@-6", "merchant": "Fourth Coffee",
+      "amount": 46.2, "status": "posted", "card": "cash back card",
+      "desk_note": "The merchant sent the same amount twice within a minute."
+    },
+    {
+      "id": "TX-90164", "account": "WB-61204", "kind": "charge", "date": "@-11", "merchant": "Northwind Traders",
+      "amount": 312, "status": "posted", "card": "cash back card"
+    },
+    { "id": "FE-30871", "account": "WB-61204", "kind": "fee", "date": "@-4", "name": "late fee", "amount": 29, "status": "charged" },
+    { "id": "CD-8830", "account": "WB-72995", "kind": "card", "date": "@-65", "name": "travel card", "status": "active" },
+    {
+      "id": "TX-88120", "account": "WB-72995", "kind": "charge", "date": "@-3", "merchant": "Margie's Travel",
+      "amount": 640, "status": "posted", "card": "travel card"
+    },
+    { "id": "CD-2056", "account": "WB-84310", "kind": "card", "date": "@-900", "name": "platinum card", "status": "active" },
+    {
+      "id": "TX-91077", "account": "WB-84310", "kind": "charge", "date": "@-1", "merchant": "Alpine Ski House",
+      "amount": 85, "status": "pending", "card": "platinum card"
+    },
+    { "id": "FE-31190", "account": "WB-84310", "kind": "fee", "date": "@-2", "name": "late fee", "amount": 35, "status": "charged" }
+  ]
+}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>No access</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/staff.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><h1>Call center</h1></div>
+  </header>
+  <main id="denied" class="panel">
+    <h2>You don't have access to this page</h2>
+    <p>You're signed in, but the desk needs the <b>Associate</b> or <b>Supervisor</b> role, and the supervisor's page needs the <b>Supervisor</b> role.</p>
+    <p>Whoever runs this call center can assign it in the Microsoft Entra admin center, under Enterprise applications. Sign out and in again
+      afterwards, because roles are only read when you sign in.</p>
+    <div class="row">
+      <a class="btn primary" href="/.auth/logout">Sign out</a>
+      <a class="btn" href="/">Call as a customer</a>
+    </div>
+  </main>
+</body>
+</html>

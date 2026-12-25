@@ -1,0 +1,58 @@
+{
+  "callers": [
+    {
+      "account": "AW-10427",
+      "about": "A helmet that hasn't shipped, a jacket from last week, and boots past the return window.",
+      "try": ["Cancel my helmet order", "I'd like to return the rain jacket", "Can I still return my hiking boots?"]
+    },
+    {
+      "account": "AW-20981",
+      "about": "A packed bike, panniers on the way, and a wheelset above the assistant's return limit.",
+      "try": ["Cancel the mountain bike", "Where are my panniers?", "I want to send back the touring wheelset"]
+    },
+    {
+      "account": "AW-31556",
+      "about": "A tent that can still go to another address, and gloves bought as final sale.",
+      "try": ["Send my tent to the cabin", "I want to return the winter gloves"]
+    }
+  ],
+  "suggestions": ["Where is my order?", "What's your return policy?", "I'd like to speak to a person"],
+  "intents": [
+    {
+      "id": "missing_parcel",
+      "match": "\\b(missing|lost|never (came|arrived|got)|hasn'?t (come|arrived|shown)|late)\\b",
+      "handoff": "delivery_problem"
+    },
+    {
+      "id": "policy",
+      "match": "\\b(policy|policies|warranty|what if|how (long|soon|often|many|much|do|does)|do you)\\b",
+      "policy": true
+    },
+    { "id": "cancel", "match": "\\bcancel", "action": "cancel_order" },
+    {
+      "id": "redirect",
+      "match": "\\b(address|redirect)\\b|\\b(send|ship|deliver)\\b.*\\bto\\b",
+      "action": "change_address",
+      "details": { "saved_address": { "home": "\\bhome\\b", "work": "\\b(work|office)\\b", "cabin": "\\bcabin\\b" } }
+    },
+    {
+      "id": "return",
+      "match": "\\b(return|refund|exchange|money back)\\b|\\bsend\\b.*\\bback\\b",
+      "action": "start_return",
+      "details": {
+        "reason": {
+          "wrong_size": "\\b(size|small|big|large|tight|loose|fit)\\b",
+          "damaged": "\\b(damaged|broken|broke|cracked|torn|ripped|defective|faulty)\\b",
+          "wrong_item": "\\bwrong\\b|not what i ordered",
+          "not_as_described": "described|different",
+          "changed_mind": "changed my mind|don'?t (want|need|like)|no longer"
+        }
+      }
+    },
+    {
+      "id": "status",
+      "match": "\\b(where|status|track|tracking|when|arrive|arriving|order|orders|package|parcel)\\b",
+      "lookup": true
+    }
+  ]
+}

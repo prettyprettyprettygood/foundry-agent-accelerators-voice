@@ -1,0 +1,126 @@
+"""The assistant's tools: what the model sees, and one way to call them for MCP, the simulator and the evals.
+
+Descriptions say when to use a tool in the caller's own terms. The list is short on purpose: every tool is sent to the
+model on every turn, and a wrong call is a pause the caller hears.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any
+
+import jsonschema
+
+from .engine import OUTCOMES, Engine
+from .errors import Refusal
+from .pack import Pack
+from .speech import listed
+
+log = logging.getLogger("voice.tools")
+
+_REFERENCE = {"type": "string", "description": "The reference for this call."}
+_HIDDEN = ("call_ref", "code")  # never published, logged or shown
+
+
+def _tool(name: str, description: str, properties: dict, required: tuple[str, ...] = (), *,
+          read_only: bool = False) -> dict[str, Any]:
+    return {"name": name, "description": description, "read_only": read_only,
+            "input_schema": {"type": "object", "properties": {"call_ref": _REFERENCE, **properties},
+                             "required": ["call_ref", *required], "additionalProperties": False}}
+
+
+def _details(pack: Pack) -> dict[str, Any]:
+    """One flat object for every action's parameters. The engine asks for whatever an action still needs."""
+    merged: dict[str, dict] = {}
+    for action, spec in pack.actions.items():
+        for param, rule in spec.get("params", {}).items():
+            shape = {k: v for k, v in rule.items() if k in ("type", "enum", "format")}
+            known = merged.setdefault(param, {**shape, "description": ""})
+            known["description"] = f"{known['description']} For {action}: {rule['description']}".strip()
+    return {"type": "object", "properties": merged, "additionalProperties": False,
+            "description": "Only what this action needs."}
+
+
+def catalog(pack: Pack) -> list[dict[str, Any]]:
+    account = pack.meta["account"]
+    reasons = [name for name, spec in pack.reasons.items() if not spec.get("internal")]
+    records = listed([kind["plural"] for kind in pack.meta["records"].values()])
+    begin = _tool("begin_call", "Start a call. Use first, and only when you don't have a call reference yet.", {})
+    begin["input_schema"]["required"] = []
+    return [
+        begin,
+        _tool("verify_caller", "Confirm who is calling. Use before you discuss their account. "
+              f"Ask for {account['hint']}.",
+              {"account_number": {"type": "string", "description": f"{account['label']}, like {account['example']}."},
+               "code": {"type": "string", "description": "Phone calls only: the secret reference from collect_dtmf. "
+                                                         "Never a code the caller said out loud."}},
+              ("account_number",)),
+        _tool("search_policy", "Look up company policy. Use for any question about rules, fees, coverage or timing.",
+              {"question": {"type": "string", "description": "What the caller wants to know."}}, ("question",),
+              read_only=True),
+        _tool("lookup_records", f"Read the verified caller's {records}. Use before answering anything about them.",
+              {"record_id": {"type": "string", "description": "One number. Leave out to list the most recent."}},
+              read_only=True),
+        _tool("propose_action", "Check whether you can do what the caller wants, and get the exact words to read back. "
+              "Nothing changes yet. Actions: "
+              + " ".join(f"{name}: {spec['description']}" for name, spec in pack.actions.items()),
+              {"action": {"type": "string", "enum": list(pack.actions)},
+               "record_id": {"type": "string", "description": "The number to act on, from lookup_records."},
+               "details": _details(pack)}, ("action", "record_id")),
+        _tool("confirm_action", "Complete a proposed action. Use only after you said the read-back word for word and "
+              "the caller clearly said yes.",
+              {"proposal_id": {"type": "string", "description": "From propose_action."}}, ("proposal_id",)),
+        _tool("request_handoff", "Bring in a person. Use when the caller asks for one, is upset or in danger, can't be "
+              "verified, or needs something you can't do.",
+              {"reason": {"type": "string", "enum": reasons},
+               "summary": {"type": "string", "description": "One or two sentences on what the caller needs."},
+               "callback_number": {"type": "string", "description": "Phone calls only: a number the caller gave you, "
+                                                                    "to call them back instead of a transfer."}},
+              ("reason", "summary")),
+        _tool("wrap_up", "Record how the call went. Use once, when the caller needs nothing else.",
+              {"outcome": {"type": "string", "enum": list(OUTCOMES)},
+               "summary": {"type": "string", "description": "One sentence, without personal details."}},
+              ("outcome", "summary")),
+    ]
+
+
+class Toolbox:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+        self.tools = catalog(engine.pack)
+        self._checks = {t["name"]: jsonschema.Draft202012Validator(t["input_schema"]) for t in self.tools}
+
+    def call(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
+        """Run one tool. Being turned down is a normal result that the assistant can talk about, never an exception."""
+        started = time.perf_counter()
+        given = {k: v for k, v in (arguments or {}).items() if v is not None}
+        try:
+            self._check(name, given)
+            result = getattr(self._engine, name)(**given)
+        except Refusal as refusal:
+            result = refusal.result()
+        except Exception:
+            log.exception("tool %s failed", name)
+            result = {"status": "error", "say": "I'm having trouble with that right now.",
+                      "next": "Try once more. If it fails again, call request_handoff with reason technical_problem."}
+        self._report(name, given, result, round((time.perf_counter() - started) * 1000, 1))
+        return result
+
+    def _check(self, name: str, arguments: dict[str, Any]) -> None:
+        if name not in self._checks:
+            raise Refusal("unknown_tool", "Let me try that another way.", "Use one of the tools you were given.")
+        problem = next(iter(self._checks[name].iter_errors(arguments)), None)
+        if problem:
+            where = ".".join(map(str, problem.path)) or name
+            raise Refusal("invalid_arguments", "One moment.", f"Fix {where} and call it again: {problem.message[:200]}")
+
+    def _report(self, name: str, arguments: dict[str, Any], result: dict[str, Any], milliseconds: float) -> None:
+        calls = self._engine.calls
+        call = calls.by_reference(arguments.get("call_ref") or result.get("call_ref"))
+        if call and result["status"] in ("refused", "error"):
+            calls.log(call["id"], "system", f"tool_{result['status']}", tool=name, code=result.get("code"))
+        calls.publish({"type": "tool", "call_id": call["id"] if call else None, "tool": name,
+                       "status": result["status"], "milliseconds": milliseconds,
+                       "arguments": {k: v for k, v in arguments.items() if k not in _HIDDEN},
+                       "result": {k: v for k, v in result.items() if k not in _HIDDEN}})

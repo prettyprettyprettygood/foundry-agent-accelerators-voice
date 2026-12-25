@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>Call center</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/caller.css">
+  <script src="/static/theme.js"></script>
+  <script type="module" src="/static/caller.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><h1 id="company">Call center</h1><p class="sub" id="title"></p></div>
+    <nav id="links" aria-label="Pages"></nav>
+  </header>
+  <main data-view="loading">
+    <section id="call" class="panel" aria-labelledby="state">
+      <div id="stage">
+        <canvas id="orb" aria-hidden="true"></canvas>
+        <h2 id="state" tabindex="-1"></h2>
+        <p id="timer" class="mute"></p>
+      </div>
+
+      <div id="idle">
+        <p id="summary"></p>
+        <div class="row">
+          <button type="button" id="start" class="btn primary large">Start call</button>
+          <button type="button" id="start-typing" class="btn large" hidden>Type instead</button>
+        </div>
+        <p id="phone" hidden>or call <a></a></p>
+        <p id="disclosure"></p>
+        <label id="aloud" hidden><input type="checkbox"> Read replies aloud</label>
+        <fieldset id="callers" hidden>
+          <legend>Call as a sample customer</legend>
+          <div></div>
+        </fieldset>
+        <p id="simulated" class="mute" hidden>This is the simulator: replies are scripted, you type instead of talking, and no AI model or Azure
+          resource is used.</p>
+      </div>
+
+      <div id="talk">
+        <div id="dock"></div>
+        <div id="chips" role="group" aria-label="Things to say"></div>
+        <form id="write">
+          <input id="message" aria-label="Message" placeholder="Type a message" maxlength="500" autocomplete="off">
+          <button class="btn" id="send" aria-label="Send"></button>
+        </form>
+        <div id="controls">
+          <button type="button" id="microphone" class="round"></button>
+          <button type="button" id="person" class="round"></button>
+          <button type="button" id="hang-up" class="round"></button>
+        </div>
+      </div>
+
+      <div id="ended"></div>
+    </section>
+
+    <aside id="behind" class="panel" aria-labelledby="behind-title" hidden>
+      <h2 id="behind-title">Behind the call</h2>
+      <p class="mute">What the assistant looks up, what policy decides, and who approved each change. Only demos show this to callers.</p>
+      <div id="steps" tabindex="0" role="region" aria-label="Steps">
+        <ol id="story" class="steps">
+          <li class="step" data-tone="ai"><b>The caller asks for a change</b><p class="note">The assistant finds out what they need. It can ask our system for a change, but it can't make one.</p></li>
+          <li class="step"><b>They enter a code</b><p class="note">On a keypad that only our system reads.</p></li>
+          <li class="step" data-tone="warn"><b>Policy decides</b><p class="note">Allowed, needs an associate, or not allowed. Rules in code make the decision, not the AI model.</p></li>
+          <li class="step" data-tone="ok"><b>The caller says yes</b><p class="note">Nothing changes until they've heard exactly what will happen and agreed to it.</p></li>
+          <li class="step"><b>An associate can take over</b><p class="note">In the same call, with a summary of what's been done so far.</p></li>
+        </ol>
+      </div>
+    </aside>
+  </main>
+  <div id="toasts" role="status"></div>
+</body>
+</html>

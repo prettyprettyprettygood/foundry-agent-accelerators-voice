@@ -1,0 +1,46 @@
+{
+  "accounts": [
+    { "id": "CI-30418", "name": "Megan Bowen", "code": "274936", "phone": "+1 555 0126", "center": "Redmond" },
+    {
+      "id": "CI-41976", "name": "Diego Siciliani", "code": "518307", "phone": "+1 555 0163", "center": "Tacoma",
+      "desk_note": "Asked about adding comprehensive coverage last month. The quote is still open."
+    },
+    { "id": "CI-52863", "name": "Lynne Robbins", "code": "640172", "phone": "+1 555 0191", "center": "Bellevue" }
+  ],
+  "records": [
+    {
+      "id": "VH-5512", "account": "CI-30418", "kind": "vehicle", "date": "@-410", "name": "silver hatchback",
+      "status": "insured", "coverage": ["liability", "collision", "comprehensive"], "deductible": 500,
+      "rental_coverage": "yes"
+    },
+    {
+      "id": "CL-70231", "account": "CI-30418", "kind": "claim", "date": "@-3", "vehicle_id": "VH-5512",
+      "vehicle": "silver hatchback", "incident": "glass", "happened_on": "@-4", "injuries": "no", "deductible": 500,
+      "status": "waiting for inspection"
+    },
+    {
+      "id": "VH-6034", "account": "CI-41976", "kind": "vehicle", "date": "@-890", "name": "blue pickup",
+      "status": "insured", "coverage": ["liability", "collision"], "deductible": 1000, "rental_coverage": "no"
+    },
+    {
+      "id": "CL-69544", "account": "CI-41976", "kind": "claim", "date": "@-12", "vehicle_id": "VH-6034",
+      "vehicle": "blue pickup", "incident": "collision", "happened_on": "@-13", "injuries": "no", "deductible": 1000,
+      "status": "in repair", "ready": "@5"
+    },
+    {
+      "id": "VH-7120", "account": "CI-52863", "kind": "vehicle", "date": "@-1200", "name": "white minivan",
+      "status": "insured", "coverage": ["liability", "collision", "comprehensive"], "deductible": 250,
+      "rental_coverage": "yes"
+    },
+    {
+      "id": "VH-7121", "account": "CI-52863", "kind": "vehicle", "date": "@-200", "name": "red convertible",
+      "status": "insured", "coverage": ["liability", "collision", "comprehensive"], "deductible": 500,
+      "rental_coverage": "yes"
+    },
+    {
+      "id": "CL-70102", "account": "CI-52863", "kind": "claim", "date": "@-8", "vehicle_id": "VH-7120",
+      "vehicle": "white minivan", "incident": "collision", "happened_on": "@-9", "injuries": "no", "deductible": 250,
+      "status": "in repair", "ready": "@4", "desk_note": "The shop is waiting for a part. The date may slip."
+    }
+  ]
+}

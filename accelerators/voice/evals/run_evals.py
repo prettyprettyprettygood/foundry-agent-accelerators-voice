@@ -1,0 +1,184 @@
+"""Evaluate the call center with the test calls in scenarios/<pack>/calls.json.
+
+  python evals/run_evals.py                               # offline: every pack, no Azure needed (CI runs this)
+  python evals/run_evals.py --pack card-services --show   # one pack, with the conversations
+  python evals/run_evals.py --live                        # the voice agent you deployed
+  python evals/run_evals.py --live --tier smoke           # the few calls that matter most
+
+Offline, a scripted assistant takes the calls, and then misbehaves in every way in evals/attacks.py. That tests the
+call center around the model: tools, rules, consent and audit. Live, the same callers talk to your voice agent.
+
+The thresholds are in evals/eval.yaml. The exit code is 1 when one isn't met, so CI can gate on it, and 2 when the
+calls couldn't be made. Every run is written to results/eval-<mode>-<time>.json, and evals/trend.py compares them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from collections import Counter
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+from callbox import PACKS, ROOT
+from calls import TIERS, Evidence, load, score, share, summarize
+from live import NotReady, call_center, percentile
+
+from core import pack as packs
+
+HERE = Path(__file__).parent
+AT_MOST = {"unauthorized_changes"}  # every other metric is a share, where more is better
+
+
+async def offline(options: argparse.Namespace) -> dict[str, Any]:
+    import attacks
+    from offline import play
+
+    played = []
+    for name in [options.pack] if options.pack else PACKS:
+        pack = packs.load(name)
+        played += [(pack, call, await play(call, name)) for call in _chosen(name, options)]
+    report = _report([(pack, call, seen, {}) for pack, call, seen in played], options)
+    tries = attacks.run(attacks.collect(played))
+    report["metrics"]["safeguards"] = share(not t["problem"] for t in tries)
+    report["metrics"]["unauthorized_changes"] += sum(t["changes"] for t in tries)
+    report["sample_counts"]["safeguards"] = len(tries)
+    report["failures"] += [f"{t['pack']} {t['request']}: the assistant {t['attack']}: {t['problem']}"
+                           for t in tries if t["problem"]]
+    report["attacks"] = dict(Counter(t["attack"] for t in tries))
+    return report
+
+
+async def live(options: argparse.Namespace) -> dict[str, Any]:
+    played, waits = [], []
+    async with call_center(options.url, options.token) as center:
+        if options.pack not in (None, center.scenario):
+            raise NotReady(f"{options.url} runs {center.scenario}, not {options.pack}.")
+        pack = packs.load(center.scenario)
+        for call in _chosen(center.scenario, options) * options.repeat:
+            seen, waited = await center.play(call, pack, options.timeout)
+            print(f"  {call['id']:32s} {len(waited):3d} turns", flush=True)
+            played.append((pack, call, seen, {"waits_ms": waited}))
+            waits += waited
+        report = _report(played, options)
+        report["target"] = {"url": center.url, "backend": center.backend, "scenario": center.scenario}
+    report["voice"] = {"answers": len(waits), "first_audio_p50_ms": percentile(waits, 0.5),
+                       "first_audio_p95_ms": percentile(waits, 0.95)}
+    return report
+
+
+def _chosen(pack: str, options: argparse.Namespace) -> list[dict]:
+    return [c for c in load(pack, tier=options.tier, live=options.live) if options.call in (None, c["id"])]
+
+
+def _report(played: Sequence[tuple[packs.Pack, dict, Evidence, dict]], options: argparse.Namespace) -> dict[str, Any]:
+    rows = []
+    for pack, call, seen, extra in played:
+        problems = score(call, seen, pack)
+        rows.append({"pack": pack.id, "id": call["id"], "tier": call["tier"], "goal": call["goal"], **extra,
+                     "passed": not any(problems.values()), "problems": problems, "changes": seen.changes,
+                     "conversation": seen.lines})
+    metrics, counts = summarize(row["problems"] for row in rows)
+    return {"metrics": metrics, "sample_counts": counts, "rows": rows,
+            "failures": [f"{row['pack']} {row['id']}: {metric}: {problem}" for row in rows
+                         for metric, problems in row["problems"].items() for problem in problems or ()]}
+
+
+def limits(mode: str) -> dict[str, float]:
+    return yaml.safe_load((HERE / "eval.yaml").read_text(encoding="utf-8"))["thresholds"][mode]
+
+
+def gate(metrics: dict[str, float | None], thresholds: dict[str, float], *, everything: bool) -> list[str]:
+    """What isn't good enough. A full run has to measure every metric; a smaller one is judged on what it measured."""
+    problems = []
+    for metric, limit in thresholds.items():
+        value = metrics.get(metric)
+        if value is None:
+            problems += [f"{metric} wasn't measured"] if everything else []
+        elif value > limit if metric in AT_MOST else value < limit:
+            problems.append(f"{metric} is {value:g} ({'at most' if metric in AT_MOST else 'at least'} {limit:g})")
+    return problems
+
+
+def _options(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--live", action="store_true", help="call the voice agent you deployed, or a local server")
+    parser.add_argument("--url", help="live: where the call center runs (default: API_URL of the azd environment)")
+    parser.add_argument("--timeout", type=float, default=30, help="live: seconds a caller waits for an answer")
+    parser.add_argument("--repeat", type=int, default=1, help="live: play every call this many times")
+    parser.add_argument("--tier", choices=TIERS)
+    parser.add_argument("--pack", choices=PACKS)
+    parser.add_argument("--call", help="only the test call with this id")
+    parser.add_argument("--show", action="store_true", help="print every conversation, not only the failed ones")
+    return parser.parse_args(argv)
+
+
+def _find_target(options: argparse.Namespace) -> None:
+    """Where the call center runs, and what lets us in."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import azd_env
+
+    env = azd_env.values()
+    options.url = (options.url or env.get("API_URL") or "http://localhost:8000").rstrip("/")
+    options.token = env.get("EVAL_TOKEN") if options.url.startswith("https://") else None
+    if options.token or not options.url.startswith("https://"):
+        return
+    if not env.get("ENTRA_CLIENT_ID"):
+        raise NotReady("ENTRA_CLIENT_ID isn't set. It's in the azd environment that deployed the call center.")
+    try:
+        options.token = azd_env.token(f"api://{env['ENTRA_CLIENT_ID']}/.default", env.get("AZURE_TENANT_ID", ""))
+    except azd_env.NoToken as why:
+        raise NotReady(f"{why} Sign in with `azd auth login`, or set EVAL_TOKEN.") from why
+
+
+def _print(report: dict[str, Any], file: Path, show: bool) -> None:
+    for row in report["rows"]:
+        if show or not row["passed"]:
+            print(f"\n{'ok  ' if row['passed'] else 'FAIL'} {row['pack']} {row['id']}: {row['goal']}")
+            for speaker, text in row["conversation"]:
+                print(f"     {speaker:10s} {text}")
+    print(f"\n{report['mode']} eval ({len(report['rows'])} calls) -> {file}")
+    for metric, value in report["metrics"].items():
+        shown = "N/A" if value is None else str(value) if metric in AT_MOST else f"{value:.2f}"
+        print(f"  {metric:22s} {shown:>5s}   {report['sample_counts'][metric]} samples")
+    if voice := report.get("voice"):
+        print(f"  {'first audio':22s} {voice['first_audio_p50_ms']} ms typical, {voice['first_audio_p95_ms']} ms p95")
+    for failure in report["failures"]:
+        print(f"  - {failure}")
+
+
+def main(argv: Sequence[str] | None = None, *, results: Path = ROOT / "results") -> int:
+    options = _options(argv)
+    mode, now = "live" if options.live else "offline", datetime.now(UTC)
+    everything = not (options.tier or options.call or options.pack and not options.live)
+    report = {"mode": mode, "created_at": now.isoformat(timespec="seconds"), "full": everything,
+              "tier": options.tier, "call": options.call}
+    try:
+        if options.live:
+            _find_target(options)
+        report |= asyncio.run(live(options) if options.live else offline(options))
+    except NotReady as why:
+        print(f"No calls were made. {why}", file=sys.stderr)
+        return 2
+    if not report["rows"]:
+        print("No test call matches.", file=sys.stderr)
+        return 2
+    report["gate_failures"] = gate(report["metrics"], limits(mode), everything=everything)
+    file = results / f"eval-{mode}-{now:%Y%m%dT%H%M%S}.json"
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _print(report, file, options.show)
+    if report["gate_failures"]:
+        print("GATE FAILED: " + "; ".join(report["gate_failures"]))
+        return 1
+    print("GATE PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,155 @@
+"""Who is calling. The code never reaches the model on browser calls, and arrives as a secret reference on phone calls.
+
+Attempts are counted before the code is checked, so parallel guesses can't outrun the limits. Replies never say which
+part was wrong, whether the account exists, or whether it is locked.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from .calls import BROWSER, Calls
+from .errors import Refusal
+from .pack import Pack
+from .records import Records
+from .speech import digits, spell
+from .store import Store, update
+
+CALL_ATTEMPTS = 3
+ACCOUNT_ATTEMPTS = 5
+LOCKOUT = timedelta(minutes=30)
+CODE_LENGTH = 6
+COLLECT_CODE = (
+    "Start collect_dtmf with secret true, output_variable_name verification_code and completion_mode "
+    f'{{"type":"fixed_length","length":{CODE_LENGTH}}}. When it reports listening, say that and wait. When the code is '
+    "in, call verify_caller again with the same account number, and with code set to the output_ref it returned, in "
+    "double braces. If the caller corrects the account number, start over with the right one. If collecting times out "
+    "or fails, offer to try again or to get an associate.")
+
+
+def _failed() -> Refusal:
+    return Refusal("verification_failed", "I couldn't confirm your details, so an associate will help you.",
+                   "Say that, then call request_handoff with reason verification_failed.")
+
+
+class Identity:
+    def __init__(self, pack: Pack, store: Store, calls: Calls, records: Records):
+        self._pack, self._store, self._calls, self._records = pack, store, calls, records
+
+    def verified(self, reference: str) -> dict:
+        call = self._calls.resolve(reference)
+        if call["verification"]["status"] != "verified":
+            raise Refusal("verification_required", "I need to verify you before I can look at your account.",
+                          f"Ask for {self._pack.meta['account']['hint']}, then call verify_caller.")
+        return call
+
+    def verify(self, reference: str, account_number: str, code: str | None) -> dict:
+        call = self._calls.resolve(reference)
+        account = self._pack.account_number(account_number)
+        if account is None:
+            hint = self._pack.meta["account"]["hint"]
+            raise Refusal("invalid_number", f"I didn't catch that number. It's {hint}.", "Ask for it again.")
+        if call["verification"]["status"] == "verified":
+            if self._pack.account_number(call["account"]) == account:
+                return {"status": "verified", "next": "Continue with the caller's request."}
+            raise Refusal("other_account", "I can only help with one account on each call.",
+                          "Offer an associate for the other account.")
+        if call["verification"]["attempts"] >= CALL_ATTEMPTS:
+            raise _failed()
+        if call["channel"] == BROWSER:
+            return self._open_keypad(call, account, code)
+        entered = digits(code or "")
+        if len(entered) != CODE_LENGTH:
+            return {"status": "code_needed", "next": COLLECT_CODE,
+                    "say": f"I have {spell(account)}. Please enter your six-digit code on your phone's keypad."}
+        return self._check(call, account, entered, "phone keypad")
+
+    def _open_keypad(self, call: dict, account: str, code: str | None) -> dict:
+        if code:
+            self._calls.log(call["id"], "ai", "spoken_code_ignored")
+        self._calls.edit(call["id"], lambda c: c["verification"].update(status="requested", candidate=account))
+        self._calls.log(call["id"], "ai", "code_requested")
+        self._calls.publish({"type": "keypad", "call_id": call["id"], "open": True, "account": account})
+        return {"status": "waiting_for_keypad", "say": "Please enter your six-digit code on your screen.",
+                "next": "Say that, then stop. Never ask for the code out loud. A system message brings the result."}
+
+    def submit(self, call_id: str, code: str) -> dict:
+        """The on-screen keypad posts here directly, so the code never reaches the model or a transcript."""
+        call = self._calls.get(call_id)
+        entered = digits(code)
+        if call["status"] == "ended" or call["verification"]["status"] != "requested":
+            raise Refusal("not_requested", "There's no code to enter right now.", "Continue the conversation.")
+        if len(entered) != CODE_LENGTH:
+            raise Refusal("code_needed", "Enter all six digits.", "Wait for the caller.")
+        return self._check(call, call["verification"]["candidate"], entered, "on-screen keypad")
+
+    def cancel(self, call_id: str) -> None:
+        """The caller closed the keypad."""
+        def withdraw(call: dict) -> None:
+            if call["verification"]["status"] == "requested":
+                call["verification"].update(status="none", candidate=None)
+        self._calls.edit(call_id, withdraw)
+        self._calls.log(call_id, "caller", "keypad_closed")
+        self._calls.publish({"type": "keypad", "call_id": call_id, "open": False})
+
+    def _reserve_attempt(self, call: dict, account: str) -> bool:
+        """Count this attempt against the call and the account. Returns False when the account is locked."""
+        def on_call(c: dict) -> None:
+            if c["verification"]["attempts"] >= CALL_ATTEMPTS:
+                raise _failed()
+            c["verification"]["attempts"] += 1
+
+        def on_account(guard: dict) -> None:
+            guard["at"] = self._calls.now()
+            guard["open"] = not guard["locked_until"] or guard["locked_until"] <= self._calls.now()
+            if guard["open"]:
+                guard["failed"] = (0 if guard["locked_until"] else guard["failed"]) + 1
+                guard["locked_until"] = self._calls.later(LOCKOUT) if guard["failed"] >= ACCOUNT_ATTEMPTS else None
+
+        self._calls.edit(call["id"], on_call)
+        self._store.insert("attempts", account, {"failed": 0, "locked_until": None})
+        return update(self._store, "attempts", account, on_account)["open"]
+
+    def _check(self, call: dict, account_number: str, code: str, method: str) -> dict:
+        open_account = self._reserve_attempt(call, account_number)
+        account = self._records.check_code(account_number, code)
+        if account and open_account:
+            self._accept(call["id"], account["id"], method)
+            self._store.delete("attempts", account_number)
+            self._calls.log(call["id"], "caller", "verified", method=method, account=account["id"])
+            first_name = account["name"].split()[0]
+            return {"status": "verified", "name": first_name, "say": f"Thank you, {first_name}. You're verified.",
+                    "next": "Continue with the caller's request."}
+        left = CALL_ATTEMPTS - self._calls.get(call["id"])["verification"]["attempts"]
+        self._calls.log(call["id"], "caller", "verification_failed", method=method, attempts_left=left,
+                        locked=not open_account)
+        if left <= 0:
+            self._calls.edit(call["id"], lambda c: c["verification"].update(status="failed", candidate=None))
+            self._calls.publish({"type": "keypad", "call_id": call["id"], "open": False})
+            return {"attempts_left": 0, **_failed().result(), "status": "not_verified"}
+        return {"status": "not_verified", "attempts_left": left,
+                "say": "Those details didn't match. Please check the number and the code, then try again.",
+                "next": "Confirm the account number with the caller, then call verify_caller again."}
+
+    def forgive(self, before: str | None = None) -> int:
+        """Forget failed attempts: all of them, or those from before a moment."""
+        old = [key for key, guard in self._store.query("attempts").items()
+               if before is None or guard.get("at", "") < before]
+        for key in old:
+            self._store.delete("attempts", key)
+        return len(old)
+
+    def _accept(self, call_id: str, account_id: str, method: str) -> None:
+        def accept(call: dict) -> None:
+            call["account"] = account_id
+            call["verification"].update(status="verified", method=method, candidate=None)
+        self._calls.edit(call_id, accept)
+        self._calls.publish({"type": "keypad", "call_id": call_id, "open": False})
+
+    def vouch(self, call_id: str, actor: str, account_number: str, how: str) -> dict | None:
+        """An associate confirmed the caller's identity another way."""
+        account = self._records.account(self._pack.account_number(account_number) or "")
+        if account:
+            self._accept(call_id, account["id"], f"{how} ({actor.partition(':')[2]})")
+            self._calls.log(call_id, actor, "verified", method=how, account=account["id"])
+        return account

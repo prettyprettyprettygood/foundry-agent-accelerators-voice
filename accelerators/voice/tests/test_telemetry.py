@@ -1,0 +1,73 @@
+"""Live events, and the metrics and traces that come from them."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+
+from fastapi.testclient import TestClient
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from app import create_app
+from config import Config
+from core.events import BACKLOG, Hub
+from core.telemetry import Meters, trace_requests
+
+
+async def test_events_from_worker_threads_reach_the_pages_that_want_them():
+    hub = Hub()
+    hub.publish({"type": "lost"})  # nobody is attached yet
+    hub.attach(asyncio.get_running_loop())
+    with hub.subscribe(lambda event: event["type"] == "wanted") as events:
+        worker = threading.Thread(target=lambda: [hub.publish({"type": kind}) for kind in ("other", "wanted")])
+        worker.start()
+        assert await asyncio.wait_for(anext(aiter(events)), 2) == {"type": "wanted"}
+        worker.join()
+
+
+async def test_a_page_that_falls_behind_is_told_to_read_again():
+    hub = Hub()
+    hub.attach(asyncio.get_running_loop())
+    with hub.subscribe() as events:
+        for number in range(BACKLOG + 2):
+            hub.publish({"type": "activity", "number": number})
+        await asyncio.sleep(0.05)
+        reading = aiter(events)
+        assert await anext(reading) == {"type": "refresh"}
+        assert await anext(reading) == {"type": "activity", "number": BACKLOG + 1}
+
+
+def test_metrics_say_what_happened_and_nothing_about_who(center):
+    reader = InMemoryMetricReader()
+    meters = Meters(lambda: 3, provider=MeterProvider([reader]))
+    caller = center.verified_call()
+    caller.agrees_to(caller.tool("propose_action", action="cancel_order", record_id="SO-48215"))
+    caller.tool("request_handoff", reason="caller_request", summary="Casey wants to talk about boots.")
+    center.engine.end_call(caller.id, "caller hung up", metrics={"first_audio_ms": [700, 900], "tokens": {"x": 5}})
+    for event in center.events:
+        meters.record(event)
+    data = reader.get_metrics_data()
+    found = {metric.name: metric.data.data_points for scope in data.resource_metrics[0].scope_metrics
+             for metric in scope.metrics}
+    assert found["voice.live_calls"][0].value == 3
+    assert found["voice.first_audio"][0].count == 2 and found["voice.tokens"][0].value == 5
+    done = {tuple(sorted(point.attributes.items())): point.value for point in found["voice.actions"]}
+    assert done[(("action", "cancel_order"), ("status", "executed"))] == 1
+    everything = str([point.attributes for points in found.values() for point in points])
+    assert not any(private in everything for private in ("Casey", "AW-10427", "48215", "boots", caller.id, caller.ref))
+
+
+def test_requests_are_traced_but_call_sockets_are_not():
+    spans, provider = InMemorySpanExporter(), TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(spans))
+    app = create_app(Config())
+    trace_requests(app, provider)
+    with TestClient(app, base_url="http://localhost") as client:
+        assert client.get("/api/config").status_code == 200
+        with client.websocket_connect("ws://localhost/ws/call", headers={"origin": "http://localhost"}) as page:
+            page.receive_json()
+    assert [span.name for span in spans.get_finished_spans()] == ["GET /api/config"]

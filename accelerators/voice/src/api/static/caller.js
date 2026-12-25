@@ -1,0 +1,341 @@
+/** The caller's page: start a call, talk or type, enter the code, agree to changes, and read what everyone says. */
+
+import { api, connect } from "./api.js";
+import { microphoneButton, Sound } from "./audio.js";
+import { Captions } from "./captions.js";
+import { Keypad, question, receipt } from "./cards.js";
+import { $, attempt, button, clock, grouped, h, icon, pageLinks } from "./dom.js";
+import { Orb } from "./orb.js";
+import { Reader } from "./reader.js";
+import { Steps } from "./steps.js";
+
+const page = $("main");
+const precise = matchMedia("(pointer: fine)");  // a mouse, so there's most likely a keyboard as well
+
+let setup;
+let customer = null;  // the sample customer who is calling, in demos
+let call = null;
+
+class Call {
+  status = { stage: "connecting", associate: null, on_the_line: false, assistant: false };
+  sound = new Sound((pcm) => this.line?.audio(pcm));
+  writing = false;    // the simulator is in the middle of a line
+  working = false;    // an answer is on its way
+  over = false;
+  receipts = new Map();
+  question = null;
+  early = [];         // what the caller did before the line was open
+  startedAt = Date.now();
+
+  /** `aloud` is the simulator's voice, which is the browser's own. */
+  constructor(aloud) {
+    this.reader = aloud ? new Reader() : null;
+    this.captions = new Captions({ assistant: setup.assistant, caller: "You", associate: "Associate" }, "caller");
+    this.keypad = new Keypad({ onCode: (code) => this.send("code", { code }), onCancel: () => this.send("keypad_cancel") });
+    this.steps = new Steps(setup);
+    $("#talk").before(this.captions.list, this.captions.spoken);
+    $("#dock").replaceChildren(this.keypad.element);
+    $("#steps").replaceChildren(this.steps.element);
+  }
+
+  // ---- starting and ending -------------------------------------------------------------------------------------------
+
+  /** Must run straight from a click: browsers only let a page make sound, or ask for the microphone, after one. */
+  async start(talking) {
+    this.talking = talking;
+    // The simulator is silent, but an associate who joins isn't.
+    const opening = talking || !setup.speaks ? this.sound.open({ microphone: talking }) : null;
+    this.keepAwake();
+    await opening;
+    if (this.over) return;
+    this.captions.announce = !this.audible;
+    this.line = connect("/call", {
+      opened: () => {
+        this.send("sound", { on: this.audible });
+        this.early.splice(0).forEach((message) => this.send(...message));
+      },
+      audio: (pcm) => this.sound.play(pcm, this.status.stage === "associate"),
+      flush: () => this.hush(),
+      closed: () => this.finish("The connection was lost."),
+      ended: ({ text }) => this.finish(text),
+      call: ({ started_at: started }) => { this.steps.started = started; },
+      status: (status) => this.change(status),
+      working: ({ on }) => { this.working = on; },
+      caption: (line) => this.caption(line),
+      notice: ({ text }) => this.captions.note(text),
+      keypad: (keypad) => this.enter(keypad),
+      proposal: ({ proposal }) => this.decide(proposal),
+      behind: ({ event }) => this.explain(event),
+    });
+  }
+
+  get audible() {
+    return this.sound.speaker !== null && (setup.speaks || this.sound.microphone !== null);
+  }
+
+  async keepAwake() {
+    this.awake = await navigator.wakeLock?.request("screen").catch(() => null);
+    if (this.over) this.awake?.release();
+  }
+
+  finish(text) {
+    if (this.over) return;
+    this.over = true;
+    this.hush();
+    this.sound.close();
+    this.awake?.release();
+    this.line?.close();
+    this.duration = (Date.now() - this.startedAt) / 1000;
+    showEnd(text, [...this.receipts.values()]);
+  }
+
+  // ---- what the caller does --------------------------------------------------------------------------------------------
+
+  send(type, fields) {
+    if (!this.line?.send(type, fields)) this.early.push([type, fields]);
+  }
+
+  hangUp() {
+    this.send("hang_up");
+    setTimeout(() => this.finish("The call has ended."), this.line ? 2000 : 0);  // in case nobody answers
+  }
+
+  async toggleMicrophone() {
+    if (this.sound.microphone) return this.sound.toggleMute();
+    await this.sound.open({ microphone: true });
+    this.captions.announce = !this.audible;
+    this.send("sound", { on: this.audible });
+  }
+
+  // ---- what the call center sends --------------------------------------------------------------------------------------
+
+  change(status) {
+    const before = this.status;
+    this.status = status;
+    if (status.stage === "associate" && before.stage !== "associate") this.hush();
+    if (status.on_the_line && !before.on_the_line) this.captions.note(`${status.associate} joined the call.`);
+    if (status.associate) this.captions.names.associate = status.associate;
+    if (status.stage === "waiting" && before.stage !== "waiting" && isStaff()) this.captions.note(
+      "This is a demo, so you can be the associate too. ", h("a", { href: "/desk", target: "voice/desk" }, "Open the desk"),
+      " and take this call. Wear headphones, or the two pages will hear each other.");
+  }
+
+  caption(line) {
+    this.captions.show(line);
+    if (line.speaker !== "assistant") return;
+    this.writing = !line.final;
+    this.reader?.follow(line);
+  }
+
+  hush() {
+    this.sound.flush();
+    this.reader?.stop();
+  }
+
+  enter({ open, account, error }) {
+    if (open) {
+      const digits = (text) => text.replaceAll("-", "");
+      const sample = setup.demo?.callers.find((each) => account && digits(each.id) === account);
+      if (account) this.example = sample?.code;
+      this.keypad.show({ account: sample?.id ?? account, error, example: this.example });
+    } else {
+      if (error) this.captions.note(error);
+      if (this.keypad.hide()) focusOnTalking();
+    }
+    refresh();
+  }
+
+  decide(proposal) {
+    const { id, status, label } = proposal;
+    if (status === "awaiting_confirmation") {
+      this.question?.remove();
+      this.question = question(proposal, (kind) => {
+        focusOnTalking();
+        this.send(kind, { proposal_id: id });
+      });
+      this.question.dataset.id = id;
+      $("#dock").append(this.question);
+    } else if (this.question?.dataset.id === id) {
+      const focused = this.question.contains(document.activeElement);
+      this.question.remove();
+      this.question = null;
+      if (focused) focusOnTalking();
+    }
+    if (status === "executed" && !this.receipts.has(id)) {
+      this.receipts.set(id, proposal);
+      this.captions.insert(receipt(proposal));
+      this.captions.say(`${label}: done. Reference ${grouped(proposal.reference)}`);
+    }
+    if (status === "needs_associate") this.captions.note(`An associate has to approve this: ${label}`);
+    refresh();
+  }
+
+  explain(event) {
+    const steps = $("#steps"), following = steps.scrollHeight - steps.scrollTop - steps.clientHeight < 80;
+    this.steps.add(event);
+    if (following) steps.scrollTop = steps.scrollHeight;
+  }
+
+  // ---- who has the floor -----------------------------------------------------------------------------------------------
+
+  get speaking() {
+    return this.sound.playing || this.writing || (this.reader?.speaking ?? false);
+  }
+
+  /** The orb's color, and the words under it. */
+  floor() {
+    const { stage, associate, on_the_line: here } = this.status;
+    if (stage === "associate") return here ? ["person", `You're talking with ${associate}`] : ["wait", `${associate} is joining the call`];
+    if (this.speaking) return ["speak", `${setup.assistant} is speaking`];
+    if (this.working) return ["think", "One moment"];
+    if (this.keypad.open) return ["listen", "Enter your code"];
+    if (stage === "waiting") return ["wait", "An associate is on the way"];
+    if (stage === "connecting") return ["think", this.line ? "Connecting" : "Allow the microphone to start"];
+    if (!this.sound.microphone) return ["listen", "Your turn"];
+    return ["listen", this.sound.muted ? "You're muted" : "Listening"];
+  }
+
+  /** What moves the orb. The simulator has no sound to measure, so it gets a made-up level. */
+  level() {
+    if (this.writing && !this.sound.playing) return 0.3 + 0.2 * Math.sin(performance.now() / 90) * Math.sin(performance.now() / 370);
+    return this.sound.level();
+  }
+}
+
+// ---- the page around a call --------------------------------------------------------------------------------------------
+
+const isStaff = () => setup.demo !== null && setup.roles.length > 0;
+
+/** Put the cursor where the caller goes on: the text box if they type, otherwise the microphone button. */
+function focusOnTalking() {
+  if (!call.sound.microphone && precise.matches) $("#message").focus();
+  else $("#microphone").focus();
+}
+
+async function begin(talking) {
+  call?.captions.list.remove();
+  call?.captions.spoken.remove();
+  call = new Call(!setup.speaks && $("#aloud input").checked);
+  page.dataset.view = "call";
+  fillChips();
+  refresh();
+  await call.start(talking);
+  if (!call.over) focusOnTalking();
+}
+
+function showIdle() {
+  call?.captions.list.remove();
+  call?.captions.spoken.remove();
+  call = null;
+  page.dataset.view = "idle";
+  $("#state").textContent = `Talk to ${setup.assistant}`;
+  $("#steps").replaceChildren(story);
+}
+
+function showEnd(text, receipts) {
+  page.dataset.view = "ended";
+  $("#ended").replaceChildren(h("p", {}, text), ...receipts.map(receipt), h("div", { class: "row" },
+    button("Call again", () => begin(call.talking), { look: "primary", shape: "phone" }),
+    button("Back", showIdle)));
+  refresh();
+  $("#state").focus();
+}
+
+function say(text) {
+  if (text.trim()) call.send("text", { text: text.trim() });
+}
+
+/** In demos, one click says something worth trying as this customer. */
+function fillChips() {
+  const lines = customer ? [`My account number is ${customer.id}`, ...customer.try, ...setup.demo.suggestions] : [];
+  $("#chips").replaceChildren(...lines.map((line) => {
+    const chip = h("button", { type: "button", class: "pill", onclick: () => {
+      say(line);
+      chip.remove();
+    } }, line);
+    return chip;
+  }));
+}
+
+function round(element, shape, label, extra = "") {
+  const key = `${shape} ${label}`;
+  if (element.dataset.shows === key) return;
+  element.dataset.shows = key;
+  element.replaceChildren(h("span", { class: extra }, icon(shape)), label);
+}
+
+/** Runs a few times a second during a call. Everything that depends on more than one message is worked out here. */
+function refresh() {
+  if (!call) return;
+  const [mood, words] = call.over ? ["over", "Call ended"] : call.floor();
+  orb.mood = mood;
+  if ($("#state").textContent !== words) $("#state").textContent = words;
+  $("#timer").textContent = clock(call.over ? call.duration : (Date.now() - call.startedAt) / 1000);
+
+  const people = call.status.stage === "associate";
+  const { shape, label } = microphoneButton(call.sound);
+  $("#microphone").hidden = !setup.speaks && !people;
+  round($("#microphone"), shape, label, people && !call.sound.microphone ? "wanted" : call.sound.muted ? "on" : "");
+  $("#person").hidden = !["connecting", "assistant"].includes(call.status.stage);
+  $("#chips").hidden = call.status.stage !== "assistant" || call.keypad.open || call.question !== null;
+}
+
+async function open() {
+  try {
+    setup = await api("GET", "/config");
+  } catch (error) {
+    page.replaceChildren(h("section", { class: "panel broken" }, h("p", {}, error.message),
+      button("Try again", () => location.reload(), { look: "primary" })));
+    page.dataset.view = "broken";
+    return;
+  }
+  const { company, title, assistant, summary, speaks, demo, phone_number: phone, roles } = setup;
+  document.title = `${company}: talk to ${assistant}`;
+  $("#company").textContent = company;
+  $("#title").textContent = title;
+  $("#summary").textContent = summary;
+  $("#start").prepend(icon("phone"));
+  $("#start-typing").prepend(icon("keyboard"));
+  $("#start-typing").hidden = !speaks;
+  $("#send").append(icon("send"));
+  round($("#person"), "person", "Talk to a person");
+  round($("#hang-up"), "hangUp", "Hang up", "end");
+  if (phone) Object.assign($("#phone a"), { href: `tel:${phone}`, textContent: phone });
+  $("#phone").hidden = !phone;
+  $("#disclosure").textContent = `${assistant} is a virtual assistant, not a person. An associate can join the call, and a supervisor `
+    + `can read along. ${setup.keeps_transcripts ? "We keep a written transcript." : "The call isn't recorded."}`;
+  $("#simulated").hidden = speaks;
+  if (!speaks && window.speechSynthesis) {
+    const offer = () => { $("#aloud").hidden = !Reader.voice(); };
+    speechSynthesis.addEventListener("voiceschanged", offer);
+    offer();
+  }
+  if (demo) offerCustomers(demo.callers);
+  page.toggleAttribute("data-demo", demo !== null);
+  $("#behind").hidden = demo === null;
+  if (roles.length) pageLinks(["/", "/desk", ...(roles.includes("Supervisor") ? ["/supervisor"] : [])]);
+  showIdle();
+}
+
+function offerCustomers(callers) {
+  [customer] = callers;
+  $("#callers").hidden = false;
+  $("#callers div").replaceChildren(...callers.map((each) => h("label", { class: "customer" },
+    h("input", { type: "radio", name: "customer", class: "unseen", checked: each === customer, onchange: () => { customer = each; } }),
+    h("b", {}, each.name), h("span", { class: "mute" }, each.id), h("span", {}, each.about))));
+}
+
+const story = $("#story");
+const orb = new Orb($("#orb"), () => (call && !call.over ? call.level() : 0));
+$("#start").onclick = () => begin(setup.speaks);
+$("#start-typing").onclick = () => begin(false);
+$("#microphone").onclick = () => attempt(() => call.toggleMicrophone(), $("#microphone"));
+$("#person").onclick = () => call.send("person");
+$("#hang-up").onclick = () => call.hangUp();
+$("#write").onsubmit = (event) => {
+  event.preventDefault();
+  say($("#message").value);
+  $("#message").value = "";
+};
+setInterval(refresh, 150);
+open();

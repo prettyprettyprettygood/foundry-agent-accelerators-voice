@@ -1,0 +1,173 @@
+"""The assistant's tools and the life of a call. Everything the model can do goes through one of these methods.
+
+Nothing here trusts the model. Each tool call carries a reference that maps to server-side state, so the model can't
+name a different caller, skip verification or change a record the rules don't allow.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from .actions import NEEDS_PERSON, NOT_ELIGIBLE, Actions
+from .calls import BROWSER, PHONE, Calls, call_seconds
+from .errors import Refusal
+from .handoff import ON_THE_WAY, WAITING, Handoffs
+from .identity import Identity
+from .pack import Pack
+from .records import Records
+from .settings import Settings
+from .speech import listed
+from .store import Store
+
+OUTCOMES = ("resolved", "partly_resolved", "not_resolved")
+
+
+class Engine:
+    def __init__(self, pack: Pack, store: Store, *, records: Records | None = None,
+                 clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+                 publish: Callable[[dict[str, Any]], None] = lambda event: None, phone: bool = True,
+                 transfer_target: str = ""):
+        self.pack, self.phone = pack, phone
+        self.calls = Calls(pack.id, store, clock, publish)
+        self.records = records or Records(store, lambda: clock().date())
+        self.settings = Settings(pack, store, self.calls.now)
+        self.identity = Identity(pack, store, self.calls, self.records)
+        self.actions = Actions(pack, store, self.calls, self.records, self.settings)
+        self.handoffs = Handoffs(pack, store, self.calls, transfer_target)
+
+    def seed(self) -> None:
+        self.records.seed(*self.pack.seed())
+
+    def reset_demo(self) -> None:
+        """Put the sample data back, drop the callbacks, and let locked accounts try again."""
+        self.records.reset(*self.pack.seed())
+        self.handoffs.drop_callbacks()
+        self.identity.forgive()
+        self.calls.publish({"type": "refresh"})
+
+    def end_call(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None) -> None:
+        """The caller hung up, or the line dropped."""
+        if not self.calls.close(call_id, reason, metrics=metrics, at=at):
+            return
+        call = self.calls.get(call_id)
+        self.handoffs.caller_left(call, has_number=self.can_call_back(call))
+        self.calls.log(call_id, "system", "call_ended", reason=reason, outcome=call["outcome"])
+        self.calls.publish({"type": "ended", "call_id": call_id, "channel": call["channel"], "reason": reason,
+                            "seconds": call_seconds(call), "metrics": call["metrics"]})
+
+    def can_call_back(self, call: dict) -> bool:
+        """We know who they are, and there's a number on their account."""
+        account = self.records.account(call["account"]) if call["account"] else None
+        return bool(account and account.get("phone"))
+
+    # ---- tools -----------------------------------------------------------------------------------------------------
+
+    def begin_call(self, call_ref: str | None = None) -> dict:
+        """Phone calls start here. Browser calls already have a reference and get the same one back."""
+        call, reference = self.calls.by_reference(call_ref), call_ref
+        if call is None or call["status"] == "ended":
+            if not self.phone:
+                raise Refusal("unknown_call", "I'm having trouble with this call. Please try again in a moment.",
+                              "Say that, then call end_conversation.")
+            call, reference = self.calls.open(PHONE, "foundry")
+        if not self.settings.current()["ai_calls"]:
+            return {"status": "people_only", "call_ref": reference, "say": "I'll get you to one of our associates.",
+                    "next": "Say that, then call request_handoff with reason caller_request."}
+        return {"status": "ok", "call_ref": reference, "verified": call["verification"]["status"] == "verified",
+                "next": "Pass call_ref to every other tool. Continue with what the caller asked."}
+
+    def verify_caller(self, call_ref: str, account_number: str, code: str | None = None) -> dict:
+        return self.identity.verify(call_ref, account_number, code)
+
+    def search_policy(self, call_ref: str, question: str) -> dict:
+        call = self.calls.resolve(call_ref)
+        found = self.pack.knowledge.search(question)
+        sections = [p["section"] for p in found]
+        self.calls.edit(call["id"], lambda c: c.update(policy=sorted({*c["policy"], *sections})))
+        self.calls.log(call["id"], "ai", "policy_searched", question=question[:200], sections=sections)
+        if not found:
+            return {"status": "nothing_found", "say": "I don't have a policy that covers that.",
+                    "next": "Say so plainly and offer an associate. Don't guess."}
+        return {"status": "ok", "passages": [{k: p[k] for k in ("section", "title", "text")} for p in found],
+                "next": "Answer in one or two short sentences, using only these passages. Don't read section numbers."}
+
+    def lookup_records(self, call_ref: str, record_id: str | None = None) -> dict:
+        call = self.identity.verified(call_ref)
+        everything = self.records.all(call["account"])
+        if record_id:
+            found = self.records.find(call["account"], record_id)
+            if found is None:
+                self.calls.log(call["id"], "ai", "record_not_found", record=str(record_id)[:40])
+                raise Refusal("not_found", "I can't find that number on your account.",
+                              "Ask for it again, or call lookup_records without record_id to list what's there.")
+            chosen = [found]
+        else:
+            chosen = sorted(everything, key=lambda r: str(r.get("date", "")), reverse=True)[:5]
+        context = self.actions.context(everything)
+        ids = [r["id"] for r in chosen]
+        if len(ids) == 1:  # a list of everything doesn't say what the call is about
+            self.calls.edit(call["id"], lambda c: c.update(records=sorted({*c["records"], *ids})))
+        self.calls.log(call["id"], "ai", "records_read", records=ids)
+        return {"status": "ok", "today": context.today.isoformat(), "weekday": f"{context.today:%A}",
+                "records": [{"record_id": r["id"], "kind": r["kind"], "facts": self.pack.facts(r),
+                             "summary": self.pack.rules.summarize(r, context)} for r in chosen],
+                "next": "Tell the caller only what they asked about. Say identifiers one character at a time."}
+
+    def propose_action(self, call_ref: str, action: str, record_id: str, details: dict | None = None) -> dict:
+        return self.actions.propose(self.identity.verified(call_ref), action, record_id, details)
+
+    def confirm_action(self, call_ref: str, proposal_id: str) -> dict:
+        return self.actions.confirm(self.identity.verified(call_ref), proposal_id)
+
+    def request_handoff(self, call_ref: str, reason: str, summary: str, callback_number: str | None = None) -> dict:
+        call = self.calls.resolve(call_ref)
+        ticket = self.hand_off(call["id"], reason, summary, "ai", callback_number)
+        result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons[ticket["reason"]].get("say")
+        first = f"{first} " if first else ""
+        if call["channel"] == BROWSER:
+            return {**result, "say": f"{first}{ON_THE_WAY}",
+                    "next": "Say that, then stop. An associate joins this same call."}
+        number = self._callback_step(call, ticket)
+        if ticket["status"] == WAITING:
+            return {**result, "say": f"{first}I'm transferring you to an associate now.",
+                    "next": f"Say that, then use the transfer tool with target {self.handoffs.transfer_target}. "
+                            "Never say it worked before it has. If the result is uncertain, say you can't tell yet, "
+                            "and don't start another transfer. If nobody answers, say an associate will call back. "
+                            f"{number}"}
+        return {**result, "say": f"{first}I've passed this to an associate, who will call you back.",
+                "next": f"Say that. {number} When they need nothing else, call wrap_up."}
+
+    def _callback_step(self, call: dict, ticket: dict) -> str:
+        """Nobody is promised a call that we have no number for."""
+        if ticket["callback_number"]:
+            return "You have the number to call."
+        if self.can_call_back(call):
+            return ("Ask if the number on their account is the best one. If it isn't, call request_handoff again with "
+                    "callback_number.")
+        return "Ask for the best number to call, then call request_handoff again with callback_number."
+
+    def hand_off(self, call_id: str, reason: str, summary: str, actor: str, callback_number: str | None = None) -> dict:
+        """The queue follows the last decision that needed a person, unless the reason has a queue of its own."""
+        proposals = self.actions.all(call_id)
+        waiting = [p for p in proposals if p["status"] in (NEEDS_PERSON, NOT_ELIGIBLE)]
+        queue = waiting[-1]["decision"]["queue"] if waiting else None
+        if actor != "ai":
+            summary = f"{self._topic(call_id, proposals)} {summary}"
+        return self.handoffs.request(call_id, reason, summary, actor, queue=queue, callback_number=callback_number)
+
+    def _topic(self, call_id: str, proposals: list[dict]) -> str:
+        """The assistant describes the call when it asks for a person. When anyone else does, our records have to."""
+        if proposals:
+            return f"Last request: {self.pack.actions[proposals[-1]['action']]['label']}, {proposals[-1]['record_id']}."
+        records = self.calls.get(call_id)["records"]
+        return f"They were talking about {listed(records)}." if records else ""
+
+    def wrap_up(self, call_ref: str, outcome: str, summary: str) -> dict:
+        call = self.calls.resolve(call_ref)
+        outcome = outcome if outcome in OUTCOMES else "not_resolved"
+        self.calls.edit(call["id"], lambda c: c.update(outcome=outcome, summary=summary.strip()[:600]))
+        self.calls.log(call["id"], "ai", "wrapped_up", outcome=outcome)
+        return {"status": "ok", "say": "Thanks for calling. Goodbye.",
+                "next": "Say goodbye and call end_conversation in the same response."}

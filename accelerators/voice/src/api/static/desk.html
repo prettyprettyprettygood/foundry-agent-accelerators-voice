@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>Associate desk</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/staff.css">
+  <script src="/static/theme.js"></script>
+  <script type="module" src="/static/desk.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><h1>Associate desk</h1><p class="sub" id="who"></p></div>
+    <span id="offline" class="tag warn" role="status" hidden>Reconnecting</span>
+    <button type="button" id="ring" class="pill" aria-pressed="false"></button>
+    <nav id="links" aria-label="Pages"></nav>
+  </header>
+  <main id="desk">
+    <section id="queue" class="panel" aria-labelledby="queue-title">
+      <div class="head">
+        <h2 id="queue-title">Queue</h2>
+        <span id="count" class="mute" role="status"></span>
+      </div>
+      <select id="filter" aria-label="Show"></select>
+      <div id="tickets"></div>
+    </section>
+    <section id="work" class="panel" tabindex="-1" aria-label="Selected ticket">
+      <div id="caller"></div>
+      <div id="conversation"></div>
+      <form id="say" hidden>
+        <button type="button" id="microphone" class="btn"></button>
+        <input id="message" aria-label="Message to the caller" placeholder="Type to the caller" maxlength="1000" autocomplete="off">
+        <button class="btn" id="send" aria-label="Send"></button>
+      </form>
+    </section>
+    <aside id="details" class="panel" tabindex="0" aria-label="What we know" hidden>
+      <section id="prepared"></section>
+      <section id="records"></section>
+      <section id="policy"></section>
+      <section id="timeline"></section>
+    </aside>
+  </main>
+  <div id="toasts" role="status"></div>
+</body>
+</html>

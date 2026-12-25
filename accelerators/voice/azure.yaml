@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+#
+# Foundry Voice Call Center Accelerator. `azd up` creates the infrastructure and deploys two services:
+#   api          the caller page, the associate desk and the assistant's tools   -> Azure Container Apps
+#   voice-agent  the assistant that callers talk to                              -> Foundry voice agent
+# Every choice (scenario, model, phone line, sign-in, ...) is an azd environment value: see docs/options.md.
+
+name: foundry-voice-call-center-accelerator
+metadata:
+  template: foundry-voice-call-center-accelerator@0.1.0
+
+requiredVersions:
+  azd: ">= 1.37.0"
+  extensions:
+    azure.ai.agents: ">= 1.2.0"
+
+infra:
+  # Bicep by default. Switch to Terraform with: python scripts/select_iac.py terraform
+  provider: bicep
+  path: infra/bicep
+
+services:
+  api:
+    host: containerapp
+    language: python
+    project: src/api
+    docker:
+      path: Dockerfile
+      context: ../..  # the image also needs scenarios/
+      remoteBuild: true
+
+  voice-agent:
+    host: azure.ai.agent
+    project: src/agent
+    uses:
+      - api  # Foundry connects to the API's tools
+    # The hooks below put this file together from src/agent, the active scenario and this environment. To see it:
+    #   python scripts/hooks/voice_agent.py --show
+    $ref: .azure/voice-agent.yaml
+
+hooks:
+  # azd reads the assistant's definition early in every command, so each one starts by writing it.
+  preup:
+    run: scripts/hooks/voice_agent.py
+  prepackage:
+    run: scripts/hooks/voice_agent.py
+  preprovision:
+    run: scripts/hooks/voice_agent.py
+  predeploy:
+    run: scripts/hooks/predeploy.py
+  postdeploy:
+    run: scripts/hooks/postdeploy.py
+    interactive: true
+  predown:
+    run: scripts/hooks/predown.py

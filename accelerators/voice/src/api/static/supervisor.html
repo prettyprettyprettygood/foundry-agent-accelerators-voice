@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Supervisor</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/staff.css">
+  <script src="/static/theme.js"></script>
+  <script type="module" src="/static/supervisor.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><h1>Supervisor</h1><p class="sub" id="who"></p></div>
+    <span id="offline" class="tag warn" role="status" hidden>Reconnecting</span>
+    <nav id="links" aria-label="Pages"></nav>
+  </header>
+  <main id="floor">
+    <section id="now" class="panel" tabindex="-1" aria-labelledby="now-title">
+      <div class="head"><h2 id="now-title">On the line now</h2><span id="lines" class="mute small"></span></div>
+      <ul id="live"></ul>
+    </section>
+
+    <section id="controls" class="panel" aria-labelledby="controls-title">
+      <h2 id="controls-title">Controls</h2>
+      <div id="switches"></div>
+      <div id="modes" role="group" aria-labelledby="modes-title"><h3 id="modes-title"></h3></div>
+      <div id="limits" role="group" aria-labelledby="limits-title"><h3 id="limits-title">Limits</h3></div>
+      <div id="history">
+        <details id="log" hidden>
+          <summary></summary>
+          <ul tabindex="0" aria-label="Changes to the settings"></ul>
+        </details>
+        <button type="button" id="reset" class="btn" hidden>Put the sample data back</button>
+      </div>
+    </section>
+
+    <section id="numbers" class="panel" aria-labelledby="numbers-title">
+      <div class="head">
+        <h2 id="numbers-title">How it's going</h2>
+        <select id="hours" aria-label="Period">
+          <option value="1">Last hour</option>
+          <option value="24" selected>Last 24 hours</option>
+          <option value="168">Last 7 days</option>
+        </select>
+      </div>
+      <dl id="tiles"></dl>
+      <div id="reasons"></div>
+    </section>
+
+    <section id="recent" class="panel" tabindex="-1" aria-labelledby="recent-title">
+      <div class="head">
+        <h2 id="recent-title">Calls</h2>
+        <select id="only" aria-label="Show">
+          <option value="all">All calls</option>
+          <option value="people">Handed to people</option>
+          <option value="open">Not resolved</option>
+          <option value="changes">With changes</option>
+        </select>
+      </div>
+      <ul id="calls"></ul>
+      <p id="older" class="mute small" hidden></p>
+    </section>
+  </main>
+
+  <dialog id="call" aria-labelledby="call-title">
+    <div id="about" tabindex="-1">
+      <div class="top">
+        <h2 id="call-title" tabindex="-1" autofocus></h2>
+        <div id="call-buttons" class="row"></div>
+        <button type="button" id="close" class="btn quiet" aria-label="Close"></button>
+      </div>
+      <div id="call-facts"></div>
+    </div>
+    <section id="said" aria-label="Conversation"></section>
+    <div id="done" tabindex="0" role="region" aria-label="Requests and events">
+      <section id="asked"></section>
+      <section id="happened"></section>
+    </div>
+  </dialog>
+  <div id="toasts" role="status"></div>
+</body>
+</html>

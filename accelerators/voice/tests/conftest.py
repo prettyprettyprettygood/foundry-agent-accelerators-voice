@@ -1,0 +1,29 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "src" / "api"), str(ROOT / "evals")]
+
+from callbox import PACKS, Caller, Center, Clock, open_center  # noqa: E402
+
+from core.desk import User  # noqa: E402
+
+__all__ = ["KIM", "LEE", "PACKS", "ROOT", "SAM", "Caller", "Center", "Clock"]
+
+KIM = User("kim", "Kim Akers", frozenset({"Associate"}))
+LEE = User("lee", "Lee Gu", frozenset({"Associate"}))
+SAM = User("sam", "Sam Centrell", frozenset({"Supervisor"}))
+
+
+@pytest.fixture
+def make_center():
+    return open_center
+
+
+@pytest.fixture
+def center() -> Center:
+    return open_center()

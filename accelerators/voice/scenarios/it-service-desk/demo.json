@@ -1,0 +1,86 @@
+{
+  "callers": [
+    {
+      "account": "FB-20417",
+      "about": "Locked out after too many wrong passwords, with an up-to-date laptop.",
+      "try": ["I'm locked out of my account", "I need the diagram editor", "The VPN keeps dropping and I can't work"]
+    },
+    {
+      "account": "FB-33760",
+      "about": "An account on a security hold, a workstation behind on updates, and a ticket for a flickering screen.",
+      "try": ["Unlock my account, please", "Can you install the data workbench?", "My second screen is flickering"]
+    },
+    {
+      "account": "FB-48125",
+      "about": "A new phone, a laptop and a tablet.",
+      "try": ["I have a new phone and can't approve sign-ins", "I need the data workbench on my laptop", "I clicked a link in a strange email"]
+    }
+  ],
+  "suggestions": ["What happens after I open a ticket?", "Can I install software that isn't in the catalog?", "I'd like to speak to a person"],
+  "intents": [
+    {
+      "id": "security",
+      "match": "\\b(phish\\w*|hacked|malware|virus|ransom\\w*|strange (email|message|link)|suspicious|clicked (on )?(a|the) link|(lost|stole|stolen)\\b.*\\b(laptop|phone|tablet|badge))\\b",
+      "handoff": "security_incident"
+    },
+    {
+      "id": "outage",
+      "match": "\\b(whole|entire) (team|office|floor|department)\\b|\\b(nobody|no one|everyone|everybody)\\b.*\\b(can|can'?t|down|team|office)\\b|\\boutage\\b",
+      "handoff": "outage"
+    },
+    {
+      "id": "policy",
+      "match": "\\b(policy|what happens|how (long|soon|often|many|much|do|does)|what if|what('?s| is) (a|the)|can i|am i allowed)\\b",
+      "policy": true
+    },
+    {
+      "id": "second_factor",
+      "match": "\\b(new phone|second factor|two[- ]factor|authenticator|approve sign|verification app)\\b",
+      "action": "reset_second_factor"
+    },
+    {
+      "id": "unlock",
+      "match": "\\b(lock(ed)?|unlock|can'?t (sign|log) ?in|cannot (sign|log) ?in|password)\\b",
+      "action": "unlock_account"
+    },
+    {
+      "id": "ticket_status",
+      "match": "\\b(status|update on|what about|where'?s)\\b.*\\bticket\\b|\\bmy tickets?\\b",
+      "lookup": true
+    },
+    {
+      "id": "software",
+      "match": "\\b(install|software|program|licen[cs]e|need (the|a|an)|get me)\\b",
+      "action": "request_software",
+      "details": {
+        "software": {
+          "screen recorder": "\\bscreen record\\w*|\\brecord my screen\\b",
+          "diagram editor": "\\bdiagram\\w*",
+          "data workbench": "\\b(data )?workbench\\b",
+          "CAD suite": "\\bcad\\b"
+        }
+      }
+    },
+    {
+      "id": "ticket",
+      "match": "\\b(broken|slow|crash\\w*|flicker\\w*|froze|frozen|freez\\w*|drops?|dropping|doesn'?t work|not working|won'?t|vpn|wi-?fi|network|print\\w*|screen|keyboard|battery|ticket|problem)\\b",
+      "action": "open_ticket",
+      "details": {
+        "area": {
+          "printing": "\\bprint\\w*",
+          "network": "\\b(vpn|wi-?fi|network|internet|connection)\\b",
+          "hardware": "\\b(screen|keyboard|mouse|battery|dock|camera|hardware|fan|charger)\\b",
+          "software": "\\b(apps?|software|program|spreadsheet|email|calendar)\\b"
+        },
+        "problem": "said",
+        "impact": {
+          "whole_team": "\\b(whole|entire) (team|office)\\b",
+          "cannot_work": "\\b(can'?t|cannot|unable to) work\\b|\\bstop(s|ping|ped)? me\\b|\\bstuck\\b",
+          "slowed_down": "\\b(slow\\w*|annoying|harder)\\b",
+          "can_work": "\\b(can (still )?work|still work\\w*|not urgent|no rush)\\b"
+        }
+      }
+    },
+    { "id": "status", "match": "\\b(account|devices?|laptop|tablet|tickets?|status)\\b", "lookup": true }
+  ]
+}
