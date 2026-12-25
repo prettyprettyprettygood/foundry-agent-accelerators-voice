@@ -55,20 +55,23 @@ class Handoffs:
     # ---- asking for a person ---------------------------------------------------------------------------------------
 
     def request(self, call_id: str, reason: str, summary: str, actor: str, *, queue: str | None = None,
-                callback_number: str | None = None) -> dict:
+                callback_number: str | None = None, transfer_failed: bool = False) -> dict:
         """Queue a call for a person. A call has one ticket, so asking again adds to it.
 
-        A phone caller who leaves a number to call back isn't waiting on the line for a transfer any more.
+        A phone caller waits on the line only for a transfer, and not any more once they leave a number. The assistant
+        can tell us that a transfer failed. When one works, the caller is gone, and nobody tells us. So the ticket
+        remembers that there was one (`transfer`), and the desk says that a colleague may have helped already.
         """
         with self._calls.turn(call_id):
             call, reasons = self._calls.get(call_id), self._pack.reasons
             reason = reason if reason in reasons else "caller_request"
             queue = reasons[reason].get("queue") or queue
             number = (callback_number or "").strip()[:30] or None
-            waits = call["channel"] == BROWSER or bool(self.transfer_target) and not number
+            transfer = bool(call["channel"] != BROWSER and self.transfer_target and not number and not transfer_failed)
+            waits = (call["channel"] == BROWSER or transfer) and call["status"] == "active"
             asked = {"reason": reason, "priority": reasons[reason]["priority"],
                      "queue": queue if queue in self._pack.queues else None,
-                     "status": WAITING if waits and call["status"] == "active" else CALLBACK,
+                     "status": WAITING if waits else CALLBACK, "transfer": transfer and waits,
                      "summary": summary.strip()[:600], "summary_by": actor, "callback_number": number}
             earlier = self._store.get(self._partition, ticket_number(call_id))
             if earlier and earlier["status"] != RESOLVED:
@@ -95,6 +98,7 @@ class Handoffs:
         def add(t: dict) -> dict:
             if t["status"] != ACTIVE:
                 t["status"] = asked["status"]
+            t["transfer"] = asked["transfer"]
             t["callback_number"] = asked["callback_number"] or t["callback_number"]
             if not about_us:
                 self._combine(t, asked)
@@ -104,8 +108,9 @@ class Handoffs:
         if after == ticket and asked["reason"] in known:
             self.mend(ticket["id"])
             return ticket
-        return self.change(ticket["id"], add, asked["summary_by"],
-                           "handoff_updated" if asked["reason"] == ticket["reason"] else "handoff_requested")
+        event = ("handoff_requested" if asked["reason"] != ticket["reason"]
+                 else "transfer_failed" if ticket["transfer"] and not asked["transfer"] else "handoff_updated")
+        return self.change(ticket["id"], add, asked["summary_by"], event)
 
     def _combine(self, ticket: dict, asked: dict) -> None:
         """Whoever takes the ticket reads all of it. What's most urgent, or else newest, decides where it goes."""
@@ -185,6 +190,13 @@ class Handoffs:
                 self.change(number, self._resolve("caller_left"), "system", "caller_left")
             elif ticket["status"] == WAITING:
                 self.change(number, lambda t: t.update(status=CALLBACK), "system", "moved_to_callback")
+
+    def transfer_over(self, ticket_id: str) -> None:
+        """By now it has worked, or the caller hung up. If it had failed, the assistant would have told us."""
+        with self._calls.turn(ticket_id):
+            ticket = self._store.get(self._partition, ticket_id)
+            if ticket and ticket["status"] == WAITING:  # nobody took it in the meantime
+                self.change(ticket_id, lambda t: t.update(status=CALLBACK), "system", "moved_to_callback")
 
     def drop_callbacks(self) -> None:
         """Between demos: nobody is going to call these made-up customers."""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from functools import partial
 
 import aiohttp
@@ -141,6 +142,44 @@ async def test_the_assistant_hangs_up_after_goodbye():
         assert await ended_because(center, call["id"]) == "finished"
 
 
+@pytest.mark.parametrize("saved", [True, False])
+async def test_a_goodbye_does_not_cut_off_a_caller_who_has_just_asked_for_a_person(saved):
+    go_on = threading.Event()
+    async with running(patience=Patience(again=0.01)) as center:
+        hand_off = center.engine.hand_off
+
+        def slow(*rest):
+            go_on.wait(5)
+            if not saved:
+                raise ConnectionError("storage is away")
+            return hand_off(*rest)
+        center.engine.hand_off = slow
+        caller = await center.call()
+        await caller.hears()
+        await caller.send("person")
+        assert "Goodbye" in await caller.says("No, that's all")
+        await caller.until("status", assistant=False)
+        go_on.set()
+        if saved:
+            await caller.until("status", stage="waiting")
+            assert "I'm getting an associate" in (await caller.until("notice"))["text"]
+            assert (await claimed(center))["status"] == "active"
+            await caller.until("status", stage="associate")
+        else:
+            assert "went wrong on our side" in (await caller.until("ended"))["text"], "nobody is left to talk to"
+
+
+async def test_a_caller_who_waits_for_a_person_stays_when_the_assistant_says_goodbye():
+    async with running() as center:
+        caller = await center.call()
+        await caller.hears()
+        assert "getting an associate" in await caller.says("I'd like to speak to a person")
+        assert "Goodbye" in await caller.says("No, that's all")
+        await caller.until("status", stage="waiting", assistant=False)
+        await claimed(center)
+        await caller.until("status", stage="associate")
+
+
 async def test_a_quiet_caller_is_asked_once_and_then_the_call_ends():
     async with running(patience=Patience(quiet=0.3)) as center:
         caller = await center.call()
@@ -270,8 +309,11 @@ async def test_the_assistant_breaks_the_news_when_nobody_is_free():
         caller = await center.call()
         await caller.hears()
         await caller.send("person")
+        call_id = (await waiting_ticket(center))["call_id"]
         await caller.hears()
         assert "Nobody is free" in await caller.hears()
+        await caller.until("ended")
+        assert await ended_because(center, call_id) == "nobody was free", "the alert counts these"
 
 
 async def test_an_associate_who_comes_at_the_last_moment_keeps_the_caller(monkeypatch):

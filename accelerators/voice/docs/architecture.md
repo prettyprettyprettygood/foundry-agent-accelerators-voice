@@ -60,7 +60,9 @@ the same rules and the same records. The differences come from the fact that the
   need an associate on the phone.
 - The caller types the code on the phone's keypad. Foundry keeps it from the model and fills it in when it calls the
   tool.
-- An associate can't join the call. With Teams Phone, the agent can transfer it. Otherwise the caller is called back.
+- An associate can't join the call. With Teams Phone, the agent can transfer it. The agent reports a transfer that
+  failed, but nobody reports one that worked. So whoever picks up also [takes the request at the
+  desk](telephony.md#transfer-callers-to-a-person). Without a transfer, the caller is called back.
 - Foundry doesn't tell the API when a phone call ends. The API closes it two minutes after the agent said that it was
   done, or after 30 minutes without a tool call.
 
@@ -76,7 +78,7 @@ over at any moment. Each call has at most one open request, called a ticket:
 stateDiagram-v2
     [*] --> Waiting: the caller is on the line
     [*] --> Callback: nobody can join this call
-    Waiting --> Callback: the caller hangs up,<br>or nobody is free
+    Waiting --> Callback: the caller hangs up,<br>nobody is free, or<br>a transfer is over
     Waiting --> Resolved: the same, but there's<br>no number to call
     Waiting --> Active: an associate takes it
     Callback --> Active: an associate takes it

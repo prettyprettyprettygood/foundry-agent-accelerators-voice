@@ -88,6 +88,7 @@ class CallRelay:
         self._alone_since: float | None = None
         self._keypad_open, self._sound = False, True
         self._unsure = False  # whether a change was made
+        self._wants_person = False  # they pressed the button, so the call goes on when the assistant says goodbye
         self.caller_sound = {"hears": True, "talks": True}  # until their page says otherwise
         self._wrapped_up_at: int | None = None  # these two hold the number of turns so far, so talking resets them
         self._nudged_at: int | None = None
@@ -181,8 +182,11 @@ class CallRelay:
             if link:
                 with anyio.move_on_after(CLOSING_SECONDS, shield=True):
                     await link.close()
-        if conversation and conversation.said_goodbye and self.stage != ASSOCIATE:
-            self.finish("finished")
+        if conversation and conversation.said_goodbye:
+            if self._leaving_at:
+                self.finish("nobody was free")
+            elif self.stage == ASSISTANT and not self._wants_person:
+                self.finish("finished")
 
     def _enter(self, stage: str) -> None:
         self.stage, self._entered = stage, time.monotonic()
@@ -316,7 +320,14 @@ class CallRelay:
         if self.ticket:
             self._notice("An associate already knows you're waiting.")
             return
-        await self._request_person("caller_request", "The caller pressed Talk to a person.", "caller")
+        self._wants_person = True
+        try:
+            await self._request_person("caller_request", "The caller pressed Talk to a person.", "caller")
+        except Exception:
+            self._wants_person = False
+            if self.stage == ASSISTANT and not self._conversation:  # it said goodbye meanwhile, so nobody is left
+                self.finish("error")
+            raise
         self._tell_assistant("handoff", {
             "status": "queued", "say": ON_THE_WAY, "next": "Say that, then stop. An associate joins this same call."})
 

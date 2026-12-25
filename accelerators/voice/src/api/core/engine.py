@@ -147,9 +147,11 @@ class Engine:
     def confirm_action(self, call_ref: str, proposal_id: str) -> dict:
         return self.actions.confirm(self.identity.verified(call_ref), proposal_id)
 
-    def request_handoff(self, call_ref: str, reason: str, summary: str, callback_number: str | None = None) -> dict:
+    def request_handoff(self, call_ref: str, reason: str, summary: str, callback_number: str | None = None,
+                        transfer_failed: bool = False) -> dict:
         call = self.calls.resolve(call_ref)
-        ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai", callback_number)
+        ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai", callback_number,
+                               transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
         first = f"{first} " if first else ""
         if call["channel"] == BROWSER:
@@ -158,11 +160,11 @@ class Engine:
         number = self._callback_step(call, ticket)
         if ticket["status"] == WAITING:
             return {**result, "say": f"{first}I'm transferring you to an associate now.",
-                    "next": f"Say that, then use the transfer tool with target {self.handoffs.transfer_target}. "
-                            "Never say it worked before it has. If the result is uncertain, say you can't tell yet, "
-                            "and don't start another transfer. If nobody answers, say an associate will call back. "
-                            f"{number}"}
-        return {**result, "say": f"{first}I've passed this to an associate, who will call you back.",
+                    "next": f"Say that, then use the transfer tool with target {self.handoffs.transfer_target}, once. "
+                            "Never say it worked. If the caller is still with you afterwards, it didn't, whatever the "
+                            "result says: call request_handoff again with transfer_failed true."}
+        told = "I couldn't put you through, so" if transfer_failed else f"{first}I've passed this on, and"
+        return {**result, "say": f"{told} an associate will call you back.",
                 "next": f"Say that. {number} When they need nothing else, call wrap_up."}
 
     def _callback_step(self, call: dict, ticket: dict) -> str:
@@ -174,14 +176,16 @@ class Engine:
                     "callback_number.")
         return "Ask for the best number to call, then call request_handoff again with callback_number."
 
-    def hand_off(self, call_id: str, reason: str, summary: str, actor: str, callback_number: str | None = None) -> dict:
+    def hand_off(self, call_id: str, reason: str, summary: str, actor: str, callback_number: str | None = None,
+                 transfer_failed: bool = False) -> dict:
         """The queue follows the last decision that needed a person, unless the reason has a queue of its own."""
         proposals = self.actions.all(call_id)
         waiting = [p for p in proposals if p["status"] in (NEEDS_PERSON, NOT_ELIGIBLE)]
         queue = waiting[-1]["decision"]["queue"] if waiting else None
         if actor != "ai":
             summary = f"{self._topic(call_id, proposals)} {summary}"
-        return self.handoffs.request(call_id, reason, summary, actor, queue=queue, callback_number=callback_number)
+        return self.handoffs.request(call_id, reason, summary, actor, queue=queue, callback_number=callback_number,
+                                     transfer_failed=transfer_failed)
 
     def _topic(self, call_id: str, proposals: list[dict]) -> str:
         """The assistant describes the call when it asks for a person. When anyone else does, our records have to."""

@@ -26,6 +26,7 @@ from stand_in import gate, voice_service
 from core import switchboard
 from core.desk import User
 from core.store import MemoryStore
+from core.tools import Toolbox
 
 # The microphone is Chromium's own beeping one, and the speaker is a silent one that still keeps time.
 FLAGS = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--disable-audio-output"]
@@ -221,6 +222,20 @@ async def test_the_desk_counts_days_where_the_company_is(browser):
         await desk.locator("#records details", has_text="VH-5512").locator("summary").click()
         await desk.get_by_role("button", name="Open a claim").click()
         await expect(desk.get_by_label("Happened on")).to_have_attribute("max", str(center.engine.pack.today()))
+
+
+async def test_the_desk_does_not_pretend_to_know_how_a_transfer_went(browser):
+    async with running(phone=True, transfer_target="associates") as center, someone(browser, KIM) as desk:
+        tools = Toolbox(center.engine)
+        about = {"call_ref": tools.call("begin_call", {})["call_ref"], "reason": "caller_request", "summary": "Help."}
+        ticket = tools.call("request_handoff", about)["ticket"]
+        await desk.goto(f"{center.base}/desk")
+        await desk.locator(".ticket").click()
+        await expect(desk.locator("#conversation")).to_contain_text("Ava is transferring this caller.")
+        center.engine.handoffs.transfer_over(ticket)
+        await expect(desk.locator("#conversation")).to_contain_text("can't tell if anyone picked up")
+        tools.call("request_handoff", {**about, "transfer_failed": True})
+        await expect(desk.locator("#conversation")).to_contain_text("still on the phone with Ava, and expects a call")
 
 
 async def test_a_restart_ends_the_call_but_not_the_work(browser):

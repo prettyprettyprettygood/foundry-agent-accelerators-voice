@@ -21,6 +21,36 @@ def test_phone_calls_end_when_they_go_quiet(center):
     assert silent.doc["ended_because"] == "no activity"
 
 
+@pytest.mark.parametrize("somebody_answers", [True, False])
+def test_a_transfer_that_nobody_told_us_about_does_not_look_like_a_waiting_caller(make_center, somebody_answers):
+    center = make_center(transfer_target="associates")
+    caller = center.verified_call(channel="phone")
+    ticket = caller.tool("request_handoff", reason="caller_request", summary="Wants a person.")["ticket"]
+    if somebody_answers:
+        center.desk.claim(ticket, KIM)
+    center.clock.tick(minutes=1)
+    assert mend_tickets(center.engine) == 0, "it may still be ringing"
+    center.clock.tick(minutes=2)
+    assert mend_tickets(center.engine) == (0 if somebody_answers else 1)
+    assert mend_tickets(center.engine) == 0, "once is enough"
+    center.engine.handoffs.transfer_over(ticket)
+    [card] = center.desk.queue()
+    assert (card["status"], card["transfer"]) == ("active" if somebody_answers else "callback", True)
+    assert caller.audit().count("moved_to_callback") == (0 if somebody_answers else 1)
+    assert caller.doc["status"] == "active", "or the assistant couldn't help a caller who is still there"
+
+
+def test_a_transfer_that_failed_late_is_a_callback_without_a_question_mark(make_center):
+    center = make_center(transfer_target="associates")
+    caller = center.verified_call(channel="phone")
+    caller.tool("request_handoff", reason="caller_request", summary="Wants a person.")
+    center.clock.tick(minutes=3)
+    mend_tickets(center.engine)
+    caller.tool("request_handoff", reason="caller_request", summary="Wants a person.", transfer_failed=True)
+    [card] = center.desk.queue()
+    assert (card["status"], card["transfer"]) == ("callback", False)
+
+
 def test_a_live_browser_call_is_left_alone(center):
     caller = center.browser_call()
     center.clock.tick(hours=1)

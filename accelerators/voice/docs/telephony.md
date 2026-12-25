@@ -86,6 +86,10 @@ azd up
 A transfer to a phone number only works when the caller's own number is visible. The assistant tries for 20 seconds. If
 nobody answers, it arranges a callback.
 
+Whoever picks up should also take the caller's request at the desk. It says what the caller needs, and approvals only
+work there. When a transfer works, the caller leaves the assistant and nobody tells the desk. So a request that nobody
+takes moves to "To call back" after two minutes, with a note that a colleague may have picked up.
+
 With Twilio, the assistant can't transfer calls itself, because Foundry's transfer tool only works with Teams Phone. An
 application can do it through Foundry's [Calls
 API](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels), which this accelerator
@@ -129,7 +133,9 @@ Call from a phone that you control:
 1. Ask a question about a policy, and interrupt the answer.
 2. Ask for a change. Say the account number, type the code on the keypad, and say yes. The supervisor page shows each
    step as it happens.
-3. Call again and ask for a person. Check that the callback appears at the desk, or that the transfer rings.
+3. Call again and ask for a person. Check that the callback appears at the desk, or that the transfer rings. If you use
+   transfers, let one ring until the assistant comes back. It should offer you a callback, and the request at the desk
+   should move to "To call back" at once.
 4. Type a wrong code three times. The assistant should stop asking and offer an associate.
 
 ## When a call doesn't get through

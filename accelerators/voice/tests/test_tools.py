@@ -134,7 +134,7 @@ def test_new_calls_go_to_people_when_a_supervisor_says_so(center):
 
 @pytest.mark.parametrize("options, channel, promise, instruction", [
     ({}, "browser", "I'm getting an associate for you now. Please stay with me.", "joins this same call"),
-    ({}, "phone", "I've passed this to an associate, who will call you back.", "callback_number"),
+    ({}, "phone", "I've passed this on, and an associate will call you back.", "callback_number"),
     ({"transfer_target": "associates"}, "phone", "I'm transferring you to an associate now.", "target associates"),
 ])
 def test_a_hand_off_promises_only_what_will_happen(make_center, options, channel, promise, instruction):
@@ -145,18 +145,24 @@ def test_a_hand_off_promises_only_what_will_happen(make_center, options, channel
     assert "call 911 first" in concern and not said and instruction in result["next"]
 
 
-def test_a_caller_who_was_not_put_through_can_be_called_back(make_center):
+def test_a_caller_who_was_not_put_through_is_called_back(make_center):
     center = make_center(transfer_target="associates")
     caller = center.phone_call()
-    first = caller.tool("request_handoff", reason="caller_request", summary="Wants a person.")
-    assert "Ask for the best number" in first["next"], "we don't know who this is, so we have no number"
-    assert center.desk.queue()[0]["status"] == "waiting"
-    second = caller.tool("request_handoff", reason="caller_request", summary="Nobody answered.",
-                         callback_number="+1 425 555 0100")
-    assert "transfer" not in second["say"] + second["next"] and "call you back" in second["say"]
-    [ticket] = center.desk.queue()
-    assert (ticket["id"], ticket["status"], ticket["callback_number"]) == (first["ticket"], "callback",
-                                                                          "+1 425 555 0100")
+
+    def ask(**more) -> tuple[dict, dict]:
+        result = caller.tool("request_handoff", reason="caller_request", summary="Wants a person.", **more)
+        [ticket] = center.desk.queue()
+        assert ticket["id"] == result["ticket"]
+        return result, ticket
+    first, ticket = ask()
+    assert "transfer_failed" in first["next"] and (ticket["status"], ticket["transfer"]) == ("waiting", True)
+    second, ticket = ask(transfer_failed=True)
+    assert second["say"] == "I couldn't put you through, so an associate will call you back."
+    assert "Ask for the best number" in second["next"], "we don't know who this is, so we have no number"
+    assert (ticket["status"], ticket["transfer"], caller.audit()[-1]) == ("callback", False, "transfer_failed")
+    third, ticket = ask(callback_number="+1 425 555 0100")
+    assert "transfer" not in third["say"] + third["next"] and "call you back" in third["say"]
+    assert (ticket["status"], ticket["callback_number"]) == ("callback", "+1 425 555 0100")
 
 
 def test_a_number_we_already_have_is_confirmed_not_asked_for(center):

@@ -40,6 +40,7 @@ const EVENTS = {
   handoff_requested: (d, names) => (d.reason === "supervisor" ? ["Stepped in", "", "warn"]
     : ["Asked for an associate", names.reason(d.reason), "warn"]),
   handoff_updated: () => ["Added something to the request", "", "warn"],
+  transfer_failed: () => ["The transfer didn't work", "The caller gets a call back.", "warn"],
   moved_to_callback: () => ["Moved to callbacks", "", "warn"],
   caller_left: () => ["The caller hung up while waiting", "", "warn"],
   ticket_claimed: () => ["Took the call", "", "ok"],

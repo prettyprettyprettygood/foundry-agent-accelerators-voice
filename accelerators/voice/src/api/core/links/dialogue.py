@@ -91,7 +91,8 @@ class Dialogue:
         elif event == "proposal":
             return self._anything_else(say)
         elif event == "handoff":
-            self._waiting = True
+            self._waiting, self.over = True, status == "nobody_free"
+            return f"{say} Goodbye." if self.over else say
         return say
 
     # ---- understanding ---------------------------------------------------------------------------------------------

@@ -61,7 +61,7 @@ class Desk:
 
     def _card(self, ticket: dict) -> dict:
         shown = ("id", "call_id", "channel", "status", "reason", "queue", "priority", "created_at", "due_at",
-                 "claimed_by", "summary", "summary_by", "callback_number")
+                 "claimed_by", "summary", "summary_by", "callback_number", "transfer")
         return {**{k: ticket[k] for k in shown}, "queue_label": self._pack.label("queues", ticket["queue"]),
                 "reason_label": self._pack.label("reasons", ticket["reason"])}
 

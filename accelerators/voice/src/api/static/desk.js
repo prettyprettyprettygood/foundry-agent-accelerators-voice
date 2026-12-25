@@ -337,7 +337,9 @@ function aside({ ticket, caller, call }) {
   if (!mine(ticket)) {
     if (ticket.claimed_by) return h("p", { class: "empty" }, "You can look around, but only one person can work on a ticket.");
     if (inBrowser(call)) return h("p", { class: "empty" }, "The caller is on the line. Take the call to read the conversation and join it.");
-    return h("p", { class: "empty" }, ticket.status === "waiting" ? "The caller is being transferred to your phone."
+    return h("p", { class: "empty" }, ticket.status === "waiting"
+      ? `${setup.assistant} is transferring this caller. If you're the one who picks up, take this one too.`
+      : ticket.transfer ? `${setup.assistant} transferred this caller, and can't tell if anyone picked up. Ask your colleagues before you call.`
       : call.status === "active" ? `The caller is still on the phone with ${setup.assistant}, and expects a call back.`
         : "The call has ended. Take this one to call them back.");
   }

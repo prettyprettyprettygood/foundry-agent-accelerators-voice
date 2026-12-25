@@ -82,7 +82,7 @@ def close_quiet_calls(engine: Engine, hours: int = RECENT) -> int:
 
 def mend_tickets(engine: Engine) -> int:
     """After a storage error, a finished ticket can still be in the queue, or one can say that the caller is on the
-    line when nobody is."""
+    line when nobody is. And a transfer that takes longer than this is over."""
     calls, handoffs, before = engine.calls, engine.handoffs, engine.calls.later(-WRAPPED_UP)
 
     def mend(ticket: dict) -> bool:
@@ -91,8 +91,11 @@ def mend_tickets(engine: Engine) -> int:
         call = calls.find(ticket["call_id"]) if ticket["status"] == WAITING else None
         if call and call["status"] == "ended" and call["ended_at"] < before:
             handoffs.caller_left(call, has_number=engine.can_call_back(call) is not False)
-            return True
-        return handoffs.mend(ticket["id"])
+        elif call and ticket["transfer"]:
+            handoffs.transfer_over(ticket["id"])
+        else:
+            return handoffs.mend(ticket["id"])
+        return True
     return _each(handoffs.stored(), mend)
 
 

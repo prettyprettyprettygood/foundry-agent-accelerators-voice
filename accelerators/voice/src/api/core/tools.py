@@ -77,7 +77,9 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
               {"reason": {"type": "string", "enum": reasons},
                "summary": {"type": "string", "description": "One or two sentences on what the caller needs."},
                "callback_number": {"type": "string", "description": "Phone calls only: a number the caller gave you, "
-                                                                    "to call them back instead of a transfer."}},
+                                                                    "to call them back instead of a transfer."},
+               "transfer_failed": {"type": "boolean", "description": "Phone calls only: true if you used the transfer "
+                                                                     "tool and the caller is still with you."}},
               ("reason", "summary")),
         _tool("wrap_up", "Record how the call went. Use once, when the caller needs nothing else.",
               {"outcome": {"type": "string", "enum": list(OUTCOMES)},
