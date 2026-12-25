@@ -21,6 +21,8 @@ from app import create_app
 from config import AUTHENTICATED, CONTAINER_APPS, OFF, PUBLIC, Config
 from core.auth import NotAllowed, signed_in
 from core.desk import User
+from core.records import Records
+from core.store import MemoryStore
 from guards import MAX_BODY, refusal
 
 HERE = "https://voice.example"
@@ -117,6 +119,17 @@ def test_sample_data_and_codes_are_only_there_in_demo_mode(site):
         assert config["demo"] is None and "482915" not in json.dumps(config)
         assert client.post("/api/supervisor/reset", json={}, headers={**signed_in_as(SAM), "origin": HERE,
                                                                       "x-voice-page": "1"}).status_code == 404
+
+
+def test_turning_demo_mode_off_takes_away_the_customers_whose_codes_are_public():
+    store = MemoryStore()
+    records = Records(store)
+    records.seed([{"id": "AW-20981", "name": "Somebody real", "code": "111111"}], [])
+    with TestClient(create_app(Config(sign_in=CONTAINER_APPS), store=store)):
+        assert records.check_code("AW-10427", "482915") and records.all("AW-10427")
+    with TestClient(create_app(Config(sign_in=CONTAINER_APPS, demo=False), store=store)):
+        assert records.check_code("AW-10427", "482915") is None and records.all("AW-10427") == ()
+        assert records.check_code("AW-20981", "111111")["name"] == "Somebody real"
 
 
 def test_errors_are_sentences_and_never_details(site, monkeypatch):

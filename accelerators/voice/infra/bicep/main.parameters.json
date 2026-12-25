@@ -10,7 +10,6 @@
     "resourceTags": { "value": "${RESOURCE_TAGS=}" },
     "storageSku": { "value": "${STORAGE_SKU=Standard_LRS}" },
     "alertEmail": { "value": "${ALERT_EMAIL=}" },
-    "apiImageName": { "value": "${SERVICE_API_IMAGE_NAME=}" },
     "apiExists": { "value": "${SERVICE_API_RESOURCE_EXISTS=false}" },
     "existingEntraClientId": { "value": "${EXISTING_ENTRA_CLIENT_ID=}" },
     "serviceManagementReference": { "value": "${SERVICE_MANAGEMENT_REFERENCE=}" },

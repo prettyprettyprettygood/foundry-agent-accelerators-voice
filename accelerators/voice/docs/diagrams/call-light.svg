@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 800" width="1040" height="800" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" role="img" aria-label="From a spoken request to an audited change">
+<rect width="1040" height="800" rx="16" fill="#f7f9fd"/>
+<text x="28" y="46" font-size="28" font-weight="700" fill="#1b2333" text-anchor="start">From a spoken request to an audited change</text>
+<text x="28" y="74" font-size="16" font-weight="400" fill="#4a5873" text-anchor="start">The voice agent talks. The API decides, and keeps a record of who agreed to what.</text>
+<rect x="24" y="98" width="992" height="368" rx="16" fill="#f1ebff" stroke="#cbd5e4" stroke-width="1.0"/>
+<text x="44" y="128" font-size="14" font-weight="700" fill="#6a3fc8" text-anchor="start" letter-spacing="1.2">THE CALL</text>
+<rect x="44" y="144" width="220" height="130" rx="12" fill="#ffffff" stroke="#cbd5e4" stroke-width="1.0"/>
+<rect x="58" y="156" width="34" height="34" rx="9" fill="#fdf2da" stroke="#8a5a00" stroke-width="0"/>
+<path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2z" transform="translate(64.5733 162.573) scale(0.868889)" fill="none" stroke="#8a5a00" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="102" y="179" font-size="18" font-weight="700" fill="#1b2333" text-anchor="start">Call</text>
+<circle cx="240" cy="173" r="12" fill="#fdf2da"/>
+<text x="240" y="178" font-size="13" font-weight="700" fill="#8a5a00" text-anchor="middle">1</text>
+<text x="58" y="216" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">From a browser, or by</text>
+<text x="58" y="237" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">phone through Twilio</text>
+<text x="58" y="258" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">or Teams Phone.</text>
+<path d="M267 209 L284 209" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M277 202 L284 209 L277 216" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="288" y="144" width="220" height="130" rx="12" fill="#ffffff" stroke="#cbd5e4" stroke-width="1.0"/>
+<rect x="302" y="156" width="34" height="34" rx="9" fill="#f1ebff" stroke="#6a3fc8" stroke-width="0"/>
+<path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4" transform="translate(308.573 162.573) scale(0.868889)" fill="none" stroke="#6a3fc8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="346" y="179" font-size="18" font-weight="700" fill="#1b2333" text-anchor="start">Talk</text>
+<circle cx="484" cy="173" r="12" fill="#f1ebff"/>
+<text x="484" y="178" font-size="13" font-weight="700" fill="#6a3fc8" text-anchor="middle">2</text>
+<text x="302" y="216" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">The voice agent listens,</text>
+<text x="302" y="237" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">speaks, and stops when</text>
+<text x="302" y="258" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">it's interrupted.</text>
+<path d="M511 209 L528 209" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M521 202 L528 209 L521 216" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="532" y="144" width="220" height="130" rx="12" fill="#ffffff" stroke="#cbd5e4" stroke-width="1.0"/>
+<rect x="546" y="156" width="34" height="34" rx="9" fill="#e6eeff" stroke="#2459c4" stroke-width="0"/>
+<path d="M5 5h.01M12 5h.01M19 5h.01M5 12h.01M12 12h.01M19 12h.01M5 19h.01M12 19h.01M19 19h.01" transform="translate(552.573 162.573) scale(0.868889)" fill="none" stroke="#2459c4" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="590" y="179" font-size="18" font-weight="700" fill="#1b2333" text-anchor="start">Verify</text>
+<circle cx="728" cy="173" r="12" fill="#e6eeff"/>
+<text x="728" y="178" font-size="13" font-weight="700" fill="#2459c4" text-anchor="middle">3</text>
+<text x="546" y="216" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">The code goes from the</text>
+<text x="546" y="237" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">keypad to the API. The</text>
+<text x="546" y="258" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">model never gets it.</text>
+<path d="M755 209 L772 209" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M765 202 L772 209 L765 216" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="776" y="144" width="220" height="130" rx="12" fill="#ffffff" stroke="#cbd5e4" stroke-width="1.0"/>
+<rect x="790" y="156" width="34" height="34" rx="9" fill="#f1ebff" stroke="#6a3fc8" stroke-width="0"/>
+<path d="M12 3l1.9 5.6L19.5 10.5 13.9 12.4 12 18l-1.9-5.6L4.5 10.5 10.1 8.6zM19 16v5M16.5 18.5h5" transform="translate(796.573 162.573) scale(0.868889)" fill="none" stroke="#6a3fc8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="834" y="179" font-size="18" font-weight="700" fill="#1b2333" text-anchor="start">Propose</text>
+<circle cx="972" cy="173" r="12" fill="#f1ebff"/>
+<text x="972" y="178" font-size="13" font-weight="700" fill="#6a3fc8" text-anchor="middle">4</text>
+<text x="790" y="216" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">The agent reads records</text>
+<text x="790" y="237" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">and policy with its tools,</text>
+<text x="790" y="258" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">then proposes a change.</text>
+<rect x="44" y="314" width="304" height="130" rx="12" fill="#ffffff" stroke="#cbd5e4" stroke-width="1.0"/>
+<rect x="58" y="326" width="34" height="34" rx="9" fill="#e6eeff" stroke="#2459c4" stroke-width="0"/>
+<path d="M12 3l8 3v6c0 4.6-3.4 7.7-8 9-4.6-1.3-8-4.4-8-9V6zM8.5 12l2.5 2.5 4.5-5" transform="translate(64.5733 332.573) scale(0.868889)" fill="none" stroke="#2459c4" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="102" y="349" font-size="18" font-weight="700" fill="#1b2333" text-anchor="start">Check</text>
+<circle cx="324" cy="343" r="12" fill="#e6eeff"/>
+<text x="324" y="348" font-size="13" font-weight="700" fill="#2459c4" text-anchor="middle">5</text>
+<text x="58" y="386" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">The API checks identity, rules and</text>
+<text x="58" y="407" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">limits. It also words the sentence</text>
+<text x="58" y="428" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">that is read back to the caller.</text>
+<path d="M351 379 L364 379" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M357 372 L364 379 L357 386" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="368" y="314" width="304" height="130" rx="12" fill="#ffffff" stroke="#cbd5e4" stroke-width="1.0"/>
+<rect x="382" y="326" width="34" height="34" rx="9" fill="#e4f5ea" stroke="#17703f" stroke-width="0"/>
+<path d="M5 12.5l4.5 4.5L19 7.5" transform="translate(388.573 332.573) scale(0.868889)" fill="none" stroke="#17703f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="426" y="349" font-size="18" font-weight="700" fill="#1b2333" text-anchor="start">Agree</text>
+<circle cx="648" cy="343" r="12" fill="#e4f5ea"/>
+<text x="648" y="348" font-size="13" font-weight="700" fill="#17703f" text-anchor="middle">6</text>
+<text x="382" y="386" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">The caller has to say yes to that</text>
+<text x="382" y="407" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">sentence. Then the API makes the</text>
+<text x="382" y="428" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">change, exactly once.</text>
+<path d="M675 379 L688 379" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M681 372 L688 379 L681 386" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="692" y="314" width="304" height="130" rx="12" fill="#ffffff" stroke="#cbd5e4" stroke-width="1.0"/>
+<rect x="706" y="326" width="34" height="34" rx="9" fill="#e6eeff" stroke="#2459c4" stroke-width="0"/>
+<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6" transform="translate(712.573 332.573) scale(0.868889)" fill="none" stroke="#2459c4" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="750" y="349" font-size="18" font-weight="700" fill="#1b2333" text-anchor="start">Record</text>
+<circle cx="972" cy="343" r="12" fill="#e6eeff"/>
+<text x="972" y="348" font-size="13" font-weight="700" fill="#2459c4" text-anchor="middle">7</text>
+<text x="706" y="386" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">The audit trail names who agreed,</text>
+<text x="706" y="407" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">and to what. Azure Monitor gets</text>
+<text x="706" y="428" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">timings, tokens and failures.</text>
+<path d="M886 277 L886 284 Q886 294 876 294 L206 294 Q196 294 196 304 L196 310" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M189 303 L196 310 L203 303" fill="none" stroke="#6b7a94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="24" y="496" width="488" height="132" rx="16" fill="#fdf2da" stroke="#cbd5e4" stroke-width="1.0"/>
+<rect x="42" y="514" width="38" height="38" rx="9" fill="#ffffff" stroke="#cbd5e4" stroke-width="1"/>
+<path d="M4 14v-2a8 8 0 0 1 16 0v2M4 13h3v6H5a1 1 0 0 1-1-1zM20 13h-3v6h2a1 1 0 0 0 1-1zM19 19c0 2-2 2-5 2" transform="translate(49.3467 521.347) scale(0.971111)" fill="none" stroke="#8a5a00" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="96" y="526" font-size="14" font-weight="700" fill="#8a5a00" text-anchor="start" letter-spacing="1.2">08 / ASSOCIATE DESK</text>
+<text x="96" y="552" font-size="18" font-weight="700" fill="#1b2333" text-anchor="start">Join the same call</text>
+<text x="96" y="582" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">An associate sees who is calling, why, and what</text>
+<text x="96" y="603" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">is prepared. Then a person decides.</text>
+<rect x="528" y="496" width="488" height="132" rx="16" fill="#e4f5ea" stroke="#cbd5e4" stroke-width="1.0"/>
+<rect x="546" y="514" width="38" height="38" rx="9" fill="#ffffff" stroke="#cbd5e4" stroke-width="1"/>
+<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" transform="translate(553.347 521.347) scale(0.971111)" fill="none" stroke="#17703f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="600" y="526" font-size="14" font-weight="700" fill="#17703f" text-anchor="start" letter-spacing="1.2">09 / SUPERVISOR</text>
+<text x="600" y="552" font-size="18" font-weight="700" fill="#1b2333" text-anchor="start">Watch, limit, stop</text>
+<text x="600" y="582" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">A supervisor reads along, changes the limits, and</text>
+<text x="600" y="603" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">can switch the assistant off.</text>
+<path d="M268 447 L268 492" fill="none" stroke="#8a5a00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 6"/>
+<path d="M261 485 L268 492 L275 485" fill="none" stroke="#8a5a00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M772 447 L772 492" fill="none" stroke="#17703f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 6"/>
+<path d="M765 485 L772 492 L779 485" fill="none" stroke="#17703f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="24" y="644" width="992" height="132" rx="16" fill="#fdecee" stroke="#cbd5e4" stroke-width="1.0"/>
+<text x="44" y="672" font-size="14" font-weight="700" fill="#b02a39" text-anchor="start" letter-spacing="1.2">10 / WHEN SOMETHING GOES WRONG</text>
+<rect x="44" y="690" width="34" height="34" rx="9" fill="#ffffff" stroke="#cbd5e4" stroke-width="1"/>
+<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4.5h4.5" transform="translate(50.5733 696.573) scale(0.868889)" fill="none" stroke="#b02a39" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="92" y="702" font-size="17" font-weight="700" fill="#1b2333" text-anchor="start">The assistant is lost</text>
+<text x="92" y="726" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">The call stays open and</text>
+<text x="92" y="747" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">waits for an associate.</text>
+<rect x="368" y="690" width="34" height="34" rx="9" fill="#ffffff" stroke="#cbd5e4" stroke-width="1"/>
+<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6" transform="translate(374.573 696.573) scale(0.868889)" fill="none" stroke="#b02a39" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="416" y="702" font-size="17" font-weight="700" fill="#1b2333" text-anchor="start">Nobody is free</text>
+<text x="416" y="726" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">The request becomes a callback,</text>
+<text x="416" y="747" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">if there's a number to call.</text>
+<rect x="692" y="690" width="34" height="34" rx="9" fill="#ffffff" stroke="#cbd5e4" stroke-width="1"/>
+<path d="M6 6l12 12M18 6L6 18" transform="translate(698.573 696.573) scale(0.868889)" fill="none" stroke="#b02a39" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="740" y="702" font-size="17" font-weight="700" fill="#1b2333" text-anchor="start">The caller hangs up</text>
+<text x="740" y="726" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">Without a yes, nothing changed.</text>
+<text x="740" y="747" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">An open request gets a callback.</text>
+</svg>

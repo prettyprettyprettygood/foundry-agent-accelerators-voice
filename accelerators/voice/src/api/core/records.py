@@ -61,9 +61,22 @@ class Records:
     def reset(self, accounts: list[dict], records: list[dict]) -> None:
         """Put the sample data back the way it was."""
         for account in accounts:
-            for key in self._store.query(self._partition(account["id"])):
-                self._store.delete(self._partition(account["id"]), key)
+            self._empty(account["id"])
         self.seed(accounts, records)
+
+    def remove_samples(self, accounts: list[dict]) -> None:
+        """Without demo mode nobody may get in with a code from a public repository.
+
+        An account that has the number of a sample customer but another code belongs to somebody real, and stays.
+        """
+        for account in accounts:
+            if self.check_code(account["id"], account["code"]):
+                self._store.delete("account", identifier(account["id"]))
+                self._empty(account["id"])
+
+    def _empty(self, account_id: str) -> None:
+        for key in self._store.query(self._partition(account_id)):
+            self._store.delete(self._partition(account_id), key)
 
     def account(self, number: str) -> dict | None:
         found = self._store.get("account", identifier(number))

@@ -123,3 +123,14 @@ def test_down_says_when_the_app_registration_stays(monkeypatch, capsys, flavor, 
     predown.main()
     assert written == [True]
     assert ("az ad app delete --id app-1" in capsys.readouterr().out) == mentioned
+
+
+@pytest.mark.parametrize(("flavor", "group", "mentioned"), [("bicep", "rg-shared", True), ("bicep", "", False),
+                                                            ("terraform", "rg-shared", False)])
+def test_down_says_when_the_resources_stay(monkeypatch, capsys, flavor, group, mentioned):
+    monkeypatch.setattr(voice_agent, "write", lambda values, allow_missing: None)
+    monkeypatch.setattr(select_iac, "active", lambda: flavor)
+    monkeypatch.setattr(predown, "env", lambda: {"AZURE_ENV_NAME": "dev", "EXISTING_RESOURCE_GROUP": group})
+    predown.main()
+    assert ("stays in rg-shared" in (said := capsys.readouterr().out)) == mentioned
+    assert ("azd-env-name=dev" in said) == mentioned

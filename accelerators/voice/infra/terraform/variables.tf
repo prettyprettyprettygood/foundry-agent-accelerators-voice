@@ -11,7 +11,7 @@ variable "environment_name" {
 
 variable "location" {
   type        = string
-  description = "Region for all resources. These are the regions that offer Foundry voice agents."
+  description = "Region for all resources. These offer Foundry voice agents together with the model used here."
   validation {
     condition = contains([
       "australiaeast",
@@ -32,7 +32,7 @@ variable "location" {
       "westus",
       "westus3",
     ], var.location)
-    error_message = "Foundry voice agents aren't available in this region (docs/deployment.md lists the regions)."
+    error_message = "This region has no Foundry voice agents, or not with the model used here. docs/deployment.md lists the others."
   }
 }
 
@@ -78,18 +78,6 @@ variable "alert_email" {
   type        = string
   default     = ""
   description = "Email for operational alerts. Empty = alerts without notifications."
-}
-
-variable "api_image_name" {
-  type        = string
-  default     = ""
-  description = "API container image; azd sets SERVICE_API_IMAGE_NAME after the first deploy so re-provisioning keeps it."
-}
-
-variable "api_exists" {
-  type        = bool
-  default     = false
-  description = "Whether the container app exists already; azd sets SERVICE_API_RESOURCE_EXISTS before it provisions."
 }
 
 variable "existing_entra_client_id" {

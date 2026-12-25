@@ -130,7 +130,7 @@ resource "azurerm_container_app" "api" {
     container {
       name = "api"
       # Until azd has deployed the API, a sample that answers on the same port and health address.
-      image  = var.api_exists && var.api_image_name != "" ? var.api_image_name : "mcr.microsoft.com/dotnet/samples:aspnetapp"
+      image  = "mcr.microsoft.com/dotnet/samples:aspnetapp"
       cpu    = 1 # sized for 20 live calls, see perf/README.md
       memory = "2Gi"
 
@@ -157,6 +157,10 @@ resource "azurerm_container_app" "api" {
     }
   }
 
+  # azd deploys new versions, so changing a setting must leave the version alone.
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
+  }
   depends_on = [azurerm_role_assignment.api]
 }
 

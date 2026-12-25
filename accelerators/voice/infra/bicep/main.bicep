@@ -27,7 +27,7 @@ param environmentName string
   'westus3'
 ])
 @metadata({ azd: { type: 'location', default: 'eastus2' } })
-@description('Region for all resources. These are the regions that offer Foundry voice agents.')
+@description('Region for all resources. These offer Foundry voice agents together with the model used here.')
 param location string
 
 @description('Existing resource group in this subscription to deploy into without managing the group. Empty creates rg-<environmentName>.')
@@ -49,9 +49,6 @@ param storageSku string = 'Standard_LRS'
 
 @description('Email for operational alerts. Empty = alerts without notifications.')
 param alertEmail string = ''
-
-@description('API container image; azd sets SERVICE_API_IMAGE_NAME after the first deploy so re-provisioning keeps it.')
-param apiImageName string = ''
 
 @description('Whether the container app exists already; azd sets SERVICE_API_RESOURCE_EXISTS before it provisions.')
 param apiExists bool = false
@@ -154,8 +151,7 @@ module api 'modules/app.bicep' = {
     token: token
     location: location
     tags: allTags
-    imageName: apiImageName
-    imageExists: apiExists
+    appExists: apiExists
     logAnalyticsId: monitoring.outputs.logAnalyticsId
     appInsightsName: monitoring.outputs.appInsightsName
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString

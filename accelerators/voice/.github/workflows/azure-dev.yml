@@ -1,0 +1,103 @@
+# Deploys the call center to Azure, then makes a few test calls.
+#
+# GitHub runs this only when this folder is the root of a repository, so copy the folder into one of your own first.
+# `azd pipeline config` does most of the setup: docs/deployment.md#deploy-from-a-pipeline has all the steps.
+name: Deploy
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/azure-dev.yml
+      - azure.yaml
+      - evals/**
+      - infra/**
+      - scenarios/**
+      - scripts/**
+      - src/**
+
+permissions:
+  contents: read
+  id-token: write  # signs in to Azure without a stored secret
+
+concurrency:
+  group: deploy-${{ vars.AZURE_ENV_NAME }}
+
+jobs:
+  deploy:
+    if: vars.AZURE_CLIENT_ID != '' || github.event_name == 'workflow_dispatch'  # before the setup, a push does nothing
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
+      AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+      AZURE_PRINCIPAL_TYPE: ServicePrincipal
+      # The settings from docs/options.md. Where a repository variable is missing, the default applies.
+      ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
+      CALLER_ACCESS: ${{ vars.CALLER_ACCESS }}
+      DEMO_MODE: ${{ vars.DEMO_MODE }}
+      EXISTING_ENTRA_CLIENT_ID: ${{ vars.EXISTING_ENTRA_CLIENT_ID }}
+      EXISTING_RESOURCE_GROUP: ${{ vars.EXISTING_RESOURCE_GROUP }}
+      MAX_AI_MINUTES: ${{ vars.MAX_AI_MINUTES }}
+      MAX_LIVE_CALLS: ${{ vars.MAX_LIVE_CALLS }}
+      RESOURCE_TAGS: ${{ vars.RESOURCE_TAGS }}
+      RETENTION_DAYS: ${{ vars.RETENTION_DAYS }}
+      SERVICE_MANAGEMENT_REFERENCE: ${{ vars.SERVICE_MANAGEMENT_REFERENCE }}
+      STORAGE_SKU: ${{ vars.STORAGE_SKU }}
+      TELEPHONY_CONNECTION: ${{ vars.TELEPHONY_CONNECTION }}
+      TELEPHONY_IDENTIFIER: ${{ vars.TELEPHONY_IDENTIFIER }}
+      TELEPHONY_PROVIDER: ${{ vars.TELEPHONY_PROVIDER }}
+      TRANSCRIPT_RETENTION_DAYS: ${{ vars.TRANSCRIPT_RETENTION_DAYS }}
+      TRANSFER_TO: ${{ vars.TRANSFER_TO }}
+      VOICE_AGENT_NAME: ${{ vars.VOICE_AGENT_NAME }}
+      VOICE_MODEL: ${{ vars.VOICE_MODEL }}
+    steps:
+      - name: Look for missing settings
+        run: |
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_ENV_NAME AZURE_LOCATION; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          [ -z "$missing" ] || { echo "::error::Run azd pipeline config first. Missing variables:$missing"; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: "**/requirements*.txt"
+      - run: pip install -r requirements-dev.txt
+
+      - name: Tests and offline evaluation
+        run: |
+          python -m pytest -q --ignore tests/test_browser.py --ignore tests/test_store.py
+          python evals/run_evals.py
+
+      - uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08  # v2
+        with:
+          version: 1.40.2
+      - name: Sign in
+        run: |
+          azd auth login --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID" \
+            --federated-credential-provider github
+          azd extension install azure.ai.agents --version 1.5.0
+
+      - name: Deploy
+        run: |
+          azd env new "$AZURE_ENV_NAME" --subscription "$AZURE_SUBSCRIPTION_ID" --location "$AZURE_LOCATION" --no-prompt
+          azd env refresh --no-prompt  # azd remembers a deployment on the computer it ran on, and this one is new
+          azd up --no-prompt
+
+      - name: Test calls
+        if: vars.DEMO_MODE != 'false'  # they start by putting the sample data back
+        run: python evals/run_evals.py --live --tier smoke
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: evaluations
+          path: results/
+          if-no-files-found: ignore

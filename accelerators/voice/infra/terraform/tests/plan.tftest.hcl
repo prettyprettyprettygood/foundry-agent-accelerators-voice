@@ -116,8 +116,6 @@ run "a_shared_resource_group_and_difficult_values" {
     existing_resource_group   = "shared-rg"
     existing_entra_client_id  = "22222222-2222-2222-2222-222222222222"
     resource_tags             = "Owner=me, CostCenter=12=3"
-    api_image_name            = "crx.azurecr.io/api:1"
-    api_exists                = true
     demo_mode                 = false
     retention_days            = 10
     transcript_retention_days = 90
@@ -142,10 +140,6 @@ run "a_shared_resource_group_and_difficult_values" {
   assert {
     condition     = local.settings.TRANSCRIPT_RETENTION_DAYS == "10" && local.settings.DEMO_MODE == "false"
     error_message = "A transcript never outlives its call."
-  }
-  assert {
-    condition     = azurerm_container_app.api.template[0].container[0].image == "crx.azurecr.io/api:1"
-    error_message = "Provisioning again keeps the deployed image."
   }
 }
 

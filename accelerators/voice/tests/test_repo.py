@@ -8,15 +8,17 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from conftest import PACKS, ROOT
 
 from config import Config
 
-sys.path.insert(0, str(ROOT / "scripts" / "hooks"))
+sys.path[:0] = [str(ROOT / "scripts" / "hooks"), str(ROOT / "docs" / "diagrams")]
 
+import draw  # noqa: E402
 import voice_agent  # noqa: E402
 
-BY_AZD = {"AZURE_ENV_NAME", "AZURE_LOCATION", "AZURE_PRINCIPAL_ID", "AZURE_PRINCIPAL_TYPE", "SERVICE_API_IMAGE_NAME",
+BY_AZD = {"AZURE_ENV_NAME", "AZURE_LOCATION", "AZURE_PRINCIPAL_ID", "AZURE_PRINCIPAL_TYPE",
           "SERVICE_API_RESOURCE_EXISTS"}
 BY_HOOKS = {"VOICE_MODEL", "TELEPHONY_CONNECTION"}  # used for the assistant only, so the infrastructure never sees them
 PAGES = sorted(path for path in ROOT.rglob("*.md") if not {".azure", "node_modules"} & set(path.parts)
@@ -36,15 +38,18 @@ def options() -> dict[str, str]:
 # ---- infrastructure --------------------------------------------------------------------------------------------------
 
 def test_bicep_and_terraform_take_the_same_options_with_the_same_defaults():
-    assert options() == json.loads(text("infra/terraform/main.tfvars.json"))
+    terraform = json.loads(text("infra/terraform/main.tfvars.json"))
+    assert options() == terraform | {"api_exists": "${SERVICE_API_RESOURCE_EXISTS=false}"}  # Terraform knows by itself
     bicep = set(re.findall(r"^param (\w+) ", text("infra/bicep/main.bicep"), re.M))
     assert {re.sub(r"(?=[A-Z])", "_", name).lower() for name in bicep} == set(options())
-    assert set(re.findall(r'^variable "(\w+)"', text("infra/terraform/variables.tf"), re.M)) == set(options())
+    assert set(re.findall(r'^variable "(\w+)"', text("infra/terraform/variables.tf"), re.M)) == set(terraform)
 
 
 def test_bicep_and_terraform_report_the_same_things():
     bicep = re.findall(r"^output (\w+) ", text("infra/bicep/main.bicep"), re.M)
     assert bicep == re.findall(r'^output "(\w+)"', text("infra/terraform/outputs.tf"), re.M)
+    used = set(re.findall(r"\$\{(\w+)\}", text("azure.yaml")))
+    assert used and used <= set(bicep), "azd would quietly take an empty value"
 
 
 def test_bicep_and_terraform_accept_the_same_regions():
@@ -89,6 +94,15 @@ def test_terraform_keeps_its_state_where_azd_expects_it():
                 if re.search(r'backend\s+"|cloud\s+\{', path.read_text(encoding="utf-8"))]
 
 
+def test_a_pipeline_deploys_with_the_same_settings():
+    """azd copies the ones that azure.yaml lists to the repository, and the workflow hands them back to azd."""
+    settings = {re.match(r"\$\{(\w+)", value)[1] for value in options().values()} - BY_AZD | BY_HOOKS
+    listed = yaml.safe_load(text("azure.yaml"))["pipeline"]["variables"]
+    given = yaml.safe_load(text(".github/workflows/azure-dev.yml"))["jobs"]["deploy"]["env"]
+    assert sorted(settings) == listed
+    assert not [name for name in settings if given.get(name) != f"${{{{ vars.{name} }}}}"]
+
+
 # ---- docs ------------------------------------------------------------------------------------------------------------
 
 def test_every_option_is_documented_with_its_default():
@@ -97,7 +111,7 @@ def test_every_option_is_documented_with_its_default():
     wanted = dict(re.fullmatch(r"\$\{(\w+)=?(.*)\}", value).groups() for value in options().values())
     assert not (set(wanted) | BY_HOOKS) - BY_AZD - set(rows), "add a row to docs/options.md"
     wrong = {name: rows[name] for name, default in wanted.items()
-             if name not in BY_AZD and rows[name].strip("`") != (default or "empty")}
+             if name not in BY_AZD and rows[name].strip("`") != (default or "none")}
     assert not wrong
 
 
@@ -123,8 +137,14 @@ def test_links_lead_somewhere(page):
             continue
         file, _, anchor = link.partition("#")
         target = (page.parent / file).resolve() if file else page
-        assert target.exists(), link
+        assert target.exists() and target.is_relative_to(ROOT), link  # people copy this folder without the others
         assert not anchor or target.suffix != ".md" or anchor in anchors(target), link
+
+
+@pytest.mark.parametrize("theme", draw.THEMES)
+@pytest.mark.parametrize("name", draw.PICTURES)
+def test_pictures_show_what_the_script_draws(name, theme):
+    assert text(f"docs/diagrams/{name}-{theme}.svg") == draw.PICTURES[name](theme), "run docs/diagrams/draw.py"
 
 
 def test_code_mentions_pages_that_exist():

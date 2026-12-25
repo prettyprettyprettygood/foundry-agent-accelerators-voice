@@ -24,6 +24,8 @@ services:
     host: containerapp
     language: python
     project: src/api
+    # By name, because other projects in the same resource group may have a service called api too.
+    resourceName: ${API_CONTAINER_APP_NAME}
     docker:
       path: Dockerfile
       context: ../..  # the image also needs scenarios/
@@ -53,3 +55,25 @@ hooks:
     interactive: true
   predown:
     run: scripts/hooks/predown.py
+
+# `azd pipeline config` copies these settings to your repository, where .github/workflows/azure-dev.yml reads them.
+pipeline:
+  variables:
+    - ALERT_EMAIL
+    - CALLER_ACCESS
+    - DEMO_MODE
+    - EXISTING_ENTRA_CLIENT_ID
+    - EXISTING_RESOURCE_GROUP
+    - MAX_AI_MINUTES
+    - MAX_LIVE_CALLS
+    - RESOURCE_TAGS
+    - RETENTION_DAYS
+    - SERVICE_MANAGEMENT_REFERENCE
+    - STORAGE_SKU
+    - TELEPHONY_CONNECTION
+    - TELEPHONY_IDENTIFIER
+    - TELEPHONY_PROVIDER
+    - TRANSCRIPT_RETENTION_DAYS
+    - TRANSFER_TO
+    - VOICE_AGENT_NAME
+    - VOICE_MODEL

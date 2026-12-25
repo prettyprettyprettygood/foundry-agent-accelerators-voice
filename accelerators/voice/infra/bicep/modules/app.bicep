@@ -5,8 +5,7 @@ param name string
 param token string
 param location string
 param tags object
-param imageName string
-param imageExists bool
+param appExists bool
 param logAnalyticsId string
 param appInsightsName string
 @secure()
@@ -124,6 +123,11 @@ module registration 'registration.bicep' = if (empty(existingEntraClientId)) {
 
 var clientId = empty(existingEntraClientId) ? registration!.outputs.clientId : existingEntraClientId
 
+module image 'image.bicep' = {
+  name: '${deployment().name}-image'
+  params: { appName: appName, appExists: appExists }
+}
+
 resource app 'Microsoft.App/containerApps@2025-07-01' = {
   name: appName
   location: location
@@ -143,8 +147,7 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
       containers: [
         {
           name: 'api'
-          // Until azd has deployed the API, a sample that answers on the same port and health address.
-          image: imageExists && !empty(imageName) ? imageName : 'mcr.microsoft.com/dotnet/samples:aspnetapp'
+          image: image.outputs.name
           resources: { cpu: json('1.0'), memory: '2Gi' } // sized for 20 live calls, see perf/README.md
           env: [
             { name: 'AUTH_MODE', value: 'container-apps' }

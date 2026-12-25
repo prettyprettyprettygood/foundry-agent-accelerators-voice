@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" role="img" aria-label="How a call works in five steps">
+<rect x="20" y="20" width="196" height="300" rx="14" fill="#ffffff" stroke="#8a5a00" stroke-width="2"/>
+<rect x="38" y="40" width="44" height="44" rx="9" fill="#fdf2da" stroke="#8a5a00" stroke-width="0"/>
+<path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2z" transform="translate(46.5067 48.5067) scale(1.12444)" fill="none" stroke="#8a5a00" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="198" y="68" font-size="22" font-weight="700" fill="#8a5a00" text-anchor="end">1</text>
+<text x="38" y="122" font-size="21" font-weight="700" fill="#1b2333" text-anchor="start">Caller asks</text>
+<text x="38" y="154" font-size="19" font-weight="600" fill="#8a5a00" text-anchor="start">Browser or</text>
+<text x="38" y="178" font-size="19" font-weight="600" fill="#8a5a00" text-anchor="start">phone</text>
+<path d="M38 200H198" stroke="#cbd5e4"/>
+<text x="38" y="232" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">Just talks. Can</text>
+<text x="38" y="257" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">interrupt, or type</text>
+<text x="38" y="282" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">in the browser.</text>
+<rect x="262" y="20" width="196" height="300" rx="14" fill="#f1ebff" stroke="#6a3fc8" stroke-width="2"/>
+<rect x="280" y="40" width="44" height="44" rx="9" fill="#ffffff" stroke="#cbd5e4" stroke-width="1"/>
+<path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4" transform="translate(288.507 48.5067) scale(1.12444)" fill="none" stroke="#6a3fc8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="440" y="68" font-size="22" font-weight="700" fill="#6a3fc8" text-anchor="end">2</text>
+<text x="280" y="122" font-size="21" font-weight="700" fill="#1b2333" text-anchor="start">Agent proposes</text>
+<text x="280" y="154" font-size="19" font-weight="600" fill="#6a3fc8" text-anchor="start">Foundry</text>
+<text x="280" y="178" font-size="19" font-weight="600" fill="#6a3fc8" text-anchor="start">voice agent</text>
+<path d="M280 200H440" stroke="#cbd5e4"/>
+<text x="280" y="232" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">Looks up records</text>
+<text x="280" y="257" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">and policy, then</text>
+<text x="280" y="282" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">suggests a change.</text>
+<path d="M224 170 L254 170" fill="none" stroke="#6b7a94" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M247 163 L254 170 L247 177" fill="none" stroke="#6b7a94" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="504" y="20" width="196" height="300" rx="14" fill="#e6eeff" stroke="#2459c4" stroke-width="2"/>
+<rect x="522" y="40" width="44" height="44" rx="9" fill="#ffffff" stroke="#cbd5e4" stroke-width="1"/>
+<path d="M12 3l8 3v6c0 4.6-3.4 7.7-8 9-4.6-1.3-8-4.4-8-9V6zM8.5 12l2.5 2.5 4.5-5" transform="translate(530.507 48.5067) scale(1.12444)" fill="none" stroke="#2459c4" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="682" y="68" font-size="22" font-weight="700" fill="#2459c4" text-anchor="end">3</text>
+<text x="522" y="122" font-size="21" font-weight="700" fill="#1b2333" text-anchor="start">API enforces</text>
+<text x="522" y="154" font-size="19" font-weight="600" fill="#2459c4" text-anchor="start">Policy in code,</text>
+<text x="522" y="178" font-size="19" font-weight="600" fill="#2459c4" text-anchor="start">over MCP</text>
+<path d="M522 200H682" stroke="#cbd5e4"/>
+<text x="522" y="232" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">Identity, rules and</text>
+<text x="522" y="257" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">limits. The model</text>
+<text x="522" y="282" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">can't skip them.</text>
+<path d="M466 170 L496 170" fill="none" stroke="#6b7a94" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M489 163 L496 170 L489 177" fill="none" stroke="#6b7a94" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="746" y="20" width="196" height="300" rx="14" fill="#ffffff" stroke="#17703f" stroke-width="2"/>
+<rect x="764" y="40" width="44" height="44" rx="9" fill="#e4f5ea" stroke="#17703f" stroke-width="0"/>
+<path d="M5 12.5l4.5 4.5L19 7.5" transform="translate(772.507 48.5067) scale(1.12444)" fill="none" stroke="#17703f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="924" y="68" font-size="22" font-weight="700" fill="#17703f" text-anchor="end">4</text>
+<text x="764" y="122" font-size="21" font-weight="700" fill="#1b2333" text-anchor="start">Caller agrees</text>
+<text x="764" y="154" font-size="19" font-weight="600" fill="#17703f" text-anchor="start">Read-back,</text>
+<text x="764" y="178" font-size="19" font-weight="600" fill="#17703f" text-anchor="start">then a yes</text>
+<path d="M764 200H924" stroke="#cbd5e4"/>
+<text x="764" y="232" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">Nothing changes</text>
+<text x="764" y="257" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">before a clear yes</text>
+<text x="764" y="282" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">to the exact words.</text>
+<path d="M708 170 L738 170" fill="none" stroke="#6b7a94" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M731 163 L738 170 L731 177" fill="none" stroke="#6b7a94" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="988" y="20" width="196" height="300" rx="14" fill="#ffffff" stroke="#8a5a00" stroke-width="2"/>
+<rect x="1006" y="40" width="44" height="44" rx="9" fill="#fdf2da" stroke="#8a5a00" stroke-width="0"/>
+<path d="M4 14v-2a8 8 0 0 1 16 0v2M4 13h3v6H5a1 1 0 0 1-1-1zM20 13h-3v6h2a1 1 0 0 0 1-1zM19 19c0 2-2 2-5 2" transform="translate(1014.51 48.5067) scale(1.12444)" fill="none" stroke="#8a5a00" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1166" y="68" font-size="22" font-weight="700" fill="#8a5a00" text-anchor="end">5</text>
+<text x="1006" y="122" font-size="21" font-weight="700" fill="#1b2333" text-anchor="start">People step in</text>
+<text x="1006" y="154" font-size="19" font-weight="600" fill="#8a5a00" text-anchor="start">Associate</text>
+<text x="1006" y="178" font-size="19" font-weight="600" fill="#8a5a00" text-anchor="start">desk</text>
+<path d="M1006 200H1166" stroke="#cbd5e4"/>
+<text x="1006" y="232" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">When policy or the</text>
+<text x="1006" y="257" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">caller asks for it,</text>
+<text x="1006" y="282" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">in the same call.</text>
+<path d="M950 170 L980 170" fill="none" stroke="#6b7a94" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 6"/>
+<path d="M973 163 L980 170 L973 177" fill="none" stroke="#6b7a94" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="344" width="1160" height="56" rx="12" fill="#ffffff" stroke="#cbd5e4" stroke-width="1.0"/>
+<text x="213.33333333333334" y="379" font-size="19" font-weight="600" fill="#1b2333" text-anchor="middle">Every change is audited</text>
+<text x="600.0" y="379" font-size="19" font-weight="600" fill="#1b2333" text-anchor="middle">Offline and live evals</text>
+<path d="M406.667 358v28" stroke="#cbd5e4"/>
+<text x="986.6666666666667" y="379" font-size="19" font-weight="600" fill="#1b2333" text-anchor="middle">Deploy with Bicep or Terraform</text>
+<path d="M793.333 358v28" stroke="#cbd5e4"/>
+</svg>

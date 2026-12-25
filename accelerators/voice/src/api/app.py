@@ -72,8 +72,7 @@ def create_app(config: Config | None = None, *, store: Store | None = None, pack
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         hub.attach(asyncio.get_running_loop())
-        if config.demo:
-            await in_thread(engine.seed)
+        await in_thread(engine.seed if config.demo else engine.remove_samples)
         async with mcp.manager.run(), anyio.create_task_group() as tasks:
             tasks.start_soon(telemetry.Meters(lambda: len(board.calls)).follow, hub)
             tasks.start_soon(partial(housekeeping.run, engine, in_thread, retention_days=config.retention_days,

@@ -40,6 +40,9 @@ class Engine:
     def seed(self) -> None:
         self.records.seed(*self.pack.seed())
 
+    def remove_samples(self) -> None:
+        self.records.remove_samples(self.pack.seed()[0])
+
     def reset_demo(self) -> None:
         """Put the sample data back, drop the callbacks, and let locked accounts try again."""
         self.records.reset(*self.pack.seed())
