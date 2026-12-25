@@ -3,8 +3,13 @@
 A class of yours takes the place of `Records` when you connect your own system. What it has to guarantee is in
 docs/customization.md#connect-your-own-system, and tests/test_records.py checks it.
 
-Sample dates are relative and worked out when they are read: `@-3` is three days ago and `@4` is in four days. A demo
-that was deployed months ago still has a parcel arriving tomorrow.
+Sample dates are relative and worked out when they are read, so a demo that was deployed months ago still has a parcel
+arriving tomorrow:
+
+    @-3        three days ago
+    @4         in four days
+    @~4        about then, but never on a weekend
+    @4T15:30   in four days, at half past three in the afternoon
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ from .store import ConflictError, Store, StoreError, content, tries
 LEDGER = "-ledger"  # sorts before every record, so it is read first and guards everything read after it
 LEDGER_ENTRIES = 50
 _SCRYPT = {"n": 2**13, "r": 8, "p": 1}
-_RELATIVE = re.compile(r"@(-?\d+)")
+RELATIVE = re.compile(r"@(~?)(-?\d+)(T(?:[01]\d|2[0-3]):[0-5]\d)?")
 
 
 def _hash(code: str, salt: str) -> str:
@@ -139,6 +144,10 @@ def with_dates(value: Any, today: date) -> Any:
         return {k: with_dates(v, today) for k, v in value.items()}
     if isinstance(value, list):
         return [with_dates(v, today) for v in value]
-    if isinstance(value, str) and (match := _RELATIVE.fullmatch(value)):
-        return (today + timedelta(days=int(match.group(1)))).isoformat()
+    if isinstance(value, str) and (match := RELATIVE.fullmatch(value)):
+        about, days, at = match.groups(default="")
+        day, away = today + timedelta(days=int(days)), -1 if days.startswith("-") else 1
+        while about and day.weekday() > 4:
+            day += timedelta(days=away)
+        return day.isoformat() + at
     return value

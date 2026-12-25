@@ -1,74 +1,127 @@
 """What the call center relies on when it reads and changes business data.
 
-If you connect your own system, add it to `SYSTEMS`, with the customers and records below in a test system. See
+If you connect your own system, add it to `SYSTEMS`, with what the tests find in it. See
 docs/customization.md#connect-your-own-system.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from contextlib import suppress
+from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 from statistics import median
+from typing import Any
 
 import pytest
 from own_system import OurSystem, with_test_data
 
 from core.decisions import Change
 from core.errors import Refusal
-from core.records import Records
+from core.records import Records, with_dates
 from core.store import MemoryStore
 
-CUSTOMERS = [{"id": "AW-10001", "name": "Robin Counts", "code": "135790", "phone": "+14255550123"},
-             {"id": "AW-10002", "name": "Kelly Krout", "code": "864209", "phone": "+14255550124"}]
-RECORDS = [{"id": "SO-50001", "account": "AW-10001", "kind": "order", "status": "processing", "changes": 0},
-           {"id": "SO-50002", "account": "AW-10001", "kind": "order", "status": "shipped", "changes": 0},
-           {"id": "SO-60003", "account": "AW-10002", "kind": "order", "status": "processing", "changes": 0}]
+
+@dataclass(frozen=True)
+class Customer:
+    id: str
+    name: str
+    code: str
+    records: tuple[str, ...]  # the numbers of everything they have, and the tests change the first
+
+
+ROBIN = Customer("AW-10001", "Robin Counts", "135790", ("SO-50001", "SO-50002"))
+KELLY = Customer("AW-10002", "Kelly Krout", "864209", ("SO-60003",))
+
+
+@dataclass(frozen=True)
+class System:
+    """A system, and what the tests find in it. Yours has other customers and records than our two examples."""
+
+    open: Callable[[Path], Any]  # gets an empty folder and returns your class, connected to a test system
+    customer: Customer = ROBIN  # has at least two records
+    somebody_else: Customer = KELLY
+    counter: str = "changes"  # a number in the customer's first record that the tests can raise, such as an amount
+    new: dict = field(default_factory=lambda: {"id": "RMA-1", "kind": "return", "order": "SO-50001"})  # as in rules.py
+
+
+CUSTOMERS = [{"id": customer.id, "name": customer.name, "code": customer.code} for customer in (ROBIN, KELLY)]
+ORDERS = [{"id": number, "account": customer.id, "kind": "order", "status": "processing", "changes": 0}
+          for customer in (ROBIN, KELLY) for number in customer.records]
 
 
 def sample_data(folder: Path) -> Records:
     records = Records(MemoryStore(), date.today)
-    records.seed(CUSTOMERS, RECORDS)
+    records.seed(CUSTOMERS, ORDERS)
     return records
 
 
 def own_system(folder: Path) -> OurSystem:
-    return with_test_data(folder / "shop.db", CUSTOMERS, RECORDS)
+    return with_test_data(folder / "shop.db", CUSTOMERS, ORDERS)
 
 
-SYSTEMS: list[Callable[[Path], Records | OurSystem]] = [sample_data, own_system]
+SYSTEMS = [System(sample_data), System(own_system)]
 
 
-@pytest.fixture(params=SYSTEMS, ids=lambda system: system.__name__)
-def records(request, tmp_path):
-    return request.param(tmp_path)
+@pytest.fixture(params=SYSTEMS, ids=lambda system: system.open.__name__)
+def system(request) -> System:
+    return request.param
 
 
-def change(records: Records, key: str, how, record: str = "SO-50001") -> None:
-    records.apply("AW-10001", record, key, "ai", "2026-06-15T12:00:00+00:00", how)
+@pytest.fixture
+def records(system, tmp_path):
+    return system.open(tmp_path)
 
 
-def once_more(record: dict, others: tuple[dict, ...]) -> Change:
-    return Change({"changes": record["changes"] + 1})
+@pytest.fixture
+def one_more(system):
+    """A rule that raises the number in a record by one."""
+    return lambda record, others: Change({system.counter: record[system.counter] + 1})
 
 
-def test_only_the_right_code_opens_an_account(records):
-    found = records.check_code("AW-10001", "135790")
-    assert (found["id"], found["name"]) == ("AW-10001", "Robin Counts")
-    assert "135790" not in str(found) and "135790" not in str(records.account("AW-10001"))
-    assert records.check_code("AW-10001", "864209") is None
-    assert records.check_code("AW-99999", "135790") is None and records.account("AW-99999") is None
+@pytest.fixture
+def change(system, records):
+    def apply(key: str, how: Callable[[dict, tuple[dict, ...]], Change], record: str = system.customer.records[0]):
+        records.apply(system.customer.id, record, key, "ai", "2026-06-15T12:00:00+00:00", how)
+    return apply
 
 
-def test_a_number_can_come_without_its_hyphen(records):
+@pytest.fixture
+def raised(system, records):
+    """By how much the number is higher than at the start."""
+    def now() -> int:
+        return records.find(system.customer.id, system.customer.records[0])[system.counter]
+    before = now()
+    return lambda: now() - before
+
+
+def nobody(customer: Customer) -> str:
+    return re.sub(r"\d", "9", customer.id)
+
+
+def test_only_the_right_code_opens_an_account(system, records):
+    robin = system.customer
+    found = records.check_code(robin.id, robin.code)
+    assert (found["id"], found["name"]) == (robin.id, robin.name)
+    assert robin.code not in str(found) and robin.code not in str(records.account(robin.id))
+    assert records.check_code(robin.id, system.somebody_else.code) is None
+    assert records.check_code(nobody(robin), robin.code) is None and records.account(nobody(robin)) is None
+
+
+def test_a_number_can_come_without_its_hyphen(system, records):
     """That's how it looks after a caller has said it."""
-    assert records.check_code("AW10001", "135790")["id"] == records.account("AW10001")["id"] == "AW-10001"
+    robin = system.customer
+    said = robin.id.replace("-", "")
+    assert records.check_code(said, robin.code)["id"] == records.account(said)["id"] == robin.id
 
 
-def test_the_time_it_takes_does_not_tell_who_is_a_customer(records):
+def test_the_time_it_takes_does_not_tell_who_is_a_customer(system, records):
     def usual_time(number: str) -> float:
         times = []
         for _ in range(9):
@@ -77,79 +130,116 @@ def test_the_time_it_takes_does_not_tell_who_is_a_customer(records):
             times.append(time.perf_counter() - started)
         return median(times)
 
-    known, unknown = usual_time("AW-10001"), usual_time("AW-99999")
+    known, unknown = usual_time(system.customer.id), usual_time(nobody(system.customer))
     assert max(known, unknown) < 2 * min(known, unknown)
 
 
-def test_customers_see_only_what_is_theirs(records):
-    assert {r["id"] for r in records.all("AW-10001")} == {"SO-50001", "SO-50002"}
-    assert records.find("AW-10001", "SO-50001")["status"] == "processing"
-    assert records.find("AW-10001", "50001")["id"] == "SO-50001"
-    assert records.find("AW-10001", "SO-60003") is None
-    assert records.find("AW-10001", "SO-99999") is None
+def test_customers_see_only_what_is_theirs(system, records):
+    robin, first = system.customer, system.customer.records[0]
+    assert {record["id"] for record in records.all(robin.id)} == {*robin.records}
+    assert all(record["kind"] for record in records.all(robin.id))
+    assert records.find(robin.id, first)["id"] == records.find(robin.id, re.sub(r"\D", "", first))["id"] == first
+    assert records.find(robin.id, system.somebody_else.records[0]) is None
+    assert records.find(robin.id, re.sub(r"\d", "9", first)) is None
 
 
-def test_the_same_key_changes_a_record_once(records):
+def test_everything_fits_in_json(system, records):
+    """A database may return a `Decimal` or a `date`. The model gets numbers, and dates such as `2026-06-30`."""
+    robin = system.customer
+    json.dumps([records.check_code(robin.id, robin.code), records.account(robin.id), records.all(robin.id),
+                records.find(robin.id, robin.records[0])])
+
+
+def test_the_same_key_changes_a_record_once(change, one_more, raised):
     for _ in range(3):
-        change(records, "call-1/P1", once_more)
-    assert records.find("AW-10001", "SO-50001")["changes"] == 1
-    change(records, "call-1/P2", once_more)
-    assert records.find("AW-10001", "SO-50001")["changes"] == 2
+        change("call-1/P1", one_more)
+    assert raised() == 1
+    change("call-1/P2", one_more)
+    assert raised() == 2
 
 
-def test_each_change_sees_the_one_before(records):
+def test_each_change_sees_the_one_before(change, one_more, raised):
     """Many calls at the same moment, half of them asking for the same thing twice."""
     keys = [f"call-{number}/P1" for number in range(6)] * 2
 
     def patiently(key: str) -> None:
         for _ in range(20):
             try:
-                return change(records, key, once_more)
+                return change(key, one_more)
             except Exception:  # noqa: BLE001 - busy is fine, as long as asking again is safe
                 time.sleep(0.05)
         raise AssertionError(f"{key} never got through")
 
     with ThreadPoolExecutor(len(keys)) as pool:
         list(pool.map(patiently, keys))
-    assert records.find("AW-10001", "SO-50001")["changes"] == 6
+    assert raised() == 6
 
 
-def test_a_rule_can_look_at_the_customer(records):
+def test_a_rule_can_look_at_the_customer(system, records, change, one_more, raised):
     """While the change is being saved, so that read mustn't wait for a lock that `apply` holds."""
-    def greet(record: dict, others: tuple[dict, ...]) -> Change:
-        return Change({"status": f"ready for {records.account('AW-10001')['name']}"})
+    seen = []
 
-    changing = threading.Thread(target=change, args=(records, "call-1/P1", greet), daemon=True)
+    def with_a_look(record: dict, others: tuple[dict, ...]) -> Change:
+        seen.append(records.account(system.customer.id)["name"])
+        return one_more(record, others)
+
+    changing = threading.Thread(target=change, args=("call-1/P1", with_a_look), daemon=True)
     changing.start()
     changing.join(timeout=10)
     assert not changing.is_alive(), "`apply` and `account` are waiting for each other"
-    assert records.find("AW-10001", "SO-50001")["status"] == "ready for Robin Counts"
+    assert seen == [system.customer.name] and raised() == 1
 
 
-def test_a_rule_that_says_no_leaves_everything_as_it_was(records):
+def test_a_rule_that_says_no_leaves_everything_as_it_was(system, records, change, one_more, raised):
     def say_no(record: dict, others: tuple[dict, ...]) -> Change:
         raise Refusal("no_longer_allowed", "It has shipped by now.", "Offer an associate.")
 
-    before = records.all("AW-10001")
+    before = records.all(system.customer.id)
     with pytest.raises(Refusal):
-        change(records, "call-1/P1", say_no)
-    assert records.all("AW-10001") == before
-    change(records, "call-1/P1", once_more)  # the key wasn't used up
-    assert records.find("AW-10001", "SO-50001")["changes"] == 1
+        change("call-1/P1", say_no)
+    assert records.all(system.customer.id) == before
+    change("call-1/P1", one_more)  # the key wasn't used up
+    assert raised() == 1
 
 
-def test_new_records_come_with_the_change(records):
-    def send_back(record: dict, others: tuple[dict, ...]) -> Change:
-        parcel = {"id": "RMA-1", "kind": "return", "order": record["id"], "seen": len(others)}
-        return Change({"status": "cancelled"}, create=(parcel,))
+def test_new_records_come_with_the_change(system, records, change, one_more, raised):
+    robin, seen = system.customer, []
 
-    change(records, "call-1/P1", send_back)
-    created = records.find("AW-10001", "RMA-1")
-    assert (created["kind"], created["order"], created["seen"]) == ("return", "SO-50001", 2)
-    assert records.find("AW-10002", "RMA-1") is None
+    def with_a_new_one(record: dict, others: tuple[dict, ...]) -> Change:
+        seen.extend(other["id"] for other in others)
+        return Change(one_more(record, others).update, create=(system.new,))
+
+    change("call-1/P1", with_a_new_one)
+    assert raised() == 1 and {*seen} == {*robin.records}, "a rule sees everything that the customer has"
+    created, = (record for record in records.all(robin.id) if record["id"] not in robin.records)
+    assert {**created, "id": None}.items() >= {**system.new, "id": None}.items()  # the number can be another one
+    assert records.find(system.somebody_else.id, created["id"]) is None
 
 
-def test_a_record_that_is_gone_is_an_answer_and_not_an_accident(records):
+@pytest.mark.parametrize("whose", ["customer", "somebody_else"])
+def test_a_new_record_never_takes_the_place_of_another(system, records, change, one_more, whose):
+    """A rule makes up a number without knowing which ones are taken. Give it another one, or raise an exception."""
+    owner = getattr(system, whose)
+    taken, before = owner.records[-1], records.all(owner.id)[-1]
+    assert before["id"] == taken
+    with suppress(Exception):
+        change("call-1/P1", lambda record, others: Change(one_more(record, others).update,
+                                                          create=({**system.new, "id": taken},)))
+    assert records.find(owner.id, taken) == before
+
+
+def test_a_record_that_is_gone_is_an_answer_and_not_an_accident(system, change, one_more):
     with pytest.raises(Refusal) as refused:
-        change(records, "call-1/P1", once_more, record="SO-60003")  # it belongs to somebody else
+        change("call-1/P1", one_more, record=system.somebody_else.records[0])  # it isn't the customer's
     assert refused.value.say and refused.value.next_step
+
+
+@pytest.mark.parametrize("sample, on_monday, on_saturday", [
+    ("@0", "2026-06-15", "2026-06-20"), ("@-3", "2026-06-12", "2026-06-17"), ("@5", "2026-06-20", "2026-06-25"),
+    ("@~5", "2026-06-22", "2026-06-25"), ("@~-1", "2026-06-12", "2026-06-19"), ("@~0", "2026-06-15", "2026-06-22"),
+    ("@~6T15:30", "2026-06-22T15:30", "2026-06-26T15:30"), ("@14d", "@14d", "@14d"),
+])
+def test_sample_dates_move_with_the_calendar(sample, on_monday, on_saturday):
+    monday = date(2026, 6, 15)
+    assert with_dates({"at": [sample]}, monday) == {"at": [on_monday]}
+    assert with_dates(sample, monday + timedelta(days=5)) == on_saturday

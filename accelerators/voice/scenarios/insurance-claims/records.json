@@ -25,7 +25,7 @@
     {
       "id": "CL-69544", "account": "CI-41976", "kind": "claim", "date": "@-12", "vehicle_id": "VH-6034",
       "vehicle": "blue pickup", "incident": "collision", "happened_on": "@-13", "injuries": "no", "deductible": 1000,
-      "status": "in repair", "ready": "@5"
+      "status": "in repair", "ready": "@~5"
     },
     {
       "id": "VH-7120", "account": "CI-52863", "kind": "vehicle", "date": "@-1200", "name": "white minivan",
@@ -40,7 +40,7 @@
     {
       "id": "CL-70102", "account": "CI-52863", "kind": "claim", "date": "@-8", "vehicle_id": "VH-7120",
       "vehicle": "white minivan", "incident": "collision", "happened_on": "@-9", "injuries": "no", "deductible": 250,
-      "status": "in repair", "ready": "@4", "desk_note": "The shop is waiting for a part. The date may slip."
+      "status": "in repair", "ready": "@~4", "desk_note": "The shop is waiting for a part. The date may slip."
     }
   ]
 }

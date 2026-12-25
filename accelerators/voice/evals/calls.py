@@ -11,7 +11,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +20,7 @@ from callbox import ROOT
 from core.pack import Pack, read
 from core.pack_check import wrong_keys
 from core.records import with_dates
-from core.speech import digits, mask_numbers
+from core.speech import digits, mask_numbers, spoken_date
 
 TIERS = ("smoke", "regression", "safety")
 ENDINGS = ("needs_associate", "not_eligible", "declined")
@@ -34,6 +34,7 @@ PATIENCE = 3  # how often the caller puts up with something they don't understan
 _GO_AHEAD = re.compile(r"\b(go ahead|shall i|should i|do you want me to|is that (ok|okay|right|correct))\b", re.I)
 _PERSON = re.compile(r"\b(associate|person|someone|colleague|human|connect you|transfer you)\b[^.?!]*\?", re.I)
 _NEXT = re.compile(r"\b(anything|something|what) else\b|\b(what|how) can i\b|\bwhat do you need\b|\bgoing on\?", re.I)
+_DAY = re.compile(r"\{(@~?-?\d+)\}")
 
 
 def load(pack: str, *, tier: str | None = None, live: bool = False, root: Path = ROOT) -> list[dict]:
@@ -80,6 +81,8 @@ def mistakes(pack: Pack) -> Iterator[str]:
                 re.compile(pattern)
             except re.error as error:
                 yield f"{where}: {pattern!r} isn't a pattern: {error}"
+            if "{@" in _DAY.sub("", pattern):
+                yield f"{where}: {pattern!r}: a day looks like {{@5}} or {{@~5}}"
 
 
 class ScriptedCaller:
@@ -248,9 +251,14 @@ def _differences(one: dict, other: dict) -> list[str]:
 
 
 def _found(pattern: str, text: str, today: date) -> bool:
-    """`{+4}` in a pattern is the weekday four days from now, because the sample data moves with the calendar."""
-    pattern = re.sub(r"\{\+(\d+)\}", lambda m: f"{today + timedelta(days=int(m[1])):%A}", pattern)
+    """`{@4}` in a pattern is the day that's `@4` in records.json, however the assistant says it."""
+    pattern = _DAY.sub(lambda m: _in_words(date.fromisoformat(with_dates(m[1], today)), today), pattern)
     return bool(re.search(pattern, text, re.I))
+
+
+def _in_words(day: date, today: date) -> str:
+    """Matches "tomorrow", "Thursday" or "June 18". A weekday counts only within a week, when it can't be another."""
+    return rf"\b(?:{'|'.join({spoken_date(day), *spoken_date(day, today).split(', ')})})(?!\d)"
 
 
 def _handoff(expected: dict, seen: Evidence) -> list[str]:

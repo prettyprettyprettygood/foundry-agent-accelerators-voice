@@ -317,6 +317,13 @@ async def test_what_the_caller_cut_off_is_not_read_aloud(browser):
         assert greeting == "Hi, this is Ava, the Adventure Works virtual assistant." and "30 days" in answer
 
 
+async def test_the_page_calls_the_number_what_the_assistant_calls_it(browser):
+    async with running(scenario="card-services", sign_in="none") as center, someone(browser) as page:
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await expect(page.get_by_role("button", name="My customer number is WB-61204")).to_be_visible()
+
+
 async def test_a_caller_whose_sign_in_ended_can_sign_in_again(browser):
     casey = User("casey", "Casey Jensen", frozenset())
     async with (running(caller_access="authenticated") as center,

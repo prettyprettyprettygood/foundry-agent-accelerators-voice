@@ -286,7 +286,8 @@ function say(text) {
 
 /** In demos, one click says something worth trying as this customer. */
 function fillChips() {
-  const lines = customer ? [`My account number is ${customer.id}`, ...customer.try, ...setup.demo.suggestions] : [];
+  const number = setup.account.label.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase());
+  const lines = customer ? [`My ${number} is ${customer.id}`, ...customer.try, ...setup.demo.suggestions] : [];
   $("#chips").replaceChildren(...lines.map((line) => {
     const chip = h("button", { type: "button", class: line === lines[0] ? "pill account" : "pill", onclick: () => {
       say(line);

@@ -13,6 +13,7 @@ ORDINALS = {"one": "first", "two": "second", "three": "third", "five": "fifth", 
 
 def aloud(text: str) -> str:
     """`$1,249.50 on June 18` -> `one thousand two hundred forty-nine dollars and fifty cents on June eighteenth`"""
+    text = re.sub(r"(?<=\d):(0?)(?=\d)", lambda match: " oh " if match[1] else " ", text)  # 9:05 is "nine oh five"
     text = re.sub(r"\$([\d,]+)(?:\.(\d\d))?", _amount, text)
     text = re.sub(rf"\b({'|'.join(MONTHS)}) (\d+)\b", _day, text, flags=re.I)
     return re.sub(r"\d+", _number, text)

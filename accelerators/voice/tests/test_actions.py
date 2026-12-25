@@ -141,6 +141,16 @@ def test_the_decision_is_made_again_when_the_record_changes(center):
     assert caller.record("48215")["status"] == "shipped"
 
 
+def test_a_sentence_about_the_time_stays_the_same_until_the_yes(center, monkeypatch):
+    """Otherwise "in 2 hours", or "tomorrow" just before midnight, would be something the caller never heard."""
+    monkeypatch.setattr(center.engine.pack.rules, "read_back",
+                        lambda *request: f"I'll cancel it. It's {request[-1].now:%H:%M}. Should I go ahead?")
+    caller = center.verified_call()
+    proposal = cancel(caller)
+    center.clock.tick(minutes=2)
+    assert caller.agrees_to(proposal)["status"] == "done"
+
+
 def test_only_what_was_read_back_is_done(center):
     caller = center.verified_call()
     proposal = cancel(caller)
@@ -159,6 +169,23 @@ def test_a_record_that_disappears_is_a_normal_refusal(center):
     proposal = cancel(caller)
     center.store.delete("record:AW10427", "SO48215")
     assert caller.agrees_to(proposal)["code"] == "not_found"
+
+
+def test_the_companys_own_system_can_say_no(center, monkeypatch):
+    """Rules see one customer's records. They can't know that somebody else took the last free day a second ago."""
+    def taken(*_):
+        raise Refusal("taken", "It was packed just now.", "Offer an associate.")
+
+    caller = center.verified_call()
+    proposal = cancel(caller)
+    with monkeypatch.context() as patch:
+        patch.setattr(center.engine.records, "apply", taken)
+        refused = caller.agrees_to(proposal)
+    assert (refused["code"], refused["say"]) == ("taken", "It was packed just now.")
+    blocked, = (entry for entry in center.engine.calls.audit(caller.id) if entry["event"] == "recheck_blocked")
+    assert blocked["detail"]["reason"] == "It was packed just now."  # and not why our rules would have allowed it
+    assert not caller.proposal().get("begun")  # so nobody tries to finish it later
+    assert caller.agrees_to(proposal)["status"] == "done"
 
 
 def test_a_supervisor_pause_takes_effect_before_the_change(center):

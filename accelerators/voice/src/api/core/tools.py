@@ -6,6 +6,7 @@ model on every turn, and a wrong call is a pause the caller hears.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from typing import Any
@@ -102,6 +103,7 @@ class Toolbox:
         try:
             self._check(name, given)
             result = getattr(self._engine, name)(**given)
+            json.dumps(result)  # a date or a Decimal from your own system would end the call on its way to the model
         except Refusal as refusal:
             result = refusal.result()
         except Exception:

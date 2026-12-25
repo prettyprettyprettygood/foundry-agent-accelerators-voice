@@ -46,6 +46,8 @@ The first four are included and tested. The one for electricity bills is built b
 | Field service | Book or move a visit | Move the visit to another free slot | Safety problems, warranty disputes |
 | Human resources | Book time off, get a document | Book leave within the balance, order a standard letter | Pay, health, conflicts |
 
+If it's about appointments or visits, read [what's different about them](#calls-about-appointments), too.
+
 ## Write down the decisions first
 
 Before you write any file, fill in one row for each thing that callers want. This is the table for the example, City
@@ -53,7 +55,7 @@ Power & Light, where people call because they can't pay their electricity bill y
 
 | Callers want | The assistant may | An associate decides | Policy says no |
 |---|---|---|---|
-| More time to pay | Move the due date once, by up to 14 days, if the bill isn't above $300 | If the bill is larger or overdue, or its date was moved before | If it's already paid |
+| More time to pay | Move the due date once, by up to 14 days, if the bill isn't above $300 | If the bill is larger or overdue, or its date was moved before | If it's already paid, or the day is later than that |
 | To report a power line on the ground | Tell them to stay away and get a person, without asking who they are | Everything else | |
 
 The second column becomes `allow` in the rules, the third `human` and the fourth `refuse`. A supervisor can still make
@@ -68,7 +70,7 @@ and its name is the ID of the scenario.
 `scenarios/city-power/pack.json` names everything: the company, the assistant, the records, what can be changed, the
 limits and the queues. The assistant sees only the `fields` that you list for a record. The value of a limit is what
 applies at first, and supervisors can change it up to `max` while the call center is running. `timeZone` decides which
-day is "today" and "tomorrow", because Azure's clocks run on UTC.
+day is "today", because Azure's clocks run on UTC. [All keys](../scenarios/README.md#packjson).
 
 ```json
 {
@@ -157,9 +159,12 @@ An associate decides about bills above $300, bills that are overdue, and bills w
 ```
 
 `scenarios/city-power/rules.py` is the same policy as code. The API runs `evaluate` for every request, and once more
-right before it makes the change. Check first whether there is anything left to do, then whether a person has to decide,
-and at the end whether the details are right. The first text in each answer is for associates and the audit trail. The
-caller hears `say`.
+right before it makes the change. The first text in each answer is for associates and the audit trail. The caller hears
+`say`. [What else rules can use](customization.md#what-rules-can-use).
+
+The order matters. Nobody can move a date by two months, so that has to be refused before the rules ask whether the bill
+is too large for the assistant. Otherwise associates get requests that they can only turn down. An overdue bill comes
+earlier, because for that one an associate decides about the date, too.
 
 ```python
 """When City Power & Light gives people more time to pay."""
@@ -182,12 +187,12 @@ def evaluate(action: str, record: dict, details: dict, account: dict, context: C
     if due < context.today or record.get("first_due"):
         return human("The bill is overdue, or its date was moved before.", "PAY-1.2", queue="billing",
                      say="An associate has to look at that bill with you.")
-    if record["amount"] > limit:
-        return human(f"The bill is above {money(limit)}.", "PAY-1.2", queue="billing", amount=record["amount"],
-                     say="For a bill of that size, an associate has to agree to the new date.")
     if not due < day <= latest:
         return refuse(f"The new date has to be after {due} and no later than {latest}.", "PAY-1.1", queue="billing",
                       say=f"I can move it to {spoken_date(latest, context.today)} at the latest. What day works?")
+    if record["amount"] > limit:
+        return human(f"The bill is above {money(limit)}.", "PAY-1.2", queue="billing", amount=record["amount"],
+                     say="For a bill of that size, an associate has to agree to the new date.")
     return allow("The date wasn't moved before, and the new one is soon enough.", "PAY-1.1", "PAY-1.2")
 
 
@@ -230,8 +235,8 @@ sore subject, so never ask why somebody pays late, and never sound as if you jud
 ```
 
 `scenarios/city-power/records.json` has the sample customers. `"@5"` is a date five days from today, so the demo never
-gets old. Codes are six digits, and the API stores only a hash of them. Associates see `desk_note`, but the assistant
-doesn't.
+gets old. Associates see `desk_note`, but the assistant doesn't. [All keys, and other ways to write a
+date](../scenarios/README.md#recordsjson).
 
 ```json
 {
@@ -248,13 +253,13 @@ doesn't.
 
 `scenarios/city-power/demo.json` is only for the demo: the customers that the caller page suggests, and the patterns
 that the simulator uses to recognize what somebody types. The first pattern that matches wins. A real voice agent
-doesn't need them.
+doesn't need them. [All keys](../scenarios/README.md#demojson).
 
 ```json
 {
   "callers": [
     { "account": "CP-50417", "about": "A bill that's due in five days.", "try": ["I need more time to pay my bill"] },
-    { "account": "CP-61830", "about": "A bill above the assistant's limit.", "try": ["Can I pay next week?"] }
+    { "account": "CP-61830", "about": "A bill above the assistant's limit.", "try": ["Can I pay a bit later?"] }
   ],
   "suggestions": ["How much more time can I get?", "There's a power line down", "I'd like to speak to a person"],
   "intents": [
@@ -339,21 +344,43 @@ limit on both sides without another sample customer. The tests run on Monday, Ju
     ("move_due_date", "BL-6021", {"day": "2026-07-04"}, ALLOW, "PAY-1.1", {}),   # 14 days later
     ("move_due_date", "BL-6021", {"day": "2026-07-05"}, REFUSE, "PAY-1.1", {}),  # 15 days later
     ("move_due_date", "BL-6021", {"day": "2026-06-29"}, HUMAN, "PAY-1.2", {"amount": 300.01}),
+    ("move_due_date", "BL-6021", {"day": "2026-07-05"}, REFUSE, "PAY-1.1", {"amount": 300.01}),
     ("move_due_date", "BL-6021", {"day": "2026-06-29"}, HUMAN, "PAY-1.2", {"due": "2026-06-14"}),
     ("move_due_date", "BL-6021", {"day": "2026-06-29"}, HUMAN, "PAY-1.2", {"first_due": "2026-06-08"}),
     ("move_due_date", "BL-6021", {"day": "2026-06-29"}, REFUSE, "PAY-1.1", {"status": "paid"}),
 ],
 ```
 
-And this into `LIMITS`, so that a test turns each limit down and checks that an associate is asked:
+This goes into `LIMITS`. A test turns the limit down to just below the $86.40 of this bill, and checks that an associate
+is asked:
 
 ```python
 "city-power": [("bill_amount", "move_due_date", "BL-6021", {"day": "2026-06-29"}, 86.4)],
 ```
 
+This goes into `HEARD`: what callers have to hear before they agree. Without it, nobody would notice if the read-back
+left out the new date.
+
+```python
+"city-power": [("move_due_date", "BL-6021", {"day": "2026-06-29"}, ["$86.40", "June 20", "June 29"])],
+```
+
+And this into `NUMBERS`: a number in the rules, and the words around it in the policy. The test fails if somebody
+changes one of them and forgets the other.
+
+```python
+"city-power": [("MOST_DAYS", "PAY-1.1", "up to {} days")],
+```
+
 `scenarios/city-power/README.md` introduces the scenario to people: who decides what, the sample customers, and what to
-say as which of them. The tests read it too. It has to name the limits, and every sentence has to have the result that
-the page promises.
+say as which of them. The tests read it, too, and make sure that it's true:
+
+- It names each limit, with the value at first and the highest one.
+- The table under **Customers** has the callers from `demo.json`, with the same texts.
+- The table under **What to say** has a row for each sentence in `try`. The test says it, and then the others in that
+  row. The result has to be `Done`, `Needs an associate`, `Policy says no`, `Answered`, `Person at once` or `Person
+  after the code`. Every amount and everything in quotes under **What happens** has to be heard in the call, or be in
+  the reason that associates read.
 
 ```markdown
 # Electricity bills
@@ -382,7 +409,7 @@ tells them to stay away and gets a person at once.
 | Customer | Say | Result | What happens |
 |---|---|---|---|
 | Isaiah | "I need more time to pay my bill", "Two weeks from now" | Done | He has two weeks to pay the $86.40, and "there's no late fee". |
-| Lidia | "Can I pay next week?", "Next Friday" | Needs an associate | Her bill is above $300. |
+| Lidia | "Can I pay a bit later?", "Two weeks from now" | Needs an associate | Her bill is above $300. |
 ```
 
 And this row goes into the first table of [scenarios/README.md](../scenarios/README.md):
@@ -426,18 +453,55 @@ python scripts/select_scenario.py city-power
 python src/api/app.py
 ```
 
+## Calls about appointments
+
+Appointments, visits and deliveries differ from a bill in two ways: they start at a certain time, and the time that a
+caller would like may be taken.
+
+**The time of day.** In `records.json`, `"at": "@~3T15:30"` is 3:30 p.m. in three days, and never on a weekend. Rules
+find the time where your company is in `context.now`, for example to ask for a day's notice:
+
+```python
+if datetime.fromisoformat(record["at"]) - context.now < timedelta(hours=24):
+    return human("It starts in less than 24 hours.", "APT-1.2", queue="front_desk",
+                 say="It's less than a day away, so an associate has to move it.")
+```
+
+If callers can choose a time, give the action a parameter for it, next to the one for the day. For the read-back,
+[`spoken_time`](customization.md#what-rules-can-use) turns `15:30` into "3:30 PM".
+
+```json
+"time": {
+  "type": "string",
+  "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+  "explain": "I need a time of day, such as 3:30 PM.",
+  "description": "When it should start, as HH:MM with 24 hours, such as 15:30.",
+  "ask": "What time would you like?"
+}
+```
+
+**What's free.** Rules see only the records of this customer, and not your calendar. With the sample data, the assistant
+can therefore promise any time that the rules allow. Your calendar comes in twice when you connect your system:
+
+- [A tool](customization.md#add-a-tool) looks up free times, so that the assistant can offer some.
+- [Your system](customization.md#connect-your-own-system) refuses a time that somebody else took in the meantime. The
+  caller hears why and can choose another one.
+
 ## From this example to your own
 
 1. **Take the nearest scenario.** For one or two kinds of requests, start with the files above. For more, copy one of
-   the included scenarios (`cp -r scenarios/card-services scenarios/<yours>`) and change its `id`.
+   the included scenarios (`cp -r scenarios/card-services scenarios/<yours>`) and change its `id` and its `agentName`.
+   Two scenarios with the same `agentName` would share one voice agent.
 2. **Go in this order:** the policy, the rules with their tests, the test calls, and the instructions at the end. Each
    step shows you what is missing in the one before.
-3. **Add a test call** for every way a call can end, one for a request that has nothing to do with your business, and
+3. **Copy `knowledge/calls.md`** from one of the included scenarios. The assistant needs it to answer when somebody asks
+   what you keep from a call. What it says depends on [two settings](options.md#data).
+4. **Add a test call** for every way a call can end, one for a request that has nothing to do with your business, and
    later one for every mistake you find in a real call. The included scenarios have 17 or 18 each.
-4. **Introduce it** to your colleagues in its `README.md`. The tests try out what the page tells people to say.
-5. **Deploy it** with `azd up`, or with `azd deploy` if the call center is already running. Talk to it, and run the
+5. **Introduce it** to your colleagues in its `README.md`. The tests try out what the page tells people to say.
+6. **Deploy it** with `azd up`, or with `azd deploy` if the call center is already running. Talk to it, and run the
    [live evaluations](evaluation.md#live). Only they tell you what the model makes of your instructions.
-6. **Connect your system** in place of the sample data. That's [one class](customization.md#connect-your-own-system),
+7. **Connect your system** in place of the sample data. That's [one class](customization.md#connect-your-own-system),
    and the tests check yours.
 
 You don't change anything about the identity check, the read-back, the yes, the limits, the hand-offs, the audit trail,

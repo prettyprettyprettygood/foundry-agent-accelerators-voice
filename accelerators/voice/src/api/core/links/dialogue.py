@@ -14,7 +14,7 @@ from datetime import date
 from ..handoff import KEEP_TALKING
 from ..pack import Pack
 from ..replies import NO, YES, classify
-from ..speech import digits, heard_date, identifier, numbers
+from ..speech import MONTHS, WEEKDAYS, digits, heard_date, identifier, numbers
 
 UseTool = Callable[..., Awaitable[dict]]
 
@@ -24,6 +24,7 @@ _GOODBYE = re.compile(r"\b(good)?bye\b|\bthat'?s (all|it|everything)\b|\bnothing
 _LEAVING = re.compile(r"\b(good)?bye\b|\b(never ?mind|forget (about )?it)\b", re.I)
 _NUMBER = re.compile(r"\b[a-z]{0,4}-?\d{4,}\b", re.I)
 _IT = re.compile(r"\b(it|them)\b", re.I)
+_DAYS = frozenset((*WEEKDAYS, *MONTHS, "yesterday", "today", "tomorrow"))
 
 
 def _words(text: str) -> set[str]:
@@ -38,6 +39,13 @@ def _in_common(said: str, summary: str) -> str:
 
 def _any_words(spec: dict) -> bool:
     return spec["type"] == "string" and not {"enum", "format"} & set(spec)
+
+
+def _meant(values: dict | str, said: str) -> str | None:
+    """`details` in demo.json: a pattern for each value, or "said" for all that the caller said."""
+    if values == "said":
+        return said
+    return next((value for value, pattern in values.items() if re.search(pattern, said, re.I)), None)
 
 
 def _count(said: str, least: int, most: int) -> int | None:
@@ -75,6 +83,8 @@ class Dialogue:
             return await self._hand_off("caller_request", f"Asked for a person: \"{said}\"")
         if answer in (self._take_account, self._take_record, self._take_detail) and _LEAVING.search(said):
             return await self._goodbye()
+        if answer in (self._take_account, self._take_record) and (self._intent(said) or {}).get("handoff"):
+            answer = self._start  # "I smell gas" doesn't answer our question, and can't wait until something does
         return await (answer or self._start)(said)
 
     async def told(self, note: dict) -> str:
@@ -102,7 +112,7 @@ class Dialogue:
         return next((intent for pattern, intent in self._intents if pattern.search(said)), None)
 
     def _detail(self, name: str, said: str, *, asked: bool = False) -> str | int | None:
-        """One detail of an action, if the caller said it. demo.json maps values to patterns, or "said" to any words."""
+        """One detail of an action, if the caller said it."""
         spec = self._pack.actions[self._request.intent["action"]]["params"][name]
         if spec.get("format") == "date":
             day = heard_date(said, self._today, past="latest" in spec)
@@ -110,10 +120,8 @@ class Dialogue:
         if spec["type"] == "integer":
             sensible = _count(said, spec.get("minimum", 0), spec.get("maximum", 10**6))
             return _count(said, 0, 10**6) if asked and sensible is None else sensible
-        values = (self._request.intent.get("details") or {}).get(name) or {}
-        if values == "said":
-            return said[-spec.get("maxLength", 200):]
-        return next((value for value, pattern in values.items() if re.search(pattern, said, re.I)), None)
+        value = _meant(self._request.intent.get("details", {}).get(name, {}), said)
+        return value and value[-spec.get("maxLength", 200):]
 
     # ---- one request, from the first sentence to the answer --------------------------------------------------------
 
@@ -128,6 +136,8 @@ class Dialogue:
             return self._anything_else(await self._look_up(said))
         if intent.get("handoff"):
             return await self._hand_off(intent["handoff"], f"The caller said: \"{said}\"")
+        if intent.get("tool") and not intent.get("lookup"):
+            return await self._use(intent, said)
         number = next((n for n in _NUMBER.findall(said) if identifier(n) != self._pack.account_number(n)), None)
         self._request = Request(intent, said, number)
         return await self._continue()
@@ -135,6 +145,12 @@ class Dialogue:
     async def _look_up(self, question: str) -> str:
         found = await self._tool("search_policy", question=question)
         return found["passages"][0]["text"] if found["status"] == "ok" else found["say"]
+
+    async def _use(self, intent: dict, said: str, **arguments: str) -> str:
+        """A tool that somebody added."""
+        heard = {name: _meant(values, said) for name, values in intent.get("details", {}).items()}
+        result = await self._tool(intent["tool"], **arguments, **{k: v for k, v in heard.items() if v is not None})
+        return self._anything_else(result["say"], solved=result["status"] == "ok")
 
     def _lost(self) -> str:
         if self._waiting:
@@ -163,6 +179,8 @@ class Dialogue:
         if not action:
             shown = chosen or next(iter(candidates), None)
             self._it = shown["record_id"] if shown else ""
+            if shown and request.intent.get("tool"):
+                return await self._use(request.intent, request.said, record_id=self._it)
             return self._anything_else(shown["summary"] if shown else "I don't see anything on your account.")
         if chosen is None:
             self._answer = self._take_record
@@ -172,7 +190,7 @@ class Dialogue:
         self._take_details(request.said)
         named = _in_common(request.said, chosen["summary"])
         for name, spec in self._pack.actions[action].get("params", {}).items():
-            if named and _any_words(spec) and name not in (request.intent.get("details") or {}):
+            if named and _any_words(spec) and name not in request.intent.get("details", {}):
                 request.details.setdefault(name, named[:spec.get("maxLength", 200)])
         return await self._propose()
 
@@ -187,12 +205,14 @@ class Dialogue:
 
     @staticmethod
     def _choose(records: list[dict], said: str) -> dict | None:
-        """The only candidate, or the one described with words the caller used."""
+        """The only candidate, or the one described with words the caller used. A day decides only when nothing else
+        does, because it can also be the day that the caller would like instead."""
         if len(records) < 2:
             return records[0] if records else None
         described = [_words(r["summary"]) for r in records]
-        scores = [len(_words(said) & (words - set.intersection(*described))) for words in described]
-        return records[scores.index(max(scores))] if max(scores) and scores.count(max(scores)) == 1 else None
+        shared = [_words(said) & (words - set.intersection(*described)) for words in described]
+        scores = [(len(words - _DAYS), len(words)) for words in shared]
+        return records[scores.index(max(scores))] if any(max(scores)) and scores.count(max(scores)) == 1 else None
 
     async def _propose(self) -> str:
         request = self._request
@@ -206,10 +226,15 @@ class Dialogue:
             self._proposal, self._read_back = result["proposal_id"], result["read_back"]
             self._answer = self._take_decision
             return self._read_back
-        elif result["say"].endswith("?"):
-            self._answer = self._take_choice
         else:
+            return self._cannot(result)
+        return result["say"]
+
+    def _cannot(self, result: dict) -> str:
+        """We can't do it like that. A question asks for something that we can do."""
+        if not result["say"].endswith("?"):
             return self._offer(result)
+        self._answer = self._take_choice
         return result["say"]
 
     def _offer(self, result: dict) -> str:
@@ -257,10 +282,10 @@ class Dialogue:
         if code in ("not_confirmed", "read_back_first"):
             self._answer = self._take_decision
             return result["say"]
-        if code in ("needs_associate", "not_eligible", "no_longer_allowed"):  # something changed since we read it out
-            return self._offer(result)
         if code in ("read_back_changed", "proposal_expired"):
             return f"{result['say']} {await self._propose()}"
+        if result["status"] == "refused" and code != "proposal_declined":  # something changed since we read it out
+            return self._cannot(result)
         return self._anything_else(result["say"])
 
     async def _take_choice(self, said: str) -> str:

@@ -35,8 +35,8 @@ last test.
 | `instructions.md` | Tells the model how to talk, what callers want and which tool to use for it. It has the headings `# Personality`, `# What callers want` and `# Good to know`. |
 | `knowledge/*.md` | The policy, in [numbered passages](../docs/customization.md#change-the-policy). The assistant answers questions from it, and associates see the passages behind a request. |
 | `rules.py` | The same policy as code. `evaluate` [decides](../docs/customization.md#change-a-rule-or-a-limit), `read_back` words what the caller agrees to, `apply` says what changes, and `summarize` turns a record into a sentence. |
-| `records.json` | Sample customers and their records, until you [connect your own system](../docs/customization.md#connect-your-own-system). `"@-3"` is a date three days ago, so the samples never get old. |
-| `demo.json` | The customers and sentences that the caller page suggests. The simulator also finds here which words mean what, and a voice agent in Foundry doesn't need that. |
+| `records.json` | [Sample customers](#recordsjson) and their records, until you [connect your own system](../docs/customization.md#connect-your-own-system) |
+| `demo.json` | What the caller page suggests, and [what the simulator understands](#demojson). A voice agent in Foundry doesn't need it. |
 | `calls.json` | [Test calls](../docs/evaluation.md#add-a-test-call) for the evaluations. |
 
 The API checks these files when it starts, all but `calls.json`, and stops with a list of what's wrong. `python
@@ -53,7 +53,7 @@ Keys in *italics* are optional.
 | `id` | The name of the folder |
 | `title`, `industry`, `summary` | What kind of call center it is. Callers see the title and the summary before the call. |
 | `company`, `assistant` | Who answers. The greeting has to name both. |
-| `timeZone` | Where the company is, such as `America/New_York`. That decides which day is "today". |
+| `timeZone` | Where the company is, such as `America/New_York`. That decides which day is "today", and what time it is for the rules. |
 | `agentName` | The voice agent's name in Foundry, unless you set [`VOICE_AGENT_NAME`](../docs/options.md#the-assistant) |
 | `greeting` | The first thing callers hear. It has to say "virtual assistant". |
 | `account` | How callers say who they are. `label` and `example` are what the pages and the model see, and `hint` goes into the question. `pattern` is a regular expression for the number without dashes. |
@@ -78,8 +78,11 @@ Keys in *italics* are optional.
 Each parameter has a `type` (`string` or `integer`), a `description` for the model, and `ask`, the question to the
 caller when it's missing or doesn't fit. What fits is up to *`enum`*, *`pattern`*, *`maxLength`*, *`minimum`* and
 *`maximum`*. For a day, use the type `string` with *`format`* `"date"`. *`earliest`* and *`latest`* can then be
-`"today"`. *`required`* is `false` if the assistant can go on without an answer. *`note`* is `true` for text that is
-only information for associates, such as a description of the problem. Callers hear every other detail [before they
+`"today"`. If something doesn't fit, callers first hear why. For most of these keys that sentence is built in, such as
+"It can't be in the past." For a *`pattern`* you have to write it, in *`explain`*: "A phone number has ten digits."
+
+*`required`* is `false` if the assistant can go on without an answer. *`note`* is `true` for text that is only
+information for associates, such as a description of the problem. Callers hear every other detail [before they
 agree](../docs/customization.md#add-an-action). If two actions have a parameter with the same name, it has to mean the
 same in both.
 
@@ -96,3 +99,59 @@ danger (`urgent`), or the assistant can't go on (`technical_problem`). `supervis
 Add your own, or give one of these another text. A reason has a `label` and a `priority` (1 is picked up first). Give it
 a *`queue`* if one team takes all of these calls. Otherwise the last decision picks the team, or `defaultQueue` does.
 *`say`* is what the caller hears first, before they're told that somebody is on the way.
+
+## records.json
+
+`accounts` has the sample customers and `records` what they have. These keys mean something to the call center, and any
+others are for your rules:
+
+| Key | What it says |
+|---|---|
+| `id` | The number that callers say. Each customer and each record has its own. |
+| `name` | The customer's name |
+| `code` | Six digits with which the customer proves who they are. The API stores only a hash of them. |
+| *`phone`* | Where associates can call the customer back |
+| `account`, `kind` | Whose record it is, and which of the kinds in `pack.json` |
+| *`date`* | When a record is from. If a customer has many, the assistant sees only the newest, and any other when the caller says its number. |
+| *`desk_note`* | A note about a customer or a record that only associates see |
+
+### Dates
+
+So that the samples never get old, dates can count from today, here and in
+[test calls](../docs/evaluation.md#add-a-test-call). Your rules get the real date, such as `2026-06-30`.
+
+| You write | It means |
+|---|---|
+| `"@5"` | In five days |
+| `"@-3"` | Three days ago |
+| `"@~5"` | In five days, or on the Monday after that if it's a weekend. `"@~-3"` goes back to the Friday before. |
+| `"@5T15:30"`, `"@~5T15:30"` | The same days, at 3:30 p.m. |
+| `"2026-06-30"`, `"2026-06-30T15:30"` | Always this day. Other formats are an error, because rules compare dates as text. |
+
+## demo.json
+
+| Key | What it says |
+|---|---|
+| `callers` | The customers that the caller page offers: their `account`, something `about` them, and what they can `try` to say |
+| `suggestions` | Sentences that work for every caller |
+| `intents` | What a sentence means. Only the simulator needs them, because it has no language model. |
+
+The simulator goes through the intents from top to bottom and takes the first one that fits, so put special ones above
+general ones. An intent has an `id`, a pattern in `match` and one of the five keys after it:
+
+| Key | What it says |
+|---|---|
+| `match` | A regular expression for words that have to be in the sentence. It doesn't matter if they're upper or lower case. |
+| *`action`* | Propose this action from `pack.json`. |
+| *`lookup`* | `true`: say how things are with the caller's record. |
+| *`policy`* | `true`: read out the passage of the policy that fits best. |
+| *`handoff`* | Get a person at once, for this [reason](#reasons), without asking who is calling. |
+| *`tool`* | Use a tool that [you added](../docs/customization.md#add-a-tool). With `"lookup": true` next to it, the simulator finds the caller's record first and passes its number on as `record_id`. |
+| *`details`* | For an *`action`* or a *`tool`*: the words for each value of a parameter, such as `"details": {"reason": {"lost": "\\blost\\b"}}`. With `"details": {"problem": "said"}`, the value is all that the caller says. |
+
+Days, whole numbers and free text work without *`details`*. For a phone number, add one entry for each number that
+somebody can say in the demo.
+
+The simulator finds the caller's record by its number, or by words that are in the sentence and in what `summarize`
+says about the record. If it can't tell two records apart, it asks. A day helps only if nothing else does: in "move my
+check-up to Friday", it's not the day of the check-up.

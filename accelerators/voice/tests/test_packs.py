@@ -128,6 +128,46 @@ LIMITS = {
         ("fee_amount", "waive_fee", "FE-30871", {}, 29),
     ],
 }
+# action, record, details, and what the caller has to hear before they agree
+HEARD = {
+    "retail-orders": [
+        ("cancel_order", "SO-48215", {}, ["S O, 4 8 2 1 5", "$89"]),
+        ("change_address", "SO-48377", {"saved_address": "my cabin"}, ["your cabin address", "9 Ridge Road"]),
+        ("start_return", "SO-47130", {**RETURN, "item": "the socks"}, ["socks", "$24"]),
+    ],
+    "insurance-claims": [
+        ("open_claim", "VH-5512", HAIL, ["yesterday", "Nobody was hurt", "$500"]),
+        ("book_inspection", "CL-70231", {"day": "2026-06-18"}, ["Thursday, June 18", "Redmond"]),
+        ("arrange_rental", "CL-70102", {"days": 5}, ["5 days", "$45 a day"]),
+    ],
+    "it-service-desk": [
+        ("unlock_account", "AC-2041", {}, ["Your password stays the same"]),
+        ("reset_second_factor", "AC-4812", {}, ["The phone you use now will stop working"]),
+        ("request_software", "LT-5582", {"software": "diagram editor"}, ["Your department pays $60"]),
+        ("request_software", "LT-7043", {"software": "screen recorder"}, ["It's free"]),
+        ("open_ticket", "LT-5582", VPN, ["you can't work", "within the hour"]),
+    ],
+    "card-services": [
+        ("lock_card", "CD-4417", {}, ["cash back card", "New purchases will be declined"]),
+        ("replace_card", "CD-4417", {"reason": "lost"}, ["for good", "the address we have for you"]),
+        ("dispute_charge", "TX-90211", {"problem": "wrong_amount"}, ["$46.20", "Fourth Coffee"]),
+        ("waive_fee", "FE-30871", {}, ["$29"]),
+    ],
+}
+# a number in rules.py, the passage that it comes from, and the words around it there
+NUMBERS = {
+    "retail-orders": [
+        ("RETURN_DAYS", "RET-1.1", "within {} days"),
+        ("FAULT_DAYS", "RET-1.3", "within {} days"),
+    ],
+    "insurance-claims": [("RENTAL_PER_DAY", "RNT-1.2", "${} a day")],
+    "card-services": [
+        ("DISPUTE_DAYS", "DSP-1.1", "within {} days"),
+        ("FEE_DAYS", "FEE-1.1", "every 12 months"),
+        ("NEW_ADDRESS_DAYS", "CRD-1.4", "For {} days"),
+        ("DELIVERY_DAYS", "CRD-1.3", "in about a week"),
+    ],
+}
 CASES = [pytest.param(name, *case, id=f"{name} {case[0]} {case[1]} {case[3]} {case[4]}")
          for name, cases in RULES.items() for case in cases]
 
@@ -143,7 +183,7 @@ class Rules:
         self.pack, everything = engine.pack, engine.records.all(owner)
         self.account = {**engine.records.account(owner), **(changes if account_field else {})}
         self.record = {**next(r for r in everything if r["id"] == record), **({} if account_field else changes)}
-        self.context = Context(Clock()().date(), self.pack.limits(),
+        self.context = Context(self.pack.now(), self.pack.limits(),
                                tuple(self.record if r["id"] == record else r for r in everything))
 
     def __call__(self, rule: str, action: str, details: dict, *more):
@@ -158,7 +198,8 @@ def test_the_rules_decide_what_the_policy_says(make_center, name, action, record
     decision = rules("evaluate", action, details)
     assert decision.outcome == outcome, decision.reason
     assert section in decision.policy
-    assert all(rules.pack.knowledge.section(cited) for cited in decision.policy)
+    unknown = [cited for cited in decision.policy if not rules.pack.knowledge.section(cited)]
+    assert not unknown, f"rules.py refers to {unknown}, and no file in knowledge/ that's in force has that passage"
     if outcome == ALLOW:
         return
     assert decision.say and decision.queue in rules.pack.queues
@@ -185,19 +226,12 @@ def test_a_limit_is_the_most_the_assistant_may_do(make_center, name, limit, acti
         assert rules("evaluate", action, details).outcome == outcome
 
 
-@pytest.mark.parametrize("name, action, record, details, terms", [
-    ("retail-orders", "cancel_order", "SO-48215", {}, ["S O, 4 8 2 1 5", "$89"]),
-    ("retail-orders", "start_return", "SO-47130", {**RETURN, "item": "the socks"}, ["socks", "$24"]),
-    ("insurance-claims", "open_claim", "VH-5512", HAIL, ["yesterday", "Nobody was hurt", "$500"]),
-    ("insurance-claims", "arrange_rental", "CL-70102", {"days": 5}, ["5 days", "$45 a day"]),
-    ("it-service-desk", "request_software", "LT-5582", {"software": "diagram editor"}, ["Your department pays $60"]),
-    ("it-service-desk", "request_software", "LT-7043", {"software": "screen recorder"}, ["It's free"]),
-    ("card-services", "dispute_charge", "TX-90211", {"problem": "wrong_amount"}, ["$46.20", "Fourth Coffee"]),
-    ("card-services", "waive_fee", "FE-30871", {}, ["$29"]),
-])
+@pytest.mark.parametrize("name, action, record, details, terms",
+                         [(name, *row) for name, rows in HEARD.items() for row in rows])
 def test_the_caller_hears_what_it_comes_to(make_center, name, action, record, details, terms):
     text = Rules(make_center, name, record, {})("read_back", action, details)
-    assert all(term in text for term in terms), text
+    unsaid = [term for term in terms if term not in text]
+    assert not unsaid, f"The caller doesn't hear {unsaid} in {text!r}"
 
 
 def variety(pack, action, record, account):
@@ -219,7 +253,7 @@ def requests(engine):
     """Everything that the sample customers could ask for, and that somebody may do."""
     pack = engine.pack
     for account in (engine.records.account(a["id"]) for a in pack.seed()[0]):
-        context = Context(pack.today(), pack.limits(), tuple(engine.records.all(account["id"])))
+        context = Context(pack.now(), pack.limits(), tuple(engine.records.all(account["id"])))
         for record, action in product(context.records, pack.actions):
             for details in variety(pack, action, record, account) if pack.applies(action, record) else ():
                 if not pack.evaluate(action, record, details, account, context).final:
@@ -284,24 +318,19 @@ def test_a_yes_to_one_request_never_counts_for_another(make_center, name):
             assert heard_as(said, read_back) != READ, f"{said!r} counts as {read_back!r}"
 
 
-@pytest.mark.parametrize("name, constant, section, wording", [
-    ("retail-orders", "RETURN_DAYS", "RET-1.1", "within {} days"),
-    ("retail-orders", "FAULT_DAYS", "RET-1.3", "within {} days"),
-    ("insurance-claims", "RENTAL_PER_DAY", "RNT-1.2", "${} a day"),
-    ("card-services", "DISPUTE_DAYS", "DSP-1.1", "within {} days"),
-    ("card-services", "NEW_ADDRESS_DAYS", "CRD-1.4", "For {} days"),
-])
-def test_the_rules_use_the_numbers_in_the_policy(name, constant, section, wording):
+@pytest.mark.parametrize("name, constant, section, words",
+                         [(name, *row) for name, rows in NUMBERS.items() for row in rows])
+def test_the_rules_use_the_numbers_in_the_policy(name, constant, section, words):
     loaded = pack.load(name)
-    text = " ".join(loaded.knowledge.section(section)["text"].split())
-    assert wording.format(getattr(loaded.rules, constant)) in text
+    ours, theirs = getattr(loaded.rules, constant), " ".join(loaded.knowledge.section(section)["text"].split())
+    assert words.format(ours) in theirs, f"{constant} is {ours} in rules.py, and {section} says: {theirs}"
 
 
 def test_waiving_a_fee_counts_for_a_year_from_that_day(make_center):
     rules = Rules(make_center, "card-services", "FE-30871", {"date": "2025-06-20"})
     waived = {**rules.record, "id": "FE-1", **rules("apply", "waive_fee", {}, "12345678").update}
-    for today, outcome in ((date(2027, 6, 14), HUMAN), (date(2027, 6, 15), ALLOW)):
-        rules.context = replace(rules.context, today=today, records=(rules.record, waived))
+    for now, outcome in ((datetime(2027, 6, 14, 23, 59), HUMAN), (datetime(2027, 6, 15), ALLOW)):
+        rules.context = replace(rules.context, now=now, records=(rules.record, waived))
         assert rules("evaluate", "waive_fee", {}).outcome == outcome
 
 
@@ -313,19 +342,50 @@ def test_a_new_card_takes_a_week(make_center):
 
 def test_there_are_no_inspections_on_a_weekend(make_center):
     rules = Rules(make_center, "insurance-claims", "CL-70231", {})
-    rules.context = replace(rules.context, today=date(2026, 6, 18))  # a Thursday
+    rules.context = replace(rules.context, now=datetime(2026, 6, 18, 9))  # a Thursday
     offered = rules("evaluate", "book_inspection", {"day": "2026-06-20"})
     assert offered.outcome == REFUSE and offered.facts["open_days"] == ["2026-06-22", "2026-06-23", "2026-06-24"]
 
 
+def gaps(loaded: pack.Pack):
+    """What the four tables above don't say about a scenario. Whatever has no row isn't tested."""
+    name = loaded.meta["id"]
+    decided = {(action, outcome) for action, _, _, outcome, *_ in RULES.get(name, ())}
+    for action, spec in loaded.actions.items():
+        if (action, ALLOW) not in decided and spec.get("mode") != "assist":
+            yield (f"RULES has no {action} that the assistant may carry out. If a person always decides, say so with "
+                   '"mode": "assist" in pack.json')
+        if not {(action, HUMAN), (action, REFUSE)} & decided:
+            yield f"RULES has no {action} that the assistant may not carry out"
+        if action not in {row[0] for row in HEARD.get(name, ())}:
+            yield f"HEARD doesn't say what a caller has to hear before they agree to {action}"
+    tested, known = {row[0] for row in LIMITS.get(name, ())}, loaded.meta.get("limits", {})
+    yield from (f"LIMITS has no row for {limit}" for limit in known if limit not in tested)
+    yield from (f"LIMITS has a row for {limit}, which isn't in pack.json" for limit in tested if limit not in known)
+    constants = [key for key, value in vars(loaded.rules).items() if key.isupper() and isinstance(value, int)]
+    for constant in constants:
+        if constant not in {row[0] for row in NUMBERS.get(name, ())}:
+            yield f"NUMBERS doesn't say which passage of the policy {constant} in rules.py comes from"
+
+
 @pytest.mark.parametrize("name", PACKS)
-def test_the_tables_cover_every_action_and_limit(name):
-    meta = json.loads((ROOT / "scenarios" / name / "pack.json").read_text(encoding="utf-8"))
-    actions, covered = meta["actions"], {(case[0], case[3]) for case in RULES[name]}
-    assert {case[0] for case in LIMITS[name]} == set(meta["limits"])
-    for action, spec in actions.items():
-        assert (action, HUMAN) in covered or (action, REFUSE) in covered
-        assert spec.get("mode") == "assist" or (action, ALLOW) in covered
+def test_the_tables_cover_the_whole_scenario(name):
+    missing = "\n".join(gaps(pack.load(name)))
+    assert not missing, f'Under "{name}" in tests/test_packs.py:\n{missing}'
+
+
+@pytest.mark.parametrize("name", PACKS)
+def test_every_action_can_be_tried(name):
+    """In a test call, and by whoever opens the caller page."""
+    loaded, intents = pack.load(name), pack.load(name).demo["intents"]
+    played = {request.split()[0] for call in load(name, live=True) for kind in ("changes", "decisions")
+              for request in call["expect"].get(kind, {})}
+    lines = [line for caller in loaded.demo["callers"] for line in caller["try"]]
+    meant = [next((intent for intent in intents if re.search(intent["match"], line, re.I)), {}) for line in lines]
+    untested = loaded.actions.keys() - played
+    unsaid = loaded.actions.keys() - {intent.get("action") for intent in meant}
+    assert not untested, f"scenarios/{name}/calls.json has no call that asks for {sorted(untested)}"
+    assert not unsaid, f"In scenarios/{name}/demo.json, no caller has a sentence to try that asks for {sorted(unsaid)}"
 
 
 # ---- what a pack has to contain --------------------------------------------------------------------------------------
@@ -340,7 +400,7 @@ def test_every_sample_record_can_be_described(make_center, name):
     engine = make_center(name).engine
     for account in engine.pack.seed()[0]:
         records = engine.records.all(account["id"])
-        context = Context(engine.pack.today(), engine.pack.limits(), tuple(records))
+        context = Context(engine.pack.now(), engine.pack.limits(), tuple(records))
         assert all(engine.pack.rules.summarize(record, context) for record in records)
 
 
@@ -404,6 +464,7 @@ def test_the_assistant_says_who_it_is_first(name):
     (lambda p: p["actions"]["start_return"]["params"]["item"].update(latest="today"), "can only have today"),
     (lambda p: p["actions"]["cancel_order"].update(
         params={"item": {"type": "integer", "description": "A number.", "ask": "How many?"}}), "different things"),
+    (lambda p: p["actions"]["start_return"]["params"]["item"].update(pattern="[a-z ]+"), "so it needs explain"),
     (lambda p: p["limits"]["cancel_amount"].update(value=10**6), "starts above its max"),
     (lambda p: p["account"].update(pattern="AW-[0-9]{5}"), "leave out dashes"),
     (lambda p: p["reasons"].update(lost={"label": "Lost", "priority": 2, "queue": "nobody"}), "unknown queue"),
@@ -429,9 +490,21 @@ def a_copy(folder):
     ("pack.json", '"title"', "title", "retail-orders/pack.json isn't valid JSON"),
     ("rules.py", "def evaluate(", "def evaluate(:", "retail-orders/rules.py stops in line 18: SyntaxError"),
     ("rules.py", "def summarize(", "def summarise(", "summarize() is missing"),
-    ("demo.json", '"action": "cancel_order"', '"action": "cancel"', "unknown action 'cancel'"),
-    ("records.json", '"date": "@0"', '"date": "@14d"', "'@14d' isn't a date here"),
-    ("records.json", '"date": "@0"', '"date": "06/29/2026"', "'06/29/2026' isn't a date here"),
+    ("demo.json", '"action": "cancel_order"', '"action": "cancel"', "intent cancel has an unknown action, 'cancel'"),
+    ("demo.json", '"action": "cancel_order"', '"details": {}', "intent cancel needs one of action, handoff, lookup, p"),
+    ("demo.json", '"suggestions"', '"sugestions"', "demo.json needs suggestions"),
+    ("demo.json", '"try"', '"tries"', "caller AW-10427 needs try"),
+    ("demo.json", '"policy": true', '"polcy": true', "intent policy has an unknown key polcy"),
+    ("demo.json", '"handoff": "delivery_problem"', '"handoff": "parcel"', "has an unknown handoff, 'parcel'"),
+    ("demo.json", '"lookup": true', '"lookup": true, "tool": "track_parcel"', "has an unknown tool, 'track_parcel'"),
+    ("demo.json", '"lookup": true', '"lookup": true, "policy": true', "and only one"),
+    ("demo.json", '"saved_address"', '"adress"', "has details for adress, but change_address has no such"),
+    ("demo.json", '"wrong_size"', '"wrong size"', "has 'wrong size' for reason, which can't be"),
+    ("demo.json", "bcancel", "bcancel(", "intent cancel has a broken pattern"),
+    ("demo.json", '"account": "AW-10427"', '"account": "AW-10472"', "caller AW-10472 isn't in records.json"),
+    *(("records.json", '"date": "@0"', f'"date": "{day}"', f"{day!r} isn't a date here")
+      for day in ("@14d", "@4T25:00", "06/29/2026", "29.6.2026", "2026-6-29", "2026-06-31", "2026-06-29 15:30",
+                  "2026-06-29T15:30Z")),
     ("records.json", '"id": "SO-48377"', '"id": "SO 48215"', "SO-48215 is there 2 times"),
     ("records.json", '"code": "482915"', '"code": "4829"', "six-digit demo code"),
     ("knowledge/returns.md", "effective: 2026-02-01", "effective: 03/01/2027", "has to look like 2026-06-30"),
@@ -472,6 +545,7 @@ def test_a_new_version_that_replaces_nothing_is_found_before_its_day(tmp_path):
     (lambda call: call["expect"].update(handoff="nobody"), "there is no queue nobody"),
     (lambda call: call["expect"].update(policy=["ORD-9.9"]), "ORD-9.9 isn't in force"),
     (lambda call: call["expect"].update(says=["(free"]), "isn't a pattern"),
+    (lambda call: call["expect"].update(never=["{@5d}"]), "a day looks like {@5} or {@~5}"),
 ])
 def test_a_mistake_in_a_test_call_is_found(tmp_path, change, problem):
     """Otherwise the call would test less than it says, and pass."""
@@ -482,11 +556,21 @@ def test_a_mistake_in_a_test_call_is_found(tmp_path, change, problem):
     assert any(problem in found for found in mistakes(pack.load("retail-orders", root=tmp_path)))
 
 
+@pytest.mark.parametrize("value", [
+    "2026-06-29", "2026-06-29T15:30", "@14T09:05", "@~-3", "10.2.1", "10.0.26100", "24/7/365"])
+def test_a_real_date_can_stay_and_so_can_what_is_nothing_like_one(tmp_path, value):
+    file = a_copy(tmp_path) / "records.json"
+    file.write_text(file.read_text(encoding="utf-8").replace('"@0"', f'"{value}"', 1), encoding="utf-8")
+    pack.load("retail-orders", root=tmp_path)
+
+
 def test_an_evening_call_is_about_the_callers_day(make_center):
     """It's half past eight on Monday in Seattle, and already Tuesday in UTC."""
     clock = Clock()
     clock.time = datetime(2026, 6, 16, 3, 30, tzinfo=UTC)
-    caller = make_center("insurance-claims", clock=clock).verified_call("CI-30418", "274936")
+    center = make_center("insurance-claims", clock=clock)
+    assert center.engine.actions.context(()).now == datetime(2026, 6, 15, 20, 30)
+    caller = center.verified_call("CI-30418", "274936")
     found = caller.tool("lookup_records", record_id="CL-70231")
     assert (found["today"], found["weekday"], found["records"][0]["facts"]["Happened on"]) == (
         "2026-06-15", "Monday", "2026-06-11")

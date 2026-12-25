@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 ALLOW, HUMAN, REFUSE = "allow", "human", "refuse"
@@ -31,11 +31,18 @@ class Decision:
 
 @dataclass(frozen=True)
 class Context:
-    """Everything a rule may depend on. Rules are pure functions of their arguments, so they are easy to test."""
+    """Everything a rule may depend on. Rules are pure functions of their arguments, so they are easy to test.
 
-    today: date
+    `now` is the time where the company is. It has no time zone, just like the times in the records.
+    """
+
+    now: datetime
     limits: dict[str, float]
     records: tuple[dict, ...] = ()
+
+    @property
+    def today(self) -> date:
+        return self.now.date()
 
 
 @dataclass(frozen=True)

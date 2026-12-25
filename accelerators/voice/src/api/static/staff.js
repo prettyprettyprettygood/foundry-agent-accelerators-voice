@@ -83,11 +83,13 @@ setInterval(() => document.querySelectorAll("[data-since]").forEach(count), 1000
 const MONEY = " in dollars";
 export const dollars = (amount) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
 export const date = (iso) => new Date(`${iso}T00:00`).toLocaleDateString("en-US", { dateStyle: "medium" });
+const dateAndTime = (iso) => new Date(iso).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 
 function readableFact(label, value) {
   if (Array.isArray(value)) return value.map((each) => (each.name ? `${each.name} (${dollars(each.price)})` : words(each))).join(", ") || "None";
   if (typeof value === "number" && label.endsWith(MONEY)) return dollars(value);
   if (/^\d{4}-\d\d-\d\d$/.test(value)) return date(value);
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?$/.test(value)) return dateAndTime(value);
   return /^[a-z_]+$/.test(value) ? words(value) : String(value);
 }
 

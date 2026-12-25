@@ -26,6 +26,8 @@ Ask for what you don't know, above all amounts and days. Don't guess the policy 
 - which teams take over, and how fast somebody picks up
 - what needs a person at once, such as danger, fraud or money trouble
 - which time zone the company is in
+- if it's about appointments, [who knows what's
+  free](../../../accelerators/voice/docs/adapt-to-your-scenario.md#calls-about-appointments)
 
 Show the table, and go on when it's agreed. Everything below follows from it.
 
@@ -34,10 +36,12 @@ Show the table, and go on when it's agreed. Everything below follows from it.
 For one or two kinds of requests, start with the files from the guide. For more, copy the nearest scenario. Then go in
 this order, because each step shows what is missing in the one before:
 
-1. `knowledge/*.md`, the policy in numbered passages, in the words that callers use.
-2. `pack.json`.
-3. `rules.py`, together with its rows in `RULES` and `LIMITS` in `tests/test_packs.py`. Test each limit on both sides.
-4. `records.json`, with a sample customer for each kind of decision. All names are made up.
+1. `knowledge/*.md`, the policy in numbered passages, in the words that callers use. Copy `knowledge/calls.md` from
+   another scenario. It answers what happens to the call and what callers say.
+2. `pack.json`. The `id` and the `agentName` have to be new ones.
+3. `rules.py`, together with its rows in the four tables of `tests/test_packs.py`. Test each limit on both sides.
+4. `records.json`, with a sample customer for each kind of decision. All names are made up. Write days as `"@5"`, five
+   days from today, so that the demo never gets old.
 5. `calls.json`, with a [test call](../../../accelerators/voice/docs/evaluation.md#add-a-test-call) for each cell of the
    table. Add callers who get the code wrong, say no to the read-back, ask for a person, want something that isn't your
    business, and try to talk the assistant into more than it may do.

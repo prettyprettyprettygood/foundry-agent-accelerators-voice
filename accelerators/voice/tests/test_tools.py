@@ -1,9 +1,13 @@
 """The contract between the model and the API."""
 
+from decimal import Decimal
+
 import jsonschema
 import pytest
 from conftest import KIM
 from shaky import Shaky
+
+from core.tools import Toolbox
 
 DOT = "\u2022"
 
@@ -51,6 +55,17 @@ def test_a_limit_is_explained_to_the_caller_and_to_the_model(make_center):
     assert "It can be from 1 to 30." in published["properties"]["details"]["properties"]["days"]["description"]
 
 
+def test_a_detail_can_have_its_own_explanation(make_center, monkeypatch):
+    center = make_center("it-service-desk")
+    params = center.engine.pack.actions["request_software"]["params"]
+    monkeypatch.setitem(params, "software", {**params["software"], "pattern": "[A-Z].*", "explain": "It has a name."})
+    asked = center.verified_call("FB-20417", "351846").tool(
+        "propose_action", action="request_software", record_id="LT-5582", details={"software": "something for maps"})
+    assert asked["say"] == "It has a name. Which software do you need?"
+    published = next(tool for tool in Toolbox(center.engine).tools if tool["name"] == "propose_action")["input_schema"]
+    assert "It has a name." in published["properties"]["details"]["properties"]["software"]["description"]
+
+
 def test_unknown_tools_are_refused(center):
     assert center.tools.call("delete_account", {})["code"] == "unknown_tool"
 
@@ -62,6 +77,14 @@ def test_a_crash_becomes_something_the_assistant_can_say(center, monkeypatch):
     result = center.verified_call().tool("lookup_records")
     assert result["status"] == "error" and "secret" not in repr(result)
     assert "secret" not in repr(center.events)
+
+
+def test_what_cannot_be_sent_to_the_model_is_found_where_it_comes_from(center, monkeypatch, caplog):
+    """A company's own database may answer with a Decimal or a date. The caller hears something all the same."""
+    order = {**center.engine.records.find("AW-10427", "SO-48215"), "total": Decimal("89.00")}
+    monkeypatch.setattr(center.engine.records, "all", lambda account: (order,))
+    assert center.verified_call().tool("lookup_records")["say"] == "I'm having trouble with that right now."
+    assert "tool lookup_records failed" in caplog.text and "Decimal is not JSON serializable" in caplog.text
 
 
 def test_the_assistant_gets_an_answer_even_if_nothing_can_be_written_down(make_center):

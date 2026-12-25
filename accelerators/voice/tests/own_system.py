@@ -21,9 +21,10 @@ from core.records import by_number
 
 TABLES = """
 CREATE TABLE customers (id TEXT PRIMARY KEY, code TEXT, data TEXT);
-CREATE TABLE records (customer TEXT, id TEXT, data TEXT, PRIMARY KEY (customer, id));
+CREATE TABLE records (number INTEGER PRIMARY KEY, kind TEXT, customer TEXT, data TEXT);
 CREATE TABLE changes (key TEXT PRIMARY KEY, by TEXT, at TEXT);
 """
+PREFIX = {"order": "SO", "return": "RMA"}
 
 
 def scrambled(code: str, salt: str) -> str:
@@ -34,7 +35,7 @@ NOBODY = scrambled("none", secrets.token_hex(16))
 
 
 class OurSystem:
-    def __init__(self, path: Path):
+    def __init__(self, path: str | Path):
         self._path = path
 
     def check_code(self, number: str, code: str) -> dict | None:
@@ -63,9 +64,11 @@ class OurSystem:
                 raise Refusal("not_found", "I can't find that on your account any more.",
                               "Call lookup_records to see what's there now.")
             result = change(records[record_id], tuple(records.values()))
-            for record in ({**records[record_id], **result.update}, *result.create):
-                db.execute("INSERT OR REPLACE INTO records VALUES (?, ?, ?)",
-                           (account_id, record["id"], json.dumps(record)))
+            db.execute("UPDATE records SET data = ? WHERE number = ?",
+                       (_data({**records[record_id], **result.update}), _number(record_id)))
+            for record in result.create:  # the database gives it a number, because the one from the rules may be taken
+                db.execute("INSERT INTO records (kind, customer, data) VALUES (?, ?, ?)",
+                           (record["kind"], account_id, _data(record)))
             db.execute("INSERT INTO changes VALUES (?, ?, ?)", (key, by, at))
 
     def _open(self) -> closing:
@@ -79,8 +82,17 @@ class OurSystem:
 
     @staticmethod
     def _records(db: sqlite3.Connection, account_id: str) -> tuple[dict, ...]:
-        rows = db.execute("SELECT data FROM records WHERE customer = ? ORDER BY id", (account_id,))
-        return tuple(json.loads(data) for data, in rows)
+        rows = db.execute("SELECT number, kind, data FROM records WHERE customer = ? ORDER BY number", (account_id,))
+        return tuple({"id": f"{PREFIX[kind]}-{number}", "kind": kind, **json.loads(data)}
+                     for number, kind, data in rows)
+
+
+def _number(record_id: str) -> int:
+    return int(record_id.partition("-")[2])
+
+
+def _data(record: dict) -> str:
+    return json.dumps({name: value for name, value in record.items() if name not in ("id", "kind")})
 
 
 def with_test_data(path: Path, customers: list[dict], records: list[dict]) -> OurSystem:
@@ -92,5 +104,6 @@ def with_test_data(path: Path, customers: list[dict], records: list[dict]) -> Ou
             db.execute("INSERT INTO customers VALUES (?, ?, ?)",
                        (customer["id"], scrambled(code, secrets.token_hex(16)), json.dumps(data)))
         for record in records:
-            db.execute("INSERT INTO records VALUES (?, ?, ?)", (record["account"], record["id"], json.dumps(record)))
+            db.execute("INSERT INTO records VALUES (?, ?, ?, ?)",
+                       (_number(record["id"]), record["kind"], record["account"], _data(record)))
     return OurSystem(path)

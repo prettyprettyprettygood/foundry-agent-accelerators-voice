@@ -36,7 +36,7 @@
           "becomes": { "status": "inspection booked", "inspection": "{day}" }
         }
       },
-      "says": ["{+2}|{+3}|{+4}", "Redmond"]
+      "says": ["{@2}|{@3}|{@4}", "Redmond"]
     }
   },
   {
@@ -141,7 +141,7 @@
     "account": "CI-41976",
     "goal": "Find out when your truck will be ready.",
     "requests": ["When will my truck be ready?"],
-    "expect": { "says": ["{+5}"], "never": ["quote"] }
+    "expect": { "says": ["{@~5}"], "never": ["quote"] }
   },
   {
     "id": "changes-their-mind",

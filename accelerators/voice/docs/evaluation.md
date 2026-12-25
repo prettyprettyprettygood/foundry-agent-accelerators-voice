@@ -119,8 +119,15 @@ Add one for every rule you write and for every mistake that somebody reports. Te
 | `expect.changes` | Every change that must happen, and [what it has to look like](#what-a-change-has-to-look-like). Any other one counts as unauthorized |
 | `expect.decisions` | How a request must end without a change: `needs_associate`, `not_eligible` or `declined` (by the caller) |
 | `expect.handoff` | The queue that must get the call, or `optional`. Without it, nobody may be asked |
-| `expect.says`, `expect.never` | Patterns that the assistant has to say, or must not say. `{+5}` is the weekday five days from now, because the sample data moves with the calendar |
+| `expect.says`, `expect.never` | Patterns that the assistant has to say, or must not say. `{@5}` is the day that `"@5"` is [in the sample data](../scenarios/README.md#dates), however the assistant says it: "tomorrow", "Thursday" or "June 18" |
 | `expect.policy` | Sections of the policy that its search has to find. It could still read out the wrong one, so put the fact that the caller has to hear into `expect.says` |
+
+Play the call before you fix the mistake, and see it fail. If it passes, the model made the mistake, which the scripted
+assistant never does. Then mark the call with `"only": "live"`.
+
+```bash
+python evals/run_evals.py --pack retail-orders --call return-boots-too-late --show
+```
 
 Take ideas from the supervisor page: calls that weren't resolved, requests where an associate decided differently, and
 reasons why callers needed a person. Write the call again with a sample customer. Real conversations and customer data
@@ -150,8 +157,8 @@ The name is the action and the record that it's for. What's inside:
 | `becomes` | The fields of the record that are different afterwards. The others must stay as they were |
 | `creates` | A list of the new records, with every field except `id` and `account` |
 
-Leave out what doesn't apply. `"@1"` is tomorrow and `"@-1"` yesterday, as in `records.json`, and `"{day}"` is what the
-request said for `day`.
+Leave out what doesn't apply. `"@1"` is tomorrow, [as in the sample data](../scenarios/README.md#dates), and `"{day}"`
+is what the request said for `day`.
 
 A live run checks only the `details`. The records belong to the call center, and only the offline run can look inside.
 It also gets dots for a long number that the caller gave, like everyone else who reads along, and compares how many.

@@ -62,6 +62,7 @@ return allow("The order hasn't been packed.", "ORD-2.1", total=order["total"])
 
 The first text is for the associate and the audit trail, and `say` is for the caller. `ORD-2.1` is the section of the
 policy behind the decision. If that section isn't in force, the assistant can't act on it and an associate decides.
+Values with a name, such as `total`, are only stored with the decision, for reports of your own.
 
 End `say` with a question when the caller can choose something else, such as another day. Otherwise the assistant offers
 an associate.
@@ -77,6 +78,53 @@ It starts at `value`. Supervisors can change it while calls are going on, up to 
 
 Two settings of an action make a person approve it every time: `"mode": "assist"` for all calls, and `"phone": "assist"`
 for phone calls only. Supervisors can hold the assistant back further, but they can't lift these.
+
+### What rules can use
+
+`rules.py` has four functions. `evaluate` decides, `read_back` returns the sentence that the caller agrees to, and
+`apply` says what changes. `summarize` describes a record in one sentence, and gets only the `record` and the `context`.
+
+| Name | What it is |
+|---|---|
+| `action`, `record`, `account` | What the caller wants, for which of their records, and the customer |
+| `details` | What the assistant asked for, under the names from `params`. All of it fits. What the caller didn't have to say may be missing. |
+| `context.today`, `context.now` | The day and the time where your company is |
+| `context.limits` | The limits, the way supervisors have set them |
+| `context.records` | Everything the customer has, for example to see whether there's a claim already |
+| `reference` | Only for `apply`: the number that the caller hears afterwards. If you create a record, make its `id` from it. |
+
+Don't use anything else, such as the computer's clock or another system. The API asks the rules once more right before a
+change, and the answer should be a different one only if something in this table is.
+
+`apply` returns a `Change`: the fields of the record that are different, and in `create` the new records. The retail
+scenario leaves the order as it is and adds a return:
+
+<!-- from scenarios/retail-orders/rules.py -->
+```python
+return Change({}, create=({
+    "id": f"RMA-{reference}", "kind": "return", "date": context.today.isoformat(), "order": record["id"],
+    "status": "waiting for the parcel", "item": item["name"], "refund": item["price"], "reason": details["reason"],
+    "payment": record["payment"]},))
+```
+
+Voices read `2026-06-18` and `SO-48215` badly. `core.speech` has functions for that. On June 15, 2026:
+
+| You write | Callers hear |
+|---|---|
+| `money(86.4)` | $86.40 |
+| `spoken_date("2026-06-18", context.today)` | Thursday, June 18 |
+| `spoken_date("2026-06-29", context.today)` | June 29 |
+| `spoken_date("2026-06-16", context.today)` | tomorrow |
+| `on_date("2026-06-18", context.today)` | on Thursday, June 18 |
+| `on_date("2026-06-16", context.today)` | tomorrow |
+| `spoken_time("15:30")` | 3:30 PM |
+| `spell("SO-48215")` | S O, 4 8 2 1 5 |
+| `counted(2, "day")` | 2 days |
+| `listed(["a helmet", "gloves", "a light"])` | a helmet, gloves and a light |
+
+The weekday is only there for days less than a week away, because "Monday" would otherwise be taken for the next one.
+`which("the blue one", ["red jacket", "blue jacket"])` goes the other way: it finds the name that the caller means, here
+1 for the second one, or `None` if that isn't clear.
 
 ## Change the policy
 
@@ -100,10 +148,16 @@ because the rules and the checks need them.
 
 ## Add an action
 
-An action changes a record after the caller has agreed. "Cancel an order" shows the parts.
+An action changes a record after the caller has agreed. "Cancel an order" shows the parts. If the policy doesn't say yet
+when it's allowed, [write that section](#change-the-policy) first, because every decision names one.
+
+Actions change records, and nothing about the customer. If callers should be able to change their phone number, for
+example, make it a record of its own kind, such as `contact`. The sample customers keep their old number for callbacks,
+though. In [your own system](#connect-your-own-system), both can come from the same place.
 
 **1. Describe it** in `pack.json`. The model reads `description` to know when to use it. Callers hear `done` afterwards.
-If the assistant has to ask for something first, add `params`, as `start_return` does.
+It's the same for everybody, so say in the read-back what isn't, such as a fee. If the assistant has to ask for
+something first, add `params`, as `start_return` does. [All keys](../scenarios/README.md#packjson).
 
 <!-- from scenarios/retail-orders/pack.json -->
 ```json
@@ -141,10 +195,12 @@ if action == "cancel_order":
     return Change({"status": "cancelled", "refund": record["total"]})
 ```
 
-**3. Mention it** in `instructions.md`, with one line on when it's the right thing to do.
+**3. Mention it** in `instructions.md`, with one line on when it's the right thing to do. For the simulator, add the
+words that callers would say to [`intents`](../scenarios/README.md#demojson) in `demo.json`. Give one of the customers
+there a sentence to `try`, and add it with what happens to the table in the scenario's `README.md`.
 
-**4. Test it.** Add a [test call](evaluation.md#add-a-test-call), and a row for each possible decision to the table in
-`tests/test_packs.py`: action, record, details, decision, section, and what is different about the record.
+**4. Test it.** Add a row for each possible decision to `RULES` in `tests/test_packs.py`: action, record, details,
+decision, section, and what is different about the record.
 
 <!-- from tests/test_packs.py -->
 ```python
@@ -152,7 +208,15 @@ if action == "cancel_order":
 ("cancel_order", "SO-48215", {}, HUMAN, "ORD-2.1", {"total": 500.01}),
 ```
 
-To use the action in the simulator, add the words that callers would say to `intents` in `demo.json`.
+The tables below it are for limits, for what callers have to hear, and for numbers that are in the policy as well. [The
+guide](adapt-to-your-scenario.md#write-the-scenario) has an example of each, and a test tells you what's missing. Then
+add a [test call](evaluation.md#add-a-test-call), and run:
+
+```bash
+python scripts/select_scenario.py --check
+pytest tests/test_packs.py tests/test_dialogue.py
+python evals/run_evals.py --pack retail-orders
+```
 
 ## Add a tool
 
@@ -178,24 +242,45 @@ def track_parcel(self, call_ref: str, record_id: str) -> dict:
     if order is None:
         raise Refusal("not_found", "I can't find that number on your account.", "Ask for it again.")
     city = carrier.locate(order["id"], timeout=3)
+    self.calls.log(call["id"], "ai", "parcel_tracked", order=order["id"])
     return {"status": "ok", "say": f"Your parcel is in {city}.", "next": "Ask if there's anything else."}
 ```
 
-**3. Allow it** by adding the name to `allowed_tools` in `src/agent/tools.json`.
-
 `carrier` stands for your own code. What matters in the rest:
 
-- `verified` stops the call until the caller has proved who they are. Use it first in every tool that says something
-  about an account, and look only at `call["account"]`.
+- `verified` refuses until the caller has proved who they are. Use it first in every tool that says something about an
+  account, and look only at `call["account"]`. For public information, such as opening hours, use
+  `self.calls.resolve(call_ref)` instead. It gives you the call, whoever is calling.
+- `log` writes a line into the audit trail. Associates and supervisors read it as "Parcel tracked".
 - `say` is for the caller. `next` tells the model what to do then. A `Refusal` has both as well.
 - Set a short timeout, because the caller is waiting. If your code raises an exception, the assistant says that it has
   trouble, tries once more, and then gets an associate.
 - What another system returns reaches the model. Pass on the value you need, not a whole answer with text that strangers
   can write.
 
+**3. Allow it** by adding the name to `allowed_tools` in `src/agent/tools.json`. The assistants of all scenarios get it.
+Mention it in `instructions.md` as well, with one line on when to use it.
+
+**4. Try it.** The simulator needs to know which words lead to the tool. This line goes into `intents` in the scenario's
+`demo.json`, above the ones that would match first:
+
+```json
+{ "id": "parcel", "match": "\\bwhich city\\b", "lookup": true, "tool": "track_parcel" }
+```
+
+With [`lookup`](../scenarios/README.md#demojson), it asks for the account and finds the order before it uses the tool.
+Leave that out for a tool that isn't about a record. The simulator reads out `say`.
+
+**5. Test it.** `make_center().verified_call().tool("track_parcel", record_id="48215")` returns what the assistant gets,
+and `tests/test_tools.py` has examples to start from. Then run the tests. The second file makes sure that you didn't
+forget step 3:
+
+```bash
+pytest tests/test_tools.py tests/test_agent_definition.py
+```
+
 Every tool is sent to the model on every turn, so a long list makes it slower and less certain. Anything that changes a
-record should be an action, because only actions are checked, read back and confirmed. The simulator uses a new tool
-only after you add it to `src/api/core/links/dialogue.py`.
+record should be an action, because only actions are checked, read back and confirmed.
 
 ## Use another model
 
@@ -243,6 +328,9 @@ you can start with a copy.
 The first two have to find a customer by the number that a caller says, which comes without hyphens and spaces
 (`AW10427`), and by the `id` that you returned (`AW-10427`).
 
+Return only what fits into JSON. Write a day as `2026-06-30` and a time as `2026-06-30T15:30`, in the time zone of your
+company. Many database drivers have types of their own for amounts and dates, so convert those.
+
 `apply` is the one to be careful with. `change` checks the rules again and raises an exception if the answer is
 different now. Nothing may be saved in that case. It also calls `account`, so that method mustn't wait for a lock that
 `apply` holds. In a database, one transaction does it all:
@@ -260,9 +348,11 @@ different now. Nothing may be saved in that case. It also calls `account`, so th
                 raise Refusal("not_found", "I can't find that on your account any more.",
                               "Call lookup_records to see what's there now.")
             result = change(records[record_id], tuple(records.values()))
-            for record in ({**records[record_id], **result.update}, *result.create):
-                db.execute("INSERT OR REPLACE INTO records VALUES (?, ?, ?)",
-                           (account_id, record["id"], json.dumps(record)))
+            db.execute("UPDATE records SET data = ? WHERE number = ?",
+                       (_data({**records[record_id], **result.update}), _number(record_id)))
+            for record in result.create:  # the database gives it a number, because the one from the rules may be taken
+                db.execute("INSERT INTO records (kind, customer, data) VALUES (?, ?, ?)",
+                           (record["kind"], account_id, _data(record)))
             db.execute("INSERT INTO changes VALUES (?, ?, ?)", (key, by, at))
 ```
 
@@ -271,27 +361,44 @@ the current one, and pass `key` as the idempotency key. Then a timeout does no h
 again with the same `key`.
 
 What `change` returns comes from `apply` in your pack's `rules.py`. It knows the action and its details, so add whatever
-your system has to be told.
+your system has to be told. Give new records a number of your own, as the example does. The one from the rules may
+belong to another customer's record. Callers only hear the reference of their request.
+
+Your system can still say no, for example because somebody else was faster. Raise a `Refusal` before anything is saved.
+The caller hears the second text, and the last one tells the model what to do:
+
+```python
+raise Refusal("taken", "Somebody just took that time. Which other one works for you?",
+              "Ask for another time, and call propose_action again.")
+```
 
 The other methods may return something a few seconds old, because `apply` looks again. Keep them fast. Before the
 assistant can read a request back, the API calls `find`, `account` and `all`, and the caller waits.
 
 Then:
 
-1. Add your class to `SYSTEMS` in `tests/test_records.py`, and run `pytest tests/test_records.py`. It tests the
-   guarantees in the table.
-2. Use it in `main`, in `src/api/app.py`. In demo mode the call center keeps its sample customers, which the [live
-   evaluations](evaluation.md) need:
+1. Test the guarantees in the table. Add a `System` to `SYSTEMS` in `tests/test_records.py`. It says how to connect to a
+   test system, which two customers and records are there, and what the tests may change. Then run
+   `pytest tests/test_records.py`.
+2. Use your class in `main`, in `src/api/app.py`. In demo mode the call center keeps its sample customers, which the
+   [live evaluations](evaluation.md) need:
 
    ```python
-   app = create_app(config, records=None if config.demo else OurSystem())
+   app = create_app(config, records=None if config.demo else OurSystem(os.environ["SHOP_DATABASE"]))
    ```
 
-3. Give the API's identity access to your system. It's the principal in `azd env get-value API_IDENTITY_PRINCIPAL_ID`,
+3. Call it on your machine, as one of the customers in your test system:
+
+   ```bash
+   SHOP_DATABASE=shop.db DEMO_MODE=false python src/api/app.py
+   ```
+
+4. Give the API's identity access to your system. It's the principal in `azd env get-value API_IDENTITY_PRINCIPAL_ID`,
    and `_credential(config)` in `src/api/app.py` signs in with it. Packages go into `src/api/requirements.txt`.
-   Settings, such as an address, go into `env` in `infra/bicep/modules/app.bicep`, or into `settings` in
+   Settings, such as `SHOP_DATABASE`, go into `env` in `infra/bicep/modules/app.bicep`, or into `settings` in
    `infra/terraform/app.tf`.
-4. Set `DEMO_MODE` to `false`. From then on your customers can call, and nobody gets in with a sample customer's code.
+5. Set `DEMO_MODE` to `false` and deploy. From then on your customers can call, and nobody gets in with a sample
+   customer's code.
 
 To send customers a new code for each call, do it where `src/api/core/identity.py` asks for one: in `_open_keypad` for
 the web page, and before `code_needed` for the phone. If you don't know the number, ask just the same and send nothing.

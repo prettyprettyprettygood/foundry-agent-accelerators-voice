@@ -63,7 +63,10 @@ class Pack:
     rules: ModuleType
     knowledge: Knowledge
     demo: dict
-    today: Callable[[], date]  # where the company is, because that's the day callers mean
+    now: Callable[[], datetime]  # where the company is, because that's the day and the time callers mean
+
+    def today(self) -> date:
+        return self.now().date()
 
     @property
     def id(self) -> str:
@@ -144,7 +147,7 @@ class Pack:
                 if spec.get("required", True):
                     return spec["ask"]
                 continue
-            if not _fits(spec, details[name], self.today().isoformat()):
+            if not fits(spec, details[name], self.today()):
                 return f"{bounds(spec)} {spec['ask']}".strip()
         return None
 
@@ -160,15 +163,17 @@ class Pack:
         return data["accounts"], data["records"]
 
 
-def _fits(spec: dict, value: Any, today: str) -> bool:
+def fits(spec: dict, value: Any, today: date) -> bool:
     schema = {k: v for k, v in spec.items() if k in CHECKS}
     if not jsonschema.Draft202012Validator(schema, format_checker=_FORMATS).is_valid(value):
         return False
-    return not (spec.get("latest") and value > today or spec.get("earliest") and value < today)
+    return not (spec.get("latest") and value > today.isoformat() or spec.get("earliest") and value < today.isoformat())
 
 
 def bounds(spec: dict) -> str:
     """What a detail can be, in words for the assistant to say, and for the model to read in the tool's description."""
+    if "explain" in spec:
+        return spec["explain"]
     if "minimum" in spec and "maximum" in spec:
         return f"It can be from {spec['minimum']} to {spec['maximum']}."
     if "minimum" in spec:
@@ -228,12 +233,12 @@ def load(name: str | None = None, *, root: Path | None = None,
         raise PackError(f"No scenario pack at {folder}. Available: {known}")
     meta = read(folder / "pack.json")
 
-    def today() -> date:
-        return clock().astimezone(ZoneInfo(meta["timeZone"])).date()
+    def now() -> datetime:
+        return clock().astimezone(ZoneInfo(meta["timeZone"])).replace(tzinfo=None, microsecond=0)
 
     pack = Pack(root=folder, meta=meta, instructions=read(folder / "instructions.md"),
-                rules=_rules(folder / "rules.py"), knowledge=Knowledge(folder / "knowledge", today),
-                demo=read(folder / "demo.json"), today=today)
+                rules=_rules(folder / "rules.py"), knowledge=Knowledge(folder / "knowledge", lambda: now().date()),
+                demo=read(folder / "demo.json"), now=now)
     problems = problems_with(pack)
     if problems:
         raise PackError(f"Scenario pack {folder.name} is invalid:\n- " + "\n- ".join(problems))

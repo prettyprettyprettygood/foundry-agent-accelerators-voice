@@ -74,7 +74,8 @@ def _return(order: dict, details: dict, account: dict, context: Context) -> Deci
                       say="That was a final sale item, so I can't take it back.")
     if days > RETURN_DAYS:
         return refuse(f"It was delivered {days} days ago, and the window is {RETURN_DAYS} days.", "RET-1.1", "RET-1.4",
-                      queue="returns", say="That's outside our thirty-day return window.", days_since_delivery=days)
+                      queue="returns", days_since_delivery=days,
+                      say=f"That's outside our {RETURN_DAYS}-day return window.")
     return _within_limit(item, "Unused, and inside the return window.", "RET-1.1", context, days)
 
 

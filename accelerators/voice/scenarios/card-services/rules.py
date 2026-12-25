@@ -54,7 +54,8 @@ def _dispute(charge: dict, details: dict, account: dict, context: Context) -> De
                           "it's final.")
     if days > DISPUTE_DAYS:
         return human(f"The charge is {days} days old, and the window is {DISPUTE_DAYS} days.", "DSP-1.1",
-                     queue="disputes", say="That charge is older than sixty days, so an associate has to review it.")
+                     queue="disputes",
+                     say=f"That charge is older than {DISPUTE_DAYS} days, so an associate has to review it.")
     if charge["amount"] > limit:
         return human(f"The charge is above {money(limit)}.", "DSP-1.3", queue="disputes", amount=charge["amount"],
                      say="For a charge of that size, an associate needs to open the dispute.")

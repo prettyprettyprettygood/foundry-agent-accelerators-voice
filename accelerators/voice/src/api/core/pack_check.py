@@ -8,15 +8,17 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, datetime
 from difflib import get_close_matches
 from functools import cache
 from typing import Any
 from zoneinfo import available_timezones
 
 from .knowledge import INACTIVE, PUBLISHED, SECTION_ID, front_matter, in_force
-from .pack import AUTONOMOUS, CHECKS, MODES, Pack
+from .pack import AUTONOMOUS, CHECKS, MODES, Pack, fits
+from .records import with_dates
 from .speech import identifier
+from .tools import catalog
 
 # The keys there have to be, and the ones there can be
 PACK = ({"id", "title", "industry", "summary", "company", "timeZone", "assistant", "agentName", "greeting", "account",
@@ -28,18 +30,25 @@ SECTIONS = {
     "reasons": ({"label", "priority"}, {"queue", "say"}),
     "actions": ({"label", "description", "done", "kinds"}, {"mode", "phone", "params"}),
 }
-PARAMETER = ({"type", "description", "ask"}, {*CHECKS, "earliest", "latest", "required", "note"} - {"type"})
+PARAMETER = ({"type", "description", "ask"},
+             {*CHECKS, "earliest", "latest", "explain", "required", "note"} - {"type"})
 ACCOUNT = ({"label", "hint", "example", "pattern"}, set())
 VOICE = ({"name", "language", "phrases"}, set())
+DEMO = ({"callers", "suggestions", "intents"}, set())
+CALLER = ({"account", "about", "try"}, set())
+LEADS_TO = {"action", "lookup", "policy", "handoff", "tool"}
+INTENT = ({"id", "match"}, {*LEADS_TO, "details"})
 
 _LIFECYCLE = ("status", "effective", "expires", "supersedes")
-_NOT_A_DAY = re.compile(r"@(?!-?\d+$).*|\d{1,4}[/.]\d{1,2}[/.]\d{1,4}")  # 06/30/2026, 30.6.2026 or @14d
+_DAY, _TIME = "%Y-%m-%d", "%Y-%m-%dT%H:%M"
+_LIKE_A_DAY = re.compile(r"@[~+-]*\s?\d.*|\d{1,2}/\d{1,2}/(\d\d|\d{4})|\d{1,2}\.\d{1,2}\.(19|20)\d\d"
+                         r"|(19|20)\d\d([-/.])\d{1,2}\4\d{1,2}([T ].*)?")  # but not the version 10.2.1
 _time_zones = cache(available_timezones)  # finding them means opening hundreds of files
 
 
 def problems_with(pack: Pack) -> list[str]:
     """Each check counts on the ones before it, so it stops at the first that finds something."""
-    checks = (_missing_and_unknown_keys, _names, _actions, _voice, _files, _policy, _samples)
+    checks = (_missing_and_unknown_keys, _names, _actions, _voice, _functions, _policy, _samples, _demo)
     return next(filter(None, (list(check(pack)) for check in checks)), [])
 
 
@@ -62,6 +71,10 @@ def _missing_and_unknown_keys(pack: Pack) -> Iterator[str]:
             yield from wrong_keys(f"pack.json: {section}.{name}", entry, *keys)
             for param, spec in entry.get("params", {}).items() if section == "actions" else ():
                 yield from wrong_keys(f"pack.json: {section}.{name}.params.{param}", spec, *PARAMETER)
+    yield from wrong_keys("demo.json", pack.demo, *DEMO)
+    for kind, called, keys in (("caller", "account", CALLER), ("intent", "id", INTENT)):
+        for number, entry in enumerate(pack.demo.get(f"{kind}s", []), 1):
+            yield from wrong_keys(f"demo.json: {kind} {entry.get(called, number)}", entry, *keys)
 
 
 def _names(pack: Pack) -> Iterator[str]:
@@ -99,7 +112,10 @@ def _actions(pack: Pack) -> Iterator[str]:
             if spec.get("format", "date") != "date" or limits and (limits != ["today"] or "format" not in spec):
                 yield (f"pack.json: action {name} parameter {param} can only have the format date, and a date can only "
                        "have today as its earliest or latest")
-            shape = {key: spec.get(key) for key in (*CHECKS, "earliest", "latest", "note")}
+            if "pattern" in spec and "explain" not in spec:
+                yield (f"pack.json: action {name} parameter {param} has a pattern, so it needs explain: what the "
+                       "caller hears when it doesn't fit, such as \"A phone number has ten digits.\"")
+            shape = {key: spec.get(key) for key in (*CHECKS, "earliest", "latest", "explain", "note")}
             if shared.setdefault(param, shape) != shape:
                 yield f"pack.json: parameter {param} means different things in different actions; rename one"
         always_there = {"record", *(param for param, spec in params.items() if spec.get("required", True))}
@@ -119,15 +135,10 @@ def _voice(pack: Pack) -> Iterator[str]:
         yield "pack.json: voice.phrases can have 200 phrases of up to 50 characters, without commas"
 
 
-def _files(pack: Pack) -> Iterator[str]:
+def _functions(pack: Pack) -> Iterator[str]:
     for name in ("evaluate", "read_back", "apply", "summarize"):
         if not callable(getattr(pack.rules, name, None)):
             yield f"rules.py: {name}() is missing"
-    for intent in pack.demo.get("intents", []):
-        if intent.get("action", next(iter(pack.actions))) not in pack.actions:
-            yield f"demo.json: intent {intent['id']} uses unknown action {intent['action']!r}"
-        if intent.get("handoff", "urgent") not in pack.reasons:
-            yield f"demo.json: intent {intent['id']} uses unknown reason {intent['handoff']!r}"
 
 
 def _policy(pack: Pack) -> Iterator[str]:
@@ -143,7 +154,7 @@ def _policy(pack: Pack) -> Iterator[str]:
         if meta.get("status", PUBLISHED).lower() not in (PUBLISHED, *INACTIVE):
             yield f"{where}: status can be {', '.join((PUBLISHED, *sorted(INACTIVE)))}, but not {meta['status']}"
         for key in ("effective", "expires"):
-            if key in meta and not _is_day(meta[key]):
+            if key in meta and not _reads(meta[key], _DAY):
                 yield f"{where}: {key} has to look like 2026-06-30, not like {meta[key]}"
             elif key in meta:
                 days.add(max(date.fromisoformat(meta[key]), pack.today()))
@@ -174,8 +185,10 @@ def _samples(pack: Pack) -> Iterator[str]:
     yield from (f"records.json: {number} is there {known[identifier(number)]} times"
                 for number in sorted({entry["id"] for entry in everything}) if known[identifier(number)] > 1)
     for entry in everything:
-        for text in filter(_NOT_A_DAY.fullmatch, _texts(entry)):
-            yield f"records.json: {entry['id']}: {text!r} isn't a date here. Write 2026-06-30, or @14 for in 14 days"
+        for text in filter(_LIKE_A_DAY.fullmatch, _texts(entry)):
+            if not any(_reads(with_dates(text, pack.today()), form) for form in (_DAY, _TIME)):
+                yield (f"records.json: {entry['id']}: {text!r} isn't a date here. Write 2026-06-30 or @14, which is in "
+                       "14 days. With a time that's 2026-06-30T15:30 or @14T15:30")
     for account in accounts:
         if not account.get("name"):
             yield f"records.json: account {account['id']} needs a name"
@@ -190,6 +203,40 @@ def _samples(pack: Pack) -> Iterator[str]:
             yield f"records.json: record {record['id']} has unknown kind {record.get('kind')!r}"
 
 
+def _demo(pack: Pack) -> Iterator[str]:
+    """The simulator would just not understand the caller, and that looks like a mistake in the rules."""
+    accounts = {account["id"] for account in pack.seed()[0]}
+    yield from (f"demo.json: caller {caller['account']} isn't in records.json"
+                for caller in pack.demo["callers"] if caller["account"] not in accounts)
+    there_is = {"action": {name: action.get("params", {}) for name, action in pack.actions.items()},
+                "handoff": dict.fromkeys(pack.reasons, {}),
+                "tool": {tool["name"]: tool["input_schema"]["properties"] for tool in catalog(pack)}}
+    for intent in pack.demo["intents"]:
+        yield from (f"demo.json: intent {intent['id']} {problem}"
+                    for problem in _intent(intent, there_is, pack.today()))
+
+
+def _intent(intent: dict, there_is: dict[str, dict[str, dict]], today: date) -> Iterator[str]:
+    leads_to = LEADS_TO & intent.keys()
+    if len(leads_to) != 1 and leads_to != {"lookup", "tool"}:
+        yield f"needs one of {', '.join(sorted(LEADS_TO))}, and only one"
+    choices = {name: values for name, values in intent.get("details", {}).items() if values != "said"}
+    for kind in there_is.keys() & leads_to:
+        params = there_is[kind].get(intent[kind])
+        if params is None:
+            yield f"has an unknown {kind}, {intent[kind]!r}"
+            continue
+        yield from (f"has details for {name}, but {intent[kind]} has no such parameter"
+                    for name in intent.get("details", {}) if name not in params)
+        yield from (f"has {value!r} for {name}, which can't be" for name, values in choices.items() if name in params
+                    for value in values if not fits(params[name], value, today))
+    for pattern in (intent["match"], *(pattern for values in choices.values() for pattern in values.values())):
+        try:
+            re.compile(pattern)
+        except re.error as error:
+            yield f"has a broken pattern, {pattern!r}: {error}"
+
+
 def _texts(value: Any) -> Iterator[str]:
     if isinstance(value, str):
         yield value
@@ -197,8 +244,9 @@ def _texts(value: Any) -> Iterator[str]:
         yield from _texts(inner)
 
 
-def _is_day(text: str) -> bool:
+def _reads(text: str, form: str) -> bool:
+    """Whether it's a real day, written exactly like that. Rules compare dates as text."""
     try:
-        return date.fromisoformat(text).isoformat() == text
+        return datetime.strptime(text, form).strftime(form) == text
     except ValueError:
         return False

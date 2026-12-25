@@ -14,7 +14,7 @@ import hashlib
 import json
 import logging
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from .calls import BROWSER, Calls
@@ -69,7 +69,7 @@ class Actions:
     # ---- deciding --------------------------------------------------------------------------------------------------
 
     def context(self, records: tuple[dict, ...]) -> Context:
-        return Context(today=self._pack.today(), limits=self._settings.current()["limits"], records=records)
+        return Context(now=self._pack.now(), limits=self._settings.current()["limits"], records=records)
 
     def decide(self, call: dict, action: str, record: dict, details: dict, account: dict, records: tuple[dict, ...],
                actor: str) -> Decision:
@@ -157,7 +157,7 @@ class Actions:
         decision, context = self.decide(call, action, record, details, account, records, actor), self.context(records)
         proposal = {"action": action, "record_id": record["id"], "details": details,
                     "read_back": self._pack.rules.read_back(action, record, details, account, context),
-                    "day": context.today.isoformat(), "status": _STATUS[decision.outcome],
+                    "asked_at": context.now.isoformat(), "status": _STATUS[decision.outcome],
                     "decision": decision.as_dict(), "created_at": self._calls.now(),
                     "expires_at": self._calls.later(PROPOSAL_TTL)}
         with self._calls.turn(call["id"]):
@@ -282,7 +282,7 @@ class Actions:
 
     def _change(self, call: dict, proposal: dict, authority: Authority, evidence: dict) -> dict:
         key, reference = _key(call["id"], proposal)
-        action, details, decided = proposal["action"], proposal["details"], []
+        action, details, against = proposal["action"], proposal["details"], []
         done = {"status": "executed", "by": authority.actor, "reference": reference, "evidence": evidence,
                 "note": authority.note, "executed_at": self._calls.now()}
         entry = self._calls.entry(authority.actor, "action_completed", proposal=proposal["id"], action=action,
@@ -290,15 +290,15 @@ class Actions:
                                   exception=REFUSE in authority.outcomes, note=authority.note, **evidence)
 
         def change(record: dict, records: tuple[dict, ...]) -> Change:
-            decided.clear()
+            against.clear()
             account, context = self._records.account(call["account"]) or {}, self.context(records)
             decision = self.decide(call, action, record, details, account, records, authority.actor)
-            decided.append(decision)
             if decision.final or decision.outcome not in authority.outcomes:
+                against.append(decision)
                 raise Refusal("no_longer_allowed", decision.say or "Something changed while we were talking.",
                               _OFFER_A_PERSON)
-            that_day = replace(context, today=date.fromisoformat(proposal["day"]))  # or "tomorrow" turns into "today"
-            if self._pack.rules.read_back(action, record, details, account, that_day) != proposal["read_back"]:
+            then = replace(context, now=datetime.fromisoformat(proposal["asked_at"]))  # or "tomorrow" becomes "today"
+            if self._pack.rules.read_back(action, record, details, account, then) != proposal["read_back"]:
                 raise Refusal(CHANGED, "Something about this has changed. Let me check it again.",
                               "Call propose_action again and say the new read_back word for word.")
             return self._pack.rules.apply(action, record, details, account, context, reference)
@@ -308,15 +308,16 @@ class Actions:
         try:
             self._records.apply(call["account"], proposal["record_id"], key, done["by"], done["executed_at"], change)
         except Refusal as refusal:
-            decision = decided[-1] if decided else None
+            why = refusal.say
             if refusal.code == CHANGED:
                 self._set(call["id"], proposal, status="superseded", begun=None)
-            elif decision and decision.outcome != ALLOW:
+            elif against:
+                decision, = against
+                why = decision.reason
                 self._set(call["id"], proposal, status=_STATUS[decision.outcome], decision=decision.as_dict(),
                           begun=None)
-            else:
+            else:  # our rules agree, but the company's own system doesn't
                 self._note(call["id"], proposal, begun=None)
-            why = decision.reason if decision and refusal.code != CHANGED else refusal.say
             self._calls.log(call["id"], "system", "recheck_blocked", proposal=proposal["id"], code=refusal.code,
                             reason=why)
             raise

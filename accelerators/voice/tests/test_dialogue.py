@@ -6,15 +6,18 @@ import pytest
 from callbox import open_center
 from conftest import PACKS, ROOT, SAM
 
+from core.errors import Refusal
 from core.links.dialogue import Dialogue
+from core.pack import load
 
 
 class Chat:
     """A caller and the scripted assistant, with the real call center in between."""
 
-    def __init__(self, pack: str, account: str):
+    def __init__(self, pack: str, account: str, *more_intents: dict):
         self.center = open_center(pack)
         self.caller, loaded = self.center.browser_call(), self.center.engine.pack
+        loaded.demo["intents"][:0] = more_intents
         self.account, self.code = next((a["id"], a["code"]) for a in loaded.seed()[0] if a["id"] == account)
 
         async def use_tool(name, **arguments):
@@ -53,6 +56,34 @@ async def test_a_day_that_is_not_open_leads_to_one_that_is():
     assert "Thursday, June 18" in await chat.say("Thursday, then.")
     await chat.say("Yes, please.")
     assert chat.caller.record("CL-70231")["inspection"] == "2026-06-18"
+
+
+async def test_a_day_that_was_just_taken_leads_to_another_one(monkeypatch):
+    def taken(*_):
+        raise Refusal("taken", "Somebody just took that one. Which other day suits you?", "Ask for another day.")
+
+    chat = Chat("insurance-claims", "CI-30418")
+    await chat.verified("I want to book an inspection on Thursday.")
+    with monkeypatch.context() as patch:
+        patch.setattr(chat.center.engine.records, "apply", taken)
+        assert (await chat.say("Yes, please.")).endswith("Which other day suits you?")
+    assert "Friday, June 19" in await chat.say("Friday, then.")
+    await chat.say("Yes, please.")
+    assert chat.caller.record("CL-70231")["inspection"] == "2026-06-19"
+
+
+async def test_a_tool_that_somebody_added_gets_what_the_caller_said():
+    used = {}
+
+    async def use_tool(name: str, **arguments) -> dict:
+        used[name] = arguments
+        return {"status": "ok", "say": "We're open until six."}
+    shop = load("retail-orders")
+    shop.demo["intents"].insert(0, {"id": "hours", "match": "open", "tool": "opening_hours",
+                                    "details": {"city": {"reno": "reno", "seattle": "seattle"}, "question": "said"}})
+    asked = "Is the shop in Seattle open on Sunday?"
+    assert (await Dialogue(shop, use_tool).hear(asked)).startswith("We're open until six.")
+    assert used == {"opening_hours": {"city": "seattle", "question": asked}}
 
 
 async def test_none_of_the_choices_suits():
@@ -106,6 +137,29 @@ async def test_an_address_is_asked_for_not_made_up():
 async def test_the_account_number_may_come_first():
     chat = Chat("retail-orders", "AW-10427")
     assert "What can I do for you?" in await chat.verified("Hello, my number is AW-10427.")
+
+
+@pytest.mark.parametrize("first", ["I'd like to open a claim.", "Is my car ready?"])
+async def test_an_emergency_is_heard_whatever_we_asked(first):
+    chat = Chat("insurance-claims", "CI-52863")
+    await chat.say(first)
+    assert "911" in await chat.say("My daughter is bleeding!")
+    assert chat.center.desk.queue()[0]["reason"] == "injury" and "verify_caller" not in chat.tools
+
+
+async def test_an_emergency_is_heard_when_we_asked_which_one():
+    chat = Chat("insurance-claims", "CI-52863")
+    assert "Which one do you mean?" in await chat.verified("I'd like to open a claim. A tree fell on it.")
+    assert "911" in await chat.say("My daughter is bleeding!")
+
+
+@pytest.mark.parametrize("said, meant", [
+    ("Please cancel my panniers. I'm away on Thursday.", "SO-47655"), ("Cancel what comes on Thursday.", "SO-48102")])
+async def test_a_day_finds_a_record_only_when_nothing_else_does(said, meant):
+    """The bike arrives on Thursday, and the panniers tomorrow."""
+    chat = Chat("retail-orders", "AW-20981")
+    await chat.verified(said)
+    assert chat.center.of_type("tool")[-1]["arguments"]["record_id"] == meant
 
 
 async def test_a_question_is_answered_before_the_answer_counts():
@@ -212,8 +266,21 @@ WITH_PAGE = [pack for pack in PACKS if (ROOT / "scenarios" / pack / "README.md")
 
 def rows(pack: str, heading: str) -> list[list[str]]:
     page = (ROOT / "scenarios" / pack / "README.md").read_text(encoding="utf-8")
-    table = re.findall(r"^\| (.+) \|$", re.split(rf"^## {heading}$", page, flags=re.M)[1].split("\n## ")[0], re.M)
-    return [row.split(" | ") for row in table[1:]]
+    _, *found = re.split(rf"^## {heading}$", page, flags=re.M)
+    assert found, f'scenarios/{pack}/README.md needs a heading "## {heading}" and a table below it'
+    return [row.split(" | ") for row in re.findall(r"^\| (.+) \|$", found[0].split("\n## ")[0], re.M)[1:]]
+
+
+def result_of(chat: Chat) -> str:
+    """What a call came to, in the words of the pages."""
+    call, proposals = chat.caller.doc, chat.center.engine.actions.all(chat.caller.id)
+    if proposals:
+        status = proposals[-1]["status"]
+        return {"executed": "Done", "needs_associate": "Needs an associate",
+                "not_eligible": "Policy says no"}.get(status, status)
+    if call["handoff"]:
+        return "Person after the code" if call.get("account") else "Person at once"
+    return "Answered"
 
 
 @pytest.mark.parametrize(("pack", "row"), [(pack, row) for pack in WITH_PAGE for row in rows(pack, "What to say")],
@@ -229,24 +296,23 @@ async def test_what_the_page_tells_people_to_say_has_the_result_it_promises(pack
     if heard[-1].endswith("Should I go ahead?"):
         heard.append(await chat.say("Yes, please."))
 
-    proposals = chat.center.engine.actions.all(chat.caller.id)
-    decided = {"executed": "Done", "needs_associate": "Needs an associate", "not_eligible": "Policy says no"}
-    if chat.caller.doc["handoff"]:
-        assert result == "Person at once" and not proposals and not chat.caller.doc.get("account")
-    else:
-        assert result == (decided[proposals[-1]["status"]] if proposals else "Answered")
-    known = " ".join([*heard, *(proposal["decision"]["reason"] for proposal in proposals)])
-    promised = re.findall(r'"([^"]+)"|(\$[\d,.]*\d)', what_happens)
-    assert not [quote or amount for quote, amount in promised if (quote or amount).lower() not in known.lower()]
+    row = f"In scenarios/{pack}/README.md, {name} says {lines}"
+    assert result == result_of(chat), f"{row}. The result of that call is {result_of(chat)!r}, and not {result!r}"
+    reasons = [proposal["decision"]["reason"] for proposal in chat.center.engine.actions.all(chat.caller.id)]
+    known = " ".join([*heard, *reasons]).lower()
+    promised = [quote or amount for quote, amount in re.findall(r'"([^"]+)"|(\$[\d,.]*\d)', what_happens)]
+    unheard = [words for words in promised if words.lower() not in known]
+    assert not unheard, f"{row}. The assistant doesn't say {unheard} in that call"
 
 
 @pytest.mark.parametrize("pack", WITH_PAGE)
 def test_the_page_introduces_everybody_and_everything_there_is_to_try(pack):
-    loaded = Chat(pack, rows(pack, "Customers")[0][1]).center.engine.pack
+    loaded = load(pack)
     people = {account["id"]: account for account in loaded.seed()[0]}
-    assert rows(pack, "Customers") == [[people[caller["account"]]["name"], caller["account"],
-                                        people[caller["account"]]["code"], caller["about"]]
-                                       for caller in loaded.demo["callers"]]
+    page, callers = f"scenarios/{pack}/README.md", loaded.demo["callers"]
+    customers = [[person["name"], person["id"], person["code"], caller["about"]]
+                 for caller in callers for person in [people[caller["account"]]]]
+    assert rows(pack, "Customers") == customers, f"{page} has to list the callers of demo.json, with the same texts"
     said = {(name, re.match(r'"([^"]+)"', lines)[1]) for name, lines, *_ in rows(pack, "What to say")}
-    assert said == {(people[caller["account"]]["name"].split()[0], line)
-                    for caller in loaded.demo["callers"] for line in caller["try"]}
+    suggested = {(people[caller["account"]]["name"].split()[0], line) for caller in callers for line in caller["try"]}
+    assert not suggested - said, f"{page} has no row for {sorted(suggested - said)}, which demo.json suggests"

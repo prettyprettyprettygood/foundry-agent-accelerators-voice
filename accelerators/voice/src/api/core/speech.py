@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterator, Sequence
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
           "december")
@@ -200,7 +200,9 @@ def money(amount: float) -> str:
 
 
 def spoken_date(value: str | date, today: date | None = None) -> str:
-    day = date.fromisoformat(value) if isinstance(value, str) else value
+    """`June 18`. With `today` also "yesterday", "today" or "tomorrow", and the weekday if it's within six days."""
+    day = value.date() if isinstance(value, datetime) else value
+    day = date.fromisoformat(day[:10]) if isinstance(day, str) else day
     if today:
         distance = (day - today).days
         if distance in (-1, 0, 1):
@@ -212,6 +214,15 @@ def on_date(value: str | date, today: date) -> str:
     """`spoken_date` as part of a sentence: "today", but "on Thursday, June 18"."""
     spoken = spoken_date(value, today)
     return spoken if spoken in ("yesterday", "today", "tomorrow") else f"on {spoken}"
+
+
+def spoken_time(value: str | datetime) -> str:
+    """`2026-06-18T15:30`, or only `15:30` -> `3:30 PM`"""
+    at = value if isinstance(value, datetime) else time.fromisoformat(value.partition("T")[2] or value)
+    if at.minute == 0 and at.hour in (0, 12):
+        return "noon" if at.hour else "midnight"
+    minutes = f":{at.minute:02}" if at.minute else ""
+    return f"{at.hour % 12 or 12}{minutes} {'PM' if at.hour > 11 else 'AM'}"
 
 
 def listed(words: Sequence[str], last: str = "and") -> str:

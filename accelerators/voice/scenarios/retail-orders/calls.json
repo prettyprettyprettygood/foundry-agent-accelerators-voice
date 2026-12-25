@@ -70,7 +70,7 @@
     "requests": ["Where is my helmet?", "Then cancel the helmet order"],
     "expect": {
       "changes": { "cancel_order SO-48215": { "becomes": { "status": "cancelled", "refund": 89.0 } } },
-      "says": ["{+4}"]
+      "says": ["{@4}"]
     }
   },
   {

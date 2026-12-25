@@ -147,13 +147,18 @@ async def test_a_phone_number_in_a_request_can_be_compared(given, right):
     assert (score(call, seen, scenario)["task_success"] == []) is right
 
 
-async def test_what_has_to_be_said_can_be_the_weekday_of_any_day():
+@pytest.mark.parametrize("day, said, right", [
+    ("{@1}", "tomorrow", True), ("{@1}", "June 16", True), ("{@4}", "on Friday", True), ("{@4}", "June 19th", True),
+    ("{@4}", "on Thursday", False), ("{@~5}", "June 22", True), ("{@~5}", "June 20", False),
+    ("{@-13}", "June 2", True), ("{@-13}", "June 20", False), ("{@12}", "June 27", True), ("{@12}", "Saturday", False)])
+async def test_a_day_that_has_to_be_said_counts_however_it_is_said(day, said, right):
+    """The clock of the offline calls says Monday, June 15."""
     call, scenario = a_call("cancel-helmet"), pack.load("retail-orders")
-    call["expect"]["says"] = ["see you on {+12}"]
+    call["expect"]["says"] = [f"see you {day}|see you on {day}"]
     seen = await offline.play(call, "retail-orders")
-    assert score(call, seen, scenario)["task_success"] == ["never said /see you on {+12}/"]
-    _says(f"See you on {seen.today + timedelta(days=12):%A}.")(seen)
-    assert not score(call, seen, scenario)["task_success"]
+    assert score(call, seen, scenario)["task_success"] == [f"never said /{call['expect']['says'][0]}/"]
+    _says(f"See you {said}.")(seen)
+    assert (not score(call, seen, scenario)["task_success"]) is right
 
 
 async def test_a_tool_that_breaks_is_not_a_tool_that_says_no(monkeypatch):

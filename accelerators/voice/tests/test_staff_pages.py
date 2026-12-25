@@ -15,6 +15,7 @@ from running import eventually, running, signed_in_as
 from stand_in import gate, voice_service
 
 from core import switchboard
+from core.decisions import Change
 from core.desk import User
 from core.store import MemoryStore
 from core.tools import Toolbox
@@ -86,15 +87,18 @@ async def test_people_take_over_and_finish_the_job(browser, scheme):
         await expect(supervisor.locator("#calls")).to_contain_text("Kim Akers")
 
 
-async def test_the_desk_counts_days_where_the_company_is(browser):
+async def test_days_and_times_are_the_ones_where_the_company_is(browser):
     """This associate's day starts almost 24 hours before the company's."""
     async with (running(scenario="insurance-claims") as center,
                 someone(browser, KIM, timezone_id="Pacific/Kiritimati") as desk):
+        at = {"inspection": "2026-06-18T15:30"}
+        center.engine.records.apply("CI-30418", "CL-70231", "1", "Kim", "2026-06-15T12:00Z", lambda *_: Change(at))
         caller = await center.call()
         await caller.hears()
         await caller.verify("CI-30418", "274936")
         await caller.says("I'd like to speak to a person")
         await take_call(desk, center.base)
+        await expect(desk.locator("#records details", has_text="CL-70231")).to_contain_text("Jun 18, 2026, 3:30 PM")
         await desk.locator("#records details", has_text="VH-5512").locator("summary").click()
         await desk.get_by_role("button", name="Open a claim").click()
         await expect(desk.get_by_label("Happened on")).to_have_attribute("max", str(center.engine.pack.today()))

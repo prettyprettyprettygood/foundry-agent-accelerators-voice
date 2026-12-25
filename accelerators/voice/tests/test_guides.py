@@ -2,21 +2,28 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
+from textwrap import indent
 from types import SimpleNamespace
 
 import pytest
 from conftest import PACKS, ROOT
 from own_system import with_test_data
 from running import eventually, running
+from test_dialogue import Chat
 
 from app import create_app
 from config import Config, ConfigError
-from core import engine, pack, pack_check, tools
+from core import engine, pack, pack_check, speech, tools
+from core.decisions import HUMAN, Context, human
+from core.errors import Refusal
 from core.line import MAX_AUDIO, MESSAGES
 from core.records import Records, with_dates
 from core.relay import MAX_TYPED
@@ -39,7 +46,17 @@ def section(page: str, heading: str) -> str:
     return after.split("\n## ")[0]
 
 
-def test_the_tool_in_the_guide_works(monkeypatch, make_center):
+def test_the_functions_for_rules_return_what_the_page_says():
+    page = section("customization.md", "Change a rule or a limit")
+    monday = {"context": Context(now=datetime(2026, 6, 15, 8), limits={}), **vars(speech)}
+    table = re.findall(r"^\| `(\w+\(.+\))` \| (.+) \|$", page, re.M)
+    assert len(table) > 5 and [(call, eval(call, monday)) for call, _ in table] == table
+    call, = re.findall(r"`(which\(.+?\))`", page)
+    assert eval(call, monday) == 1
+    assert all(hasattr(monday["context"], name) for name in re.findall(r"`context\.(\w+)`", page))
+
+
+async def test_the_tool_in_the_guide_works(monkeypatch, make_center):
     entry, method = code("customization.md", "Add a tool")
     carrier = SimpleNamespace(locate=lambda order, timeout: {"SO-48215": "Reno"}[order])
     in_engine = {**vars(engine), "carrier": carrier}  # so it can use only what engine.py imports
@@ -54,16 +71,24 @@ def test_the_tool_in_the_guide_works(monkeypatch, make_center):
     assert stranger.tool("track_parcel", record_id="SO-48215")["code"] == "verification_required"
     assert casey.tool("track_parcel", record_id="SO-48102")["code"] == "not_found"  # somebody else's
     assert casey.tool("track_parcel")["code"] == "invalid_arguments"
+    assert "parcel_tracked" in casey.audit()
+
+    intent, = code("customization.md", "Add a tool", "json")
+    chat = Chat("retail-orders", "AW-10427", json.loads(intent))
+    assert "Your parcel is in Reno." in await chat.verified("Which city is my helmet in?")
+    monkeypatch.setattr(pack_check, "catalog", tools.catalog)
+    assert not pack_check.problems_with(chat.center.engine.pack)
     del carrier.locate
     assert casey.tool("track_parcel", record_id="SO-48215")["status"] == "error"
 
 
-async def test_your_own_system_works_for_a_whole_call(tmp_path):
+async def test_your_own_system_works_for_a_whole_call(tmp_path, monkeypatch):
     shop = pack.load("retail-orders")
     ours = with_test_data(tmp_path / "shop.db", *with_dates([*shop.seed()], shop.today()))
     line, = re.findall(r"app = create_app\(.+\)", (ROOT / "docs" / "customization.md").read_text(encoding="utf-8"))
+    monkeypatch.setenv("SHOP_DATABASE", "shop.db")
     for demo in (True, False):
-        names = {"create_app": create_app, "config": Config(demo=demo), "OurSystem": lambda: ours}
+        names = {"create_app": create_app, "config": Config(demo=demo), "os": os, "OurSystem": {"shop.db": ours}.get}
         exec(line, names)
         assert isinstance(names["app"].state.center.engine.records, Records) == demo
     with pytest.raises(ConfigError, match="DEMO_MODE"):
@@ -76,6 +101,11 @@ async def test_your_own_system_works_for_a_whole_call(tmp_path):
         await casey.verify()
         assert "reference" in await casey.says("Yes, please.")
     assert ours.find("AW-10427", "48215")["status"] == "cancelled"
+
+    taken, = (block for block in code("customization.md", "Connect your own system") if block.startswith("raise"))
+    with pytest.raises(Refusal) as refusal:
+        exec(taken, {"Refusal": Refusal})
+    assert refusal.value.say.endswith("?")  # or the assistant would offer an associate
 
 
 def test_the_messages_of_a_page_are_all_explained():
@@ -107,7 +137,7 @@ def test_the_scenario_in_the_guide_works(tmp_path):
     overview.write_text(f"{table}|\n{row}\n{rest}", encoding="utf-8")
     packs = here / "tests" / "test_packs.py"
     tables, cases = packs.read_text(encoding="utf-8"), code(ADAPT, "Write the scenario")[1:]
-    for name, rows in zip(("RULES", "LIMITS"), cases, strict=True):
+    for name, rows in zip(("RULES", "LIMITS", "HEARD", "NUMBERS"), cases, strict=True):
         assert f"\n{name} = {{\n" in tables
         tables = tables.replace(f"\n{name} = {{\n", f"\n{name} = {{\n{rows}")
     packs.write_text(tables, encoding="utf-8")
@@ -123,6 +153,21 @@ def test_the_scenario_in_the_guide_works(tmp_path):
     rules.write_text(rules.read_text(encoding="utf-8").replace("MOST_DAYS = 14", "MOST_DAYS = 100"), encoding="utf-8")
     with pytest.raises(AssertionError, match="refuse PAY-1.1"):
         follow("pytest -k city-power", here)
+
+
+def test_the_time_of_an_appointment_works_as_the_guide_says():
+    rule, = code(ADAPT, "Calls about appointments")
+    parameter, = code(ADAPT, "Calls about appointments", "json")
+    names = {"datetime": datetime, "timedelta": timedelta, "human": human}
+    exec(f"def evaluate(record, context):\n{indent(rule, '    ')}", names)
+    monday = datetime(2026, 6, 15, 12, 0)
+    decisions = [names["evaluate"]({"at": at}, Context(monday, {})) for at in ("2026-06-16T11:59", "2026-06-16T12:00")]
+    assert [decision and decision.outcome for decision in decisions] == [HUMAN, None]
+
+    spec = json.loads(f"{{{parameter}}}")["time"]
+    assert not list(pack_check.wrong_keys("time", spec, *pack_check.PARAMETER))
+    values = {"15:30": True, "00:05": True, "25:00": False, "3:30 PM": False, "15:30 or 16:00": False}
+    assert {value: pack.fits(spec, value, monday.date()) for value in values} == values
 
 
 def lines(block: str) -> list[str]:
@@ -168,7 +213,8 @@ def test_the_page_of_a_scenario_has_its_limits(name):
 
 def test_every_key_of_a_scenario_is_explained():
     page = (ROOT / "scenarios" / "README.md").read_text(encoding="utf-8")
-    parts = (pack_check.PACK, pack_check.ACCOUNT, pack_check.VOICE, pack_check.PARAMETER, *pack_check.SECTIONS.values())
+    parts = (pack_check.PACK, pack_check.ACCOUNT, pack_check.VOICE, pack_check.PARAMETER, *pack_check.SECTIONS.values(),
+             pack_check.DEMO, pack_check.CALLER, pack_check.INTENT)
     assert not [key for needed, _ in parts for key in needed if f"`{key}`" not in page]
     assert not [key for _, optional in parts for key in optional if f"*`{key}`*" not in page]
     assert not [reason for reason in pack.BASE_REASONS if f"`{reason}`" not in page]

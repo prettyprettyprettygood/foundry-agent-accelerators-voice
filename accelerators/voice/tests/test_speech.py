@@ -2,11 +2,24 @@
 
 import re
 import time
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
-from core.speech import as_said, counted, digits, heard_date, mask_numbers, numbers, on_date, phone_number, spell, which
+from core.speech import (
+    as_said,
+    counted,
+    digits,
+    heard_date,
+    mask_numbers,
+    numbers,
+    on_date,
+    phone_number,
+    spell,
+    spoken_date,
+    spoken_time,
+    which,
+)
 
 DOT = "\u2022"
 MONDAY = date(2026, 6, 15)
@@ -129,8 +142,14 @@ def test_days_the_way_people_say_them(said, past, day):
 
 
 def test_days_the_way_we_say_them():
-    said = [on_date(day, MONDAY) for day in ("2026-06-14", "2026-06-18", "2026-07-02")]
-    assert said == ["yesterday", "on Thursday, June 18", "on July 2"]
+    said = [on_date(day, MONDAY) for day in ("2026-06-14", "2026-06-18", "2026-07-02", "2026-06-16T15:30")]
+    assert said == ["yesterday", "on Thursday, June 18", "on July 2", "tomorrow"]
+    assert spoken_date(datetime(2026, 6, 15, 8), MONDAY) == "today"
+
+
+def test_times_the_way_we_say_them():
+    said = [spoken_time(at) for at in ("2026-06-16T15:30", "09:00", "12:05", "12:00", datetime(2026, 6, 16))]
+    assert said == ["3:30 PM", "9 AM", "12:05 PM", "noon", "midnight"]
 
 
 @pytest.mark.parametrize("said, chosen", [
