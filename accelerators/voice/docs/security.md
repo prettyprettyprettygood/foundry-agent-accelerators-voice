@@ -90,7 +90,14 @@ policy](https://learn.microsoft.com/azure/foundry/guardrails/default-safety-poli
 violence, sexual content and self-harm from medium severity, detects attempts to break the model's rules in what the
 caller says, and looks for protected material in the answers. The accelerator doesn't change it.
 
-You may want a stricter or looser one. A claims line hears about injuries, for example. Also, attacks hidden in
+Microsoft
+[warns](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/transparency-note#gpt-realtime-2-limitations)
+that the default model, `gpt-realtime-2.1`, is less likely to refuse role-play, coaching and advice where they aren't
+appropriate. It recommends testing that with your own calls, filtering content, starting with few callers and watching
+closely. The instructions tell the assistant to stay with its work, and each scenario has a live test call that tries to
+get it off track. Add the requests that would be worst for you.
+
+You may want a stricter or looser policy. A claims line hears about injuries, for example. Also, attacks hidden in
 documents are not detected by default. Turn that on if your records can contain text from outsiders, because the
 assistant reads the records.
 

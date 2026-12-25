@@ -55,7 +55,7 @@ the whole conversation again before each answer.
 
 **Phone calls** also cost what Twilio or your phone company charges. The assistant's part is the same.
 
-**Evaluations** with `--live` are real calls, only short ones. By the same calculation, all 65 cost about $3 and the 20
+**Evaluations** with `--live` are real calls, only short ones. By the same calculation, all 69 cost about $3 and the 20
 of the smoke tier about $1. Offline evaluations cost nothing.
 
 ## Measure your own calls
