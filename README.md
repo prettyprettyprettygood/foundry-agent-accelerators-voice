@@ -24,7 +24,7 @@ keeping business rules and integrations specific to your organization.
 | Solution family | Choose it when... | Availability |
 | --- | --- | --- |
 | [Event-driven agents](accelerators/event-driven/README.md) | A new record or business event needs triage. An agent recommends an action, the system of record enforces policy, and a person handles exceptions. | **Available.** Includes scenario packs for insurance claims, IT incidents, requests for proposal, accounts payable invoice exceptions, and retail returns. |
-| [Real-time voice agents](accelerators/voice/README.md) | The interaction is a live conversation, such as a service desk call, where latency, interruptions, and human handoff matter. | **Available.** Includes a retail call-center simulation, optional Azure AI Voice Live, and a browser-based associate desk. |
+| [Real-time voice agents](accelerators/voice/README.md) | The interaction is a live conversation, such as a service desk call, where latency, interruptions, and human handoff matter. | **Available.** Includes scenario packs for retail orders, car insurance claims, an IT service desk, and card services. Callers use the browser or a phone line, and associates take over at a desk. |
 | [Multi-agent front door](accelerators/front-door/README.md) | Customers or employees need one entry point to reach specialists across domains, such as HR, IT, and finance, without giving up each domain's access controls. | No implementation available in this repository. |
 
 Voice and front door solve different problems. Voice handles the real-time conversation; a front
@@ -41,6 +41,11 @@ tracks routing outcomes and reviewer corrections.
 Follow [one event from intake to outcome](accelerators/event-driven/docs/event-walkthrough.md) to
 see how the agent recommends an action without taking ownership of the business decision.
 
+For voice, [watch two calls](accelerators/voice/README.md#see-it-run). The assistant cancels an order
+that policy allows, after the caller has agreed. A return above its limit goes to an associate, who joins
+the same call and decides. The [call walkthrough](accelerators/voice/docs/call-walkthrough.md) follows
+the first of them through the code.
+
 ## Get started
 
 1. **Understand the design.** Read the [event-driven pattern](accelerators/event-driven/docs/pattern.md)
@@ -55,6 +60,13 @@ see how the agent recommends an action without taking ownership of the business 
    [scenario pack](accelerators/event-driven/scenarios/README.md) and compare what changes in the
    workflow with what stays the same in the core.
 
+For voice, the [architecture](accelerators/voice/docs/architecture.md) and the
+[design decisions](accelerators/voice/docs/design-decisions.md) explain the pattern. You can
+[run the call center on your machine](accelerators/voice/README.md#run-it-locally) without Azure and
+switch between [four scenarios](accelerators/voice/scenarios/README.md). Before you deploy it, read
+[what has been tested](accelerators/voice/docs/deployment.md#what-has-been-tested) and
+[what it costs](accelerators/voice/docs/cost.md).
+
 ## Adapt it to your workflow
 
 Scenario packs let you change the sample records, policies, work queues, business rules, and
@@ -62,6 +74,8 @@ tests without rebuilding the event-driven workflow. Start from a pack or create 
 [adaptation guide](accelerators/event-driven/docs/adapt-to-your-scenario.md). When you're ready to
 connect an existing system, see how to
 [bring your own event source, knowledge base, or system of record](accelerators/event-driven/docs/composable-adoption.md).
+The voice accelerator has guides for [your own scenario](accelerators/voice/docs/adapt-to-your-scenario.md)
+and [your own system](accelerators/voice/docs/customization.md#connect-your-own-system), too.
 
 Start with the agent recommending actions and people making decisions. Use
 [evaluations](accelerators/event-driven/docs/evaluation.md) and
@@ -72,14 +86,18 @@ only when the evidence supports it, and keep human review for higher-risk decisi
 These are reference implementations, not turnkey production deployments. Before connecting real
 workloads, review [security](accelerators/event-driven/docs/security.md),
 [production readiness](accelerators/event-driven/docs/production-readiness.md), and the
-[responsible AI FAQ](accelerators/event-driven/TRANSPARENCY_FAQ.md).
+[responsible AI FAQ](accelerators/event-driven/TRANSPARENCY_FAQ.md). For voice, these are
+[security](accelerators/voice/docs/security.md),
+[production readiness](accelerators/voice/docs/production-readiness.md), and the
+[responsible AI FAQ](accelerators/voice/TRANSPARENCY_FAQ.md).
 
 ## Contributing and support
 
 Search [GitHub Issues](https://github.com/microsoft-foundry/foundry-agent-accelerators/issues) for
 known problems or to report a bug or suggest an improvement. For an event-driven contribution, see the
-[contribution guide](accelerators/event-driven/CONTRIBUTING.md). Report vulnerabilities privately
-using the [security policy](SECURITY.md). The repository is available under the [MIT License](LICENSE).
+[contribution guide](accelerators/event-driven/CONTRIBUTING.md). Voice has [its own](accelerators/voice/CONTRIBUTING.md).
+Report vulnerabilities privately using the [security policy](SECURITY.md). The repository is available
+under the [MIT License](LICENSE).
 
 This project welcomes contributions and suggestions. Most contributions require you to agree to a
 Contributor License Agreement (CLA) declaring that you have the right to, and actually do, grant us

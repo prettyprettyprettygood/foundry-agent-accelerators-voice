@@ -43,7 +43,7 @@ function DemoClip({clip, poster}: {clip: NonNullable<Accelerator['demoClips']>[n
       {playing ? (
         <img key="animation" src={clip.image} alt={clip.title} />
       ) : poster && (
-        <img key="poster" src={poster} alt="Operator console preview" loading="lazy" />
+        <img key="poster" src={poster} alt={`Preview: ${clip.title}`} loading="lazy" />
       )}
     </figure>
   );

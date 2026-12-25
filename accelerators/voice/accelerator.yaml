@@ -1,31 +1,55 @@
 # yaml-language-server: $schema=../../schema/accelerator.schema.json
 id: voice
-title: Real-time Voice Call Center
+title: Voice Call Center
 tagline: Resolve routine calls. Give people the exceptions.
 summary: >-
-  Run a synthetic retail call center. Check orders with Voice Live, enforce what the assistant can do,
-  and hand off to an associate in the same browser call.
+  A voice agent answers the call and proposes changes. Your API checks who is calling and what policy
+  allows, and the caller has to agree. Associates take the exceptions.
 status: available
 path: accelerators/voice
 deploy:
+  codespaces: true
   guide: docs/deployment.md
-diagram: docs/architecture.svg
+diagram: docs/diagrams/call-light.svg
+diagramDark: docs/diagrams/call-dark.svg
 diagramSteps:
-  - The caller sees an AI disclosure before starting the call.
-  - A browser sends audio through the local relay to Azure AI Voice Live.
-  - The model calls read-only tools. Policy code determines which data and actions are allowed.
-  - Caller confirmation creates one queue entry with a reason and sample order reference.
-  - An associate claims the entry and takes over the same browser call.
+  - Someone calls from a browser, or by phone through Twilio or Teams Phone.
+  - The Foundry voice agent listens and speaks, and stops when it's interrupted.
+  - The caller types a code on a keypad. It goes to the API, and the model never gets it.
+  - The agent reads records and policy with its tools, then proposes a change.
+  - The API checks identity, rules and limits. It also words the sentence that is read back to the caller.
+  - The caller has to say yes to that sentence. Then the API makes the change, exactly once.
+  - The audit trail names who agreed, and to what. Azure Monitor gets timings, tokens and failures.
+  - When a person has to decide, an associate sees who is calling, why, and what is prepared.
+  - A supervisor reads along, changes the limits, and can switch the assistant off.
+  - If the assistant is lost, the call stays open for an associate. If nobody is free, the caller gets a callback.
+screenshot: docs/media/caller-light.png
+demoClips:
+  - title: One call, two outcomes
+    image: docs/media/call-light.gif
+    description: >-
+      Casey wants to cancel an order. Policy allows it, so the assistant does it after a yes. Then
+      Casey asks to return boots that are past the return window, and policy says no.
+  - title: Hand a call to a person
+    image: docs/media/handoff-light.gif
+    description: >-
+      Morgan's return costs more than the assistant may approve. An associate joins the same call,
+      reads what the assistant prepared, and decides.
+highlights:
+  - "Four scenario packs: retail orders, car insurance claims, IT service desk, card services"
+  - Identity, limits and the caller's yes are enforced in code, not in the prompt
+  - A desk for associates, a page for supervisors, and an audit trail of every decision
+  - Runs on your machine without Azure, with a scripted assistant and 61 offline test calls
+useCases: [customer-service, voice-assistant, human-in-the-loop]
+industries: [retail, insurance, financial-services, it-operations]
 agentPattern: real-time
-useCases: [customer-service, voice-assistant]
-industries: [retail]
-services: [voice-live]
-languages: [javascript]
+services: [foundry-agent-service, voice-live, container-apps, storage, monitor]
+models: [gpt-realtime-2.1]
+languages: [python]
+iac: [bicep, terraform]
 maturity: experimental
 owners: [prettyprettyprettygood]
 updated: 2026-12-24
+estimatedCost: About $37/month idle; about $0.13 for a three-minute call
+deployTime: TBD
 related: [event-driven]
-highlights:
-  - No-cloud simulation with three sample orders
-  - Browser voice with interruption and human audio handoff
-  - Read-only order tools, policy evidence, and offline evals

@@ -2,10 +2,8 @@ name: Voice CI
 
 on:
   pull_request:
-    paths: [accelerators/voice/**, .github/workflows/voice-ci.yml]
   push:
     branches: [main]
-    paths: [accelerators/voice/**, .github/workflows/voice-ci.yml]
   workflow_dispatch:
 
 permissions:
@@ -17,14 +15,74 @@ defaults:
 
 jobs:
   test:
+    name: Voice tests and offline evals (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    services:
+      azurite:  # the storage emulator for tests/test_store.py
+        image: mcr.microsoft.com/azure-storage/azurite:3.38.0
+        ports: ["10002:10002"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            accelerators/voice/requirements-dev.txt
+            accelerators/voice/src/api/requirements.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: ruff check .
+      - run: python scripts/select_scenario.py --check
+      - name: Tests, with the pages in a browser
+        run: python -m pytest -q
+      - name: Offline eval gate
+        run: python evals/run_evals.py
+
+  image:
+    name: Voice image and test calls
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            accelerators/voice/requirements-dev.txt
+            accelerators/voice/src/api/requirements.txt
+      - run: docker build -f src/api/Dockerfile -t voice .
+      - name: Start it with the CPU and memory it gets in Azure
+        run: |
+          docker run -d --name voice --cpus 1 --memory 2g -p 127.0.0.1:8480:8080 -e VOICE_BACKEND=simulator voice
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8480/readyz
+      - run: pip install -r requirements-dev.txt
+      - name: Call the scripted assistant in the container
+        run: python evals/run_evals.py --live --tier smoke --url http://127.0.0.1:8480
+      - run: docker logs voice
+        if: failure()
+
+  bicep:
+    name: Voice Bicep build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: accelerators/voice/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm run eval
+      - run: az bicep install
+      - run: az bicep build --file infra/bicep/main.bicep --stdout > /dev/null
+
+  terraform:
+    name: Voice Terraform fmt, validate and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - run: terraform -chdir=infra/terraform fmt -check -recursive
+      - run: terraform -chdir=infra/terraform init -backend=false -input=false
+      - run: terraform -chdir=infra/terraform validate
+      - run: terraform -chdir=infra/terraform test

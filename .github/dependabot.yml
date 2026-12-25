@@ -10,11 +10,20 @@ updates:
       - /accelerators/event-driven/src/api
       - /accelerators/event-driven/src/agent
       - /accelerators/event-driven/src/console
+      - /accelerators/voice
+      - /accelerators/voice/src/api
     schedule: { interval: weekly }
     groups: { python: { patterns: ["*"] } }
   - package-ecosystem: docker
-    directory: /accelerators/event-driven/src/api
+    directories:
+      - /accelerators/event-driven/src/api
+      - /accelerators/voice/src/api
     schedule: { interval: weekly }
   - package-ecosystem: terraform
-    directory: /accelerators/event-driven/infra/terraform
+    directories:
+      - /accelerators/event-driven/infra/terraform
+      - /accelerators/voice/infra/terraform
+    schedule: { interval: weekly }
+  - package-ecosystem: devcontainers
+    directory: /accelerators/voice
     schedule: { interval: weekly }
