@@ -39,6 +39,7 @@ const EVENTS = {
     [`${d.record}, reference ${grouped(d.reference)}`, d.note].filter(Boolean).join(". "), d.exception ? "warn" : "ok"],
   handoff_requested: (d, names) => (d.reason === "supervisor" ? ["Stepped in", "", "warn"]
     : ["Asked for an associate", names.reason(d.reason), "warn"]),
+  handoff_updated: () => ["Added something to the request", "", "warn"],
   moved_to_callback: () => ["Moved to callbacks", "", "warn"],
   caller_left: () => ["The caller hung up while waiting", "", "warn"],
   ticket_claimed: () => ["Took the call", "", "ok"],

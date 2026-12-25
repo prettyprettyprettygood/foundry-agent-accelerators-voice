@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import timedelta
 from typing import Any
 
@@ -18,6 +18,8 @@ log = logging.getLogger("voice.housekeeping")
 WRAPPED_UP = timedelta(minutes=2)
 QUIET = timedelta(minutes=30)
 FORGET_ATTEMPTS = timedelta(days=1)
+RECENT = 48  # hours
+TOO_MANY = 10  # errors: then the reason isn't one of the calls
 
 
 async def run(engine: Engine, in_thread: Callable[..., Awaitable[Any]], *, retention_days: int,
@@ -32,9 +34,11 @@ async def run(engine: Engine, in_thread: Callable[..., Awaitable[Any]], *, reten
         return True
 
     rest = 0  # minutes until old data is deleted again
+    hours = 24 * (retention_days + 1)  # at the start: nobody may have looked after these calls for a long time
     while True:
-        await works(close_quiet_calls)
-        await works(release_tickets)
+        if await works(close_quiet_calls, hours):
+            hours = RECENT
+        await works(mend_tickets)
         if rest:
             rest -= 1
         elif await works(delete_old, retention_days, transcript_days):
@@ -42,39 +46,60 @@ async def run(engine: Engine, in_thread: Callable[..., Awaitable[Any]], *, reten
         await anyio.sleep(60)
 
 
-def close_quiet_calls(engine: Engine) -> int:
-    """Foundry doesn't tell us when a phone call ends. A browser call without a witness lost its relay in a restart."""
-    calls, closed = engine.calls, 0
-    for call in calls.since(48):
-        if call["status"] == "ended" or calls.witness(call["id"]):
-            continue
+def _each(items: Iterable[dict], work: Callable[[dict], bool | None]) -> int:
+    """How many there was something to do for. One that fails doesn't keep the others waiting: its error comes last."""
+    done, errors = 0, []
+    for item in items:
+        try:
+            done += work(item) is not False
+        except Exception as error:
+            errors.append(error)
+            if len(errors) == TOO_MANY:
+                break
+    if errors:
+        raise errors[0]
+    return done
+
+
+def close_quiet_calls(engine: Engine, hours: int = RECENT) -> int:
+    """Foundry doesn't tell us when a phone call ends. A browser call without a witness lost its relay in a restart.
+    After an error, there can also be something left to do for a call that is over."""
+    calls, before = engine.calls, engine.calls.later(-WRAPPED_UP)
+
+    def close(call: dict) -> bool:
+        if calls.witness(call["id"]):
+            return False
+        if call["status"] == "ended":
+            return "closing" in call and call["closing"]["at"] < before and engine.after_call(call)
         lost = call["channel"] != PHONE
         if call["last_activity"] >= calls.later(-(WRAPPED_UP if call["outcome"] or lost else QUIET)):
-            continue
+            return False
         reason = "wrapped up" if call["outcome"] else "connection lost" if lost else "no activity"
         engine.end_call(call["id"], reason, at=call["last_activity"])
-        closed += 1
-    return closed
+        return True
+    return _each(calls.recent(hours), close)
 
 
-def release_tickets(engine: Engine) -> int:
-    """If storage fails while a call ends, its ticket can still say that the caller is on the line. Nobody is."""
-    released = 0
-    for ticket in engine.handoffs.open():
-        call = engine.calls.get(ticket["call_id"]) if ticket["status"] == WAITING else None
-        if call and call["status"] == "ended" and call["ended_at"] < engine.calls.later(-WRAPPED_UP):
-            engine.handoffs.caller_left(call, has_number=engine.can_call_back(call))
-            released += 1
-    return released
+def mend_tickets(engine: Engine) -> int:
+    """After a storage error, a finished ticket can still be in the queue, or one can say that the caller is on the
+    line when nobody is."""
+    calls, handoffs, before = engine.calls, engine.handoffs, engine.calls.later(-WRAPPED_UP)
+
+    def mend(ticket: dict) -> bool:
+        if ticket["step"]["at"] >= before:  # someone may be at it
+            return False
+        call = calls.find(ticket["call_id"]) if ticket["status"] == WAITING else None
+        if call and call["status"] == "ended" and call["ended_at"] < before:
+            handoffs.caller_left(call, has_number=engine.can_call_back(call) is not False)
+            return True
+        return handoffs.mend(ticket["id"])
+    return _each(handoffs.stored(), mend)
 
 
 def delete_old(engine: Engine, retention_days: int, transcript_days: int) -> dict[str, int]:
     """Everything past its date, no matter how long ago that was or how long it could stay when it was stored."""
-    calls, deleted = engine.calls, 0
-    for call in calls.before(calls.clock() - timedelta(days=retention_days)):
-        calls.purge(call)
-        deleted += 1
-    return {"calls": deleted,
+    calls = engine.calls
+    return {"calls": _each(calls.before(calls.clock() - timedelta(days=retention_days)), calls.purge),
             "transcripts": calls.forget_transcripts(before=calls.clock() - timedelta(days=transcript_days)),
             "attempts": engine.identity.forgive(before=calls.later(-FORGET_ATTEMPTS)),
             "setting_changes": calls.forget_audit("settings", before=calls.later(-timedelta(days=retention_days)))}

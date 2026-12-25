@@ -19,6 +19,7 @@ from .decisions import ALLOW, HUMAN, REFUSE, Decision
 from .engine import Engine
 from .errors import DeskError, Refusal
 from .handoff import ACTIVE, CALLBACK, RESOLVED, WAITING
+from .store import content
 
 ASSOCIATE, SUPERVISOR = "Associate", "Supervisor"
 RESOLUTIONS = {"completed": "Completed", "declined": "Declined", "called_back": "Called back", "no_answer": "No answer",
@@ -74,7 +75,7 @@ class Desk:
         account = self._engine.records.account(call["account"]) if call["account"] else None
         records = self._engine.records.all(call["account"]) if account else ()
         context = self._actions.context(records)
-        proposals = self._requests(call["id"])
+        proposals = self._requests(call)
         discussed = {*call["records"], *(p["record_id"] for p in proposals)}
         cited = dict.fromkeys([s for p in reversed(proposals) for s in p["policy"]] or call["policy"][:4])
         passages = [p for section in cited if (p := self._pack.knowledge.section(section))]
@@ -94,27 +95,30 @@ class Desk:
             "timeline": self._calls.audit(call["id"]),
         }
 
-    def _requests(self, call_id: str) -> list[dict]:
+    def _requests(self, call: dict) -> list[dict]:
         """Everything that was asked for on a call, with what policy said and how the caller agreed."""
         return [{**self._actions.public(p), "reason": p["decision"]["reason"], "facts": p["decision"]["facts"],
                  "details": p["details"], "evidence": p.get("evidence"), "by": p.get("by")}
-                for p in self._actions.all(call_id)]
+                for p in self._actions.settle(call)]
 
     # ---- working a ticket ------------------------------------------------------------------------------------------
 
     def claim(self, ticket_id: str, user: User) -> dict:
+        if claimed := self._handoffs.again(ticket_id, "ticket_claimed", user.actor, user.id):
+            return self._card(claimed)
+
         def take(ticket: dict) -> None:
             owner = ticket["claimed_by"]
             if owner and owner["id"] != user.id:
                 raise DeskError(409, f"{owner['name']} already has this one.")
             ticket.update(status=ACTIVE, claimed_by={"id": user.id, "name": user.name},
                           claimed_at=ticket["claimed_at"] or self._calls.now())
-        ticket = self._handoffs.change(ticket_id, take)
-        self._calls.log(ticket["call_id"], user.actor, "ticket_claimed", ticket=ticket_id)
-        return self._card(ticket)
+        return self._card(self._handoffs.change(ticket_id, take, user.actor, "ticket_claimed"))
 
     def release(self, ticket_id: str, user: User) -> dict:
         """Put it back in the queue. A supervisor can do that for a colleague who left without finishing."""
+        if released := self._handoffs.again(ticket_id, "ticket_released", user.actor, user.id):
+            return self._card(released)
         ticket = self._handoffs.get(ticket_id)
         owner = ticket["claimed_by"]
         if not (owner and user.is_supervisor):
@@ -125,6 +129,7 @@ class Desk:
 
     def disconnected(self, ticket_id: str) -> None:
         """The associate's page went away in the middle of a call, so someone else should take it."""
+        self._handoffs.mend(ticket_id)  # maybe they did finish, and an error kept us from hearing about it
         ticket = self._handoffs.get(ticket_id)
         if ticket["claimed_by"]:
             self._give_back(ticket, "system")
@@ -136,9 +141,7 @@ class Desk:
             if (t["claimed_by"] or {}).get("id") != owner:
                 raise DeskError(409, "Someone else has this ticket now.")
             t.update(status=status, claimed_by=None, claimed_at=None)
-        ticket = self._handoffs.change(ticket["id"], give_back)
-        self._calls.log(ticket["call_id"], actor, "ticket_released", ticket=ticket["id"])
-        return self._card(ticket)
+        return self._card(self._handoffs.change(ticket["id"], give_back, actor, "ticket_released"))
 
     def _live(self, ticket: dict) -> bool:
         """The caller is on the line, where only a browser call can have an associate."""
@@ -150,14 +153,14 @@ class Desk:
             raise DeskError(422, f"Choose one of: {', '.join(RESOLUTIONS)}.")
         if resolution == "declined" and not note.strip():
             raise DeskError(422, "Write down why this was declined. A person owns that decision.")
+        if self._handoffs.again(ticket_id, "ticket_resolved", user.actor, user.id):
+            return
+        note = note.strip()[:1000]
 
         def close(ticket: dict) -> None:
             self._check_owner(ticket, user)
-            ticket.update(status=RESOLVED, resolution=resolution, note=note.strip()[:1000],
-                          resolved_at=self._calls.now())
-        ticket = self._handoffs.change(ticket_id, close)
-        self._calls.log(ticket["call_id"], user.actor, "ticket_resolved", ticket=ticket_id, resolution=resolution,
-                        note=note.strip()[:1000])
+            ticket.update(status=RESOLVED, resolution=resolution, note=note, resolved_at=self._calls.now())
+        self._handoffs.change(ticket_id, close, user.actor, "ticket_resolved", resolution=resolution, note=note)
 
     def verify(self, ticket_id: str, user: User, account_number: str, how: str) -> dict:
         ticket = self._owned(ticket_id, user)
@@ -186,7 +189,7 @@ class Desk:
 
     def _request(self, ticket: dict, proposal_id: str) -> dict:
         try:
-            return self._actions.get(ticket["call_id"], proposal_id)
+            return self._actions.look_up(ticket["call_id"], proposal_id)
         except Refusal as refusal:
             raise DeskError(404, "That request doesn't exist.") from refusal
 
@@ -207,8 +210,11 @@ class Desk:
         question = self._pack.check_details(action, details)
         if question:
             raise DeskError(422, question)
+        proposal = self._actions.repeat(call, action, record, details)
+        if proposal and proposal["status"] == "executed":  # their first click worked, but an error came back
+            return self.brief(ticket_id)
         decision = self._decide(call, user, action, record, details)
-        proposal = self._actions.prepare(call, action, record, details, user.actor)
+        proposal = proposal or self._actions.prepare(call, action, record, details, user.actor)
         if decision.outcome == ALLOW:
             self._complete(ticket, user, proposal, note)
         return self.brief(ticket_id)
@@ -275,8 +281,8 @@ class Desk:
 
     def call_detail(self, call_id: str) -> dict:
         call = self._calls.get(call_id)
-        return {"call": {k: v for k, v in call.items() if k not in ("_etag", "key")},
-                "proposals": self._requests(call_id),
+        return {"call": {k: v for k, v in content(call).items() if k not in ("key", "closing")},
+                "proposals": self._requests(call),
                 "timeline": self._calls.audit(call_id), "transcript": self._calls.transcript(call_id)}
 
     def overview(self, hours: int) -> dict:

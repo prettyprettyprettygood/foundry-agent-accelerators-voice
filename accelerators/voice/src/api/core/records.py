@@ -20,7 +20,7 @@ from typing import Any
 from .decisions import Change
 from .errors import Refusal
 from .speech import identifier
-from .store import ConflictError, Store, tries
+from .store import ConflictError, Store, StoreError, content, tries
 
 LEDGER = "-ledger"  # sorts before every record, so it is read first and guards everything read after it
 LEDGER_ENTRIES = 50
@@ -38,7 +38,7 @@ class Records:
         self._decoy_salt = secrets.token_hex(16)
 
     def _clean(self, doc: dict) -> dict:
-        return with_dates({k: v for k, v in doc.items() if k != "_etag"}, self._today())
+        return with_dates(content(doc), self._today())
 
     @staticmethod
     def _partition(account_id: str) -> str:
@@ -98,9 +98,9 @@ class Records:
         """Change one record exactly once for each `key`. `change` decides on what is true now, and may raise to abort.
 
         Every change also rewrites the account's ledger, so two changes to the same account can't interleave: the loser
-        reads again, and `change` decides again.
+        reads again, and `change` decides again. After an error, the ledger says if the change was saved all the same.
         """
-        partition, target = self._partition(account_id), identifier(record_id)
+        partition, target, failed = self._partition(account_id), identifier(record_id), False
         for _ in tries():
             rows = self._store.query(partition)
             ledger, record = rows.pop(LEDGER, None), rows.get(target)
@@ -118,7 +118,11 @@ class Records:
                 return self._store.commit(partition, {LEDGER: ledger, target: record}, created)
             except ConflictError:
                 continue
-        raise ConflictError(partition)
+            except StoreError:
+                if failed:
+                    raise
+                failed = True
+        raise ConflictError("The account stayed contended.")
 
 
 def by_number(spoken: str, records: tuple[dict, ...]) -> dict | None:

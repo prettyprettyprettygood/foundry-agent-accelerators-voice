@@ -7,6 +7,7 @@ they are still deleted on time.
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
 import threading
 import time
@@ -17,15 +18,28 @@ from typing import Any
 
 from .consent import Witness
 from .errors import DeskError, Refusal
-from .store import Store, update
+from .store import Store, StoreError, content, update
+
+log = logging.getLogger("voice.calls")
 
 NEW_CALLS_PER_MINUTE = 60
+TURNS = 64  # as many as there are worker threads
 BROWSER, PHONE = "browser", "phone"
 _ALPHABET = "23456789abcdefghjkmnpqrstvwxyz"  # nothing that is easy to misread
 
 
 def random_id(length: int) -> str:
     return "".join(secrets.choice(_ALPHABET) for _ in range(length))
+
+
+def ticket_number(call_id: str) -> str:
+    """A call has one ticket at most, and its number follows from the call's. So asking twice can't create two."""
+    return f"T-{call_id[-6:]}"
+
+
+def _place() -> str:
+    """A key that sorts by time."""
+    return f"{time.time_ns():020d}-{random_id(4)}"
 
 
 def seconds_between(start: str, end: str) -> float:
@@ -42,6 +56,7 @@ class Calls:
         self._witnesses: dict[str, Witness] = {}
         self._recent: deque[float] = deque()
         self._counting = threading.Lock()
+        self._turns = [threading.RLock() for _ in range(TURNS)]
 
     # ---- time ------------------------------------------------------------------------------------------------------
 
@@ -91,18 +106,18 @@ class Calls:
             self._recent.append(moment)
 
     def get(self, call_id: str) -> dict:
-        call = self._find(call_id)
+        call = self.find(call_id)
         if call is None:
             raise DeskError(404, "That call doesn't exist.")
         return call
 
-    def _find(self, call_id: str) -> dict | None:
+    def find(self, call_id: str) -> dict | None:
         call = self._store.get(self._partition(call_id), call_id)
         return call if call and call["scenario"] == self._scenario else None
 
     def by_reference(self, reference: str | None) -> dict | None:
         link = self._store.get("reference", self._key(reference or ""))
-        return self._find(link["call_id"]) if link else None
+        return self.find(link["call_id"]) if link else None
 
     def resolve(self, reference: str | None) -> dict:
         call = self.by_reference(reference)
@@ -117,31 +132,43 @@ class Calls:
             call["last_activity"] = self.now()
         return update(self._store, self._partition(call_id), call_id, touch)
 
-    def close(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None) -> bool:
-        """Mark a call as over. Returns False when it already was."""
-        closed = []
+    def close(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None) -> dict | None:
+        """Mark a call as over. Returns it, unless it already was. `closing` stays on it until the rest is done too."""
+        ours = []
 
         def finish(call: dict) -> None:
-            closed.clear()
-            if call["status"] == "ended":
-                return
-            call.update(status="ended", ended_at=at or self.now(), ended_because=reason,
-                        metrics=metrics or call["metrics"])
-            closed.append(call["key"])
+            ours[:] = [call["status"] != "ended"]
+            if ours[0]:
+                call.update(status="ended", ended_at=at or self.now(), ended_because=reason,
+                            metrics=metrics or call["metrics"],
+                            closing=self.entry("system", "call_ended", reason=reason, outcome=call["outcome"]))
         try:
-            self.edit(call_id, finish)
+            call = self.edit(call_id, finish)
         finally:
             self._witnesses.pop(call_id, None)  # if storage failed, housekeeping sees that nobody is on this call
-        if closed:
-            self._store.delete("reference", closed[0])
-        return bool(closed)
+        if not ours[0]:
+            return None
+        try:
+            self._store.delete("reference", call["key"])
+        except StoreError as error:  # it opens nothing anymore, and is deleted with the call
+            log.warning("call %s: its reference is still stored (%s)", call_id, error)
+        return call
+
+    def turn(self, number: str) -> threading.RLock:
+        """Held while a request or the ticket of a call changes, so that a yes and a no at the same moment can't both
+        count. The number is the call's or its ticket's. Now and then two calls share one and wait a moment longer."""
+        return self._turns[hash(number[-6:]) % TURNS]
+
+    def recent(self, hours: int) -> Iterator[dict]:
+        """One day after the other, so that a month of calls doesn't have to fit into memory."""
+        now, start = self.clock(), self.later(-timedelta(hours=hours))
+        for day in dict.fromkeys(f"{now - timedelta(hours=h):%y%m%d}" for h in (*range(0, hours, 24), hours)):
+            for call in self._store.query(f"call:{day}").values():
+                if call["started_at"] >= start and call["scenario"] == self._scenario:
+                    yield call
 
     def since(self, hours: int) -> list[dict]:
-        now, start = self.clock(), self.later(-timedelta(hours=hours))
-        days = {(now - timedelta(hours=h)).date(): now - timedelta(hours=h) for h in (*range(0, hours, 24), hours)}
-        calls = [call for day in days.values() for call in self._store.query(f"call:{day:%y%m%d}").values()
-                 if call["started_at"] >= start and call["scenario"] == self._scenario]
-        return sorted(calls, key=lambda c: c["started_at"], reverse=True)
+        return sorted(self.recent(hours), key=lambda c: c["started_at"], reverse=True)
 
     def before(self, day: datetime) -> Iterator[dict]:
         """The calls of every scenario from before a day, however long ago: they all have to be deleted."""
@@ -153,7 +180,7 @@ class Calls:
         for partition in (f"audit:{call['id']}", f"proposal:{call['id']}", f"transcript:{call['id']}"):
             for key in self._store.query(partition):
                 self._store.delete(partition, key)
-        self._store.delete(f"ticket:{call['scenario']}", (call["handoff"] or {}).get("id", "none"))
+        self._store.delete(f"ticket:{call['scenario']}", ticket_number(call["id"]))
         self._store.delete("reference", call["key"])
         self._store.delete(self._partition(call["id"]), call["id"])
 
@@ -165,20 +192,27 @@ class Calls:
 
     def log(self, call_id: str, actor: str, event: str, **detail: Any) -> None:
         """Append to the audit trail and tell anyone watching."""
-        entry = {"at": self.now(), "actor": actor, "event": event, "detail": detail}
-        self._store.insert(f"audit:{call_id}", f"{time.time_ns():020d}-{random_id(4)}", entry)
-        self.publish({"type": "activity", "call_id": call_id, **entry})
+        self.write(call_id, self.entry(actor, event, **detail))
+
+    def entry(self, actor: str, event: str, **detail: Any) -> dict:
+        """A line for the audit trail that comes with its place there. A document that is about to change can keep it,
+        so that whoever finishes the change after an error writes the same line, not a second one."""
+        return {"key": _place(), "at": self.now(), "actor": actor, "event": event, "detail": detail}
+
+    def write(self, call_id: str, entry: dict) -> None:
+        line = {name: value for name, value in entry.items() if name != "key"}
+        if self._store.insert(f"audit:{call_id}", entry["key"], line):
+            self.publish({"type": "activity", "call_id": call_id, **line})
 
     def audit(self, call_id: str) -> list[dict]:
-        return [{k: v for k, v in e.items() if k != "_etag"} for e in self._store.query(f"audit:{call_id}").values()]
+        return [content(entry) for entry in self._store.query(f"audit:{call_id}").values()]
 
     def keep_line(self, call_id: str, speaker: str, text: str) -> None:
-        self._store.insert(f"transcript:{call_id}", f"{time.time_ns():020d}-{random_id(4)}",
+        self._store.insert(f"transcript:{call_id}", _place(),
                            {"at": self.now(), "speaker": speaker, "text": text[:4000]})
 
     def transcript(self, call_id: str) -> list[dict]:
-        lines = self._store.query(f"transcript:{call_id}").values()
-        return [{k: v for k, v in line.items() if k != "_etag"} for line in lines]
+        return [content(line) for line in self._store.query(f"transcript:{call_id}").values()]
 
     def forget_audit(self, name: str, before: str) -> int:
         """For a trail that belongs to no call, such as changes to the settings."""

@@ -1,6 +1,7 @@
 """People finish what the assistant can't, under their own name and within their own authority."""
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 from conftest import KIM, LEE, SAM
@@ -234,6 +235,14 @@ def test_declining_needs_a_reason(center):
     fails(404, center.desk.brief, ticket)
 
 
+def test_two_associates_can_have_the_same_name(center):
+    _, ticket = handed_off(center)
+    other = replace(KIM, id="another-kim")
+    center.desk.claim(ticket, KIM)
+    fails(409, center.desk.claim, ticket, other)
+    assert center.desk.claim(ticket, KIM)["claimed_by"]["id"] == KIM.id
+
+
 def test_a_call_has_one_open_ticket(center):
     caller = center.verified_call()
     with ThreadPoolExecutor(6) as pool:
@@ -251,9 +260,11 @@ def test_a_caller_who_leaves_gets_a_callback(center):
     assert center.desk.queue()[0]["status"] == "callback"
 
 
-def test_a_caller_nobody_can_reach_is_reported_not_queued(center):
-    caller = center.browser_call()
+@pytest.mark.parametrize("channel", ["browser", "phone"])
+def test_a_caller_nobody_can_reach_is_reported_not_queued(center, channel):
+    caller = center.browser_call() if channel == "browser" else center.phone_call()
     caller.tool("request_handoff", reason="caller_request", summary="Wants a person.")
+    assert len(center.desk.queue()) == 1
     center.engine.end_call(caller.id, "hung up")
     assert center.desk.queue() == []
     assert caller.doc["handoff"]["resolution"] == "caller_left"
@@ -287,6 +298,21 @@ def test_something_urgent_moves_a_caller_who_waits_already_to_the_front(make_cen
 
     caller.tool("request_handoff", reason="caller_request", summary="Is anyone there?")
     assert center.desk.take_over(caller.id, SAM)["reason"] == "injury"
+
+
+def test_the_newest_of_two_urgent_requests_decides_who_gets_the_caller(make_center):
+    center = make_center("insurance-claims")
+    caller = center.browser_call()
+    caller.tool("request_handoff", reason="stranded", summary="Stuck on the highway.")
+    for _ in range(2):  # the assistant can repeat itself
+        caller.tool("request_handoff", reason="injury", summary="Their passenger is hurt.")
+    [ticket] = center.desk.queue()
+    assert (ticket["queue"], ticket["reason"]) == ("injury", "injury")
+    assert ticket["summary"] == "Their passenger is hurt. Earlier: Stuck on the highway."
+    assert ticket["due_at"] == "2026-06-15T12:01:00.000+00:00" and caller.audit().count("handoff_requested") == 2
+    caller.tool("request_handoff", reason="injury", summary="The passenger can't move.")
+    assert center.desk.queue()[0]["summary"].startswith("The passenger can't move.")
+    assert (caller.audit().count("handoff_requested"), caller.audit().count("handoff_updated")) == (2, 1)
 
 
 def test_an_urgent_request_keeps_an_earlier_deadline_and_survives_a_removed_queue(center):

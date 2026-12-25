@@ -23,6 +23,7 @@ class Call {
   working = false;    // an answer is on its way
   over = false;
   pressed = new Set();
+  requests = new Map();  // the status we last heard of
   receipts = new Map();
   question = null;
   early = [];         // what the caller did before the line was open
@@ -169,6 +170,8 @@ class Call {
 
   decide(proposal) {
     const { id, status, label } = proposal;
+    if (this.requests.get(id) === status) return;  // after a hiccup we hear everything again
+    this.requests.set(id, status);
     if (status === "awaiting_confirmation") {
       this.question?.remove();
       this.question = question(proposal, (kind) => {
@@ -183,7 +186,7 @@ class Call {
       this.question = null;
       if (focused) focusOnTalking();
     }
-    if (status === "executed" && !this.receipts.has(id)) {
+    if (status === "executed") {
       this.receipts.set(id, proposal);
       this.captions.insert(receipt(proposal));
       this.captions.say(`${label}: done. Reference ${grouped(proposal.reference)}`);

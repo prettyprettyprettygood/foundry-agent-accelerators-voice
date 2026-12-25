@@ -120,10 +120,14 @@ class Toolbox:
             raise Refusal("invalid_arguments", "One moment.", f"Fix {where} and call it again: {why}")
 
     def _report(self, name: str, arguments: dict[str, Any], result: dict[str, Any], milliseconds: float) -> None:
-        calls = self._engine.calls
-        call = calls.by_reference(arguments.get("call_ref") or result.get("call_ref"))
-        if call and result["status"] in ("refused", "error"):
-            calls.log(call["id"], "system", f"tool_{result['status']}", tool=name, code=result.get("code"))
+        """The caller already has an answer. Nothing that fails in here may take it away again."""
+        calls, call = self._engine.calls, None
+        try:
+            call = calls.by_reference(arguments.get("call_ref") or result.get("call_ref"))
+            if call and result["status"] in ("refused", "error"):
+                calls.log(call["id"], "system", f"tool_{result['status']}", tool=name, code=result.get("code"))
+        except Exception:
+            log.exception("tool %s: its result isn't in the audit trail", name)
         calls.publish({"type": "tool", "call_id": call["id"] if call else None, "tool": name,
                        "status": result["status"], "milliseconds": milliseconds,
                        "arguments": self._masked(call, {k: v for k, v in arguments.items() if k not in _HIDDEN}),

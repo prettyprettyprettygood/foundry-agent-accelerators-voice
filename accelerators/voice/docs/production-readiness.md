@@ -85,7 +85,7 @@ minute](https://learn.microsoft.com/azure/ai-services/speech-service/speech-serv
 resource. Every call needs one, from the web page or the phone, and all voice agents in the resource share them. The API
 stops at 60 new calls a minute. Ask Foundry for more before you raise that number.
 
-Keep the API and its storage in the same region, as the templates do. Preparing or making a change takes 16 to 20
+Keep the API and its storage in the same region, as the templates do. Preparing or making a change takes about 20
 requests to the table, one after the other, while the caller waits. Your own system adds to that. If an answer takes
 longer than a second and a half, the assistant says "One moment, please."
 

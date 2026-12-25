@@ -17,6 +17,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -55,6 +56,7 @@ class Patience:
     person: float = 600.0     # in the queue
     associate: float = 15.0   # with a claimed ticket, but no associate's page on the line
     assistant: float = 1200.0
+    again: float = 3.0        # before we try once more what failed, because storage didn't answer for example
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,7 @@ class CallRelay:
         self._early: deque[str] = deque(maxlen=20)  # typed before the assistant picked up
         self._alone_since: float | None = None
         self._keypad_open, self._sound = False, True
+        self._unsure = False  # whether a change was made
         self.caller_sound = {"hears": True, "talks": True}  # until their page says otherwise
         self._wrapped_up_at: int | None = None  # these two hold the number of turns so far, so talking resets them
         self._nudged_at: int | None = None
@@ -127,12 +130,13 @@ class CallRelay:
 
     async def _close(self, reason: str) -> None:
         call_back = False
+        if reason == "error":  # one try: somebody is looking at a page where nothing moves
+            await self._quietly(self._request_person, "technical_problem", "The call broke on our side.", "system", 1)
         try:
-            if reason == "error":
-                await self._request_person("technical_problem", "The call broke on our side.")
             await self._in_thread(self._engine.end_call, self.id, reason, metrics=self.metrics.as_dict())
             ended = await self._in_thread(self._engine.calls.get, self.id)
-            call_back = (ended["handoff"] or {}).get("status") == CALLBACK
+            if (ended["handoff"] or {}).get("status") == CALLBACK:
+                call_back = bool(await self._in_thread(self._engine.can_call_back, ended))
         except Exception:
             log.exception("call %s couldn't be closed properly", self.id)
         self._line.send("ended", text=_goodbye(reason, call_back), call_back=call_back)
@@ -191,8 +195,18 @@ class CallRelay:
     def _notice(self, text: str) -> None:
         self._line.send("notice", text=text)
 
-    async def _request_person(self, reason: str, summary: str, actor: str = "system") -> None:
-        await self._in_thread(self._engine.hand_off, self.id, reason, summary, actor)
+    async def _request_person(self, reason: str, summary: str, actor: str = "system", tries: int = 3) -> None:
+        for left in reversed(range(tries)):
+            try:
+                return await self._in_thread(self._engine.hand_off, self.id, reason, summary, actor)
+            except Exception:
+                if not left:
+                    raise
+                await self._wait("can't ask for a person")
+
+    async def _wait(self, problem: str) -> None:
+        log.exception("call %s: %s, trying again in %s s", self.id, problem, self._patience.again)
+        await anyio.sleep(self._patience.again)
 
     # ---- the caller's page -----------------------------------------------------------------------------------------
 
@@ -242,6 +256,20 @@ class CallRelay:
         except Exception:
             log.exception("call %s: %s failed", self.id, work.__name__)
             self._notice("That didn't work. Please try again.")
+            self._look_again()
+
+    async def _quietly(self, work: Callable[..., Awaitable[None]], *args: Any) -> None:
+        """Something the caller didn't ask for, so they can't do anything about it either."""
+        try:
+            await work(*args)
+        except Exception:
+            log.exception("call %s: %s failed", self.id, work.__name__)
+
+    def _save(self, write: Callable[..., Any], *args: Any) -> None:
+        async def save() -> None:
+            await self._in_thread(write, *args)
+        if self._tasks:
+            self._tasks.start_soon(self._quietly, save)
 
     def _works(self, *, hears: Any, talks: Any) -> None:
         """An associate can't see why nobody answers, so their page is told what works on the caller's."""
@@ -302,10 +330,12 @@ class CallRelay:
     # ---- what the engine did ---------------------------------------------------------------------------------------
 
     def _concerns_us(self, event: dict[str, Any]) -> bool:
-        return event.get("call_id") == self.id or event["type"] == "refresh"
+        return event["type"] == "refresh" or event.get("call_id") == self.id
 
     async def _follow(self, events: Subscription) -> None:
         async for event in events:
+            if self._services.demo and event["type"] in ("tool", "activity"):
+                self._line.send("behind", event=event)  # what happened behind the conversation
             match event["type"]:
                 case "keypad":
                     self._keypad(event["open"], event.get("account"))
@@ -313,23 +343,42 @@ class CallRelay:
                     self._proposal(event["proposal"])
                 case "handoff":
                     self._handoff(event["ticket"], event["status"], event["associate"])
-                case "refresh":
+                case "refresh" | "look_again":
                     await self._catch_up()
                 case "activity" if event["event"] == "wrapped_up":
                     self._wrapped_up_at = self.metrics.turns
                 case "activity" if event["event"] == "records_read":  # their numbers aren't a secret on this call
                     self.captions.references.update(map(digits, event["detail"]["records"]))
-            if self._services.demo and event["type"] in ("tool", "activity"):
-                self._line.send("behind", event=event)  # what happened behind the conversation
+                case "tool" if event["status"] == "error":
+                    await self._catch_up()
+
+    def _look_again(self) -> None:
+        """An error can come back for something that did happen, and then nobody told us about it."""
+        self._services.hub.publish({"type": "look_again", "call_id": self.id})
 
     async def _catch_up(self) -> None:
-        """We missed events, so read where things stand."""
-        call = await self._in_thread(self._engine.calls.get, self.id)
+        """We may have missed something, so read where things stand. What happens meanwhile has to wait for that."""
+        while True:
+            try:
+                call = await self._in_thread(self._engine.calls.get, self.id)
+                proposals = await self._in_thread(self._engine.actions.settle, call)
+                break
+            except Exception:
+                await self._wait("can't read where things stand")
         self._keypad(call["verification"]["status"] == "requested", call["verification"]["candidate"])
-        for proposal in await self._in_thread(self._engine.actions.all, self.id):
+        for proposal in proposals:
             self._proposal(self._engine.actions.public(proposal))
         if ticket := call["handoff"]:
             self._handoff(ticket["id"], ticket["status"], (ticket["claimed_by"] or {}).get("name"))
+        if any(proposal.get("begun") for proposal in proposals) and not self._unsure:
+            self._unsure = True
+            self._tasks.start_soon(self._look_again_later)
+
+    async def _look_again_later(self) -> None:
+        """Your own system can't say yet whether it made a change. Nothing else on this call waits for that."""
+        await anyio.sleep(self._patience.again)
+        self._unsure = False
+        self._look_again()
 
     def _keypad(self, is_open: bool, account: str | None) -> None:
         self._keypad_open = is_open
@@ -360,25 +409,23 @@ class CallRelay:
             self.finish("associate finished")
 
     def _session_started(self, conversation_id: str) -> None:
-        self._start(self._in_thread, self._engine.calls.edit, self.id,
-                    lambda call: call.update(conversation_id=conversation_id))
+        self._save(self._engine.calls.edit, self.id, lambda call: call.update(conversation_id=conversation_id))
 
     def _tool_used(self, item: Mapping[str, Any]) -> None:
         """This call already has a reference. If the model starts another one, close it and repeat the right one."""
         if item["name"] == "begin_call":
             other = json.loads(item.get("output") or "{}").get("call_ref")
             if other and other != self._reference:
-                self._start(self._close_stray, other)
+                if self._conversation:
+                    self._conversation.note("call", {
+                        "status": "ok", "call_ref": self._reference,
+                        "next": "Use this call_ref with every tool. Don't call begin_call again. Then continue."})
+                self._save(self._close_stray, other)
 
-    async def _close_stray(self, reference: str) -> None:
-        stray = await self._in_thread(self._engine.calls.by_reference, reference)
-        if stray:
-            await self._in_thread(self._engine.end_call, stray["id"], "duplicate")
-            await self._in_thread(self._engine.calls.log, self.id, "system", "stray_call_closed", call=stray["id"])
-        if self._conversation:
-            self._conversation.note("call", {
-                "status": "ok", "call_ref": self._reference,
-                "next": "Use this call_ref with every tool. Don't call begin_call again. Then continue."})
+    def _close_stray(self, reference: str) -> None:
+        if stray := self._engine.calls.by_reference(reference):
+            self._engine.end_call(stray["id"], "duplicate")
+            self._engine.calls.log(self.id, "system", "stray_call_closed", call=stray["id"])
 
     # ---- the associate's page --------------------------------------------------------------------------------------
 
@@ -387,8 +434,9 @@ class CallRelay:
         """Whether an associate's page is on the line."""
         return self._headset is not None
 
-    def join(self, headset: Line) -> list[dict[str, Any]]:
-        """An associate comes on the line. Returns what was said so far."""
+    def join(self, headset: Line, ticket: str, associate: str) -> list[dict[str, Any]]:
+        """The associate who has the ticket comes on the line. Returns what was said so far."""
+        self._handoff(ticket, ACTIVE, associate)  # we usually know
         self.release()  # if they opened the desk twice, the last page to join gets the call
         self._headset, self._alone_since = headset, None
         self._show_status()
@@ -415,30 +463,41 @@ class CallRelay:
             self.captions.write(f"typed_{random_id(12)}", ASSOCIATE, message, final=True)
 
     def _keep_line(self, speaker: str, text: str) -> None:
-        self._start(self._in_thread, self._engine.calls.keep_line, self.id, speaker, text)
+        self._save(self._engine.calls.keep_line, self.id, speaker, text)
 
     # ---- time ------------------------------------------------------------------------------------------------------
 
     async def _watch(self) -> None:
         while True:
             await anyio.sleep(0.25)
-            now = time.monotonic()
-            if self._leaving_at and now > self._leaving_at:
-                self.finish("nobody was free")
-            elif self.stage == ASSOCIATE and self._alone_since and now - self._alone_since > self._patience.associate:
+            try:
+                await self._check_time(time.monotonic())
+            except Exception:
+                await self._wait("the next step failed")
+
+    async def _check_time(self, now: float) -> None:
+        """What's due is only crossed off once it's done. If it fails, it's due again."""
+        if self._leaving_at and now > self._leaving_at:
+            self.finish("nobody was free")
+        elif self.stage == ASSOCIATE and self._alone_since and now - self._alone_since > self._patience.associate:
+            since = self._alone_since
+            with suppress(DeskError):  # it's no longer theirs
+                await self._in_thread(self._services.desk.disconnected, self.ticket)
+            if self._alone_since == since:  # nobody else took the ticket in the meantime
                 self._alone_since = None
-                self._start(self._in_thread, self._services.desk.disconnected, self.ticket)
-            elif self.stage == WAITING and not self._leaving_at and now - self._entered > self._patience.person:
-                await self._attempt(self._nobody_free)
-            if self._conversation:
-                await self._attempt(self._check_assistant, self._conversation)
+                self._look_again()
+        elif self.stage == WAITING and not self._leaving_at and now - self._entered > self._patience.person:
+            await self._nobody_free()
+        if self._conversation:
+            await self._check_assistant(self._conversation)
 
     async def _check_assistant(self, conversation: Conversation) -> None:
         if time.monotonic() - self.started > self._patience.assistant:
-            conversation.stop()
-            self._conversation = None
-            self._notice("I've done what I can on this call, so an associate will take it from here.")
             await self._request_person("technical_problem", "The call reached the assistant's time limit.")
+            if self._conversation is conversation:
+                conversation.stop()
+                self._conversation = None
+                self._notice("I've done what I can on this call, so an associate will take it from here.")
         elif self.stage == ASSISTANT:
             self._check_silence(conversation)
 
@@ -456,14 +515,18 @@ class CallRelay:
 
     async def _nobody_free(self) -> None:
         """The wait is over. Let the assistant break the news, if it's still on the line."""
-        call = await self._in_thread(self._engine.calls.get, self.id)
-        later = await self._in_thread(self._engine.can_call_back, call)
+        later = None
+        try:
+            call = await self._in_thread(self._engine.calls.get, self.id)
+            later = await self._in_thread(self._engine.can_call_back, call)
+        except Exception:
+            log.exception("call %s: can't tell whether we can call back, so we don't promise it", self.id)
         if self.stage != WAITING:
             return  # somebody came after all
         self._leaving_at = time.monotonic() + (FAREWELL_SECONDS if self._conversation else 0.0)
         if self._conversation:
             self._tell_assistant("handoff", {
-                "status": "nobody_free", "say": _goodbye("nobody was free", later),
+                "status": "nobody_free", "say": _goodbye("nobody was free", bool(later)),
                 "next": "Say that, say goodbye, and call end_conversation in the same response."})
 
 

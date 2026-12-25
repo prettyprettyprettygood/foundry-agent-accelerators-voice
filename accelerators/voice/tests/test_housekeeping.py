@@ -5,7 +5,7 @@ from conftest import KIM, SAM
 
 from core import housekeeping
 from core.errors import DeskError
-from core.housekeeping import close_quiet_calls, delete_old, release_tickets
+from core.housekeeping import close_quiet_calls, delete_old, mend_tickets
 
 
 def test_phone_calls_end_when_they_go_quiet(center):
@@ -68,10 +68,10 @@ def test_a_storage_error_while_a_call_ends_is_repaired(center, monkeypatch, step
         with pytest.raises(ConnectionError):
             center.engine.end_call(caller.id, "caller hung up")
     assert center.desk.queue()[0]["status"] == "waiting"
-    assert release_tickets(center.engine) == 0, "the call may be about to end by itself"
+    assert mend_tickets(center.engine) == 0, "the call may be about to end by itself"
     center.clock.tick(minutes=3)
     close_quiet_calls(center.engine)
-    release_tickets(center.engine)
+    mend_tickets(center.engine)
     assert caller.doc["status"] == "ended" and center.desk.queue()[0]["status"] == "callback"
 
 
@@ -131,7 +131,41 @@ async def test_an_error_neither_ends_it_nor_stops_the_other_tasks(center, monkey
     monkeypatch.setattr(housekeeping.anyio, "sleep", sleep)
     with pytest.raises(TimeoutError):
         await housekeeping.run(center.engine, in_thread, retention_days=30, transcript_days=0)
-    assert done.count("release_tickets") == 64 and done.count("delete_old") == deleted  # at the start, an hour later
+    assert done.count("mend_tickets") == 64 and done.count("delete_old") == deleted  # at the start, an hour later
+
+
+async def test_calls_from_before_a_long_stop_are_closed(center, monkeypatch):
+    caller, rounds = center.phone_call(), []
+    center.clock.tick(days=5)
+
+    async def in_thread(task, *arguments):
+        if not rounds and task is close_quiet_calls:
+            raise ConnectionError("storage isn't back yet")
+        return task(*arguments)
+
+    async def sleep(_):
+        rounds.append(caller.doc["ended_because"])
+        if len(rounds) == 2:
+            raise TimeoutError  # the app stops
+    monkeypatch.setattr(housekeeping.anyio, "sleep", sleep)
+    with pytest.raises(TimeoutError):
+        await housekeeping.run(center.engine, in_thread, retention_days=30, transcript_days=0)
+    assert rounds == [None, "no activity"]
+
+
+def test_one_call_that_fails_does_not_keep_the_others_waiting(center, monkeypatch):
+    calls, end = [center.phone_call() for _ in range(3)], center.engine.end_call
+    center.clock.tick(hours=1)
+    first = next(center.engine.calls.recent(48))["id"]
+
+    def fails_for_the_first(call_id, *arguments, **options):
+        if call_id == first:
+            raise ConnectionError("storage is away")
+        end(call_id, *arguments, **options)
+    monkeypatch.setattr(center.engine, "end_call", fails_for_the_first)
+    with pytest.raises(ConnectionError):
+        close_quiet_calls(center.engine)
+    assert [call.id for call in calls if call.doc["status"] == "active"] == [first]
 
 
 def test_a_demo_can_start_over(center):

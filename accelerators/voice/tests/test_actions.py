@@ -72,6 +72,12 @@ def test_a_no_while_we_wait_for_the_transcript_stops_the_change(center, monkeypa
     assert caller.audit().count("action_declined") == 1 and "action_completed" not in caller.audit()
 
 
+def test_asking_again_for_what_needs_a_person_leaves_one_request(center):
+    caller = center.verified_call("AW-20981", "730264")
+    assert {cancel(caller, "48102")["status"] for _ in range(2)} == {"needs_associate"}
+    assert {i: p["status"] for i, p in caller.doc["proposals"].items()} == {"P1": "superseded", "P2": "needs_associate"}
+
+
 def test_confirming_twice_changes_the_record_once(center):
     caller = center.verified_call()
     proposal = caller.tool("propose_action", action="start_return", record_id="47130",

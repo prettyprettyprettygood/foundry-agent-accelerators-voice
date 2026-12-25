@@ -10,6 +10,7 @@ import aiohttp
 import pytest
 from conftest import KIM, LEE, SAM
 from running import SILENCE, eventually, running
+from shaky import Shaky
 
 from core import relay, switchboard
 from core.line import CONNECT_AGAIN
@@ -388,6 +389,74 @@ async def test_a_caller_reaches_a_person_when_the_voice_agent_is_down():
         await caller.until("status", stage="waiting", assistant=False)
         ticket = await waiting_ticket(center)
         assert ticket["reason"] == "technical_problem" and "HTTP 404" in ticket["summary"]
+
+
+def out_for(store: Shaky, seconds: float) -> None:
+    """Storage doesn't answer for a while."""
+    store.away = True
+    asyncio.get_running_loop().call_later(seconds, store.recover)
+
+
+async def test_a_person_is_asked_for_until_storage_answers():
+    store = Shaky()
+
+    class Breaks(Unreachable):
+        async def connect(self, call_id, call_ref):
+            out_for(store, 0.15)
+            return await super().connect(call_id, call_ref)
+
+    async with running(store=store, backend=lambda *_: Breaks(), patience=Patience(again=0.1)) as center:
+        caller = await center.call()
+        await caller.until("status", stage="waiting")
+        assert (await waiting_ticket(center))["reason"] == "technical_problem"
+
+
+async def test_a_caller_whose_associate_is_gone_gets_another_once_storage_answers():
+    store = Shaky()
+    async with running(store=store, patience=Patience(associate=0.2, again=0.05)) as center:
+        caller = await center.call()
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        ticket = await claimed(center)  # and their page never joins
+        await caller.until("status", stage="associate")
+        out_for(store, 0.5)
+        assert "had to leave" in (await caller.until("notice"))["text"]
+        await caller.until("status", stage="waiting")
+        assert (await waiting_ticket(center))["id"] == ticket["id"]
+
+
+async def test_a_wait_that_is_too_long_ends_even_if_storage_is_away():
+    store = Shaky()
+    async with running(store=store, patience=Patience(person=0.2, again=0.05)) as center:
+        await center.ask(SAM, "PATCH", "/api/supervisor/settings", {"ai_calls": False})
+        caller = await center.call()
+        await caller.until("status", stage="waiting")
+        store.away = True
+        ended = await caller.until("ended")
+        assert (ended["text"], ended["call_back"]) == ("Nobody is free right now. Please try again later.", False)
+        assert await caller.closed() == 1000
+
+
+@pytest.mark.parametrize("answer", ["Yes, please.", "the button"])
+async def test_a_caller_sees_what_was_done_even_if_the_answer_got_lost(answer):
+    async with running(patience=Patience(again=0.05)) as center:
+        caller, actions = await center.call(), center.engine.actions
+        await caller.hears()
+        await caller.says("Cancel my helmet order")
+        await caller.verify()
+        proposal = next(m["proposal"] for m in caller.seen if m["type"] == "proposal")
+        finish, actions._finish = actions._finish, None  # everything after the change fails
+        if answer == "the button":
+            await caller.send("confirm", proposal_id=proposal["id"])
+            await caller.until("notice", text="That didn't work. Please try again.")
+        else:
+            await caller.send("text", text=answer)
+            await caller.until("behind", event__type="tool", event__status="error")
+        for _ in range(2):  # it looks, can't tell yet, and looks again
+            await caller.until("proposal", proposal__status="awaiting_confirmation")
+        actions._finish = finish
+        done = (await caller.until("proposal", proposal__status="executed"))["proposal"]
+        assert done["id"] == proposal["id"] and done["reference"]
 
 
 async def test_a_restart_ends_calls_properly():

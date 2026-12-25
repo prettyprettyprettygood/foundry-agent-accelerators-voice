@@ -1,0 +1,354 @@
+"""Storage goes wrong at every single write of every step, in each of four ways.
+
+Whoever tries again finishes the step, and it counts once. When nobody does, housekeeping puts things in order. The
+company's own system can be away too, and the caller still gets a person.
+"""
+
+from __future__ import annotations
+
+from itertools import count
+
+import pytest
+from conftest import KIM, LEE, Center
+from shaky import FAILURES, Shaky
+
+from core.actions import WAITING as AWAITS_YES
+from core.actions import _brief
+from core.handoff import RESOLVED, _summary
+from core.housekeeping import close_quiet_calls, mend_tickets
+from core.store import StoreError
+
+HELMET, BIKE = "SO-48215", "SO-48102"
+
+
+def works(result: dict) -> dict:
+    if result["status"] == "error":
+        raise StoreError(result["say"])
+    return result
+
+
+# ---- where each step starts ------------------------------------------------------------------------------------------
+
+def verified(center: Center):
+    return center.verified_call()
+
+
+def asked(center: Center):
+    """The caller has just agreed to cancel their helmet."""
+    caller = verified(center)
+    proposal = caller.tool("propose_action", action="cancel_order", record_id=HELMET)
+    caller.hears(proposal["read_back"])
+    caller.says("Yes, please.")
+    return caller
+
+
+def asked_for_something_else(center: Center):
+    """A return is waiting for a yes, and now they want to cancel the helmet instead."""
+    caller = verified(center)
+    result = caller.tool("propose_action", action="start_return", record_id="SO-47130",
+                         details={"item": "jacket", "reason": "changed_mind"})
+    assert result["status"] == "needs_confirmation", result
+    return caller
+
+
+def queued(center: Center):
+    """Morgan wants to cancel a bike that costs more than the assistant may cancel."""
+    caller = center.verified_call("AW-20981", "730264")
+    assert caller.tool("propose_action", action="cancel_order", record_id=BIKE)["status"] == "needs_associate"
+    caller.tool("request_handoff", reason="policy_review", summary="Wants to cancel a mountain bike.")
+    return caller
+
+
+def taken(center: Center):
+    caller = queued(center)
+    center.desk.claim(ticket(caller), KIM)
+    return caller
+
+
+def ticket(caller) -> str:
+    return caller.doc["handoff"]["id"]
+
+
+# ---- the steps, and what has to be true after each -------------------------------------------------------------------
+
+def agree(center, caller):
+    works(caller.tool("confirm_action", proposal_id="P1"))
+
+
+def helmet_cancelled(center, caller):
+    assert caller.record(HELMET)["status"] == "cancelled"
+    assert caller.audit().count("action_completed") == 1
+    assert caller.proposal()["status"] == "executed"
+
+
+def press_yes(center, caller):
+    center.engine.actions.confirm_on_screen(caller.id, "P1")
+
+
+def ask(center, caller):
+    works(caller.tool("propose_action", action="cancel_order", record_id=HELMET))
+
+
+def the_caller_can_agree(center, caller):
+    proposal, = [p for p in center.engine.actions.all(caller.id) if p["status"] == AWAITS_YES]
+    assert caller.audit().count("action_proposed") == len(center.engine.actions.all(caller.id))
+    assert caller.agrees_to({**proposal, "proposal_id": proposal["id"]})["status"] == "done"
+
+
+def say_no(center, caller):
+    center.engine.actions.decline(caller.id, "P1", {"method": "on-screen button"})
+
+
+def nothing_changed(center, caller):
+    assert caller.record(HELMET)["status"] != "cancelled"
+    assert caller.proposal()["status"] == "declined"
+
+
+def ask_for_a_person(center, caller):
+    works(caller.tool("request_handoff", reason="caller_request", summary="Wants to talk to somebody."))
+
+
+def in_the_queue_once(center, caller):
+    waiting, = center.desk.queue()
+    assert waiting["status"] == caller.doc["handoff"]["status"] == "waiting"
+    assert caller.audit().count("handoff_requested") == 1
+
+
+def add_something(center, caller):
+    works(caller.tool("request_handoff", reason="urgent", summary="The brake failed and they fell."))
+
+
+def the_urgent_one_counts(center, caller):
+    waiting, = center.desk.queue()
+    assert waiting["reason"] == caller.doc["handoff"]["reason"] == "urgent"
+    assert waiting["summary"].startswith("The brake failed") and "mountain bike" in waiting["summary"]
+    assert caller.audit().count("handoff_requested") == 2
+
+
+def claim(center, caller):
+    center.desk.claim(ticket(caller), KIM)
+
+
+def kim_has_it(center, caller):
+    assert center.desk.queue()[0]["claimed_by"]["name"] == caller.doc["handoff"]["claimed_by"]["name"] == "Kim Akers"
+    assert center.of_type("handoff")[-1]["status"] == "active" and caller.audit().count("ticket_claimed") == 1
+
+
+def release(center, caller):
+    center.desk.release(ticket(caller), KIM)
+
+
+def lose_the_page(center, caller):
+    center.desk.disconnected(ticket(caller))
+
+
+def back_in_the_queue(center, caller):
+    waiting, = center.desk.queue()
+    assert waiting["status"] == caller.doc["handoff"]["status"] == "waiting" and waiting["claimed_by"] is None
+    assert caller.audit().count("ticket_released") == 1
+    center.desk.claim(waiting["id"], LEE)
+
+
+def finish(center, caller):
+    center.desk.resolve(ticket(caller), KIM, "completed", "All done.")
+
+
+def finished(center, caller):
+    assert center.desk.queue() == []
+    assert (caller.doc["handoff"]["status"], caller.doc["handoff"]["note"]) == (RESOLVED, "All done.")
+    assert caller.audit().count("ticket_resolved") == 1 and center.of_type("handoff")[-1]["status"] == RESOLVED
+    center.clock.tick(minutes=3)
+    mend_tickets(center.engine)
+    assert center.engine.handoffs.stored() == []
+
+
+def approve(center, caller):
+    center.desk.approve(ticket(caller), KIM, "P1", "")
+
+
+def cancel_it_for_them(center, caller):
+    center.desk.act(ticket(caller), KIM, "cancel_order", BIKE, {}, "")
+
+
+def bike_cancelled(center, caller):
+    assert caller.record(BIKE)["status"] == "cancelled"
+    open_ones = [p for p in center.desk.brief(ticket(caller))["proposals"] if p["status"] == "needs_associate"]
+    assert open_ones == [] and caller.audit().count("action_completed") == 1
+
+
+def discard(center, caller):
+    center.desk.discard(ticket(caller), KIM, "P1")
+
+
+def bike_kept(center, caller):
+    assert caller.record(BIKE)["status"] != "cancelled"
+    assert caller.proposal()["status"] == "declined"
+
+
+def hang_up(center, caller):
+    center.engine.end_call(caller.id, "caller hung up")
+
+
+def someone_calls_back(center, caller):
+    ticket, = center.desk.queue()
+    assert (ticket["status"], caller.audit().count("moved_to_callback")) == ("callback", 1)
+
+
+STEPS = {
+    "a spoken yes": (asked, agree, helmet_cancelled),
+    "the button for yes": (asked, press_yes, helmet_cancelled),
+    "a read-back": (verified, ask, the_caller_can_agree),
+    "another read-back": (asked_for_something_else, ask, the_caller_can_agree),
+    "the button for no": (asked, say_no, nothing_changed),
+    "asking for a person": (verified, ask_for_a_person, in_the_queue_once),
+    "adding something urgent": (queued, add_something, the_urgent_one_counts),
+    "claiming a ticket": (queued, claim, kim_has_it),
+    "putting it back": (taken, release, back_in_the_queue),
+    "losing the associate's page": (taken, lose_the_page, back_in_the_queue),
+    "finishing it": (taken, finish, finished),
+    "approving a request": (taken, approve, bike_cancelled),
+    "discarding a request": (taken, discard, bike_kept),
+    "hanging up": (queued, hang_up, None),
+}
+
+
+def failures(make_center, start, step, how: str):
+    """The same step in a new call center each time, with the next write failing."""
+    for write in count(1):
+        center = make_center(store=Shaky())
+        caller = start(center)
+        center.store.fail(how, write)
+        try:
+            step(center, caller)
+            interrupted = False
+        except StoreError:
+            interrupted = True
+        if not center.store.failed:
+            assert write > 1, "the step has to write something"
+            return
+        center.store.recover()
+        yield center, caller, interrupted
+
+
+@pytest.mark.parametrize("how", FAILURES)
+@pytest.mark.parametrize("name", [name for name in STEPS if name != "hanging up"])
+def test_whoever_tries_again_finishes_the_step(make_center, name, how):
+    start, step, is_right = STEPS[name]
+    for center, caller, interrupted in failures(make_center, start, step, how):
+        if interrupted:
+            step(center, caller)
+        is_right(center, caller)
+        center.engine.end_call(caller.id, "caller hung up")
+        everything_agrees(center, caller)
+
+
+@pytest.mark.parametrize("name", STEPS)
+def test_a_single_lost_answer_goes_unnoticed(make_center, name):
+    start, step, _ = STEPS[name]
+    assert not any(interrupted for *_, interrupted in failures(make_center, start, step, "answer lost"))
+
+
+@pytest.mark.parametrize("how", FAILURES)
+def test_the_next_step_finishes_the_one_before(make_center, how):
+    """Kim's click ends in an error, and then something urgent comes up."""
+    for center, caller, _ in failures(make_center, queued, claim, how):
+        add_something(center, caller)
+        waiting, = center.desk.queue()
+        assert caller.audit().count("ticket_claimed") == (waiting["claimed_by"] is not None)
+        everything_agrees(center, caller)
+
+
+@pytest.mark.parametrize("how", FAILURES)
+def test_a_caller_can_ask_for_a_person_a_second_time(make_center, how):
+    """Even if storage still has the ticket that Kim finished."""
+    for center, caller, interrupted in failures(make_center, taken, finish, how):
+        if interrupted:
+            finish(center, caller)
+        ask_for_a_person(center, caller)
+        waiting, = center.desk.queue()
+        assert (waiting["summary"], waiting["claimed_by"]) == ("Wants to talk to somebody.", None)
+        assert [caller.audit().count(event) for event in ("handoff_requested", "ticket_resolved")] == [2, 1]
+
+
+def everything_agrees(center: Center, caller) -> None:
+    """What the call, its requests, its ticket and the audit trail say."""
+    call, made = caller.doc, center.engine.actions.all(caller.id)
+    assert call["proposals"] == {p["id"]: _brief(p) for p in made} and not any(p.get("begun") for p in made)
+    assert caller.audit().count("action_completed") == sum(p["status"] == "executed" for p in made)
+    for stored in center.engine.handoffs.stored():
+        assert stored["status"] != RESOLVED and call["handoff"] == _summary(stored)
+        assert call["status"] == "active" or stored["status"] != "waiting"
+    if call["status"] == "ended":
+        assert "closing" not in call and caller.audit().count("call_ended") == 1
+
+
+@pytest.mark.parametrize("how", FAILURES)
+@pytest.mark.parametrize("name", STEPS)
+def test_housekeeping_finishes_what_nobody_tries_again(make_center, name, how):
+    """The caller hangs up during the outage. Their page is gone, so nobody hears of it."""
+    start, step, _ = STEPS[name]
+    for center, caller, _ in failures(make_center, start, step, how):
+        center.engine.calls._witnesses.clear()
+        center.clock.tick(minutes=3)
+        tidy_up(center)
+        center.clock.tick(minutes=3)
+        everything_agrees(center, caller)
+        assert caller.doc["status"] == "ended"
+        assert tidy_up(center) == 0, "then there's nothing left to do"
+
+
+def tidy_up(center: Center) -> int:
+    return close_quiet_calls(center.engine) + mend_tickets(center.engine)
+
+
+@pytest.mark.parametrize("how", FAILURES)
+def test_a_wrong_code_never_counts_twice(make_center, how):
+    def asked_for_the_code(center):
+        caller = center.browser_call()
+        caller.tool("verify_caller", account_number="AW-10427")
+        return caller
+
+    def enter_a_wrong_code(center, caller):
+        center.engine.identity.submit(caller.id, "000000")
+    for center, caller, _ in failures(make_center, asked_for_the_code, enter_a_wrong_code, how):
+        guard = center.store.get("attempts", "AW10427") or {"failed": 0}
+        assert caller.doc["verification"]["attempts"] <= 1 and guard["failed"] <= 1
+
+
+# ---- your own system -------------------------------------------------------------------------------------------------
+
+def away(*_):
+    raise TimeoutError("the order system doesn't answer")
+
+
+def test_a_caller_gets_a_person_while_your_own_system_is_away(center, monkeypatch):
+    caller = verified(center)
+    for method in ("account", "all", "find", "apply", "check_code"):
+        monkeypatch.setattr(center.engine.records, method, away)
+    assert caller.tool("lookup_records")["status"] == "error"
+    told = caller.tool("request_handoff", reason="caller_request", summary="Gave their card, 4111 1111 1111 1111.")
+    assert told["status"] == "queued" and "1111" not in center.desk.queue()[0]["summary"]
+    center.engine.end_call(caller.id, "caller hung up")
+    assert center.desk.queue()[0]["status"] == "callback", "maybe there's a number on their account"
+    assert "call_ended" in caller.audit()
+
+
+def test_a_change_whose_answer_got_lost_is_known_once_your_own_system_is_back(center, monkeypatch):
+    caller, records = asked(center), center.engine.records
+
+    def change_and_go_away(*arguments):
+        monkeypatch.undo()
+        records.apply(*arguments)
+        monkeypatch.setattr(records, "apply", away)
+        raise TimeoutError
+    monkeypatch.setattr(records, "apply", change_and_go_away)
+    assert caller.tool("confirm_action", proposal_id="P1")["status"] == "error"
+    center.engine.end_call(caller.id, "caller hung up")
+    assert caller.record(HELMET)["status"] == "cancelled" and "action_completed" not in caller.audit()
+
+    center.clock.tick(minutes=3)
+    assert tidy_up(center) == 0 and "action_completed" not in caller.audit()
+    monkeypatch.undo()
+    assert tidy_up(center) == 1
+    everything_agrees(center, caller)
+    assert caller.proposal()["status"] == "executed"

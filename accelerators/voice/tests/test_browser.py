@@ -582,6 +582,44 @@ async def test_an_impatient_caller_is_heard_once_and_can_try_again(browser, monk
         await expect(page.locator("#code")).to_have_value("")
 
 
+async def test_a_page_that_hears_everything_again_stays_as_it_is(browser):
+    """After a hiccup, the call center says once more how things stand."""
+    async with running(sign_in="none") as center, someone(browser) as page:
+        heard = []
+        page.on("websocket", lambda s: s.on("framereceived", lambda message: heard.append(message)))
+
+        async def again(kind: str) -> None:
+            before, call = len(heard), center.engine.calls.since(1)[0]
+            center.center.board.services.hub.publish({"type": "look_again", "call_id": call["id"]})
+            await eventually(lambda: any(isinstance(m, str) and json.loads(m)["type"] == kind for m in heard[before:]))
+
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await say(page, "Please cancel order SO-48215")
+        await say(page, "AW-10427")
+        await page.locator("#code").fill(SAMPLE[:4])
+        await again("keypad")
+        await page.keyboard.type(SAMPLE[4:])
+        await expect(page.locator("#code")).to_have_value(SAMPLE)
+        await page.get_by_role("button", name="Submit").click()
+
+        yes = page.get_by_role("button", name="Yes, go ahead")
+        await yes.focus()
+        await again("proposal")
+        await expect(yes).to_be_focused()
+        await yes.press("Enter")
+        await expect(page.locator(".receipt")).to_have_count(1)
+
+        center.center.desk.change_settings(SAM, {"ai_actions": False})
+        await say(page, "I'd like to return the rain jacket, it doesn't fit")
+        note = page.locator(".captions").get_by_text("An associate has to approve this")
+        await expect(note).to_have_count(1)
+        await again("proposal")
+        await again("proposal")
+        await expect(note).to_have_count(1)
+        await expect(page.locator(".receipt")).to_have_count(1)
+
+
 async def test_a_caller_whose_sign_in_ended_can_sign_in_again(browser):
     casey = User("casey", "Casey Jensen", frozenset())
     async with (running(caller_access="authenticated") as center,

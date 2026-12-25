@@ -4,18 +4,19 @@ import os
 import socket
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
 import pytest
 from azure.core.credentials import AzureNamedKeyCredential
-from azure.core.exceptions import AzureError
+from azure.core.exceptions import HttpResponseError, ServiceResponseError
 from azure.data.tables import TableServiceClient
 from conftest import Caller
 
 from core import store as storage
-from core.store import MAX_CHARACTERS, ConflictError, MemoryStore, TableStore, update
+from core.store import MAX_CHARACTERS, ConflictError, MemoryStore, StoreError, TableStore, update
 
 START = "docker run --rm -p 127.0.0.1:10002:10002 mcr.microsoft.com/azure-storage/azurite"
 
@@ -41,7 +42,28 @@ def store(request):
 
 
 def content(document: dict | None) -> dict | None:
-    return document and {key: value for key, value in document.items() if key != "_etag"}
+    return document and storage.content(document)
+
+
+def loses_the_answer(table: TableStore, method: str, error: Exception, monkeypatch) -> None:
+    """The next time, the service does what it's asked, but all we get is an error."""
+    works = getattr(table._table, method)
+
+    def once(*arguments, **options):
+        monkeypatch.setattr(table._table, method, works)
+        works(*arguments, **options)
+        raise error
+    monkeypatch.setattr(table._table, method, once)
+
+
+def refused(status: int) -> HttpResponseError:
+    error = HttpResponseError(f"HTTP {status} from /voicecalls(PartitionKey='record:AW10427')")
+    error.status_code = status
+    return error
+
+
+NO_ANSWER = [ServiceResponseError("Read timed out"), refused(500)]
+SENT_TWICE = [refused(409), refused(412)]  # the SDK's second attempt finds what the first one did
 
 
 def test_a_document_comes_back_as_it_was(store):
@@ -113,7 +135,7 @@ def test_a_service_that_never_answers_does_not_keep_a_caller_waiting(monkeypatch
         threading.Thread(target=server.serve_forever, daemon=True).start()
         table = TableStore(f"http://127.0.0.1:{server.server_port}", AzureNamedKeyCredential("test", "a2V5"))
         started = time.monotonic()
-        with pytest.raises(AzureError):
+        with pytest.raises(StoreError):
             table.get("call:261201", "261201-ABCDEF")
         waited = time.monotonic() - started
         enough.set()
@@ -149,6 +171,37 @@ def test_no_update_gets_lost(store, caplog):
 
     assert store.get("call", "A-1")["count"] == 16
     assert "pool is full" not in caplog.text
+
+
+@pytest.mark.parametrize("error", [*NO_ANSWER, SENT_TWICE[0]], ids=str)
+def test_a_new_document_is_ours_even_if_the_answer_got_lost(table, monkeypatch, error):
+    store = table()
+    loses_the_answer(store, "create_entity", error, monkeypatch)
+    assert store.insert("call", "A-1", {"name": "Lee"})
+    assert not store.insert("call", "A-1", {"name": "someone else"})
+    loses_the_answer(store, "get_entity", error, monkeypatch)
+    with pytest.raises(StoreError):  # whose it is, we can't tell
+        store.insert("call", "A-1", {"name": "Lee"})
+
+
+@pytest.mark.parametrize("error", [*NO_ANSWER, *SENT_TWICE], ids=str)
+def test_an_update_counts_once_even_if_the_answer_got_lost(table, monkeypatch, error):
+    store = table()
+    store.insert("call", "A-1", {"count": 0})
+    for count in range(1, 7):
+        loses_the_answer(store, "submit_transaction", error, monkeypatch)
+        counted = update(store, "call", "A-1", lambda document: document.update(count=document["count"] + 1))
+        assert counted["count"] == store.get("call", "A-1")["count"] == count
+    assert content(counted) == {"count": 6}
+
+
+def test_an_error_says_what_went_wrong_and_nothing_about_the_caller(table, monkeypatch):
+    store, number = table(), 10427
+    loses_the_answer(store, "query_entities", refused(503), monkeypatch)
+    with pytest.raises(StoreError) as error:
+        store.query(f"record:AW{number}")
+    assert str(error.value) == "Table Storage: HttpResponseError, HTTP 503"
+    assert str(number) not in "".join(traceback.format_exception(error.value))
 
 
 def test_a_restart_finds_everything_and_repeats_nothing(table, make_center):

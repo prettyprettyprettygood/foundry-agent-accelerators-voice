@@ -44,7 +44,11 @@ export class Keypad {
   /** `example` is the sample caller's code, which only demos have. */
   show({ account, error, example }) {
     const opening = !this.open;
-    if (account) this.about.textContent = `For account ${account}. The assistant doesn't hear or see it.`;
+    if (!opening && !error && account === this.account) return;  // asked for again while they type it
+    if (account) {
+      this.account = account;
+      this.about.textContent = `For account ${account}. The assistant doesn't hear or see it.`;
+    }
     this.problem.textContent = error ?? "";
     this.hint.replaceChildren(example ? button(`Fill in the sample code ${example}`, () => this.type(example), { look: "small quiet" }) : "");
     this.type("");

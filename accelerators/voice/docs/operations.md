@@ -211,8 +211,11 @@ ContainerAppConsoleLogs
 | `POST /api/… failed, error id by3qgbez` | Somebody saw "Something went wrong on our side" with this ID. The traceback follows. |
 | `tool … failed` | See [Tools fail](#tools-fail). |
 | `delete_old failed and will be tried again in a minute` | Old calls aren't deleted while this goes on. If it lasts, you keep data longer than you promised. |
+| `close_quiet_calls failed …`, `mend_tickets failed …` | These two finish what an earlier error interrupted. Until they work, a call can count as open although it's over, and a ticket can stay in the queue although it's done. |
+| `call …: can't ask for a person, trying again in 3.0 s` | Storage doesn't answer in the middle of a call. The caller stays on the line until it does. Other lines that end in "trying again" mean the same. |
 | `call … failed` | Something broke on our side and ended the call. If there's a number to call, the desk has a callback for it. If not, the caller was asked to try again later. |
-| `call … couldn't be closed properly` | The call still counts as open. Housekeeping closes it a little later. |
+| `call …: _ask_for_person failed`, `call …: _confirm failed` | Something that the caller pressed ended in an error. They read "That didn't work. Please try again.", and the call goes on. |
+| `call … couldn't be closed properly` | The call still counts as open. The API closes it a few minutes later. |
 | `ignored an event that wasn't in the expected shape` | Foundry sends something new. Update `azure-ai-projects` and run the [live calls](evaluation.md#live). |
 
 ### The assistant reads the same thing out again

@@ -2,6 +2,7 @@
 
 import jsonschema
 import pytest
+from shaky import Shaky
 
 DOT = "\u2022"
 
@@ -60,6 +61,17 @@ def test_a_crash_becomes_something_the_assistant_can_say(center, monkeypatch):
     result = center.verified_call().tool("lookup_records")
     assert result["status"] == "error" and "secret" not in repr(result)
     assert "secret" not in repr(center.events)
+
+
+def test_the_assistant_gets_an_answer_even_if_nothing_can_be_written_down(make_center):
+    store = Shaky()
+    center = make_center(store=store)
+    caller = center.verified_call()
+    store.away = True
+    result = caller.tool("lookup_records")
+    assert result["status"] == "error" and "reason technical_problem" in result["next"]
+    seen = center.of_type("tool")[-1]
+    assert (seen["tool"], seen["status"]) == ("lookup_records", "error")
 
 
 def test_the_call_reference_is_never_published(center):

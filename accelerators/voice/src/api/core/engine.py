@@ -6,6 +6,7 @@ name a different caller, skip verification or change a record the rules don't al
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +21,8 @@ from .records import Records
 from .settings import Settings
 from .speech import listed, mask_numbers
 from .store import Store
+
+log = logging.getLogger("voice.engine")
 
 OUTCOMES = ("resolved", "partly_resolved", "not_resolved")
 MOST_RECORDS = 5  # in one answer to the model
@@ -53,17 +56,31 @@ class Engine:
 
     def end_call(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None) -> None:
         """The caller hung up, or the line dropped."""
-        if not self.calls.close(call_id, reason, metrics=metrics, at=at):
+        call = self.calls.close(call_id, reason, metrics=metrics, at=at)
+        if call is None:
             return
-        call = self.calls.get(call_id)
-        self.handoffs.caller_left(call, has_number=self.can_call_back(call))
-        self.calls.log(call_id, "system", "call_ended", reason=reason, outcome=call["outcome"])
         self.calls.publish({"type": "ended", "call_id": call_id, "channel": call["channel"], "reason": reason,
                             "seconds": call_seconds(call), "metrics": call["metrics"]})
+        self.after_call(call)
 
-    def can_call_back(self, call: dict) -> bool:
-        """We know who they are, and there's a number on their account."""
-        account = self.records.account(call["account"]) if call["account"] else None
+    def after_call(self, call: dict) -> bool:
+        """What has to follow when a call is over. As long as something fails here, housekeeping does it again."""
+        self.calls.write(call["id"], call["closing"])
+        self.handoffs.caller_left(call, has_number=self.can_call_back(call) is not False)
+        if any(p.get("begun") for p in self.actions.settle(call)):
+            return False  # we still don't know whether a change was made
+        self.calls.edit(call["id"], lambda c: c.pop("closing", None))
+        return True
+
+    def can_call_back(self, call: dict) -> bool | None:
+        """We know who they are, and there's a number on their account. None if we can't look at the moment."""
+        if not call["account"]:
+            return False
+        try:
+            account = self.records.account(call["account"])
+        except Exception as error:
+            log.warning("call %s: can't look up the caller's phone number (%s)", call["id"], type(error).__name__)
+            return None
         return bool(account and account.get("phone"))
 
     # ---- tools -----------------------------------------------------------------------------------------------------

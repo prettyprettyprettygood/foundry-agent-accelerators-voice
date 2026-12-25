@@ -2,6 +2,9 @@
 
 Every entity is {PartitionKey, RowKey, data: <json>}. `MemoryStore` has the same contract, including optimistic
 concurrency and all-or-nothing commits, and backs the tests and the local loop.
+
+A write can be saved although an error comes back, because the answer got lost on its way. Nobody may take that for a
+no, so `insert` and `update` look before they give up, and `Records.apply` finds its key in the ledger.
 """
 
 from __future__ import annotations
@@ -9,9 +12,11 @@ from __future__ import annotations
 import json
 import random
 import re
+import secrets
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, Protocol
 
 MAX_CHARACTERS = 32_000  # Azure Tables caps one string property at 64 KiB of UTF-16
@@ -24,6 +29,15 @@ class ConflictError(Exception):
     """Another writer changed a document first."""
 
 
+class StoreError(Exception):
+    """The storage account failed, or didn't answer. The message ends up in logs, so it names no document: many of
+    them have an account number in their address."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
 class Store(Protocol):
     def get(self, pk: str, rk: str) -> dict | None: ...
     def put(self, pk: str, rk: str, doc: dict) -> None: ...
@@ -32,6 +46,11 @@ class Store(Protocol):
     def delete(self, pk: str, rk: str) -> None: ...
     def query(self, pk: str) -> dict[str, dict]: ...
     def keys(self, first: str, end: str) -> list[tuple[str, str]]: ...
+
+
+def content(doc: dict) -> dict:
+    """A document without what is only there for the store."""
+    return {key: value for key, value in doc.items() if not key.startswith("_")}
 
 
 def _encode(doc: dict) -> str:
@@ -50,18 +69,43 @@ def tries(most: int = 8) -> Iterator[int]:
 
 
 def update(store: Store, pk: str, rk: str, change: Callable[[dict], Any]) -> dict:
-    """Read, change in place and write one document, retrying when another writer wins. `change` may raise to abort."""
+    """Read, change in place and write one document. When another writer wins, start over. `change` may raise to abort.
+
+    Every write leaves a mark in the document. Whoever starts over looks for theirs first, so nothing counts twice.
+    """
+    mark, failed, kind = secrets.token_hex(8), False, pk.partition(":")[0]
     for _ in tries():
         doc = store.get(pk, rk)
         if doc is None:
-            raise KeyError(f"{pk}/{rk}")
+            raise KeyError(kind)
+        if mark in doc.get("_writes", ()):
+            return doc
         change(doc)
+        doc["_writes"] = [*doc.get("_writes", ())[-3:], mark]
         try:
             store.commit(pk, {rk: doc})
             return doc
         except ConflictError:
             continue
-    raise ConflictError(f"{pk}/{rk} stayed contended")
+        except StoreError:
+            if failed:
+                raise
+            failed = True
+    raise ConflictError(f"{kind} stayed contended")
+
+
+@contextmanager
+def _explained() -> Iterator[None]:
+    """Turns the SDK's errors into ours."""
+    from azure.core.exceptions import AzureError
+
+    try:
+        yield
+    except AzureError as error:
+        status = getattr(error, "status_code", None)  # in a transaction, that of the step that failed
+        code = getattr(error, "error_code", None)
+        known = [type(error).__name__, status and f"HTTP {status}", code and str(getattr(code, "value", code))]
+        raise StoreError(f"Table Storage: {', '.join(filter(None, known))}", status) from None
 
 
 class TableStore:
@@ -91,33 +135,39 @@ class TableStore:
         return {"PartitionKey": pk, "RowKey": rk, "data": _encode(doc)}
 
     def get(self, pk: str, rk: str) -> dict | None:
-        from azure.core.exceptions import ResourceNotFoundError
-
         if _NOT_A_KEY.search(rk):
             return None
         try:
-            return self._doc(self._table.get_entity(pk, rk))
-        except ResourceNotFoundError:
-            return None
+            with _explained():
+                return self._doc(self._table.get_entity(pk, rk))
+        except StoreError as error:
+            if error.status == 404:
+                return None
+            raise
 
     def put(self, pk: str, rk: str, doc: dict) -> None:
         from azure.data.tables import UpdateMode
 
-        self._table.upsert_entity(self._entity(pk, rk, doc), mode=UpdateMode.REPLACE)
+        with _explained():
+            self._table.upsert_entity(self._entity(pk, rk, doc), mode=UpdateMode.REPLACE)
 
     def insert(self, pk: str, rk: str, doc: dict) -> bool:
-        from azure.core.exceptions import ResourceExistsError
-
+        """Returns False when there is another document with that key."""
         try:
-            self._table.create_entity(self._entity(pk, rk, doc))
+            with _explained():
+                self._table.create_entity(self._entity(pk, rk, doc))
             return True
-        except ResourceExistsError:
-            return False
+        except StoreError as error:
+            saved = self.get(pk, rk)  # maybe by us: the answer got lost, or the SDK sent it twice
+            if saved and _encode(saved) == _encode(doc):
+                return True
+            if error.status == 409:
+                return False
+            raise
 
     def commit(self, pk: str, changed: dict[str, dict], created: dict[str, dict] | None = None) -> None:
         """Write documents read earlier, plus new ones, in one transaction. Fails if any changed in the meantime."""
         from azure.core import MatchConditions
-        from azure.core.exceptions import HttpResponseError
         from azure.data.tables import UpdateMode
 
         steps: list[tuple] = [
@@ -126,24 +176,29 @@ class TableStore:
             for rk, doc in changed.items()]
         steps += [("create", self._entity(pk, rk, doc)) for rk, doc in (created or {}).items()]
         try:
-            self._table.submit_transaction(steps)
-        except HttpResponseError as exc:  # TableTransactionError carries the status of the step that failed
-            if exc.status_code in (404, 409, 412):
-                raise ConflictError(pk) from exc
+            with _explained():
+                self._table.submit_transaction(steps)
+        except StoreError as error:
+            if error.status in (404, 409, 412):
+                raise ConflictError("Another writer was faster.") from None
             raise
 
     def delete(self, pk: str, rk: str) -> None:
-        self._table.delete_entity(pk, rk)  # the SDK treats a missing entity as deleted
+        with _explained():
+            self._table.delete_entity(pk, rk)  # the SDK treats a missing entity as deleted
 
     def query(self, pk: str) -> dict[str, dict]:
-        rows = self._table.query_entities("PartitionKey eq @pk", parameters={"pk": pk})
-        return {row["RowKey"]: self._doc(row) for row in rows}
+        with _explained():
+            rows = self._table.query_entities("PartitionKey eq @pk", parameters={"pk": pk})
+            return {row["RowKey"]: self._doc(row) for row in rows}
 
     def keys(self, first: str, end: str) -> list[tuple[str, str]]:
         """What is stored in the partitions from `first` up to `end`, which isn't included."""
-        rows = self._table.query_entities("PartitionKey ge @first and PartitionKey lt @end",
-                                          parameters={"first": first, "end": end}, select=["PartitionKey", "RowKey"])
-        return [(row["PartitionKey"], row["RowKey"]) for row in rows]
+        with _explained():
+            rows = self._table.query_entities("PartitionKey ge @first and PartitionKey lt @end",
+                                              parameters={"first": first, "end": end},
+                                              select=["PartitionKey", "RowKey"])
+            return [(row["PartitionKey"], row["RowKey"]) for row in rows]
 
 
 class MemoryStore:
@@ -186,7 +241,7 @@ class MemoryStore:
             stale = any((row := self._rows.get((pk, rk))) is None or str(row[0]) != doc["_etag"]
                         for rk, doc in changed.items())
             if stale or any((pk, rk) in self._rows for rk in created or {}):
-                raise ConflictError(pk)
+                raise ConflictError("Another writer was faster.")
             for rk, text in texts.items():
                 self._write((pk, rk), text)
 
