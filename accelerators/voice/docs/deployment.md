@@ -128,7 +128,12 @@ Set it before the first `azd up` of an environment. If you set it later, the dep
 creates a second set of resources. The group itself is left as it is, and several environments can share it.
 
 With Bicep you still need the permissions on the subscription, because that's where the deployment is recorded. Also,
-[`azd down` deletes nothing](#take-it-down) in a group that you brought.
+[`azd down` won't run](#take-it-down) for a group that you brought, so you delete the resources yourself.
+
+With Terraform, these [resource
+providers](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-providers-and-types) have to be
+registered in the subscription already: `Microsoft.App`, `Microsoft.CognitiveServices`, `Microsoft.ContainerRegistry`,
+`microsoft.insights`, `Microsoft.ManagedIdentity`, `Microsoft.OperationalInsights` and `Microsoft.Storage`.
 
 ## Bicep or Terraform
 
@@ -164,6 +169,9 @@ store it in Azure before the first `azd up`:
    ```
 
 4. Set the three values with `azd env set`, for example `azd env set RS_CONTAINER_NAME tfstate`.
+
+Then let one person or the pipeline do all the deployments. Terraform gives the roles **Supervisor** and **Foundry
+User** to whoever deploys, and takes them away from whoever deployed before.
 
 ## Check your changes before you deploy
 
@@ -228,10 +236,8 @@ If another accelerator deploys from the same repository, move the variables of t
 With Terraform, some steps are different:
 
 - Store the state [in Azure](#bicep-or-terraform) first. `azd pipeline config` insists on it.
-- Don't pass on the registration in step 1, because Terraform would delete the one that it created. Either start with
-  [your own registration](security.md#your-own-app-registration), or give the pipeline's identity the Microsoft Graph
-  permissions `Application.ReadWrite.OwnedBy`, `Application.Read.All` and `AppRoleAssignment.ReadWrite.All`. The last
-  one lets it give any application any permission, so your administrators may say no.
+- Start with [your own registration](security.md#your-own-app-registration) before the first `azd up`, and leave out the
+  command in step 1. Terraform would delete the registration that it created itself.
 - Add a step with `hashicorp/setup-terraform` to the workflow, and `ARM_USE_OIDC: "true"`, `ARM_CLIENT_ID` and
   `ARM_TENANT_ID` to the job's `env`.
 
@@ -271,9 +277,11 @@ What stays:
 | What | When | How to delete it |
 |---|---|---|
 | The app registration | Bicep | `azd down` prints the command. If you keep it, the next deployment of the environment uses it again. |
-| All Azure resources | Bicep with `EXISTING_RESOURCE_GROUP` | azd only deletes groups that it created. Filter the group by the tag `azd-env-name` with the name of your environment, and delete what you find. |
+| All Azure resources | Bicep with `EXISTING_RESOURCE_GROUP` | `azd down` stops before it deletes anything. After a failed deployment, azd would take your group for its own and delete all of it. Filter the group by the tag `azd-env-name` with the name of your environment, and delete what you find. |
 | Settings at the phone provider | Twilio or Teams Phone | [Disconnect a line](telephony.md#disconnect-a-line) |
 
 Terraform deletes everything that it created, in an existing group too.
 
-If you deploy the environment again, azd asks for the region. Choose the same one, or you get other resource names.
+If you deploy the environment again, azd asks for the region. Choose the same one, or you get other resource names. In a
+group that you brought, run `azd provision --no-state` and then `azd deploy` instead of `azd up`, because azd doesn't
+notice that the resources are gone.

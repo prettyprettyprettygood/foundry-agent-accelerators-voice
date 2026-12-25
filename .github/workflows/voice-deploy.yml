@@ -54,6 +54,9 @@ jobs:
       MAX_LIVE_CALLS: ${{ vars.MAX_LIVE_CALLS }}
       RESOURCE_TAGS: ${{ vars.RESOURCE_TAGS }}
       RETENTION_DAYS: ${{ vars.RETENTION_DAYS }}
+      RS_CONTAINER_NAME: ${{ vars.RS_CONTAINER_NAME }}  # RS_*: where Terraform keeps its state. Bicep has none.
+      RS_RESOURCE_GROUP: ${{ vars.RS_RESOURCE_GROUP }}
+      RS_STORAGE_ACCOUNT: ${{ vars.RS_STORAGE_ACCOUNT }}
       SERVICE_MANAGEMENT_REFERENCE: ${{ vars.SERVICE_MANAGEMENT_REFERENCE }}
       STORAGE_SKU: ${{ vars.STORAGE_SKU }}
       TELEPHONY_CONNECTION: ${{ vars.TELEPHONY_CONNECTION }}

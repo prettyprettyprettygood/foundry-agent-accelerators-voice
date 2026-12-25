@@ -1,4 +1,4 @@
-"""Before azd down: takes the assistants out of the Foundry project, and says what stays.
+"""Before azd down: takes the assistants out of the Foundry project, and protects a resource group that you brought.
 
 azd deletes the project, but an assistant that's still in it can survive that. It then gets in the way of the next
 deployment under the same name, and can hold on to its phone number. Afterwards it's too late to delete it.
@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 import select_iac
 import voice_agent
-from _common import ARM, FOUNDRY, NoToken, agent_url, call, env, fetch, log, phone_lines, sign_in, voice_agents
+from _common import ARM, FOUNDRY, NoToken, agent_url, call, env, fetch, log, phone_lines, sign_in, stop, voice_agents
 
 
 def main() -> None:
@@ -23,10 +23,7 @@ def main() -> None:
     voice_agent.write(values, allow_missing=True)  # azd reads the definition even to delete it
     bicep = select_iac.active() == "bicep"  # Terraform deletes whatever it created, wherever that is
     group, app = values.get("EXISTING_RESOURCE_GROUP"), values.get("ENTRA_CLIENT_ID")
-    if bicep and group:
-        log(f"azd down only deletes resource groups that it created, so everything stays in {group}.\n"
-            f"       Delete the resources with the tag azd-env-name={values.get('AZURE_ENV_NAME')} there yourself.")
-    else:
+    if not (bicep and group):
         try:
             take_out_assistants(values)
         except (NoToken, OSError, ValueError, KeyError) as why:  # never a reason to stop azd down
@@ -35,6 +32,12 @@ def main() -> None:
         log(f"azd down keeps the app registration {app}, because it lives in Microsoft Entra ID and not in Azure.\n"
             "       The next deployment of this environment uses it again. If there won't be one, delete it: "
             f"az ad app delete --id {app}")
+    if bicep and group:
+        # After a deployment that failed, azd takes every group in it for its own and deletes it, with all that's in it.
+        # After one that worked, it finds nothing to delete. So it can only do harm.
+        stop(f"azd down stops here to protect {group}, because the group isn't its own. Nothing was deleted.\n"
+             f"       Delete the resources with the tag azd-env-name={values.get('AZURE_ENV_NAME')} there yourself.\n"
+             "       To deploy this environment again after that, run azd provision --no-state and then azd deploy.")
 
 
 def take_out_assistants(values: Mapping[str, str]) -> None:

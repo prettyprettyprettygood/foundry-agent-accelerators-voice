@@ -23,6 +23,12 @@ terraform {
 }
 
 provider "azurerm" {
+  # A new subscription has none of these switched on. In a group that you brought, that's up to its owner, because it
+  # takes rights on the whole subscription.
+  resource_providers_to_register = var.existing_resource_group == "" ? [
+    "Microsoft.App", "Microsoft.CognitiveServices", "Microsoft.ContainerRegistry", "microsoft.insights",
+    "Microsoft.ManagedIdentity", "Microsoft.OperationalInsights", "Microsoft.Storage",
+  ] : []
   features {
     resource_group {
       prevent_deletion_if_contains_resources = false

@@ -77,7 +77,10 @@ resource "azuread_application" "api" {
   }
 
   lifecycle {
-    ignore_changes = [identifier_uris] # set below, because the address contains the ID that this resource creates
+    ignore_changes = [
+      identifier_uris, # set below, because the address contains the ID that this resource creates
+      owners,          # whoever deployed first, not whoever deployed last
+    ]
   }
 }
 
@@ -111,6 +114,9 @@ resource "azuread_service_principal" "api" {
   owners    = [data.azuread_client_config.current.object_id]
   feature_tags {
     enterprise = true # lists it under Enterprise applications, where people get roles
+  }
+  lifecycle {
+    ignore_changes = [owners]
   }
 }
 

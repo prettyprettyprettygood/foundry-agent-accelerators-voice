@@ -131,17 +131,6 @@ def test_down_says_when_the_app_registration_stays(monkeypatch, capsys, flavor, 
     assert ("az ad app delete --id app-1" in capsys.readouterr().out) == mentioned
 
 
-@pytest.mark.parametrize(("flavor", "group", "mentioned"), [("bicep", "rg-shared", True), ("bicep", "", False),
-                                                            ("terraform", "rg-shared", False)])
-def test_down_says_when_the_resources_stay(monkeypatch, capsys, flavor, group, mentioned):
-    monkeypatch.setattr(voice_agent, "write", lambda values, allow_missing: None)
-    monkeypatch.setattr(select_iac, "active", lambda: flavor)
-    monkeypatch.setattr(predown, "env", lambda: {"AZURE_ENV_NAME": "dev", "EXISTING_RESOURCE_GROUP": group})
-    predown.main()
-    assert ("stays in rg-shared" in (said := capsys.readouterr().out)) == mentioned
-    assert ("azd-env-name=dev" in said) == mentioned
-
-
 PROJECT = "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/ai-dev/projects/proj-dev"
 AGENTS = "/api/projects/proj-dev/agents"
 NUMBER = f"{AGENTS}/ava/telephony/bindings/b1"
@@ -229,12 +218,19 @@ def test_down_takes_the_assistants_out_of_foundry_first(monkeypatch, capsys, fou
     ("", {}), ("n", {}), (None, {}),
     ("y", {"AZURE_ENV_NAME": "another"}),  # the project's tag says it belongs to dev
     ("y", {"AZURE_AI_PROJECT_ID": ""}), ("y", {"AZURE_AI_PROJECT_ID": PROJECT + "2"}),
-    ("y", {"EXISTING_RESOURCE_GROUP": "rg-shared"}),  # with Bicep, azd down deletes nothing there
 ])
 def test_down_leaves_the_assistants_alone(monkeypatch, capsys, foundry, answer, values):
     down(monkeypatch, answer, **values)
     assert foundry.deleted == []
     assert "couldn't" not in capsys.readouterr().out
+
+
+def test_down_never_touches_a_group_that_you_brought(monkeypatch, capsys, foundry):
+    with pytest.raises(SystemExit) as stopped:
+        down(monkeypatch, "y", EXISTING_RESOURCE_GROUP="rg-shared", ENTRA_CLIENT_ID="app-1")
+    assert "to protect rg-shared" in (why := str(stopped.value)) and "azd-env-name=dev" in why
+    assert foundry.deleted == []
+    assert "az ad app delete --id app-1" in capsys.readouterr().out
 
 
 def test_a_script_can_agree_beforehand(monkeypatch, foundry):
