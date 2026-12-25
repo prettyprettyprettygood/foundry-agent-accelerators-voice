@@ -16,6 +16,7 @@ from typing import Any, Protocol
 
 MAX_CHARACTERS = 32_000  # Azure Tables caps one string property at 64 KiB of UTF-16
 CONNECTIONS = 64  # as many as the API has worker threads; the SDK keeps ten and logs a warning for each one above
+CONNECT_SECONDS, ANSWER_SECONDS = 3, 5  # a caller is waiting; the SDK would wait five minutes for each
 _NOT_A_KEY = re.compile(r"[/\\#?\x00-\x1f\x7f-\x9f]|^.{400,}$", re.DOTALL)  # Azure Tables answers these with an error
 
 
@@ -30,6 +31,7 @@ class Store(Protocol):
     def commit(self, pk: str, changed: dict[str, dict], created: dict[str, dict] | None = None) -> None: ...
     def delete(self, pk: str, rk: str) -> None: ...
     def query(self, pk: str) -> dict[str, dict]: ...
+    def keys(self, first: str, end: str) -> list[tuple[str, str]]: ...
 
 
 def _encode(doc: dict) -> str:
@@ -72,8 +74,10 @@ class TableStore:
         session = Session()
         for scheme in ("https://", "http://"):
             session.mount(scheme, HTTPAdapter(pool_maxsize=CONNECTIONS))
-        service = TableServiceClient(endpoint=endpoint, credential=credential,
-                                     transport=RequestsTransport(session=session, session_owner=False))
+        transport = RequestsTransport(session=session, session_owner=False, connection_timeout=CONNECT_SECONDS,
+                                      read_timeout=ANSWER_SECONDS)
+        service = TableServiceClient(endpoint=endpoint, credential=credential, transport=transport, retry_connect=1,
+                                     retry_read=1)
         self._table = service.create_table_if_not_exists(table)
 
     @staticmethod
@@ -135,6 +139,12 @@ class TableStore:
         rows = self._table.query_entities("PartitionKey eq @pk", parameters={"pk": pk})
         return {row["RowKey"]: self._doc(row) for row in rows}
 
+    def keys(self, first: str, end: str) -> list[tuple[str, str]]:
+        """What is stored in the partitions from `first` up to `end`, which isn't included."""
+        rows = self._table.query_entities("PartitionKey ge @first and PartitionKey lt @end",
+                                          parameters={"first": first, "end": end}, select=["PartitionKey", "RowKey"])
+        return [(row["PartitionKey"], row["RowKey"]) for row in rows]
+
 
 class MemoryStore:
     """In-process twin of TableStore. Not durable; one process only."""
@@ -188,3 +198,7 @@ class MemoryStore:
         with self._lock:
             rows = {rk: row for (p, rk), row in sorted(self._rows.items()) if p == pk}
         return {rk: self._read(row) for rk, row in rows.items()}
+
+    def keys(self, first: str, end: str) -> list[tuple[str, str]]:
+        with self._lock:
+            return sorted(key for key in self._rows if first <= key[0] < end)

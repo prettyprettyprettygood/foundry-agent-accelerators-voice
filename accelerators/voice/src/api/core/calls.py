@@ -11,7 +11,7 @@ import secrets
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -128,23 +128,26 @@ class Calls:
             call.update(status="ended", ended_at=at or self.now(), ended_because=reason,
                         metrics=metrics or call["metrics"])
             closed.append(call["key"])
-        self.edit(call_id, finish)
-        if not closed:
-            return False
-        self._store.delete("reference", closed[0])
-        self._witnesses.pop(call_id, None)
-        return True
-
-    def on_day(self, day: datetime) -> list[dict]:
-        """Every scenario's calls: they all have to be deleted one day."""
-        return list(self._store.query(f"call:{day:%y%m%d}").values())
+        try:
+            self.edit(call_id, finish)
+        finally:
+            self._witnesses.pop(call_id, None)  # if storage failed, housekeeping sees that nobody is on this call
+        if closed:
+            self._store.delete("reference", closed[0])
+        return bool(closed)
 
     def since(self, hours: int) -> list[dict]:
         now, start = self.clock(), self.later(-timedelta(hours=hours))
         days = {(now - timedelta(hours=h)).date(): now - timedelta(hours=h) for h in (*range(0, hours, 24), hours)}
-        calls = [call for day in days.values() for call in self.on_day(day)
+        calls = [call for day in days.values() for call in self._store.query(f"call:{day:%y%m%d}").values()
                  if call["started_at"] >= start and call["scenario"] == self._scenario]
         return sorted(calls, key=lambda c: c["started_at"], reverse=True)
+
+    def before(self, day: datetime) -> Iterator[dict]:
+        """The calls of every scenario from before a day, however long ago: they all have to be deleted."""
+        for key in self._store.keys("call:", f"call:{day:%y%m%d}"):
+            if call := self._store.get(*key):
+                yield call
 
     def purge(self, call: dict) -> None:
         for partition in (f"audit:{call['id']}", f"proposal:{call['id']}", f"transcript:{call['id']}"):
@@ -184,6 +187,8 @@ class Calls:
             self._store.delete(f"audit:{name}", key)
         return len(old)
 
-    def forget_transcript(self, call_id: str) -> None:
-        for key in self._store.query(f"transcript:{call_id}"):
-            self._store.delete(f"transcript:{call_id}", key)
+    def forget_transcripts(self, before: datetime) -> int:
+        lines = self._store.keys("transcript:", f"transcript:{before:%y%m%d}")
+        for line in lines:
+            self._store.delete(*line)
+        return len({transcript for transcript, _ in lines})

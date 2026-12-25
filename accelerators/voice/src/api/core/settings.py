@@ -14,7 +14,7 @@ from typing import Any
 
 from .errors import DeskError
 from .pack import ASSIST, MODES, Pack
-from .store import Store
+from .store import Store, update
 
 SWITCHES = ("ai_calls", "ai_actions")
 
@@ -36,10 +36,13 @@ class Settings:
 
     def change(self, by: str, change: dict[str, Any]) -> dict[str, Any]:
         self._check(change)
-        saved = self._store.get("settings", self._pack.id) or {}
-        for key, value in change.items():
-            saved[key] = {**saved.get(key, {}), **value} if isinstance(value, dict) else value
-        self._store.put("settings", self._pack.id, {**saved, "updated_at": self._now(), "updated_by": by})
+
+        def apply(saved: dict[str, Any]) -> None:
+            for key, value in change.items():
+                saved[key] = {**saved.get(key, {}), **value} if isinstance(value, dict) else value
+            saved.update(updated_at=self._now(), updated_by=by)
+        self._store.insert("settings", self._pack.id, {})
+        update(self._store, "settings", self._pack.id, apply)
         return self.current()
 
     def _check(self, change: dict[str, Any]) -> None:

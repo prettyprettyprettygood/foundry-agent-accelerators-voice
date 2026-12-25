@@ -5,7 +5,7 @@ from conftest import KIM, SAM
 
 from core import housekeeping
 from core.errors import DeskError
-from core.housekeeping import close_quiet_calls, delete_old
+from core.housekeeping import close_quiet_calls, delete_old, release_tickets
 
 
 def test_phone_calls_end_when_they_go_quiet(center):
@@ -39,6 +39,40 @@ def test_everything_about_an_old_call_is_deleted(center):
     center.clock.tick(days=23)
     assert delete_old(center.engine, 30, 7)["calls"] == 1
     assert caller.id not in repr(center.store._rows)
+
+
+def test_a_shorter_period_applies_to_what_is_already_there(center):
+    calls, caller = center.engine.calls, center.browser_call()
+    calls.keep_line(caller.id, "caller", "Hello.")
+    center.engine.end_call(caller.id, "hung up")
+    center.clock.tick(days=100)
+    today = center.browser_call()
+    calls.keep_line(today.id, "caller", "Hello.")
+    assert delete_old(center.engine, 365, 90)["transcripts"] == 1
+    calls.keep_line(caller.id, "caller", "Hello.")
+    done = delete_old(center.engine, 365, 7)
+    assert (done["calls"], done["transcripts"]) == (0, 1) and calls.transcript(caller.id) == []
+    assert delete_old(center.engine, 30, 7)["calls"] == 1 and caller.id not in repr(center.store._rows)
+    assert today.doc["status"] == "active" and calls.transcript(today.id)
+
+
+@pytest.mark.parametrize("step", ["commit", "delete"])
+def test_a_storage_error_while_a_call_ends_is_repaired(center, monkeypatch, step):
+    caller = center.verified_call()
+    caller.tool("request_handoff", reason="caller_request", summary="Asked for a person.")
+
+    def away(*_):
+        raise ConnectionError("storage is away")
+    with monkeypatch.context() as patch:
+        patch.setattr(center.store, step, away)
+        with pytest.raises(ConnectionError):
+            center.engine.end_call(caller.id, "caller hung up")
+    assert center.desk.queue()[0]["status"] == "waiting"
+    assert release_tickets(center.engine) == 0, "the call may be about to end by itself"
+    center.clock.tick(minutes=3)
+    close_quiet_calls(center.engine)
+    release_tickets(center.engine)
+    assert caller.doc["status"] == "ended" and center.desk.queue()[0]["status"] == "callback"
 
 
 def test_switching_scenarios_starts_with_a_clean_desk(center, make_center):
@@ -76,23 +110,28 @@ def test_who_changed_the_settings_is_kept_as_long_as_calls(center):
     assert (change["actor"], change["detail"]) == ("supervisor:Sam Centrell", {"ai_actions": True})
 
 
-async def test_one_bad_minute_does_not_end_it(center, monkeypatch):
+@pytest.mark.parametrize("fails, deleted", [
+    (lambda task, times: task == "close_quiet_calls", 2),                 # what is past its date still goes, and
+    (lambda task, times: task == "delete_old" and times < 3, 2),          # is tried every minute until it worked
+])
+async def test_an_error_neither_ends_it_nor_stops_the_other_tasks(center, monkeypatch, fails, deleted):
     done, minutes = [], []
 
-    async def in_thread(work, *arguments):
-        done.append(work.__name__)
-        if len(done) == 1:
+    async def in_thread(task, *arguments):
+        if fails(task.__name__, done.count(f"no {task.__name__}")):
+            done.append(f"no {task.__name__}")
             raise ConnectionError("storage is away")
-        return work(*arguments)
+        done.append(task.__name__)
+        return task(*arguments)
 
     async def sleep(seconds):
         minutes.append(seconds)
-        if len(minutes) == 62:
+        if len(minutes) == 64:
             raise TimeoutError  # the app stops
     monkeypatch.setattr(housekeeping.anyio, "sleep", sleep)
     with pytest.raises(TimeoutError):
         await housekeeping.run(center.engine, in_thread, retention_days=30, transcript_days=0)
-    assert done.count("close_quiet_calls") == 62 and done.count("delete_old") == 2  # at the start and an hour later
+    assert done.count("release_tickets") == 64 and done.count("delete_old") == deleted  # at the start, an hour later
 
 
 def test_a_demo_can_start_over(center):

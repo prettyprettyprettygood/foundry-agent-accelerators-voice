@@ -209,7 +209,7 @@ ContainerAppConsoleLogs
 |---|---|
 | `POST /api/… failed, error id by3qgbez` | Somebody saw "Something went wrong on our side" with this ID. The traceback follows. |
 | `tool … failed` | See [Tools fail](#tools-fail). |
-| `housekeeping failed and will try again in a minute` | Old calls aren't deleted while this goes on. If it lasts, you keep data longer than you promised. |
+| `delete_old failed and will be tried again in a minute` | Old calls aren't deleted while this goes on. If it lasts, you keep data longer than you promised. |
 | `call … failed` | Something broke on our side and ended the call. The desk has a ticket for it, and the caller gets a callback if their account has a number. |
 | `call … couldn't be closed properly` | The call still counts as open. Housekeeping closes it a little later. |
 | `ignored an event that wasn't in the expected shape` | Foundry sends something new. Update `azure-ai-projects` and run the [live calls](evaluation.md#live). |

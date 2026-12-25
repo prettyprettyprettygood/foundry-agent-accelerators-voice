@@ -225,6 +225,20 @@ def test_settings_make_the_assistant_more_cautious(center, change, reason):
     assert reason in caller.proposal()["decision"]["reason"]
 
 
+def test_two_supervisors_do_not_undo_each_other(center, monkeypatch):
+    settings, get, others = center.engine.settings, center.store.get, [{"limits": {"cancel_amount": 50}}]
+
+    def slow(pk, rk):
+        saved = get(pk, rk)
+        if others and pk == "settings":
+            settings.change("Kim", others.pop())  # saved between our read and our write
+        return saved
+    monkeypatch.setattr(center.store, "get", slow)
+    settings.change("Sam", {"ai_actions": False})
+    now = settings.current()
+    assert (now["limits"]["cancel_amount"], now["ai_actions"], now["updated_by"]) == (50, False, "Sam")
+
+
 def test_a_supervisor_cannot_allow_what_the_pack_keeps_for_people(make_center):
     settings = make_center("it-service-desk").engine.settings
     with pytest.raises(DeskError, match="always needs an associate"):

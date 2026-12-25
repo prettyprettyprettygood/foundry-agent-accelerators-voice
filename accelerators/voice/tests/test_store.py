@@ -2,13 +2,19 @@
 
 import os
 import socket
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
 import pytest
+from azure.core.credentials import AzureNamedKeyCredential
+from azure.core.exceptions import AzureError
 from azure.data.tables import TableServiceClient
 from conftest import Caller
 
+from core import store as storage
 from core.store import MAX_CHARACTERS, ConflictError, MemoryStore, TableStore, update
 
 START = "docker run --rm -p 127.0.0.1:10002:10002 mcr.microsoft.com/azure-storage/azurite"
@@ -76,6 +82,43 @@ def test_a_partition_is_listed_in_order(store):
     store.commit("call:1", {"B": {**listed["B"], "seen": True}})  # what was listed can be written back
     assert content(store.get("call:1", "B")) == {"key": "B", "seen": True}
     assert store.query("nobody") == {}
+
+
+def test_keys_are_listed_across_partitions(store):
+    for partition in ("call:261130", "call:261201", "call:261202", "callback:1", "bell"):
+        for key in ("B", "A"):
+            store.insert(partition, key, {"text": "x"})
+    assert sorted(store.keys("call:", "call:261202")) == [
+        ("call:261130", "A"), ("call:261130", "B"), ("call:261201", "A"), ("call:261201", "B")]
+    assert store.keys("call:", "call:261130") == []
+
+
+def test_a_service_that_never_answers_does_not_keep_a_caller_waiting(monkeypatch):
+    asked, enough = [], threading.Event()
+
+    class Silent(BaseHTTPRequestHandler):
+        def do_POST(self):  # the table is there
+            self.send_response(204)
+            self.end_headers()
+
+        def do_GET(self):
+            asked.append(self.path)
+            enough.wait(20)
+
+        def log_message(self, *_):
+            pass
+
+    monkeypatch.setattr(storage, "ANSWER_SECONDS", 0.2)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Silent) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        table = TableStore(f"http://127.0.0.1:{server.server_port}", AzureNamedKeyCredential("test", "a2V5"))
+        started = time.monotonic()
+        with pytest.raises(AzureError):
+            table.get("call:261201", "261201-ABCDEF")
+        waited = time.monotonic() - started
+        enough.set()
+        server.shutdown()
+    assert waited < 3 and len(asked) == 2
 
 
 @pytest.mark.parametrize("meanwhile", ["changed", "deleted", "taken"])
