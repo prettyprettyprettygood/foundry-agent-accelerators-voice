@@ -11,6 +11,7 @@ import base64
 import json
 import math
 import os
+import re
 from contextlib import asynccontextmanager
 
 import pytest
@@ -141,6 +142,8 @@ async def test_people_take_over_and_finish_the_job(browser, scheme):
                 typo = desk.locator("#prepared article", has_text="wrok")
                 await typo.get_by_role("button", name="Discard").click()
                 await expect(typo).to_contain_text("Discarded by Kim Akers")
+        edition = re.compile(r"^Version \S+\. In effect since \w+ \d+, \d{4}$")
+        await expect(desk.locator("#policy .mute").first).to_have_text(edition)
         await expect(caller.locator(".receipt")).to_contain_text("Change delivery address")
 
         await supervisor.goto(f"{center.base}/supervisor")

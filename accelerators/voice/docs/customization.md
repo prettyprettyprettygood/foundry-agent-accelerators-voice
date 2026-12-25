@@ -91,7 +91,8 @@ passage has a heading such as `## ORD-2.1 Cancelling an order`. The block at the
 
 So you can deploy next month's policy today. Keep the section numbers, or change them in `rules.py` too.
 
-Search works on words and runs inside the API, which is quick and enough for a few dozen pages. For more, keep the two
+Search compares words and runs inside the API, which is quick and enough for a few dozen pages. Write passages with the
+words that callers use: "extension" and "more time to pay", if that's what they ask for. For more pages, keep the two
 functions `search` and `section` in `src/api/core/knowledge.py` and ask your own index there, such as Azure AI Search.
 
 ## Add an action

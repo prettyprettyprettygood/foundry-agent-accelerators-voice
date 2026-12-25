@@ -92,7 +92,8 @@ class Engine:
         self.calls.log(call["id"], "ai", "policy_searched", question=question[:200], sections=sections)
         if not found:
             return {"status": "nothing_found", "say": "I don't have a policy that covers that.",
-                    "next": "Say so plainly and offer an associate. Don't guess."}
+                    "next": "Search once more with other words. If that finds nothing either, say so and offer an "
+                            "associate. Don't guess."}
         return {"status": "ok", "passages": [{k: p[k] for k in ("section", "title", "text")} for p in found],
                 "next": "Answer in one or two short sentences, using only these passages. Don't read section numbers."}
 

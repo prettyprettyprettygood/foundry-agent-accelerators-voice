@@ -3,18 +3,27 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 from conftest import ROOT
 
 from core import engine, tools
 
+ADAPT = "adapt-to-your-scenario.md"
+
 
 def code(page: str, heading: str, language: str = "python") -> list[str]:
     """The blocks of code under one heading of a page."""
-    text = (ROOT / "docs" / page).read_text(encoding="utf-8")
-    section = re.search(rf"^## {heading}\n(.*?)(?=^## |\Z)", text, re.M | re.S)[1]
-    return re.findall(rf"^```{language}\n(.*?)^```", section, re.M | re.S)
+    parts, section, found = re.split(r"^```", (ROOT / "docs" / page).read_text(encoding="utf-8"), flags=re.M), "", []
+    for prose, block in zip(parts[::2], parts[1::2], strict=False):
+        section = re.findall(r"^## (.+)$", f"## {section}\n{prose}", re.M)[-1]
+        if section == heading and block.startswith(f"{language}\n"):
+            found.append(block.split("\n", 1)[1])
+    return found
 
 
 def test_the_tool_in_the_guide_works(monkeypatch, make_center):
@@ -34,3 +43,43 @@ def test_the_tool_in_the_guide_works(monkeypatch, make_center):
     assert casey.tool("track_parcel")["code"] == "invalid_arguments"
     del carrier.locate
     assert casey.tool("track_parcel", record_id="SO-48215")["status"] == "error"
+
+
+def test_the_scenario_in_the_guide_works(tmp_path):
+    for name in ("evals", "scenarios", "scripts", "src", "tests"):
+        shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(ROOT / "pytest.ini", tmp_path)
+
+    page = (ROOT / "docs" / ADAPT).read_text(encoding="utf-8")
+    for path, text in re.findall(r"^`(scenarios/city-power/\S+)`.*?^```\w+\n(.*?)^```", page, re.M | re.S):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    packs = tmp_path / "tests" / "test_packs.py"
+    tables, cases = packs.read_text(encoding="utf-8"), code(ADAPT, "Write the scenario")[1:]
+    for name, rows in zip(("RULES", "LIMITS"), cases, strict=True):
+        assert f"\n{name} = {{\n" in tables
+        tables = tables.replace(f"\n{name} = {{\n", f"\n{name} = {{\n{rows}")
+    packs.write_text(tables, encoding="utf-8")
+
+    checks, demo = code(ADAPT, "Check it", "bash")
+    said = {command: follow(command, tmp_path) for command in [*lines(checks), lines(demo)[0]]}
+    assert "5 scenarios are fine" in said["python scripts/select_scenario.py --check"]
+    conversation = same_reference(code(ADAPT, "Check it", "text")[0]).split("\n")
+    printed = same_reference(said["python evals/run_evals.py --pack city-power --show"]).split("\n")
+    assert {line for line in conversation if line} <= {line.strip() for line in printed}
+
+
+def lines(block: str) -> list[str]:
+    return [line.split("#")[0].strip() for line in block.splitlines() if line]
+
+
+def same_reference(text: str) -> str:
+    return re.sub(r"(?<=reference is )[\d ,]+", "1", text)
+
+
+def follow(command: str, folder: Path) -> str:
+    program, *rest = command.split()
+    start = {"python": [], "pytest": ["-m", "pytest"]}[program]
+    done = subprocess.run([sys.executable, *start, *rest], cwd=folder, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return done.stdout

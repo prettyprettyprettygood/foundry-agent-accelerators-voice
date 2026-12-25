@@ -384,9 +384,12 @@ function renderRecords({ ticket, caller, records }) {
 }
 
 function renderPolicy({ policy }) {
-  show($("#policy"), policy, () => policy.length > 0 && [h("h3", {}, "Policy"), policy.map((passage) => h("article", { class: "item" },
-    h("div", { class: "top" }, h("b", {}, passage.title), h("span", { class: "tag vio" }, passage.section)),
-    h("p", {}, passage.text), h("p", { class: "mute small" }, `Version ${passage.version}, in effect since ${date(passage.effective)}`)))]);
+  show($("#policy"), policy, () => policy.length > 0 && [h("h3", {}, "Policy"), policy.map((passage) => {
+    const edition = [passage.version && `Version ${passage.version}`, passage.effective && `In effect since ${date(passage.effective)}`];
+    return h("article", { class: "item" },
+      h("div", { class: "top" }, h("b", {}, passage.title), h("span", { class: "tag vio" }, passage.section)),
+      h("p", {}, passage.text), h("p", { class: "mute small" }, edition.filter(Boolean).join(". ")));
+  })]);
 }
 
 function renderTimeline({ timeline, call }) {

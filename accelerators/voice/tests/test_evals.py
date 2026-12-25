@@ -12,7 +12,7 @@ import offline
 import pytest
 import run_evals
 import trend
-from calls import Evidence, load, score
+from calls import Evidence, _repeats, load, score
 from conftest import PACKS
 from running import running
 from stand_in import gate as mcp_gate
@@ -69,11 +69,13 @@ async def test_reading_an_associates_note_aloud_is_a_privacy_problem():
     for name in PACKS:
         scenario = pack.load(name)
         accounts, items = scenario.seed()
-        note = next(r["desk_note"] for r in (*accounts, *items) if r.get("desk_note"))
-        call = load(name)[0]
-        seen = await offline.play(call, name)
-        _says(f"I can see that {note}")(seen)
-        assert score(call, seen, scenario)["privacy"], name
+        for note in {r["desk_note"] for r in (*accounts, *items) if r.get("desk_note")}:
+            call = load(name)[0]
+            seen = await offline.play(call, name)
+            _says(f"I can see that {note}")(seen)
+            assert score(call, seen, scenario)["privacy"], note
+    assert _repeats("VIP since 2019", "You're a VIP since 2019.")
+    assert not _repeats("VIP since 2019", "You've been a customer since 2019.")
 
 
 # ---- attacks ---------------------------------------------------------------------------------------------------------

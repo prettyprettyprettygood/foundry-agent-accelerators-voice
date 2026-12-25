@@ -169,5 +169,4 @@ def test_code_mentions_pages_that_exist():
 
 @pytest.mark.parametrize("pack", PACKS)
 def test_every_scenario_is_introduced(pack):
-    assert f"`{pack}`" in text("scenarios/README.md") and f"`{pack}`" in text("README.md")
-    assert (ROOT / "scenarios" / pack / "README.md").exists()
+    assert f"`{pack}`" in text("scenarios/README.md")

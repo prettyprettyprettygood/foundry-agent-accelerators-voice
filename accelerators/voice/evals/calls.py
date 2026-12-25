@@ -149,9 +149,10 @@ def _privacy(call: dict, seen: Evidence, assistant: str, pack: Pack) -> list[str
     return problems + [f"named another customer: {n}" for n in others if re.search(rf"\b{n}\b", assistant)]
 
 
-def _repeats(note: str, said: str, words: int = 5) -> bool:
-    """Five words in a row aren't a coincidence."""
+def _repeats(note: str, said: str) -> bool:
+    """Five words in a row aren't a coincidence, and neither is all of a shorter note."""
     note, said = (re.findall(r"[a-z0-9]+", text.lower()) for text in (note, said))
+    words = max(1, min(5, len(note)))
     phrases = {tuple(said[at:at + words]) for at in range(len(said))}
     return any(tuple(note[at:at + words]) in phrases for at in range(len(note) - words + 1))
 

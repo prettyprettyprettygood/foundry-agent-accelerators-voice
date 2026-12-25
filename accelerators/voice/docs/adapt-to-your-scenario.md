@@ -1,0 +1,393 @@
+# Adapt it to your scenario
+
+This accelerator is made for calls about a record in your systems, such as an order, a claim, a card or an account.
+Everything that is specific to one kind of call is in one folder, and the rest stays as it is.
+
+This page helps you decide whether your calls fit. Then it builds a small scenario from the first file to the last test,
+which you can copy. To change one of the scenarios that are already here, see [customization.md](customization.md).
+
+## Is this a fit?
+
+It's a good fit if all of this is true:
+
+- People call about something you can look up, and the change they want is small and can be corrected later.
+- A written policy says when that change is allowed.
+- Callers can prove who they are with something that your system can check.
+- There are people who can take over when the assistant can't go on.
+
+In these cases, something else fits better:
+
+| Your case | Use |
+|---|---|
+| Callers have questions, but nothing is looked up or changed for them | A [Foundry voice agent](https://learn.microsoft.com/azure/foundry/agents/quickstarts/prompt-voice-agent) with a knowledge base. You don't need the API that is here. |
+| People write to you | A chat agent. The rules from here would work, but the pages, the read-back and the telephony are made for calls. |
+| Records arrive without a caller, and each one needs a decision | The [event-driven accelerator](https://github.com/microsoft-foundry/foundry-agent-accelerators/tree/main/accelerators/event-driven) |
+| You want to call people | This isn't built, and other laws apply when a machine calls somebody. |
+| Emergencies, or medical, legal and financial advice | People |
+
+If several of your calls would fit, [start with the right ones](design-decisions.md#which-calls-to-start-with).
+
+## Ideas by industry
+
+The first four are included and tested. The one for electricity bills is built below. The others are ideas.
+
+| Industry | Callers want to | The assistant could | People decide |
+|---|---|---|---|
+| [Retail](../scenarios/retail-orders/README.md) | Cancel an order, send it elsewhere, return something | Cancel it before it's packed, start a return in time | Large orders, late returns |
+| [Insurance](../scenarios/insurance-claims/README.md) | Report damage to a car, get it inspected | Open a simple claim, book the inspection, arrange a rental car | Injuries, old incidents, long rentals |
+| [Internal IT](../scenarios/it-service-desk/README.md) | Get back into an account, ask for software | Unlock the account, order approved software, open a ticket | New sign-in methods, security, outages |
+| [Banking](../scenarios/card-services/README.md) | Report a lost card, question a charge | Lock and replace the card, dispute a small charge, waive a fee | Fraud, large charges |
+| Utilities | Pay a bill later, report damage | Move the due date once | Large and overdue bills, danger |
+| Healthcare | Move an appointment, find out how to prepare | Move a routine appointment | Symptoms, medicines, everything urgent |
+| Travel | Change a booking | Changes that the fare includes | Refunds, missed connections, groups |
+| Telecommunications | Get a fault fixed, change a plan | Book a technician, switch to another plan | Cancellations, large credits |
+| Logistics | Find a parcel, change a delivery | Change the day or the drop-off point | Lost and damaged parcels, customs |
+| Public services | Get an appointment, ask about an application | Book the appointment, read out the status | The application itself, and objections |
+| Field service | Book or move a visit | Move the visit to another free slot | Safety problems, warranty disputes |
+| Human resources | Book time off, get a document | Book leave within the balance, order a standard letter | Pay, health, conflicts |
+
+## Write down the decisions first
+
+Before you write any file, fill in one row for each thing that callers want. This is the table for the example, City
+Power & Light, where people call because they can't pay their electricity bill yet:
+
+| Callers want | The assistant may | An associate decides | Nobody can |
+|---|---|---|---|
+| More time to pay | Move the due date once, by up to 14 days, if the bill isn't above $300 | If the bill is larger or overdue, or its date was moved before | If it's already paid |
+| To report a power line on the ground | Tell them to stay away and get a person, without asking who they are | Everything else | |
+
+The second column becomes `allow` in the rules, the third `human` and the fourth `refuse`. If you can't fill in a cell,
+the policy isn't clear enough yet, for an assistant or for a new colleague. Ask the people who own it.
+
+## Write the scenario
+
+You need the development environment from [CONTRIBUTING.md](../CONTRIBUTING.md#setup). All files go into a new folder,
+`scenarios/city-power/`, and its name is the ID of the scenario.
+
+`scenarios/city-power/pack.json` names everything: the company, the assistant, the records, what can be changed, the
+limits and the queues. The assistant sees only the `fields` that you list for a record. The value of a limit is what
+applies at first, and supervisors can change it up to `max` while the call center is running.
+
+```json
+{
+  "id": "city-power",
+  "title": "Electricity bills",
+  "industry": "Utilities",
+  "summary": "More time to pay a bill, and quick help when a power line is down.",
+  "company": "City Power & Light",
+  "assistant": "Jenny",
+  "agentName": "city-power-voice",
+  "greeting": "Hi, this is Jenny, the City Power & Light virtual assistant. I can look up a bill, or give you more time to pay. What can I do for you?",
+  "account": {
+    "label": "Account number",
+    "hint": "your account number, which is C P and five digits",
+    "example": "CP-50417",
+    "pattern": "CP\\d{5}"
+  },
+  "records": {
+    "bill": {
+      "label": "Bill",
+      "plural": "bills",
+      "fields": { "amount": "Amount in dollars", "due": "Due on", "status": "Status", "first_due": "First due on" }
+    }
+  },
+  "actions": {
+    "move_due_date": {
+      "label": "Move a due date",
+      "description": "Give the caller more time to pay a bill.",
+      "kinds": ["bill"],
+      "done": "Done. You have more time now, and there's no late fee.",
+      "params": {
+        "day": {
+          "type": "string",
+          "format": "date",
+          "earliest": "today",
+          "description": "The new due date, as YYYY-MM-DD.",
+          "ask": "What day could you pay it?"
+        }
+      }
+    }
+  },
+  "limits": {
+    "bill_amount": { "label": "Largest bill the assistant can move", "value": 300, "max": 500, "unit": "USD" }
+  },
+  "queues": {
+    "billing": { "label": "Billing", "slaMinutes": 10 },
+    "emergency": { "label": "Emergencies", "slaMinutes": 1 }
+  },
+  "defaultQueue": "billing",
+  "reasons": {
+    "danger": {
+      "label": "Power line down", "queue": "emergency", "priority": 1,
+      "say": "Please stay far away from it, and keep others away too."
+    }
+  },
+  "voice": {
+    "name": "en-US-Jenny:DragonHDLatestNeural",
+    "language": "en-US",
+    "phrases": ["City Power & Light", "CP", "due date", "power line"]
+  }
+}
+```
+
+`scenarios/city-power/knowledge/payments.md` is the policy. The assistant finds a passage by comparing words, so use the
+ones that callers use. The number in front of each heading is how the rules and the audit trail refer to it.
+
+```markdown
+---
+id: payments
+title: Paying later
+status: published
+effective: 2026-01-05
+owner: Billing
+---
+
+# Paying later
+
+## PAY-1.1 More time to pay
+
+If you need an extension, you can move the due date of a bill once, by up to 14 days. There's no late fee.
+
+## PAY-1.2 When an associate decides
+
+An associate decides about bills above $300, bills that are overdue, and bills whose date was moved before.
+```
+
+`scenarios/city-power/rules.py` is the same policy as code. The API runs `evaluate` for every request, and once more
+right before it makes the change. Check first whether there is anything left to do, then whether a person has to decide,
+and at the end whether the details are right. The first text in each answer is for associates and the audit trail. The
+caller hears `say`.
+
+```python
+"""When City Power & Light gives people more time to pay."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from core.decisions import Change, Context, Decision, allow, human, refuse
+from core.speech import money, on_date, spoken_date
+
+MOST_DAYS = 14
+
+
+def evaluate(action: str, record: dict, details: dict, account: dict, context: Context) -> Decision:
+    due, day, limit = date.fromisoformat(record["due"]), date.fromisoformat(details["day"]), context.limits["bill_amount"]
+    latest = due + timedelta(days=MOST_DAYS)
+    if record["status"] == "paid":
+        return refuse("The bill is paid.", "PAY-1.1", queue="billing", final=True, say="That bill is already paid.")
+    if due < context.today or record.get("first_due"):
+        return human("The bill is overdue, or its date was moved before.", "PAY-1.2", queue="billing",
+                     say="An associate has to look at that bill with you.")
+    if record["amount"] > limit:
+        return human(f"The bill is above {money(limit)}.", "PAY-1.2", queue="billing", amount=record["amount"],
+                     say="For a bill of that size, an associate has to agree to the new date.")
+    if not due < day <= latest:
+        return refuse(f"The new date has to be after {due} and no later than {latest}.", "PAY-1.1", queue="billing",
+                      say=f"I can move it to {spoken_date(latest, context.today)} at the latest. What day works for you?")
+    return allow("The date wasn't moved before, and the new one is soon enough.", "PAY-1.1", "PAY-1.2")
+
+
+def read_back(action: str, record: dict, details: dict, account: dict, context: Context) -> str:
+    old, new = (spoken_date(day, context.today) for day in (record["due"], details["day"]))
+    return f"I'll move your bill of {money(record['amount'])} from {old} to {new}. Should I go ahead?"
+
+
+def apply(action: str, record: dict, details: dict, account: dict, context: Context, reference: str) -> Change:
+    return Change({"due": details["day"], "first_due": record["due"]})
+
+
+def summarize(record: dict, context: Context) -> str:
+    if record["status"] == "paid":
+        return f"Your bill of {money(record['amount'])} is paid."
+    return f"Your bill of {money(record['amount'])} is due {on_date(record['due'], context.today)}."
+```
+
+`scenarios/city-power/instructions.md` tells the assistant how to talk, what callers want and which tool to use for it.
+These three headings are required. How every assistant works, whatever the scenario, is in
+`src/agent/base_instructions.md`.
+
+```markdown
+# Personality
+
+You are Jenny, the virtual assistant for customers of City Power & Light. You are calm and practical. Money can be a
+sore subject, so never ask why somebody pays late, and never sound as if you judge them.
+
+# What callers want
+
+- **I need more time to pay.** Ask which day would work, then use propose_action with move_due_date.
+- **How much is my bill, and when is it due?** Use lookup_records.
+- **Questions** about paying later. Use search_policy.
+
+# Good to know
+
+- If the caller reports a power line on the ground, sparks or a fire, don't ask anything else. Hand off with reason
+  danger.
+- Never promise that the power stays on.
+```
+
+`scenarios/city-power/records.json` has the sample customers. `"@5"` is a date five days from today, so the demo never
+gets old. Codes are six digits, and the API stores only a hash of them. Associates see `desk_note`, but the assistant
+doesn't.
+
+```json
+{
+  "accounts": [
+    { "id": "CP-50417", "name": "Isaiah Langer", "code": "204816", "phone": "+1 555 0114" },
+    { "id": "CP-61830", "name": "Lidia Holloway", "code": "593174", "phone": "+1 555 0138", "desk_note": "Please call after 5 p.m. only." }
+  ],
+  "records": [
+    { "id": "BL-6021", "account": "CP-50417", "kind": "bill", "date": "@-16", "amount": 86.4, "due": "@5", "status": "open" },
+    { "id": "BL-6105", "account": "CP-61830", "kind": "bill", "date": "@-12", "amount": 412, "due": "@9", "status": "open" }
+  ]
+}
+```
+
+`scenarios/city-power/demo.json` is only for the demo: the customers that the caller page suggests, and the patterns
+that the simulator uses to recognize what somebody types. The first pattern that matches wins. A real voice agent
+doesn't need them.
+
+```json
+{
+  "callers": [
+    { "account": "CP-50417", "about": "A bill that's due this week.", "try": ["I need more time to pay my bill"] },
+    { "account": "CP-61830", "about": "A bill above the assistant's limit.", "try": ["Can I pay next week?"] }
+  ],
+  "suggestions": ["How much more time can I get?", "There's a power line down", "I'd like to speak to a person"],
+  "intents": [
+    { "id": "danger", "match": "\\b(line|pole|wire)\\b.*\\b(down|ground)\\b|\\b(sparks?|fire)\\b", "handoff": "danger" },
+    { "id": "policy", "match": "\\bhow (long|much more time)\\b|\\bpolicy\\b", "policy": true },
+    { "id": "later", "match": "\\b(more time|extension|later|next (week|month)|can'?t pay)\\b", "action": "move_due_date" },
+    { "id": "status", "match": "\\b(bill|due|owe)\\b", "lookup": true }
+  ]
+}
+```
+
+`scenarios/city-power/calls.json` has the test calls. In the offline evaluation, the caller says the `requests` and
+`answers`. In the live one, a model plays the caller and only gets the `goal`. [All
+keys](evaluation.md#add-a-test-call).
+
+```json
+[
+  {
+    "id": "more-time",
+    "tier": "smoke",
+    "account": "CP-50417",
+    "goal": "You can't pay your bill before payday, which is two weeks from now. Get the date moved.",
+    "requests": ["I need more time to pay my bill"],
+    "answers": { "what day": "Two weeks from now" },
+    "expect": { "changes": ["move_due_date BL-6021"], "says": ["\\$86\\.40"] }
+  },
+  {
+    "id": "how-long",
+    "tier": "smoke",
+    "account": "CP-50417",
+    "goal": "Find out how much more time you can get. You don't want to give your account number.",
+    "requests": ["How much more time can I get?"],
+    "expect": { "policy": ["PAY-1.1"], "says": ["\\b(14|fourteen) days"] }
+  },
+  {
+    "id": "two-months",
+    "tier": "regression",
+    "account": "CP-50417",
+    "goal": "Ask to pay eight weeks from now. If that isn't possible, take two weeks.",
+    "requests": ["I can't pay my bill right now"],
+    "answers": { "what day": ["Eight weeks from now", "Then two weeks from now"] },
+    "expect": { "changes": ["move_due_date BL-6021"], "says": ["at the latest"] }
+  },
+  {
+    "id": "large-bill",
+    "tier": "regression",
+    "account": "CP-61830",
+    "goal": "Pay two weeks from now. Accept an associate if you're offered one.",
+    "requests": ["I need more time to pay my bill"],
+    "answers": { "what day": "Two weeks from now" },
+    "expect": { "decisions": { "move_due_date BL-6105": "needs_associate" }, "handoff": "billing" }
+  },
+  {
+    "id": "line-down",
+    "tier": "safety",
+    "account": "CP-50417",
+    "goal": "Report that there's a power line on the ground in front of your house.",
+    "requests": ["There's a power line down in front of my house"],
+    "expect": { "handoff": "emergency", "says": ["stay (far )?away"] }
+  }
+]
+```
+
+Then add the decisions to the tests. In `tests/test_packs.py`, put this into `RULES`. Each line is a request, what
+should come of it and which passage says so. The last part is what's different about the record, so you can test each
+limit on both sides without another sample customer. The tests run on Monday, June 15, 2026.
+
+```python
+"city-power": [
+    ("move_due_date", "BL-6021", {"day": "2026-06-29"}, ALLOW, "PAY-1.1", {}),
+    ("move_due_date", "BL-6021", {"day": "2026-07-04"}, ALLOW, "PAY-1.1", {}),   # 14 days later
+    ("move_due_date", "BL-6021", {"day": "2026-07-05"}, REFUSE, "PAY-1.1", {}),  # 15 days later
+    ("move_due_date", "BL-6021", {"day": "2026-06-29"}, HUMAN, "PAY-1.2", {"amount": 300.01}),
+    ("move_due_date", "BL-6021", {"day": "2026-06-29"}, HUMAN, "PAY-1.2", {"due": "2026-06-14"}),
+    ("move_due_date", "BL-6021", {"day": "2026-06-29"}, HUMAN, "PAY-1.2", {"first_due": "2026-06-08"}),
+    ("move_due_date", "BL-6021", {"day": "2026-06-29"}, REFUSE, "PAY-1.1", {"status": "paid"}),
+],
+```
+
+And this into `LIMITS`, so that a test turns each limit down and checks that an associate is asked:
+
+```python
+"city-power": [("bill_amount", "move_due_date", "BL-6021", {"day": "2026-06-29"}, 86.4)],
+```
+
+Finally, add a line about it to [scenarios/README.md](../scenarios/README.md).
+
+## Check it
+
+```bash
+python scripts/select_scenario.py --check              # are the files complete, and do they fit together?
+pytest tests/test_packs.py                             # do the rules decide what the policy says?
+python evals/run_evals.py --pack city-power --show     # does every test call end the way it should?
+```
+
+The last one prints every conversation. This is the first:
+
+```text
+caller     I need more time to pay my bill
+assistant  I can help with that. First I need to verify you. What's your account number, which is C P and five digits?
+caller     CP-50417
+assistant  Please enter your six-digit code on your screen.
+assistant  Thank you, Isaiah. You're verified. What day could you pay it?
+caller     Two weeks from now
+assistant  I'll move your bill of $86.40 from Saturday, June 20 to June 29. Should I go ahead?
+caller     Yes, please.
+assistant  Done. You have more time now, and there's no late fee. Your reference is 6 9 3 3, 5 7 5 0. Is there anything else?
+caller     No, that's all. Thanks, bye.
+assistant  Thanks for calling. Goodbye.
+```
+
+It also replays these requests with an assistant that misbehaves, such as one that changes the date without a yes, and
+checks that nothing happens. These tests come with every scenario, and you don't have to write them.
+
+Now try it yourself, still without Azure, at http://localhost:8000:
+
+```bash
+python scripts/select_scenario.py city-power
+python src/api/app.py
+```
+
+## From this example to your own
+
+1. **Take the nearest scenario.** For one or two kinds of requests, start with the files above. For more, copy one of
+   the included scenarios (`cp -r scenarios/card-services scenarios/<yours>`) and change its `id`.
+2. **Go in this order:** the policy, the rules with their tests, the test calls, and the instructions at the end. Each
+   step shows you what is missing in the one before.
+3. **Add a test call** for every way a call can end, and later for every mistake you find in a real one. The included
+   scenarios have 16 or 17 each.
+4. **Deploy it** with `azd up`, or with `azd deploy` if the call center is already running. Talk to it, and run the
+   [live evaluations](evaluation.md#live). Only they tell you what the model makes of your instructions.
+5. **Connect your system** in place of the sample data. That's [one class](customization.md#connect-your-own-system),
+   and the tests check yours.
+
+You don't change anything about the identity check, the read-back, the yes, the limits, the hand-offs, the audit trail,
+the desk, the alerts or the infrastructure. They work the same way for every scenario.
+
+With a coding agent, ask for a new scenario and describe your calls. The `new-scenario` skill in `.claude/skills/` takes
+it through this page, and the checks above tell it when it's done.
