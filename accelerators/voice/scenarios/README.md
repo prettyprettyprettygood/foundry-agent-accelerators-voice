@@ -149,8 +149,9 @@ general ones. An intent has an `id`, a pattern in `match` and one of the five ke
 | *`tool`* | Use a tool that [you added](../docs/customization.md#add-a-tool). With `"lookup": true` next to it, the simulator finds the caller's record first and passes its number on as `record_id`. |
 | *`details`* | For an *`action`* or a *`tool`*: the words for each value of a parameter, such as `"details": {"reason": {"lost": "\\blost\\b"}}`. With `"details": {"problem": "said"}`, the value is all that the caller says. |
 
-Days, whole numbers and free text work without *`details`*. For a phone number, add one entry for each number that
-somebody can say in the demo.
+The days, whole numbers and free text of an action work without *`details`*. For a phone number, add one entry for each
+number that somebody can say in the demo. A tool gets only what's in *`details`*. The simulator doesn't ask for what is
+missing, so it has to be in the same sentence.
 
 The simulator finds the caller's record by its number, or by words that are in the sentence and in what `summarize`
 says about the record. If it can't tell two records apart, it asks. A day helps only if nothing else does: in "move my
