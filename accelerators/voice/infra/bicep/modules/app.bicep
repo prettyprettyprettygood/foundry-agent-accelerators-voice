@@ -148,7 +148,7 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
         {
           name: 'api'
           image: image.outputs.name
-          resources: { cpu: json('1.0'), memory: '2Gi' } // sized for 20 live calls, see perf/README.md
+          resources: { cpu: json('1.0'), memory: '2Gi' } // sized for 20 live calls, see scripts/perf/README.md
           env: [
             { name: 'AUTH_MODE', value: 'container-apps' }
             { name: 'AZURE_CLIENT_ID', value: identity.properties.clientId }

@@ -252,10 +252,10 @@ start without sign-in.
 - [ ] Both switches on the supervisor page have been tried, and [alerts](operations.md#alerts) reach somebody.
 - [ ] A budget alert is set.
 - [ ] Microsoft Defender for Cloud and Azure Policy are set up the way your organization wants them.
-- [ ] You've done an impact assessment. The [transparency FAQ](../TRANSPARENCY_FAQ.md) is a start.
+- [ ] You've done an impact assessment. The [transparency FAQ](transparency-faq.md) is a start.
 
 [Production readiness](production-readiness.md) has everything that isn't about security. Microsoft's [guidance on
 indirect prompt injection](https://learn.microsoft.com/security/zero-trust/sfi/defend-indirect-prompt-injection)
 explains the attacks that hide in documents.
 
-Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
+Report vulnerabilities as described in [SECURITY.md](../../../SECURITY.md).

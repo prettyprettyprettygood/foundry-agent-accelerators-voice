@@ -6,7 +6,7 @@ import sys
 
 from conftest import ROOT
 
-sys.path.insert(0, str(ROOT / "perf"))
+sys.path.insert(0, str(ROOT / "scripts" / "perf"))
 
 import live_calls  # noqa: E402
 

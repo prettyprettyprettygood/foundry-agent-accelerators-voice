@@ -131,7 +131,7 @@ resource "azurerm_container_app" "api" {
       name = "api"
       # Until azd has deployed the API, a sample that answers on the same port and health address.
       image  = "mcr.microsoft.com/dotnet/samples:aspnetapp"
-      cpu    = 1 # sized for 20 live calls, see perf/README.md
+      cpu    = 1 # sized for 20 live calls, see scripts/perf/README.md
       memory = "2Gi"
 
       liveness_probe {

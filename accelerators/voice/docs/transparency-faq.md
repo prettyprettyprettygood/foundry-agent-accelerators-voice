@@ -19,13 +19,13 @@ You deploy it to your own Azure subscription. The companies, customers and polic
   order, booking an inspection, unlocking an account or locking a card.
 - Prepare what goes beyond its limits, and pass the call to an associate who decides.
 
-The [scenarios](scenarios/README.md) list what the assistant may do in each of the four.
+The [scenarios](../scenarios/README.md) list what the assistant may do in each of the four.
 
 ## Intended uses
 
 - Routine requests that a written policy already decides and that can be put right if something goes wrong, with
-  associates who can take over. [Which calls to start with](docs/design-decisions.md#which-calls-to-start-with) helps
-  you choose.
+  associates who can take over. [Which calls to start with](design-decisions.md#which-calls-to-start-with) helps you
+  choose.
 - A starting point for customers and partners who build a call center in their own subscription, after their own
   evaluation, security review and responsible AI review.
 
@@ -38,8 +38,8 @@ The [scenarios](scenarios/README.md) list what the assistant may do in each of t
 - Recognizing people by their voice, or judging their mood, age or origin. The accelerator does neither.
 - Calling people, for example to sell something or to collect a debt. It only answers calls.
 - Legal, medical or financial advice.
-- Real customer data, before you've gone through the checklists for
-  [security](docs/security.md#before-you-use-real-data) and [privacy](docs/privacy.md#before-real-callers).
+- Real customer data, before you've gone through the checklists for [security](security.md#before-you-use-real-data) and
+  [privacy](privacy.md#before-real-callers).
 
 ## How was it evaluated?
 
@@ -56,7 +56,7 @@ Run it before you rely on the assistant.
 **Speech and fairness: not at all.** The test callers type, so they say nothing about accents, dialects, speech
 impairments or background noise. Whether all groups of callers are served equally well is unknown.
 
-[Evaluation](docs/evaluation.md) explains the measures, and how to test speech.
+[Evaluation](evaluation.md) explains the measures, and how to test speech.
 
 ## Limitations
 
@@ -67,11 +67,10 @@ impairments or background noise. Whether all groups of callers are served equall
 - **It can say something wrong.** Nobody checks a sentence before the caller hears it. The instructions tell the
   assistant to say only what its tools returned, and the audit trail shows what was really decided.
 - **It can be led off the subject.** Microsoft warns that `gpt-realtime-2.1`, the default model, is less likely to
-  refuse role-play, coaching and advice where they aren't appropriate. See [content
-  safety](docs/security.md#content-safety).
+  refuse role-play, coaching and advice where they aren't appropriate. See [content safety](security.md#content-safety).
 - **On the phone, the API can't hear the caller agree** and has to believe the assistant. So risky changes go to an
   associate there.
-- **It speaks English only.** Another language needs [more than a translation](docs/customization.md#other-languages).
+- **It speaks English only.** Another language needs [more than a translation](customization.md#other-languages).
 - **It's only as good as your policy.** If a text is out of date or contradicts another one, callers get wrong answers.
 - **Not everybody can use a voice line.** On the web page, callers can read along and type instead of talking. On the
   phone they can't, so offer another way.
@@ -90,7 +89,7 @@ impairments or background noise. Whether all groups of callers are served equall
   no transcript.
 - Foundry's default safety policy filters what the model hears and says.
 
-[Security](docs/security.md#what-still-depends-on-trust) also says what these don't cover.
+[Security](security.md#what-still-depends-on-trust) also says what these don't cover.
 
 ## Your responsibilities
 

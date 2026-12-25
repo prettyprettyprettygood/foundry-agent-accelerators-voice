@@ -1,11 +1,14 @@
 ---
-name: add-test-call
-description: Turn a call that went wrong, or a new rule, into a test call that runs before every release. Use it when somebody reports that the assistant said or did the wrong thing, didn't pass a caller on, or promised too much, and when an attack or a way to talk it into something has to be tested.
+name: voice-add-test-call
+description: Turn a call to the voice call center that went wrong, or a new rule, into a test call that runs before every release. Use it when somebody reports that the assistant said or did the wrong thing, didn't pass a caller on, or promised too much, and when an attack or a way to talk it into something has to be tested.
 ---
+
+> Work in `accelerators/voice/`: run commands from that folder, and read its `AGENTS.md` first. Paths in the text are
+> relative to it.
 
 # Add a test call
 
-[Add a test call](../../../docs/evaluation.md#add-a-test-call) explains the format. Test calls are in
+[Add a test call](../../../accelerators/voice/docs/evaluation.md#add-a-test-call) explains the format. Test calls are in
 `scenarios/<pack>/calls.json`.
 
 1. **Say in one sentence what should have happened**, and find the passage of the policy that says so. If there is none,

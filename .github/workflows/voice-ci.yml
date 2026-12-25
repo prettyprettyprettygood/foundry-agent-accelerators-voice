@@ -14,21 +14,54 @@ defaults:
     working-directory: accelerators/voice
 
 jobs:
+  # This workflow starts for every pull request, because a check that is required for merging has to report. When nothing
+  # of the call center has changed, the jobs below pass without doing anything.
+  changes:
+    name: Detect voice changes
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.compare.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: compare
+        working-directory: .
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) range="$PR_BASE...$PR_HEAD" ;;
+            push) range="$PUSH_BEFORE..$PUSH_AFTER" ;;
+          esac
+          run=true  # also when there's nothing to compare with: a manual run, a new branch, rewritten history
+          if [ -n "$range" ] && git diff --quiet --no-renames "$range" -- accelerators/voice .devcontainer/voice \
+              '.claude/skills/voice-*' '.github/workflows/voice-*'; then
+            run=false
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
   test:
     name: Voice tests and offline evals (Python ${{ matrix.python-version }})
+    needs: changes
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.14"]
-    services:
-      azurite:  # the storage emulator for tests/test_store.py
-        image: mcr.microsoft.com/azure-storage/azurite:3.38.0
-        ports: ["10002:10002"]
+    # Each step has the condition, and not the job: a skipped job would report without its Python version, and so under
+    # another name than the one that is required.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.run != 'false'
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: needs.changes.outputs.run != 'false'
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -36,16 +69,27 @@ jobs:
             accelerators/voice/requirements-dev.txt
             accelerators/voice/src/api/requirements.txt
       - run: pip install -r requirements-dev.txt
+        if: needs.changes.outputs.run != 'false'
       - run: python -m playwright install --with-deps chromium
+        if: needs.changes.outputs.run != 'false'
+      - name: Start the storage emulator for tests/test_store.py
+        if: needs.changes.outputs.run != 'false'
+        run: docker run -d -p 127.0.0.1:10002:10002 mcr.microsoft.com/azure-storage/azurite:3.38.0
       - run: ruff check .
+        if: needs.changes.outputs.run != 'false'
       - run: python scripts/select_scenario.py --check
+        if: needs.changes.outputs.run != 'false'
       - name: Tests, with the pages in a browser
+        if: needs.changes.outputs.run != 'false'
         run: python -m pytest -q
       - name: Offline eval gate
+        if: needs.changes.outputs.run != 'false'
         run: python evals/run_evals.py
 
   image:
     name: Voice image and test calls
+    needs: changes
+    if: always() && !cancelled() && needs.changes.outputs.run != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -70,6 +114,8 @@ jobs:
 
   bicep:
     name: Voice Bicep build
+    needs: changes
+    if: always() && !cancelled() && needs.changes.outputs.run != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,6 +124,8 @@ jobs:
 
   terraform:
     name: Voice Terraform fmt, validate and test
+    needs: changes
+    if: always() && !cancelled() && needs.changes.outputs.run != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

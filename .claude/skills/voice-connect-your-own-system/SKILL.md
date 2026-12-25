@@ -1,13 +1,16 @@
 ---
-name: connect-your-own-system
-description: Replace the sample customers and records with the company's own system, such as an order system, a CRM, a claims system or a database. Use it when somebody asks how to integrate, connect or go live with real customer data.
+name: voice-connect-your-own-system
+description: Replace the sample customers and records of the voice call center with the company's own system, such as an order system, a CRM, a claims system or a database. Use it when somebody asks how to integrate, connect or go live with real customer data.
 ---
+
+> Work in `accelerators/voice/`: run commands from that folder, and read its `AGENTS.md` first. Paths in the text are
+> relative to it.
 
 # Connect your own system
 
 Customers and records come from one class, `Records` in `src/api/core/records.py`. You write another one with the same
-methods. [Connect your own system](../../../docs/customization.md#connect-your-own-system) says what each has to
-guarantee.
+methods. [Connect your own system](../../../accelerators/voice/docs/customization.md#connect-your-own-system) says what
+each has to guarantee.
 
 1. **Find out how the system works**, and ask for what you can't look up:
    - How does it check who somebody is? The assistant needs a number, and a code that the caller types.
@@ -28,5 +31,5 @@ guarantee.
 6. **Before it's deployed**, `DEMO_MODE` has to be `false`, and the API's identity needs access to the system.
 
 Point out what the person you work for has to decide: how callers [prove who they
-are](../../../docs/production-readiness.md#what-to-replace-and-what-to-keep), and everything else on the [go-live
-checklist](../../../docs/production-readiness.md#go-live-checklist).
+are](../../../accelerators/voice/docs/production-readiness.md#what-to-replace-and-what-to-keep), and everything else on
+the [go-live checklist](../../../accelerators/voice/docs/production-readiness.md#go-live-checklist).

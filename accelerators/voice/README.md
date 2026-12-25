@@ -130,9 +130,10 @@ python scripts/select_scenario.py insurance-claims
 In Azure, [`azd deploy`](docs/customization.md#switch-to-another-scenario) does the rest.
 
 To write your own, follow the [guide](docs/adapt-to-your-scenario.md), which builds a small scenario from the first file
-to the last test. Or open this folder in your coding assistant and use the **new-scenario** skill. The sample records
-stand in for your order system or CRM until you [connect it](docs/customization.md#connect-your-own-system). That takes
-one class, and the assistant, the rules and the pages stay the same.
+to the last test. Or ask your coding assistant for a new scenario: the repository has a skill for that,
+**voice-new-scenario**. The sample records stand in for your order system or CRM until you [connect
+it](docs/customization.md#connect-your-own-system). That takes one class, and the assistant, the rules and the pages stay
+the same.
 
 Each scenario comes with test calls that try to get around its rules, too. They run without Azure in less than a minute,
 or [against the real voice agent](docs/evaluation.md) before you release a change.
@@ -150,9 +151,9 @@ or [against the real voice agent](docs/evaluation.md) before you release a chang
 
 ## Contributing and support
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). This sample is provided as-is under the [MIT
-License](LICENSE) and is not an officially supported Microsoft product.
+See [how to contribute](docs/contributing.md), and [how to report a vulnerability](../../SECURITY.md). This sample is
+provided as-is under the [MIT License](../../LICENSE) and is not an officially supported Microsoft product.
 
 ## Responsible AI
 
-See the [transparency FAQ](TRANSPARENCY_FAQ.md) for intended uses, limits, and how it was evaluated.
+See the [transparency FAQ](docs/transparency-faq.md) for intended uses, limits, and how it was evaluated.

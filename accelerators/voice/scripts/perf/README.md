@@ -4,8 +4,8 @@ Every browser call runs through the API: the caller's microphone sends 50 pieces
 and the assistant's voice comes back the same way. `live_calls.py` measures what that costs.
 
 ```bash
-python perf/live_calls.py                          # 5, 10, 20 and 40 calls for 20 seconds each
-python perf/live_calls.py --calls 20 --seconds 60
+python scripts/perf/live_calls.py                          # 5, 10, 20 and 40 calls for 20 seconds each
+python scripts/perf/live_calls.py --calls 20 --seconds 60
 ```
 
 It needs no Azure account and nothing leaves your machine. The real API, with the official SDK and TLS, runs in a process
@@ -38,7 +38,7 @@ Memory isn't the limit: the API needed about 90 MB without calls and 200 MB with
   60 %. After that, give the container more CPU (`infra/bicep/modules/app.bicep` or `infra/terraform/app.tf`).
 - **Phone calls don't count.** Their audio goes straight to Foundry. The API only answers their tool calls.
 - Foundry has its own limit on connections per resource, shared by all calls. Check it before you raise ours:
-  [Production readiness](../docs/production-readiness.md).
+  [Production readiness](../../docs/production-readiness.md).
 
 This measures our part only. How fast the assistant answers depends on the model and the region: the supervisor page
 shows it for real calls, as "Time to answer".

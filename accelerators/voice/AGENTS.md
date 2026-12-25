@@ -34,7 +34,7 @@ voice agent, so everything but the model runs without Azure.
 | [`src/api/static/`](src/api/static) | The pages, in plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`. |
 | [`infra/`](infra) | The same Azure resources twice, in `bicep/` and `terraform/`. Alerts and the workbook are in `shared/`. |
 | [`scripts/hooks/`](scripts/hooks) | What azd runs before and after a deployment |
-| [`evals/`](evals), [`perf/`](perf) | Test calls, offline and live, attacks on the API, and a measurement of how many calls one replica can carry |
+| [`evals/`](evals), [`scripts/perf/`](scripts/perf) | Test calls, offline and live, attacks on the API, and a measurement of how many calls one replica can carry |
 | [`tests/`](tests) | One file for each subject. `running.py` starts the real app, and `stand_in.py` plays Microsoft's half of a call. |
 | [`docs/`](docs) | [architecture.md](docs/architecture.md) explains how it all works together, [options.md](docs/options.md) lists every setting. The pictures are made by scripts, `docs/diagrams/draw.py` and `scripts/record_media.py`. |
 
@@ -64,7 +64,7 @@ Run the small test first, and everything before you finish.
 | `src/agent/`, `scripts/hooks/` | `pytest -q tests/test_agent_definition.py tests/test_hooks.py` |
 | `src/api/` | the test file of the same name, if there is one, then `pytest -q tests/test_live_calls.py tests/test_access.py` and `python evals/run_evals.py` |
 | `src/api/static/` | `pytest -q tests/test_browser.py` |
-| `infra/`, `azure.yaml`, or a setting | `pytest -q tests/test_repo.py`, then [Bicep and Terraform](CONTRIBUTING.md#before-you-open-a-pull-request) |
+| `infra/`, `azure.yaml`, or a setting | `pytest -q tests/test_repo.py`, then [Bicep and Terraform](docs/contributing.md#before-you-open-a-pull-request) |
 | `docs/`, or code that the docs quote | `pytest -q tests/test_repo.py tests/test_guides.py` |
 
 ## What has to stay true
@@ -89,14 +89,15 @@ Tests check all ten as far as they can. If one fails, look for the mistake in th
 
 ## Common tasks
 
-`.claude/skills/` has instructions for four of these. GitHub Copilot and Claude Code find them by themselves.
+`.claude/skills/` at the root of the repository has instructions for four of these. GitHub Copilot and Claude Code find
+them by themselves.
 
 | Task | Skill | Page |
 |---|---|---|
-| Build a scenario for another business | `new-scenario` | [adapt-to-your-scenario.md](docs/adapt-to-your-scenario.md) |
-| Let the assistant change something else | `add-action` | [Add an action](docs/customization.md#add-an-action) |
-| Use the company's own customer data | `connect-your-own-system` | [Connect your own system](docs/customization.md#connect-your-own-system) |
-| Turn a mistake in a real call into a test | `add-test-call` | [Add a test call](docs/evaluation.md#add-a-test-call) |
+| Build a scenario for another business | `voice-new-scenario` | [adapt-to-your-scenario.md](docs/adapt-to-your-scenario.md) |
+| Let the assistant change something else | `voice-add-action` | [Add an action](docs/customization.md#add-an-action) |
+| Use the company's own customer data | `voice-connect-your-own-system` | [Connect your own system](docs/customization.md#connect-your-own-system) |
+| Turn a mistake in a real call into a test | `voice-add-test-call` | [Add a test call](docs/evaluation.md#add-a-test-call) |
 | Give the assistant another source of information | | [Add a tool](docs/customization.md#add-a-tool) |
 | Change a limit, the policy, the voice or the model | | [customization.md](docs/customization.md) |
 | Find out why something doesn't work | | [troubleshooting.md](docs/troubleshooting.md) |

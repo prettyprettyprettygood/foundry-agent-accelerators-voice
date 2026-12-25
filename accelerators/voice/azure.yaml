@@ -57,7 +57,7 @@ hooks:
     run: scripts/hooks/predown.py
     interactive: true
 
-# `azd pipeline config` copies these settings to your repository, where .github/workflows/azure-dev.yml reads them.
+# `azd pipeline config` copies these settings to your repository, where .github/workflows/voice-deploy.yml reads them.
 pipeline:
   variables:
     - ALERT_EMAIL

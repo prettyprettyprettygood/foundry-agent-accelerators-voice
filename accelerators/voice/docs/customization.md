@@ -21,8 +21,8 @@ need an edit are in [options.md](options.md). For a call center about something 
 | Customers and their records | `src/api/core/records.py` | [Your own system](#connect-your-own-system) |
 | Pages, colors, icon | `src/api/static/` | Plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`, for light and dark. |
 
-If you work with a coding agent, `.claude/skills/` has instructions for the longer tasks. GitHub Copilot and Claude Code
-find them by themselves.
+If you work with a coding agent, `.claude/skills/` at the root of the repository has instructions for the longer tasks.
+GitHub Copilot and Claude Code find them by themselves.
 
 An instruction is a request to the model, and a rule is enforced. Write down in `instructions.md` how the assistant
 should talk. Whatever must never happen belongs in `rules.py`.

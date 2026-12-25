@@ -62,8 +62,8 @@ policy isn't clear enough yet, for an assistant or for a new colleague. Ask the 
 
 ## Write the scenario
 
-You need the development environment from [CONTRIBUTING.md](../CONTRIBUTING.md#setup). All files go into a new folder,
-`scenarios/city-power/`, and its name is the ID of the scenario.
+You need the [development environment](contributing.md#setup). All files go into a new folder, `scenarios/city-power/`,
+and its name is the ID of the scenario.
 
 `scenarios/city-power/pack.json` names everything: the company, the assistant, the records, what can be changed, the
 limits and the queues. The assistant sees only the `fields` that you list for a record. The value of a limit is what
@@ -394,5 +394,5 @@ python src/api/app.py
 You don't change anything about the identity check, the read-back, the yes, the limits, the hand-offs, the audit trail,
 the desk, the alerts or the infrastructure. They work the same way for every scenario.
 
-With a coding agent, ask for a new scenario and describe your calls. The `new-scenario` skill in `.claude/skills/` takes
-it through this page, and the checks above tell it when it's done.
+With a coding agent, ask for a new scenario and describe your calls. The `voice-new-scenario` skill takes it through
+this page, and the checks above tell it when it's done.

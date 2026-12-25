@@ -1,7 +1,7 @@
 """How many live calls one replica can carry, measured on this machine. Nothing leaves it.
 
-    python perf/live_calls.py                         5, 10, 20 and 40 calls for 20 seconds each
-    python perf/live_calls.py --calls 20 --seconds 60
+    python scripts/perf/live_calls.py                         5, 10, 20 and 40 calls for 20 seconds each
+    python scripts/perf/live_calls.py --calls 20 --seconds 60
 
 The API runs in a process of its own. On one side are callers whose microphone is always on, as it is on the page. On
 the other side is a voice agent that never stops talking, which is more than a real one does. Each step shows how much
@@ -30,7 +30,7 @@ from pathlib import Path
 
 import aiohttp
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src" / "api"), str(ROOT / "tests")]
 
 FRAME, FRAME_SECONDS = bytes(960), 0.02      # what a microphone sends at a time

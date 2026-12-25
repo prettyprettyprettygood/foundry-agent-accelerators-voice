@@ -22,8 +22,11 @@ import voice_agent  # noqa: E402
 BY_AZD = {"AZURE_ENV_NAME", "AZURE_LOCATION", "AZURE_PRINCIPAL_ID", "AZURE_PRINCIPAL_TYPE",
           "SERVICE_API_RESOURCE_EXISTS"}
 BY_HOOKS = {"VOICE_MODEL", "TELEPHONY_CONNECTION"}  # used for the assistant only, so the infrastructure never sees them
-PAGES = sorted(path for path in ROOT.rglob("*.md") if not {".azure", "node_modules"} & set(path.parts)
-               and not any(part.startswith(("venv", ".venv")) for part in path.relative_to(ROOT).parts))
+REPOSITORY = ROOT.parents[1]  # what GitHub, coding agents and Codespaces look for is only found there
+DEPLOY = REPOSITORY / ".github/workflows/voice-deploy.yml"
+SKILLS = sorted(REPOSITORY.glob(".claude/skills/voice-*/SKILL.md"))
+PAGES = SKILLS + sorted(path for path in ROOT.rglob("*.md") if not {".azure", "node_modules"} & set(path.parts)
+                        and not any(part.startswith(("venv", ".venv")) for part in path.relative_to(ROOT).parts))
 
 
 def text(name: str) -> str:
@@ -104,7 +107,7 @@ def test_a_pipeline_deploys_with_the_same_settings():
     """azd copies the ones that azure.yaml lists to the repository, and the workflow hands them back to azd."""
     settings = {re.match(r"\$\{(\w+)", value)[1] for value in options().values()} - BY_AZD | BY_HOOKS
     listed = yaml.safe_load(text("azure.yaml"))["pipeline"]["variables"]
-    given = yaml.safe_load(text(".github/workflows/azure-dev.yml"))["jobs"]["deploy"]["env"]
+    given = yaml.safe_load(DEPLOY.read_text(encoding="utf-8"))["jobs"]["deploy"]["env"]
     assert sorted(settings) == listed
     assert not [name for name in settings if given.get(name) != f"${{{{ vars.{name} }}}}"]
 
@@ -134,7 +137,7 @@ def anchors(page: Path) -> set[str]:
     return {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
 
 
-@pytest.mark.parametrize("page", PAGES, ids=lambda page: str(page.relative_to(ROOT)))
+@pytest.mark.parametrize("page", PAGES, ids=lambda page: str(page.relative_to(REPOSITORY)))
 def test_links_lead_somewhere(page):
     prose = re.sub(r"^ *```.*?^ *```", "", page.read_text(encoding="utf-8"), flags=re.M | re.S)
     found = re.findall(r"\]\(([^)\s]+)\)", prose) + re.findall(r'(?:src|href|srcset)="([^"]+)"', prose)
@@ -143,7 +146,7 @@ def test_links_lead_somewhere(page):
             continue
         file, _, anchor = link.partition("#")
         target = (page.parent / file).resolve() if file else page
-        assert target.exists() and target.is_relative_to(ROOT), link  # people copy this folder without the others
+        assert target.exists() and target.is_relative_to(REPOSITORY), link
         assert not anchor or target.suffix != ".md" or anchor in anchors(target), link
 
 
@@ -183,19 +186,19 @@ def test_pictures_show_what_the_script_draws(name, theme):
 
 
 def test_code_mentions_pages_that_exist():
-    for path in [*sources("src", "scripts", "infra", "evals", "scenarios"), ROOT / "azure.yaml"]:
+    for path in [*sources("src", "scripts", "infra", "evals", "scenarios"), ROOT / "azure.yaml", DEPLOY]:
         for name, _, anchor in re.findall(r"\b(docs/[\w-]+\.md)(#([\w-]+))?", path.read_text(encoding="utf-8")):
-            assert (ROOT / name).exists(), f"{path.relative_to(ROOT)} mentions {name}"
-            assert not anchor or anchor in anchors(ROOT / name), f"{path.relative_to(ROOT)} mentions {name}#{anchor}"
+            assert (ROOT / name).exists(), f"{path} mentions {name}"
+            assert not anchor or anchor in anchors(ROOT / name), f"{path} mentions {name}#{anchor}"
 
 
 def test_coding_agents_find_every_skill():
-    """They skip a skill without a word if they can't read its first lines."""
-    listed = re.findall(r"\| `([\w-]+)` \| \[", text("AGENTS.md"))
-    assert sorted(listed) == sorted(path.parent.name for path in ROOT.glob(".claude/skills/*/SKILL.md"))
-    for name in listed:
-        about = yaml.safe_load(text(f".claude/skills/{name}/SKILL.md").split("---\n")[1])
-        assert about["name"] == name and 0 < len(about["description"]) <= 1024
+    """They skip a skill without a word if they can't read its first lines, and choose one by its description."""
+    assert sorted(re.findall(r"\| `([\w-]+)` \| \[", text("AGENTS.md"))) == [page.parent.name for page in SKILLS]
+    for page in SKILLS:
+        about = yaml.safe_load(page.read_text(encoding="utf-8").split("---\n")[1])
+        assert about["name"] == page.parent.name and len(about["description"]) <= 1024
+        assert "voice" in about["description"], "other accelerators have skills in the same folder"
 
 
 @pytest.mark.parametrize("pack", PACKS)

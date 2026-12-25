@@ -8,7 +8,7 @@ agent, and the answer varies a little from run to run.
 
 ## Run them
 
-Set up the development environment as described in [CONTRIBUTING.md](../CONTRIBUTING.md#setup). Then, from this folder:
+Set up the [development environment](contributing.md#setup). Then, from `accelerators/voice`:
 
 ```bash
 python evals/run_evals.py                               # offline: all scenarios, about 20 seconds
@@ -152,6 +152,6 @@ Nothing replaces a few calls by people who talk like your customers.
 
 ## In CI
 
-In the accelerators' repository, `.github/workflows/voice-ci.yml` runs the tests and the offline evaluation for every
-pull request. In your own repository, the [deployment pipeline](deployment.md#deploy-from-a-pipeline) runs both before it
-deploys. Then it makes the smoke calls to the agent that it has just deployed, and fails if one of them does.
+[`voice-ci.yml`](../../../.github/workflows/voice-ci.yml) runs the tests and the offline evaluation for every pull
+request that changes this accelerator. The [deployment pipeline](deployment.md#deploy-from-a-pipeline) runs both again
+before it deploys. Then it makes the smoke calls to the agent that it has just deployed, and fails if one of them does.

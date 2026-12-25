@@ -7,8 +7,7 @@
     "ghcr.io/devcontainers/features/terraform:1": {},
     "ghcr.io/devcontainers/features/docker-in-docker:4": {}
   },
-  // The first command matters only if the whole repository is open, and not just this folder.
-  "postCreateCommand": "cd accelerators/voice 2>/dev/null; pip install -r requirements-dev.txt && python -m playwright install --with-deps chromium && azd extension install azure.ai.agents --version 1.5.0",
+  "postCreateCommand": "cd accelerators/voice && pip install -r requirements-dev.txt && python -m playwright install --with-deps chromium && azd extension install azure.ai.agents --version 1.5.0",
   "forwardPorts": [8000],
   "portsAttributes": { "8000": { "label": "Call center" } },
   "customizations": {

@@ -113,7 +113,7 @@ Nobody has deployed this version to Azure yet. This is what was checked, and how
 | Storage | The tests also run against Azurite, Microsoft's storage emulator |
 | Alerts and workbook | Every query ran in the Kusto emulator, with made-up telemetry |
 | Pipeline | Checked with a linter, and its steps tried one by one without Azure |
-| Dev container | Built on a Mac, and every check in the [contribution guide](../CONTRIBUTING.md) run in it. Not tried in a codespace |
+| Dev container | Built on a Mac, and every check in the [contribution guide](contributing.md) run in it. Not tried in a codespace |
 
 Only a real deployment can show whether Azure accepts the templates, how the assistant sounds, how well it follows its
 instructions, how long callers wait for an answer, and whether phone calls work. Expect to fix something the first time.
@@ -184,42 +184,54 @@ Microsoft Graph resources](https://learn.microsoft.com/graph/templates/bicep/lim
 
 ## Deploy from a pipeline
 
-`.github/workflows/azure-dev.yml` tests the accelerator, deploys it and lets the assistant take a few calls. GitHub only
-runs workflows from the root of a repository, so copy this folder into a repository of its own first.
+[`voice-deploy.yml`](../../../.github/workflows/voice-deploy.yml) tests the accelerator, deploys it and lets the
+assistant take a few calls. It does nothing until you have set it up in your copy of the repository, once. With Bicep:
 
-Set it up once, with Bicep:
-
-1. Run `azd up` from your computer.
-2. Give the app registration that this created to the pipeline. The pipeline then doesn't need permission to register
-   applications:
+1. Run `azd up` from your computer. Then give the app registration that this created to the pipeline, so that the
+   pipeline doesn't need permission to register applications:
 
    ```bash
    azd env set EXISTING_ENTRA_CLIENT_ID "$(azd env get-value ENTRA_CLIENT_ID)"
    ```
 
-3. Run `azd pipeline config`. You need admin rights on the repository. It creates an identity for the pipeline, gives it
-   **Contributor** and **User Access Administrator** on the subscription, and stores your settings as variables of the
-   repository. There's no secret: GitHub signs in with a federated credential.
-4. Let the pipeline make test calls. In the Microsoft Entra admin center, open **App registrations** and the pipeline's
-   registration (`azd pipeline config` prints its name, which starts with `az-dev-`). Under **API permissions**, add
-   **Call center (contoso-calls)** > **Application permissions** > **Supervisor**, and grant admin consent.
+2. Run `azd pipeline config`. You need admin rights on the repository. azd creates an identity for the pipeline, gives
+   it **Contributor** and **User Access Administrator** on the subscription, and stores your settings as variables of
+   the repository. There's no secret: GitHub signs in with a federated credential. Say no when azd offers to add
+   `azure-dev.yml`, because `voice-deploy.yml` takes its place, and use the subjects that it detects.
+3. In the settings of the repository, create an
+   [environment](https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+   with the name `voice`, and let only the branch `main` deploy to it. If someone should approve each deployment, add
+   them as a reviewer here. In a private repository, environments need a paid GitHub plan, and reviewers need GitHub
+   Enterprise.
+4. In the [Microsoft Entra admin center](https://entra.microsoft.com), open **App registrations** and the one for the
+   pipeline. azd printed its name, which starts with `az-dev-`.
 
-From then on, a push to `main` that changes the accelerator deploys it. Change settings in the repository, under
-**Settings** > **Secrets and variables** > **Actions** > **Variables**. The scenario is the one in `scenarios/ACTIVE`.
+   - Let the environment sign in. Under **Certificates & secrets** > **Federated credentials**, open the credential for
+     `main` and copy its subject. Then select **Add credential** > **Other issuer**. The issuer is
+     `https://token.actions.githubusercontent.com`. For the subject, take the one you copied and replace
+     `ref:refs/heads/main` at the end with `environment:voice`.
+   - Let the pipeline make test calls. Under **API permissions**, add **Call center (contoso-calls)** > **Application
+     permissions** > **Supervisor**, and grant admin consent.
 
-If someone should approve each deployment, add `environment: production` to the job, protect that
-[environment](https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) in
-the settings of the repository, and add a [federated
-credential](https://learn.microsoft.com/entra/workload-id/workload-identity-federation-create-trust) for the environment
-to the pipeline's registration. `azd pipeline config` only creates credentials for branches and pull requests.
+5. Under **Settings** > **Secrets and variables** > **Actions** > **Variables**, where azd put your settings, add
+   `VOICE_DEPLOY_ENABLED` with the value `true`. Then start **Voice deploy** on the **Actions** page.
+
+From then on, a push to `main` that changes the accelerator deploys it. A change to its docs doesn't. To change a
+setting, change its variable. The scenario is the one in `scenarios/ACTIVE`.
+
+GitHub writes the settings into the log, with the subscription, the address for alerts and the phone numbers. Everybody
+can read the logs of a public repository, so deploy from a private one.
+
+If another accelerator deploys from the same repository, move the variables of this one to its environment, except for
+`VOICE_DEPLOY_ENABLED`. GitHub reads that one before it opens the environment.
 
 With Terraform, some steps are different:
 
 - Store the state [in Azure](#bicep-or-terraform) first. `azd pipeline config` insists on it.
-- Skip step 2, because Terraform would delete the registration that it created. Either start with [your own
-  registration](security.md#your-own-app-registration), or give the pipeline's identity the Microsoft Graph permissions
-  `Application.ReadWrite.OwnedBy`, `Application.Read.All` and `AppRoleAssignment.ReadWrite.All`. The last one lets it
-  give any application any permission, so your administrators may say no.
+- Don't pass on the registration in step 1, because Terraform would delete the one that it created. Either start with
+  [your own registration](security.md#your-own-app-registration), or give the pipeline's identity the Microsoft Graph
+  permissions `Application.ReadWrite.OwnedBy`, `Application.Read.All` and `AppRoleAssignment.ReadWrite.All`. The last
+  one lets it give any application any permission, so your administrators may say no.
 - Add a step with `hashicorp/setup-terraform` to the workflow, and `ARM_USE_OIDC: "true"`, `ARM_CLIENT_ID` and
   `ARM_TENANT_ID` to the job's `env`.
 

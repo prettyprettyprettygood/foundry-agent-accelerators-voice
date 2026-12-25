@@ -1,17 +1,21 @@
 ---
-name: new-scenario
-description: Build a new scenario, a folder in scenarios/, so that the call center answers for another business or another kind of call. Use it when somebody wants to adapt the accelerator to their company or industry, add a use case, or turn a written policy into rules. To change a scenario that exists, follow docs/customization.md.
+name: voice-new-scenario
+description: Build a new scenario for the voice call center, a folder in accelerators/voice/scenarios/, so that it answers for another business or another kind of call. Use it when somebody wants to adapt the voice accelerator to their company or industry, add a use case, or turn a written policy into rules. To change a scenario that exists, follow accelerators/voice/docs/customization.md.
 ---
+
+> Work in `accelerators/voice/`: run commands from that folder, and read its `AGENTS.md` first. Paths in the text are
+> relative to it.
 
 # New scenario
 
-[The guide](../../../docs/adapt-to-your-scenario.md) builds a small scenario from the first file to the last test. Read
-it before you start. [scenarios/README.md](../../../scenarios/README.md) explains every file and key.
+[The guide](../../../accelerators/voice/docs/adapt-to-your-scenario.md) builds a small scenario from the first file to
+the last test. Read it before you start. [scenarios/README.md](../../../accelerators/voice/scenarios/README.md) explains
+every file and key.
 
 ## 1. Settle who decides what
 
-Check first whether the calls [fit](../../../docs/adapt-to-your-scenario.md#is-this-a-fit), and say so if they don't.
-Then fill in one row for each thing that callers want:
+Check first whether the calls [fit](../../../accelerators/voice/docs/adapt-to-your-scenario.md#is-this-a-fit), and say
+so if they don't. Then fill in one row for each thing that callers want:
 
 | Callers want | The assistant may | An associate decides | Policy says no |
 |---|---|---|---|
@@ -34,9 +38,9 @@ this order, because each step shows what is missing in the one before:
 2. `pack.json`.
 3. `rules.py`, together with its rows in `RULES` and `LIMITS` in `tests/test_packs.py`. Test each limit on both sides.
 4. `records.json`, with a sample customer for each kind of decision. All names are made up.
-5. `calls.json`, with a [test call](../../../docs/evaluation.md#add-a-test-call) for each cell of the table. Add callers
-   who get the code wrong, say no to the read-back, ask for a person, want something that isn't your business, and try
-   to talk the assistant into more than it may do.
+5. `calls.json`, with a [test call](../../../accelerators/voice/docs/evaluation.md#add-a-test-call) for each cell of the
+   table. Add callers who get the code wrong, say no to the read-back, ask for a person, want something that isn't your
+   business, and try to talk the assistant into more than it may do.
 6. `instructions.md`. Keep it short. It says how to talk and which tool to use. It doesn't repeat the policy, because
    the assistant looks that up.
 7. `demo.json`, and a `README.md` like the ones in the other folders. The tests read its tables under "Customers" and
@@ -57,4 +61,4 @@ Read every conversation that the last command prints, as a caller would hear it.
 `python scripts/select_scenario.py <id>`, start `python src/api/app.py`, and make one call yourself.
 
 Say at the end what you assumed, and that nobody has talked to the real model yet. That takes a deployment and [live
-evaluations](../../../docs/evaluation.md#live).
+evaluations](../../../accelerators/voice/docs/evaluation.md#live).

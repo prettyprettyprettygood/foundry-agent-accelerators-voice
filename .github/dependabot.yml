@@ -25,5 +25,5 @@ updates:
       - /accelerators/voice/infra/terraform
     schedule: { interval: weekly }
   - package-ecosystem: devcontainers
-    directory: /accelerators/voice
+    directory: /
     schedule: { interval: weekly }

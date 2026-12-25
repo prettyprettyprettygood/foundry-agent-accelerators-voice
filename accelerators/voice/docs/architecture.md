@@ -150,7 +150,7 @@ kinds of events as Foundry and calls the same tools, so only the model and the s
 ## Why there is one replica
 
 Who is on the line, what was said, and which desks are open is in the memory of the process. That keeps the design
-small, and one replica handled [100 web calls at once](../perf/README.md) in a load test. The price is that an update
+small, and one replica handled [100 web calls at once](../scripts/perf/README.md) in a load test. The price is that an update
 ends the web calls of that moment. Phone calls carry on, because their state is in storage.
 
 [More than one replica](production-readiness.md#more-than-one-replica) explains what has to change if you need a second

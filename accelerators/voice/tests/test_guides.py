@@ -50,7 +50,7 @@ def test_the_tool_in_the_guide_works(monkeypatch, make_center):
 def test_the_scenario_in_the_guide_works(tmp_path):
     for name in ("evals", "scenarios", "scripts", "src", "tests"):
         shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy(ROOT / "pytest.ini", tmp_path)
+    shutil.copy(ROOT / "pyproject.toml", tmp_path)
 
     page = (ROOT / "docs" / ADAPT).read_text(encoding="utf-8")
     for path, text in re.findall(r"^`(scenarios/city-power/\S+)`.*?^```\w+\n(.*?)^```", page, re.M | re.S):

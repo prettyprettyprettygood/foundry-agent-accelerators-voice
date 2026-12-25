@@ -56,7 +56,7 @@ Azure Front Door, or a proxy of your own, can keep out bots and limit requests. 
 
 ## More than one replica
 
-One replica took 100 web calls with less than half a processor core in our [load test](../perf/README.md), and phone
+One replica took 100 web calls with less than half a processor core in our [load test](../scripts/perf/README.md), and phone
 calls hardly need it, because their audio goes straight to Foundry. So load is rarely the reason for a second one. The
 other reason is that a restart ends the web calls of that moment.
 

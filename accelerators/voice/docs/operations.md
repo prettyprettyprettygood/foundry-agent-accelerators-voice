@@ -257,7 +257,7 @@ agent gets a new version with the old content.
 | 100 new voice connections a minute | [Foundry's quota](https://learn.microsoft.com/azure/ai-services/speech-service/speech-services-quotas-and-limits), shared by all voice agents in the Foundry resource | Callers lose the assistant at the start of the call |
 | 60 minutes for each call | Foundry | The session ends |
 
-One replica with 1 vCPU used 14 % of a processor core with 20 calls in our [load test](../perf/README.md), so there's
+One replica with 1 vCPU used 14 % of a processor core with 20 calls in our [load test](../scripts/perf/README.md), so there's
 room to raise `MAX_LIVE_CALLS`. Raise it in steps, and watch the container app's CPU. More replicas need a change in the
 code first: [Production readiness](production-readiness.md) says which.
 

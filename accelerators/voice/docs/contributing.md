@@ -4,7 +4,7 @@ Fixes, new scenarios and clearer docs are welcome.
 
 ## Setup
 
-You need Python 3.11 or later. Run everything from this folder.
+You need Python 3.11 or later. Run everything from `accelerators/voice`.
 
 ```bash
 python -m venv .venv
@@ -13,14 +13,14 @@ pip install -r requirements-dev.txt
 python -m playwright install chromium    # the browser for the tests of the pages
 ```
 
-Or use the [dev container](.devcontainer/devcontainer.json). It has all of this, and also azd, the Azure CLI, Bicep,
-Terraform and Docker.
+Or use the [dev container](../../../.devcontainer/voice/devcontainer.json). It has all of this, and also azd, the Azure
+CLI, Bicep, Terraform and Docker.
 
 `python src/api/app.py` starts the call center at <http://localhost:8000>. A script plays the assistant, so you don't
 need Azure. Restart it to see a change.
 
-[AGENTS.md](AGENTS.md) says which file does what, and which rules every change has to respect. It was written for coding
-agents, but it's just as useful for people. [Architecture](docs/architecture.md) explains how the parts work together.
+[AGENTS.md](../AGENTS.md) says which file does what, and which rules every change has to respect. It was written for
+coding agents, but it's just as useful for people. [Architecture](architecture.md) explains how the parts work together.
 
 ## Before you open a pull request
 
@@ -58,8 +58,8 @@ CI runs the same checks, and skips no tests.
 ## Rules
 
 - Test what you fix. If the assistant or a rule did something wrong, that's a [test
-  call](docs/evaluation.md#add-a-test-call). For everything else it's a test in `tests/`.
-- Change Bicep and Terraform together, and describe new settings in [options.md](docs/options.md).
+  call](evaluation.md#add-a-test-call). For everything else it's a test in `tests/`.
+- Change Bicep and Terraform together, and describe new settings in [options.md](options.md).
 - Use made-up customers. Never commit secrets, real conversations, `.azure/` or Terraform state.
 - If you change how something works, change the page that explains it, too.
 
@@ -67,4 +67,4 @@ Coding agents are welcome, and the same rules apply to them.
 
 ## Code of conduct
 
-This project follows the [Microsoft Open Source Code of Conduct](CODE_OF_CONDUCT.md).
+This project follows the [Microsoft Open Source Code of Conduct](../../../CODE_OF_CONDUCT.md).
