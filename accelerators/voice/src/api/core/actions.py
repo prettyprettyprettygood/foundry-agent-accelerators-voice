@@ -170,10 +170,10 @@ class Actions:
             raise Refusal("read_back_first", proposal["read_back"],
                           "The caller hasn't heard all of this. Say it word for word, then wait for their answer.")
         raise Refusal("not_confirmed", "Just to be sure, should I go ahead?",
-                      "Ask that and wait. The caller can also press Confirm on their screen.")
+                      "Ask that and wait. The caller can also answer with the button on their screen.")
 
     def confirm_on_screen(self, call_id: str, proposal_id: str) -> dict:
-        """The caller read the request and pressed Confirm. The model isn't involved."""
+        """The caller read the request and pressed the button to agree. The model isn't involved."""
         call, proposal = self._calls.get(call_id), self.get(call_id, proposal_id)
         if proposal["status"] == "executed":
             return self._done(proposal)

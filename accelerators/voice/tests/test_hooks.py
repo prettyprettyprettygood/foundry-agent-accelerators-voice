@@ -110,7 +110,7 @@ def test_without_a_token_the_page_still_has_to_answer(monkeypatch, capsys):
     ({}, "none yet"),
     ({"TELEPHONY_PROVIDER": "twilio", "TELEPHONY_IDENTIFIER": "+14255550100"}, "+14255550100"),
     ({"TELEPHONY_PROVIDER": "acs",
-      "TELEPHONY_IDENTIFIER": "28:orgid:aaaaaaaa-0000-0000-0000-000000000000"}, "one more step"),
+      "TELEPHONY_IDENTIFIER": "28:orgid:aaaaaaaa-0000-0000-0000-000000000000"}, "Teams resource account"),
 ])
 def test_the_last_message_says_what_the_phone_line_needs(phone, says):
     values = {**DEPLOYED, **phone, "TELEPHONY_CONNECTION": "phone"}

@@ -1,52 +1,266 @@
-# Run with Azure AI Voice Live
+# Deployment
 
-The default quickstart is a local application. This guide connects it to an **existing** Azure AI
-Services or Microsoft Foundry resource; it does not provision infrastructure or expose the application
-on a network. Check the [Voice Live supported models and regions](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live)
-before choosing a resource. Azure usage may incur charges.
+This guide takes you from a clone to a call center in your Azure subscription, and back to nothing. You can try the
+whole app [on your own machine](../README.md#run-it-locally) first, without Azure.
 
-## Configure and run
+Run every command from `accelerators/voice`, the folder with `azure.yaml`.
 
-Install Azure CLI and Node.js 24+. Sign in to an account with the resource's Voice Live data-plane
-permission (see [Voice Live authentication](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live-how-to#authentication)).
-The local server acquires an Entra token through Azure CLI; no browser token or API key is required.
+## Before you start
 
-From `accelerators/voice`:
+| You need | Why |
+|---|---|
+| An Azure subscription where you're **Owner**, or **Contributor** together with **User Access Administrator** or **Role Based Access Control Administrator** | The deployment creates resources and gives their identities access to each other. |
+| Permission to register applications in Microsoft Entra ID | People sign in to the call center with an app registration that the deployment creates. In most tenants every member may do this. If yours doesn't allow it, ask for the **Cloud Application Administrator** role or [bring a registration](security.md#your-own-app-registration). |
+| [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) (`azd`) 1.37.0 or later | It runs the deployment. The first time, it offers to install the `azure.ai.agents` extension, 1.2.0 or later. If you have an older one, run `azd extension upgrade azure.ai.agents`. |
+| Python 3.11 or later | The deployment runs a few Python scripts. They don't need any packages. |
 
-```sh
-az login
-npm ci
-export VOICE_LIVE_ENDPOINT=https://YOUR-RESOURCE.services.ai.azure.com
-export VOICE_LIVE_MODEL=gpt-realtime
-npm start
+You don't need Docker, because Azure builds the image. You need the Azure CLI and Terraform only for the [Terraform
+flavor](#bicep-or-terraform).
+
+## Regions
+
+azd suggests `eastus2`. These 17 regions offer Foundry voice agents together with the model that the accelerator uses:
+
+| Model | Regions |
+|---|---|
+| `gpt-realtime-2.1` | `australiaeast`, `canadacentral`, `canadaeast`, `centralus`, `eastus`, `eastus2`, `francecentral`, `japaneast`, `northcentralus`, `southeastasia`, `southindia`, `swedencentral`, `uksouth` |
+| `gpt-realtime-2.1-datazone` | `southcentralus`, `westcentralus`, `westus`, `westus3` |
+
+The deployment picks the model that the region has. Your data is stored in the region, but speech can be processed
+somewhere else: [where speech is processed](privacy.md#where-speech-is-processed) explains it, including a setup that
+stays in the EU.
+
+Microsoft adds regions over time. Compare the lists for [voice
+agents](https://learn.microsoft.com/azure/foundry/agents/concepts/limits-quotas-regions#supported-regions) and for
+[models](https://learn.microsoft.com/azure/ai-services/speech-service/regions?tabs=voice-live), then add a region to
+`infra/bicep/main.bicep`, to `infra/terraform/variables.tf` and to this table. A test keeps the three lists equal.
+
+## Deploy
+
+```bash
+azd auth login
+azd env new contoso-calls
+azd up
 ```
 
-Use the base resource endpoint, not a project URL. A `cognitiveservices.azure.com` resource endpoint
-also works. `VOICE_LIVE_MODEL` identifies a Voice Live model supported by your resource and region.
-The relay uses the `2025-10-01` API. If both voice settings are unset, only simulation is offered.
-Optional settings: `PORT` (default `8780`) and `VOICE_DB` (default `voice-demo.sqlite`).
+`contoso-calls` is the name of your environment. It becomes part of the resource names and can have up to 40 characters.
+azd asks for a subscription and a region, and then:
 
-## Verify the live path
+1. writes the definition of the assistant from the active scenario and your settings,
+2. creates the resources in a new resource group, `rg-contoso-calls`,
+3. builds the image of the API in Azure Container Registry, with only the active scenario in it,
+4. starts the API, and creates the voice agent that calls its tools,
+5. waits until the new version answers, checks that the API turns away a made-up sign-in, and prints the addresses.
 
-1. Open the caller console and the associate desk. Use headphones to avoid feedback.
-2. Select **Start live voice**, allow microphone access, and ask “Where is N S one zero four two?”
-   Expect a grounded shipment estimate and `SHIP-01` in the policy evidence panel.
-3. Interrupt a longer answer. Verify pending audio stops and your next turn is heard.
-4. Ask for a person. Verify no ticket appears until you select **Talk to an associate**.
-5. Claim the ticket, enable/unmute both microphones, and verify audio in both directions. Resolve the
-   ticket and verify the microphones stop. Do not use real order IDs or share personal information.
+You can run `azd up` again at any time. Provisioning doesn't change which version of the API is running, only the
+deployment step does.
 
-If the connection fails, check the CLI tenant, resource permissions, model and region. The caller can
-still request an associate or restart in simulation. If microphone permission fails, use the loopback
-URL exactly as shown, check browser permissions, and retry.
+Two choices can't be changed later: the region, and how many copies Azure Storage keeps (`STORAGE_SKU`). For everything
+else, see [options](options.md).
 
-## Teardown and production boundary
+## Check that it works
 
-Stop with Ctrl+C. To clear demo metadata, delete only the configured SQLite file once the app is
-stopped. No resources are created by this guide.
+Open the first address that azd printed and sign in. The sample customers of the retail scenario are ready:
 
-Do not publish the local relay or use it for live customers. A production version needs authenticated
-agent and caller identities, managed identity, TLS, an authorized system of record, durable session and
-queue ownership, measured capacity, and agreed retention/consent policies. Public phone numbers and
-PSTN/ACD are not included; integrate a supported telephony platform and validate its transfer and
-fallback behavior before using it.
+1. Under **Call as a sample customer**, pick Casey Jensen.
+2. Choose **Start call** and allow the microphone, or choose **Type instead**.
+3. Say "Cancel my helmet order". Give the account number that the page shows, and type the code on the keypad.
+4. Listen to what Ava reads back, and say yes.
+5. Open `/desk` in a second window. In the call, ask for a person, then choose **Take this call** at the desk. You're
+   now talking to yourself.
+6. Open `/supervisor` to see the call, what was decided and why.
+
+`azd env get-value API_URL` prints the address again.
+
+You can use all three pages because the deployment made you a supervisor, and supervisors can do everything that
+associates can. To check the model as well, let a script make a few calls:
+
+```bash
+pip install -r requirements-dev.txt
+python evals/run_evals.py --live --tier smoke
+```
+
+These calls use the real model, so they cost money. They put the sample data back before each call, which overwrites
+what you changed by hand. [Evaluation](evaluation.md) explains the results.
+
+### Let colleagues in
+
+Everyone in your tenant can make calls. The desk and the supervisor page need a role:
+
+1. In the [Microsoft Entra admin center](https://entra.microsoft.com), open **Enterprise applications** and find **Call
+   center (contoso-calls)**.
+2. Open **Users and groups**, add your colleagues, and give them the role **Associate** or **Supervisor**.
+3. Ask them to sign out and in again. A role only counts from the next sign-in.
+
+[Assigning a group](https://learn.microsoft.com/entra/identity/enterprise-apps/assign-user-or-group-access-portal) needs
+Microsoft Entra ID P1 or P2.
+
+### Connect a phone number
+
+The voice agent can also answer a phone number, through Twilio or Teams Phone. [telephony.md](telephony.md) has the
+steps.
+
+## What has been tested
+
+Nobody has deployed this version to Azure yet. This is what was checked, and how:
+
+| Part | How it was checked |
+|---|---|
+| API, pages and rules | Automated tests, some of them in a browser, against the simulator and against a local stand-in for Foundry that speaks its protocol |
+| Container image | Built and run on Linux, with up to 100 calls at once |
+| Bicep and Terraform | Both compile. Evaluated without Azure, they give the same resources and settings |
+| Definition of the assistant | Accepted by the checks in azd's own extension, for every scenario |
+| Storage | The tests also run against Azurite, Microsoft's storage emulator |
+| Alerts and workbook | Every query ran in the Kusto emulator, with made-up telemetry |
+| Pipeline | Checked with a linter, and its steps tried one by one without Azure |
+
+Only a real deployment can show whether Azure accepts the templates, how the assistant sounds, how well it follows its
+instructions, how long callers wait for an answer, and whether phone calls work. Expect to fix something the first time.
+
+## Use an existing resource group
+
+```bash
+azd env set EXISTING_RESOURCE_GROUP rg-shared
+```
+
+Set it before the first `azd up` of an environment. If you set it later, the deployment doesn't move anything; it
+creates a second set of resources. The group itself is left as it is, and several environments can share it.
+
+With Bicep you still need the permissions on the subscription, because that's where the deployment is recorded. Also,
+[`azd down` deletes nothing](#take-it-down) in a group that you brought.
+
+## Bicep or Terraform
+
+Bicep is the default. To use Terraform, switch before the first `azd up` of an environment:
+
+```bash
+python scripts/select_iac.py terraform
+az login
+azd up
+```
+
+Terraform needs its own sign-in, which it takes from the Azure CLI, and version 1.6 or later. azd calls its [support for
+Terraform](https://learn.microsoft.com/azure/developer/azure-developer-cli/use-terraform-for-azd) a beta feature.
+
+Both flavors create the same resources with the same settings. Don't switch an environment that's already deployed: each
+flavor only knows what it created itself. Terraform would stop because resources already exist, and Bicep would create a
+second set.
+
+Terraform keeps its state on your computer, in `.azure/<environment>/infra`. To share it with colleagues or a pipeline,
+store it in Azure before the first `azd up`:
+
+1. Create a storage account with a blob container for the state.
+2. Add an empty `backend "azurerm" {}` block to the `terraform` block in `infra/terraform/providers.tf`.
+3. Create `infra/terraform/provider.conf.json`:
+
+   ```json
+   {
+     "resource_group_name": "${RS_RESOURCE_GROUP}",
+     "storage_account_name": "${RS_STORAGE_ACCOUNT}",
+     "container_name": "${RS_CONTAINER_NAME}",
+     "key": "${AZURE_ENV_NAME}.tfstate"
+   }
+   ```
+
+4. Set the three values with `azd env set`, for example `azd env set RS_CONTAINER_NAME tfstate`.
+
+## Check your changes before you deploy
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+python evals/run_evals.py
+python scripts/select_scenario.py --check
+az bicep build --file infra/bicep/main.bicep --stdout > /dev/null
+```
+
+None of these needs Azure. The browser tests are skipped until you run `playwright install chromium`, and the storage
+tests until [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) is running. For Terraform,
+run `terraform init -backend=false` and `terraform test` in `infra/terraform`.
+
+`azd provision --preview` shows what Bicep would change, except for the app registration: previews [don't cover
+Microsoft Graph resources](https://learn.microsoft.com/graph/templates/bicep/limitations).
+
+## Deploy from a pipeline
+
+`.github/workflows/azure-dev.yml` tests the accelerator, deploys it and lets the assistant take a few calls. GitHub only
+runs workflows from the root of a repository, so copy this folder into a repository of its own first.
+
+Set it up once, with Bicep:
+
+1. Run `azd up` from your computer.
+2. Give the app registration that this created to the pipeline. The pipeline then doesn't need permission to register
+   applications:
+
+   ```bash
+   azd env set EXISTING_ENTRA_CLIENT_ID "$(azd env get-value ENTRA_CLIENT_ID)"
+   ```
+
+3. Run `azd pipeline config`. You need admin rights on the repository. It creates an identity for the pipeline, gives it
+   **Contributor** and **User Access Administrator** on the subscription, and stores your settings as variables of the
+   repository. There's no secret: GitHub signs in with a federated credential.
+4. Let the pipeline make test calls. In the Microsoft Entra admin center, open **App registrations** and the pipeline's
+   registration (`azd pipeline config` prints its name, which starts with `az-dev-`). Under **API permissions**, add
+   **Call center (contoso-calls)** > **Application permissions** > **Supervisor**, and grant admin consent.
+
+From then on, a push to `main` that changes the accelerator deploys it. Change settings in the repository, under
+**Settings** > **Secrets and variables** > **Actions** > **Variables**. The scenario is the one in `scenarios/ACTIVE`.
+
+If someone should approve each deployment, add `environment: production` to the job, protect that
+[environment](https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) in
+the settings of the repository, and add a [federated
+credential](https://learn.microsoft.com/entra/workload-id/workload-identity-federation-create-trust) for the environment
+to the pipeline's registration. `azd pipeline config` only creates credentials for branches and pull requests.
+
+With Terraform, some steps are different:
+
+- Store the state [in Azure](#bicep-or-terraform) first. `azd pipeline config` insists on it.
+- Skip step 2, because Terraform would delete the registration that it created. Either start with [your own
+  registration](security.md#your-own-app-registration), or give the pipeline's identity the Microsoft Graph permissions
+  `Application.ReadWrite.OwnedBy`, `Application.Read.All` and `AppRoleAssignment.ReadWrite.All`. The last one lets it
+  give any application any permission, so your administrators may say no.
+- Add a step with `hashicorp/setup-terraform` to the workflow, and `ARM_USE_OIDC: "true"`, `ARM_CLIENT_ID` and
+  `ARM_TENANT_ID` to the job's `env`.
+
+## More than one environment
+
+```bash
+azd env new contoso-calls-test
+azd up
+azd env select contoso-calls
+```
+
+Each environment has its own resources, app registration, settings and data. A second one is the place to try a change
+with the real model. The scenario and the choice between Bicep and Terraform are files in your working copy, so they
+apply to whichever environment you deploy next.
+
+To continue on another computer, create an environment with the same name, subscription and region, run `azd env
+refresh`, and set your options again. A team can share them with [remote
+environments](https://learn.microsoft.com/azure/developer/azure-developer-cli/remote-environments-support).
+
+## Take it down
+
+```bash
+azd down --purge
+```
+
+This deletes the resource group with everything in it, including calls and audit trails. Without `--purge`, the name of
+the Foundry resource stays [blocked for 48
+hours](https://learn.microsoft.com/azure/ai-services/recover-purge-resources), and the next `azd up` under the same name
+fails.
+
+First, a script asks whether to delete the voice agent and disconnect its phone number. Say yes: an agent that outlives
+its project can block the next deployment under the same name. This happens right away, before azd asks about the rest.
+If nobody is there to answer, set `AZD_CONFIRM_FOUNDRY_CLEANUP` to the name of the environment.
+
+What stays:
+
+| What | When | How to delete it |
+|---|---|---|
+| The app registration | Bicep | `azd down` prints the command. If you keep it, the next deployment of the environment uses it again. |
+| All Azure resources | Bicep with `EXISTING_RESOURCE_GROUP` | azd only deletes groups that it created. Filter the group by the tag `azd-env-name` with the name of your environment, and delete what you find. |
+| Settings at the phone provider | Twilio or Teams Phone | [Disconnect a line](telephony.md#disconnect-a-line) |
+
+Terraform deletes everything that it created, in an existing group too.
+
+If you deploy the environment again, azd asks for the region. Choose the same one, or you get other resource names.

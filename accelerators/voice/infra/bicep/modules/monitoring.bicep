@@ -30,7 +30,7 @@ resource workbook 'Microsoft.Insights/workbooks@2023-06-01' = {
     displayName: 'Call center operations (${name})'
     category: 'workbook'
     sourceId: appi.id
-    // Shared with Terraform (infra/terraform/monitoring.tf) so both IaC flavors deploy the same workbook.
+    // Shared with Terraform (infra/terraform/main.tf) so both IaC flavors deploy the same workbook.
     serializedData: string(loadJsonContent('../../shared/workbook.json'))
   }
 }

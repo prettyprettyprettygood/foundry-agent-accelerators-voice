@@ -89,7 +89,7 @@ def wait(check: Any, seconds: float, pause: float = 10) -> str:
 def next_steps(values: Mapping[str, str], url: str, scenario: str) -> str:
     line = voice_agent.phone_line(values)
     phone = {None: "none yet: docs/telephony.md", voice_agent.TWILIO: line and line["identifier"],
-             voice_agent.TEAMS_PHONE: "Teams Phone needs one more step the first time: docs/telephony.md"}
+             voice_agent.TEAMS_PHONE: "the number of your Teams resource account (docs/telephony.md)"}
     return f"""
 The call center is running: {scenario}
 

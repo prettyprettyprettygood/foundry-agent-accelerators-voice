@@ -1,0 +1,254 @@
+# Security
+
+The assistant talks to the caller, but it doesn't decide anything. Every fact it gives and every change it makes goes
+through the API, which checks who is calling, what policy allows, and whether the caller agreed. If a caller talks the
+assistant into something, the API still says no.
+
+This covers what the assistant does. What it says is another matter, so read [what still depends on
+trust](#what-still-depends-on-trust) before real callers use it. The [last section](#before-you-use-real-data) lists
+what to decide and to add.
+
+## Who can do what
+
+| Who | What they can do | How they prove who they are |
+|---|---|---|
+| A caller | Ask about policy, and ask for a person | In the browser, by signing in to your tenant, unless you [open the page to everyone](#a-caller-page-for-the-public). On the phone, not at all. |
+| A verified caller | Hear about their own account, and agree to changes in it | With an account number and a six-digit code that they type on a keypad |
+| The assistant | Use eight tools, only for calls that are going on | With a Microsoft Entra token of your Foundry project |
+| An associate | See the tickets of all callers who need a person, with their records. For a ticket they took: talk to the caller, approve what the assistant prepared, and make changes that policy allows | With a Microsoft Entra account that has the app role **Associate** |
+| A supervisor | Everything an associate can. Also: see all calls, read along, take over, make exceptions, change limits, and switch the assistant off | With the app role **Supervisor** |
+
+The API checks the role on every request. `tests/test_access.py` goes through the list of all routes, so a new route
+without a check fails the tests.
+
+### How long a role lasts
+
+Container Apps reads the roles when somebody signs in, and a sign-in lasts eight hours. If you take a role away, it
+stops working within those eight hours. A page that is open at that moment notices up to 15 minutes later, or at the end
+of the call that an associate is on.
+
+For a shorter time, change `timeToExpiration` in `infra/bicep/modules/app.bicep` or in `infra/terraform/app.tf`. There's
+no switch that locks out one person immediately.
+
+## How each connection signs in
+
+There's no password, key or client secret in the code, in the API's settings or in the azd environment.
+
+| Connection | Signs in as | What it may do |
+|---|---|---|
+| Browser → API | The person, through [Container Apps sign-in](https://learn.microsoft.com/azure/container-apps/authentication) | What their app role allows |
+| Container Apps sign-in → Microsoft Entra ID | The API's managed identity, as a [federated credential](https://learn.microsoft.com/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity) of the app registration | Take the place of a client secret |
+| API → voice agent | The API's managed identity | **Foundry Agent Consumer** on the project: talk to agents, but not read, change or create them |
+| Voice agent → the API's tools | The managed identity of the Foundry project | Call `/mcp`. The API checks signature, tenant and audience of the token, and accepts no other identity, not even from your own tenant |
+| API → Table Storage | The API's managed identity | **Storage Table Data Contributor** |
+| API → Container Registry | The API's managed identity | **AcrPull** |
+| API and Foundry → Application Insights | Their managed identities | **Monitoring Metrics Publisher** |
+| azd → Foundry | You, or your pipeline | **Foundry User**, to create the voice agent |
+| Twilio or Teams Phone → Foundry | A connection in your Foundry project | Twilio's auth token is stored there. The API never gets it. |
+
+Keys are switched off for Foundry, Storage, Log Analytics and Application Insights, and so is the registry's admin user.
+The API's settings do contain the connection string of Application Insights, but without a token it's only an address.
+
+## What stops a wrong or manipulated assistant
+
+| If the assistant tries to | This happens |
+|---|---|
+| look up an account before the caller is verified | It gets nothing. It doesn't even learn whether the account exists. |
+| find out the caller's code | It can't. In the browser the code goes from the keypad to the API. On the phone, Foundry keeps the digits secret and fills them in when it calls our tool. If a caller in the browser says the code out loud, the API ignores it. |
+| guess a code | There are three attempts for a call and five for an account, which is then locked for 30 minutes. An attempt counts before the code is checked, so many at once don't help. |
+| read another customer's data | A call belongs to one account. For any other account the answer is that the record can't be found. |
+| do something that policy doesn't allow | Rules in code decide, with the current record. They run when the change is proposed, and again when it's made. |
+| say that the caller agreed when they didn't | In the browser, the API compares what was read back with what the caller answered. Only a clear yes after the whole sentence counts, or the button on the page. |
+| make the same change twice | A request is carried out once, however often it's confirmed. |
+| use another call | Every tool needs the call's reference, which is long and random. The API stores only its hash. |
+| carry on after a supervisor switched it off | The switch applies to the very next change, even if it has already been read back. |
+
+`evals/attacks.py` tries 23 such tricks against every request in the test calls, and [evaluation](evaluation.md)
+explains how to add your own. The [walkthrough](call-walkthrough.md) links each rule to its code and its test.
+
+## What still depends on trust
+
+**What the assistant says.** Nobody checks a sentence before the caller hears it, and speech can't be taken back. The
+instructions tell the assistant to say only what a tool returned, and the [live evaluations](evaluation.md) measure how
+well the model follows them. If it says something wrong anyway, the audit trail shows what was really decided and done.
+
+**A yes on the phone.** The API can't hear phone calls, so it has to believe the assistant when it reports a yes. That's
+why the scenarios send risky requests from the phone to an associate. You decide which ones: [what is different on the
+phone](telephony.md#what-is-different-on-the-phone).
+
+**An associate's word.** An associate can verify a caller without a code, for example with questions. They have to write
+down how, and the audit trail keeps it, but nobody checks it.
+
+**Administrators in Azure.** Anyone with data access to the storage account can read and change everything in it,
+including the audit trail. Keep that list short. If you have to prove that nobody touched the trail, copy it to
+[immutable storage](https://learn.microsoft.com/azure/storage/blobs/immutable-storage-overview).
+
+## Content safety
+
+Foundry applies its [default safety
+policy](https://learn.microsoft.com/azure/foundry/guardrails/default-safety-policies) to the model. It blocks hate,
+violence, sexual content and self-harm from medium severity, detects attempts to break the model's rules in what the
+caller says, and looks for protected material in the answers. The accelerator doesn't change it.
+
+You may want a stricter or looser one. A claims line hears about injuries, for example. Also, attacks hidden in
+documents are not detected by default. Turn that on if your records can contain text from outsiders, because the
+assistant reads the records.
+
+[Guardrails for agents](https://learn.microsoft.com/azure/foundry/guardrails/how-to-create-guardrails) are in preview.
+To use one:
+
+1. Create it in the Foundry portal. You need the **Foundry Account Owner** role.
+2. Add it to `definitionOverlay` in `src/agent/voice-agent.yaml`, with its full resource ID:
+
+   ```yaml
+   definitionOverlay:
+     rai_config:
+       rai_policy_name: /subscriptions/<subscription ID>/resourceGroups/<group>/providers/Microsoft.CognitiveServices/accounts/<Foundry resource>/raiPolicies/<guardrail>
+   ```
+
+3. Run `azd deploy`.
+
+Don't assign it in the portal only. Each deployment creates a new version of the agent from this file, and the new
+version would come without it.
+
+A guardrail can check an answer before the caller hears it, which takes time, or while it's already being spoken.
+[Microsoft's page about both ways](https://learn.microsoft.com/azure/foundry/openai/concepts/content-streaming) helps
+you choose.
+
+## Sign-in
+
+The deployment creates one app registration, **Call center (contoso-calls)**, with the name of your environment.
+Everyone in your tenant can sign in and make calls. [The desk and the supervisor page need a
+role](deployment.md#let-colleagues-in).
+
+To let only a pilot group call, or to ask staff for multifactor authentication, use a [Conditional
+Access](https://learn.microsoft.com/entra/identity/conditional-access/overview) policy for this application. It applies
+to people and leaves the assistant's tools alone. The setting **Assignment required** on the enterprise application is
+different: it also applies to services, so the assistant's tools stop working until the managed identity of the Foundry
+project has [a role
+there](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-assign-app-role-managed-identity).
+
+Whoever deploys becomes a supervisor. If developers shouldn't be, delete the resource `deployer` in
+`infra/bicep/modules/registration.bicep` or in `infra/terraform/registration.tf`, and remove the role that they already
+have.
+
+### Your own app registration
+
+Use your own if you can't register applications, or if your organization manages them centrally.
+
+1. Create a registration for accounts in your organization only, with these settings:
+
+   | Page in the Microsoft Entra admin center | Setting | Why |
+   |---|---|---|
+   | **Expose an API** | Application ID URI `api://<client ID>` | The assistant's tokens are issued for this address. |
+   | **Expose an API** | A scope `access_as_user`, and the client application `04b07795-8ddb-461a-bbee-02f9e1bf7b46` authorized for it | The client is azd and the Azure CLI. It lets the [live evaluations](evaluation.md) sign in as you. |
+   | **App roles** | `Associate` and `Supervisor`, for users, groups and applications | They open the desk and the supervisor page. |
+   | **Authentication** | **ID tokens** switched on | Container Apps signs people in with them. |
+   | **Manifest** | `requestedAccessTokenVersion` set to `2` | Container Apps checks this version. |
+
+2. Give it to azd and deploy:
+
+   ```bash
+   azd env set EXISTING_ENTRA_CLIENT_ID <client ID>
+   azd up
+   ```
+
+3. Two settings need values that only exist now. Add them to the registration:
+
+   | Page | Setting | Value |
+   |---|---|---|
+   | **Authentication** | Redirect URI for the platform **Web** | `azd env get-value SIGN_IN_REDIRECT_URI` |
+   | **Certificates & secrets** > **Federated credentials** | Issuer `https://login.microsoftonline.com/<tenant ID>/v2.0`, audience `api://AzureADTokenExchange`, and this subject | `azd env get-value API_IDENTITY_PRINCIPAL_ID` |
+
+4. [Give people their roles](deployment.md#let-colleagues-in), starting with yourself.
+
+The registration needs an enterprise application (a service principal) in your tenant. The admin center creates it by
+itself, the command line doesn't. `infra/bicep/modules/registration.bicep` has all settings, in case you want to
+compare.
+
+### A caller page for the public
+
+```bash
+azd env set CALLER_ACCESS public
+azd env set DEMO_MODE false
+azd up
+```
+
+Now anyone who has the address can call without signing in. Leave `DEMO_MODE` on only for a public demo: it shows
+everybody the sample customers and their codes.
+
+You pay for what strangers say. The API allows two calls at a time from one address, 60 new calls per minute in total,
+and `MAX_LIVE_CALLS` at the same time, each for up to `MAX_AI_MINUTES`. With the default values, that can be 20 calls at
+once, day and night. A stranger can also ask for a person and fill the queue of your associates. And whoever knows an
+account number can lock that account for 30 minutes with five wrong codes. During that time, its owner gets an associate
+instead of the assistant.
+
+So add these first:
+
+- something that keeps bots out, such as a check before the call starts, or [Azure Front
+  Door](https://learn.microsoft.com/azure/web-application-firewall/afds/waf-front-door-policy-configure-bot-protection)
+  with bot protection and rate limits. [What changes behind a proxy](production-readiness.md#behind-a-proxy),
+- a [budget with an alert](https://learn.microsoft.com/azure/cost-management-billing/costs/tutorial-acm-create-budgets),
+- lower values for `MAX_LIVE_CALLS` and `MAX_AI_MINUTES`, until you know what you need,
+- the privacy notice that your callers have to see.
+
+If your customers already have an account on your website, let them sign in instead. Container Apps works with any
+[OpenID Connect provider](https://learn.microsoft.com/azure/container-apps/authentication#identity-providers). Then read
+its claims in `src/api/core/auth.py`, which only knows Microsoft Entra ID.
+
+## Network
+
+Every resource has a public address and accepts only the identities above, over HTTPS. The API has to be reachable
+because callers, associates and the voice agent's tool calls come from outside.
+
+There's no option for private networking. Foundry doesn't support [Twilio or Teams
+Phone](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels) in a project whose
+resource isn't reachable from the internet. Storage is a good first candidate for a [private
+endpoint](https://learn.microsoft.com/azure/storage/common/storage-private-endpoints). For that, the Container Apps
+environment has to be created in your own virtual network; [it can't be moved into one
+later](https://learn.microsoft.com/azure/container-apps/networking). If you want the tools to be private too, start with
+[Microsoft's options for tools behind a virtual
+network](https://learn.microsoft.com/azure/foundry/agents/how-to/tools/toolbox-network-isolation).
+
+Other websites can't use the sign-in of somebody who is visiting them. The API accepts changes and live connections only
+from its own pages, which also may not be embedded elsewhere and only load their own scripts. Requests are limited in
+size, live connections in how many messages they may send, and an unexpected error gives the caller an ID instead of
+details.
+
+## Data
+
+[Privacy](privacy.md) lists what is stored, where, for how long, and who can see it. The sample customers are made up.
+
+## On your machine
+
+`python src/api/app.py` has no sign-in, so everybody who reaches it can use every page. By default only your own
+computer can. Don't set `HOST` to another address in a network that you share. In Container Apps, the API refuses to
+start without sign-in.
+
+## Before you use real data
+
+| Threat | What's there | What you decide |
+|---|---|---|
+| Somebody pretends to be a customer | Account number and code, few attempts, and the same answer whatever was wrong | Whether a six-digit code is enough for what callers can do, how customers get and change it, and what happens to those who don't have one |
+| A caller manipulates the assistant | Rules, consent and limits in code | Which attacks fit your business. Add them to the test calls and [run them against the real model](evaluation.md) after every change |
+| "I never agreed to that" | The audit trail names who agreed, with the sentence that was read back and the answer | How long to keep it, and whether it has to be unchangeable |
+| Personal data turns up where it shouldn't | No codes and no conversations in logs, and no stored transcripts by default | Who can open [traces and logs](privacy.md), in which region, and for how long |
+| Bots, a rush of calls, or an outage | Limits, people who take over, callbacks and six alerts | Your Foundry quota, your opening hours, and how many associates are there |
+| Somebody has more rights than they need | Two roles, and a narrow role for each identity | Who gives out roles, and how you notice when somebody changes jobs |
+
+- [ ] `DEMO_MODE` is `false`, and records come from [your own system](customization.md#connect-your-own-system).
+- [ ] Groups have the roles, not single people, and staff need multifactor authentication.
+- [ ] Only the people who need it have access to the storage account, the Foundry project and the logs.
+- [ ] The guardrail fits your callers. Detection of attacks in documents is on if outsiders can write into your records.
+- [ ] The live evaluations pass, with your own attacks added, and you repeat them after every change to the model, the
+      instructions or the policy.
+- [ ] Both switches on the supervisor page have been tried, and [alerts](operations.md#alerts) reach somebody.
+- [ ] A budget alert is set.
+- [ ] Microsoft Defender for Cloud and Azure Policy are set up the way your organization wants them.
+- [ ] You've done an impact assessment. The [transparency FAQ](../TRANSPARENCY_FAQ.md) is a start.
+
+[Production readiness](production-readiness.md) has everything that isn't about security. Microsoft's [guidance on
+indirect prompt injection](https://learn.microsoft.com/security/zero-trust/sfi/defend-indirect-prompt-injection)
+explains the attacks that hide in documents.
+
+Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
