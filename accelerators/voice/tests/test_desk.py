@@ -97,6 +97,22 @@ def test_an_associate_may_approve_what_policy_leaves_to_people(center):
     assert completed["detail"]["exception"] is False
 
 
+@pytest.mark.parametrize("channel, setting", [
+    ("phone", {}), ("browser", {"ai_actions": False}), ("browser", {"modes": {"change_address": "assist"}})])
+def test_what_the_assistant_may_not_finish_waits_for_an_approval(center, channel, setting):
+    """The rules allow it, so nothing about it is final: the desk has to offer the approval."""
+    if setting:
+        center.engine.settings.change("Sam", setting)
+    caller = center.verified_call("AW-31556", "615839", channel=channel)
+    caller.tool("propose_action", action="change_address", record_id="SO-48377", details={"saved_address": "cabin"})
+    ticket = caller.tool("request_handoff", reason="policy_review", summary="Another address.")["ticket"]
+    center.desk.claim(ticket, KIM)
+    waiting = center.desk.brief(ticket)["proposals"][0]
+    assert (waiting["status"], waiting["final"], waiting["facts"]) == ("needs_associate", False, {"address": "cabin"})
+    center.desk.approve(ticket, KIM, waiting["id"], "")
+    assert caller.record("48377")["ship_to"] == "cabin"
+
+
 def test_an_associate_can_act_for_the_caller(center):
     caller, ticket = handed_off(center)
     center.desk.claim(ticket, KIM)

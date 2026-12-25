@@ -7,7 +7,7 @@ policy or a limit may have changed in between.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -64,8 +64,8 @@ class Actions:
         reason = self._held_back(call, action, decision)
         if reason is None:
             return decision
-        return Decision(HUMAN, reason, "I can't finish that myself, but an associate can.", decision.policy,
-                        self._pack.default_queue, decision.facts)
+        return replace(decision, outcome=HUMAN, reason=reason, queue=self._pack.default_queue,
+                       say="I can't finish that myself, but an associate can.")
 
     def _held_back(self, call: dict, action: str, decision: Decision) -> str | None:
         settings = self._settings.current()
