@@ -11,14 +11,12 @@ import base64
 import json
 import time
 import urllib.error
-import urllib.request
 from collections.abc import Mapping
 from typing import Any
 
 import voice_agent
-from _common import NoToken, env, log, stop, token
+from _common import ARM, NoToken, env, fetch, log, stop, token
 
-ARM = "https://management.azure.com"
 STARTING, ANSWERING = 300, 600  # seconds. New role assignments can take minutes to work.
 
 
@@ -86,11 +84,6 @@ def wait(check: Any, seconds: float, pause: float = 10) -> str:
             log(f"waiting: {problem}")
             told = problem
         time.sleep(pause)
-
-
-def fetch(url: str, headers: Mapping[str, str] | None = None) -> Any:
-    with urllib.request.urlopen(urllib.request.Request(url, headers=dict(headers or {})), timeout=30) as response:
-        return json.load(response)
 
 
 def next_steps(values: Mapping[str, str], url: str, scenario: str) -> str:

@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from types import SimpleNamespace
 from urllib.error import HTTPError
 
@@ -134,3 +138,111 @@ def test_down_says_when_the_resources_stay(monkeypatch, capsys, flavor, group, m
     predown.main()
     assert ("stays in rg-shared" in (said := capsys.readouterr().out)) == mentioned
     assert ("azd-env-name=dev" in said) == mentioned
+
+
+PROJECT = "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/ai-dev/projects/proj-dev"
+AGENTS = "/api/projects/proj-dev/agents"
+NUMBER = f"{AGENTS}/ava/telephony/bindings/b1"
+
+
+class Answers(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.answer({
+            f"{PROJECT}?api-version=2026-09-01": {"tags": {"azd-env-name": "dev"}},
+            f"{AGENTS}?api-version=v1&limit=100&kind=voice": {"data": [{"name": "ava"}, {"name": "emma"}]},
+            f"{AGENTS}/ava/telephony/bindings?api-version=v1&limit=100": {"data": [{"id": "b1", "phone_number": "+1"}]},
+            f"{AGENTS}/emma/telephony/bindings?api-version=v1&limit=100": {"data": []},
+            f"{NUMBER}?api-version=v1": {"id": "b1"},
+        }.get(self.path))
+
+    def do_DELETE(self) -> None:
+        path, version = self.path.split("?")[0], self.headers.get("If-Match")
+        if path == NUMBER and version != '"7"' or path in self.server.refuses:
+            return self.answer(None)
+        self.server.deleted.append(path.removeprefix(f"{AGENTS}/"))
+        self.answer({})
+
+    def answer(self, body: dict | None) -> None:
+        service = predown.ARM if self.path.startswith("/subscriptions") else predown.FOUNDRY
+        known = self.headers["Authorization"] == f"Bearer for {service}/.default"
+        self.send_response(401 if not known else 404 if body is None else 200)
+        self.send_header("ETag", '"7"')
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+@pytest.fixture
+def foundry(monkeypatch) -> Iterator[ThreadingHTTPServer]:
+    """Azure and Foundry as azd down finds them: a project with two voice agents, one of them with a phone number."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Answers)
+    server.deleted, server.refuses = [], set()
+    real, base = _common.call, f"http://127.0.0.1:{server.server_port}"
+
+    def call(url, headers=None, method="GET"):
+        for service in (predown.ARM, "https://ai-dev.services.ai.azure.com"):
+            url = url.replace(service, base)
+        return real(url, headers, method)
+
+    monkeypatch.setattr(_common, "call", call)
+    monkeypatch.setattr(predown, "call", call)
+    monkeypatch.setattr(predown, "token", lambda scope, tenant: f"for {scope}")
+    monkeypatch.setattr(voice_agent, "write", lambda values, allow_missing: None)
+    monkeypatch.delenv("AZD_CONFIRM_FOUNDRY_CLEANUP", raising=False)
+    Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def down(monkeypatch, answer: str | None = None, flavor: str = "bicep", **values: str) -> None:
+    """`answer` is what somebody types when the hook asks. Without one, nobody is there to ask."""
+    asked = iter([] if answer is None else [answer])
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: answer is not None))
+    monkeypatch.setattr("builtins.input", lambda question: next(asked))
+    monkeypatch.setattr(select_iac, "active", lambda: flavor)
+    monkeypatch.setattr(predown, "env", lambda: {"AZURE_ENV_NAME": "dev", "AZURE_AI_PROJECT_ID": PROJECT, **values})
+    predown.main()
+
+
+EVERYTHING = ["ava/telephony/bindings/b1", "ava", "emma"]
+
+
+@pytest.mark.parametrize("more", [{}, {"flavor": "terraform", "EXISTING_RESOURCE_GROUP": "rg-shared"}])
+def test_down_takes_the_assistants_out_of_foundry_first(monkeypatch, capsys, foundry, more):
+    down(monkeypatch, "y", **more)
+    assert foundry.deleted == EVERYTHING
+    assert "disconnected +1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("answer", "values"), [
+    ("", {}), ("n", {}), (None, {}),
+    ("y", {"AZURE_ENV_NAME": "another"}),  # the project's tag says it belongs to dev
+    ("y", {"AZURE_AI_PROJECT_ID": ""}), ("y", {"AZURE_AI_PROJECT_ID": PROJECT + "2"}),
+    ("y", {"EXISTING_RESOURCE_GROUP": "rg-shared"}),  # with Bicep, azd down deletes nothing there
+])
+def test_down_leaves_the_assistants_alone(monkeypatch, capsys, foundry, answer, values):
+    down(monkeypatch, answer, **values)
+    assert foundry.deleted == []
+    assert "couldn't" not in capsys.readouterr().out
+
+
+def test_a_script_can_agree_beforehand(monkeypatch, foundry):
+    monkeypatch.setenv("AZD_CONFIRM_FOUNDRY_CLEANUP", "another")
+    down(monkeypatch)
+    assert foundry.deleted == []
+    monkeypatch.setenv("AZD_CONFIRM_FOUNDRY_CLEANUP", "dev")
+    down(monkeypatch)
+    assert foundry.deleted == EVERYTHING
+
+
+def test_an_assistant_that_cannot_be_deleted_does_not_stop_azd_down(monkeypatch, capsys, foundry):
+    foundry.refuses = {NUMBER}
+    down(monkeypatch, "y")
+    assert foundry.deleted == ["emma"]
+    assert "couldn't delete ava" in capsys.readouterr().out
+    monkeypatch.setattr(predown, "token", lambda scope, tenant: "not valid")
+    down(monkeypatch, "y")
+    assert "couldn't look for assistants in Foundry: HTTP Error 401" in capsys.readouterr().out

@@ -55,6 +55,7 @@ hooks:
     interactive: true
   predown:
     run: scripts/hooks/predown.py
+    interactive: true
 
 # `azd pipeline config` copies these settings to your repository, where .github/workflows/azure-dev.yml reads them.
 pipeline:
