@@ -192,7 +192,7 @@ def _person(user: User) -> dict[str, Any]:
 def desk_setup(here: Here, user: Associate) -> dict[str, Any]:
     meta = here.engine.pack.meta
     return {"user": _person(user), "company": meta["company"], "assistant": meta["assistant"],
-            "account": meta["account"], "resolutions": RESOLUTIONS,
+            "time_zone": meta["timeZone"], "account": meta["account"], "resolutions": RESOLUTIONS,
             "queues": {name: spec["label"] for name, spec in meta["queues"].items()}, "demo": here.config.demo,
             "actions": {name: {"label": spec["label"], "params": spec.get("params", {})}
                         for name, spec in meta["actions"].items()}}

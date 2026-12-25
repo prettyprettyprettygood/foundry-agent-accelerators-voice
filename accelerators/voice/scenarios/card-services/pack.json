@@ -4,6 +4,7 @@
   "industry": "Banking",
   "summary": "Lost cards, charges you don't agree with, late fees and card status for a retail bank.",
   "company": "Woodgrove Bank",
+  "timeZone": "America/Los_Angeles",
   "assistant": "Brian",
   "agentName": "woodgrove-cards-voice",
   "greeting": "Hi, this is Brian, the Woodgrove Bank virtual assistant for cards. I can lock or replace a card, look into a charge, or help with a fee. What can I do for you?",

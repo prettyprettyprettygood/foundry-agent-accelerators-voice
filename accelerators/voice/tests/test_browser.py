@@ -165,6 +165,22 @@ async def test_people_take_over_and_finish_the_job(browser, scheme):
         await expect(supervisor.locator("#calls")).to_contain_text("Kim Akers")
 
 
+async def test_the_desk_counts_days_where_the_company_is(browser):
+    """This associate's day starts almost 24 hours before the company's."""
+    async with (running(scenario="insurance-claims") as center,
+                someone(browser, KIM, timezone_id="Pacific/Kiritimati") as desk):
+        caller = await center.call()
+        await caller.hears()
+        await caller.verify("CI-30418", "274936")
+        await caller.says("I'd like to speak to a person")
+        await desk.goto(f"{center.base}/desk")
+        await desk.locator(".ticket").click()
+        await desk.get_by_role("button", name="Take this call").click()
+        await desk.locator("#records details", has_text="VH-5512").locator("summary").click()
+        await desk.get_by_role("button", name="Open a claim").click()
+        await expect(desk.get_by_label("Happened on")).to_have_attribute("max", str(center.engine.pack.today()))
+
+
 async def test_a_restart_ends_the_call_but_not_the_work(browser):
     store, offline = MemoryStore(), "ERR_CONNECTION"
     async with (someone(browser) as caller, someone(browser, KIM, expected=offline) as kim,

@@ -4,6 +4,7 @@
   "industry": "Insurance",
   "summary": "New claims, claim status, inspections and rental cars for a car insurer.",
   "company": "Contoso Insurance",
+  "timeZone": "America/Los_Angeles",
   "assistant": "Emma",
   "agentName": "contoso-insurance-voice",
   "greeting": "Hi, this is Emma, the Contoso Insurance virtual assistant. If anyone is hurt, please hang up and call your emergency number first. Otherwise, I can open a claim, check on one, or book an inspection. How can I help?",

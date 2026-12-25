@@ -1,11 +1,12 @@
 """Loads a scenario pack: everything that ties the accelerator to one business, in one folder.
 
-    pack.json        company, greeting, identifiers, records, actions, queues, limits, voice
+    pack.json        company, time zone, greeting, identifiers, records, actions, queues, limits, voice
     instructions.md  persona and call flow (shared guardrails live in src/agent/base_instructions.md)
     rules.py         what the API allows: evaluate, read_back, apply, summarize
     knowledge/*.md   policy the assistant may quote
     records.json     synthetic callers and records
     demo.json        sample callers and the simulator's intents
+    calls.json       test calls; only evals/ reads them
 """
 
 from __future__ import annotations
@@ -16,10 +17,12 @@ import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
+from functools import cache
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from zoneinfo import ZoneInfo, available_timezones
 
 import jsonschema
 
@@ -54,6 +57,7 @@ _KEYS = {  # what an entry must have, and what it may have
 _VOICE = {"name", "language", "phrases"}
 _CHECKS = ("type", "enum", "format", "pattern", "maxLength", "minimum", "maximum")
 _FORMATS = jsonschema.Draft202012Validator.FORMAT_CHECKER
+_time_zones = cache(available_timezones)  # finding them means opening hundreds of files
 
 
 class PackError(ValueError):
@@ -68,7 +72,7 @@ class Pack:
     rules: ModuleType
     knowledge: Knowledge
     demo: dict
-    today: Callable[[], date] = date.today
+    today: Callable[[], date]  # where the company is, because that's the day callers mean
 
     @property
     def id(self) -> str:
@@ -153,7 +157,8 @@ def active_name(root: Path) -> str:
     return os.getenv("SCENARIO") or (root / "ACTIVE").read_text(encoding="utf-8").strip()
 
 
-def load(name: str | None = None, *, root: Path | None = None, today: Callable[[], date] = date.today) -> Pack:
+def load(name: str | None = None, *, root: Path | None = None,
+         clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> Pack:
     root = root or scenarios_root()
     folder = root / (name or active_name(root))
     if not (folder / "pack.json").is_file():
@@ -164,9 +169,13 @@ def load(name: str | None = None, *, root: Path | None = None, today: Callable[[
         raise PackError(f"{folder.name}/rules.py can't be loaded")
     rules = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rules)
-    pack = Pack(root=folder, meta=json.loads((folder / "pack.json").read_text(encoding="utf-8")),
-                instructions=(folder / "instructions.md").read_text(encoding="utf-8"), rules=rules,
-                knowledge=Knowledge(folder / "knowledge", today),
+    meta = json.loads((folder / "pack.json").read_text(encoding="utf-8"))
+
+    def today() -> date:
+        return clock().astimezone(ZoneInfo(meta["timeZone"])).date()
+
+    pack = Pack(root=folder, meta=meta, instructions=(folder / "instructions.md").read_text(encoding="utf-8"),
+                rules=rules, knowledge=Knowledge(folder / "knowledge", today),
                 demo=json.loads((folder / "demo.json").read_text(encoding="utf-8")), today=today)
     problems = validate(pack)
     if problems:
@@ -177,8 +186,8 @@ def load(name: str | None = None, *, root: Path | None = None, today: Callable[[
 def validate(pack: Pack) -> list[str]:
     """Everything that would otherwise surface as a confusing failure in the middle of a call."""
     meta, problems = pack.meta, []
-    for key in ("id", "title", "industry", "company", "assistant", "agentName", "greeting", "summary", "account",
-                "records", "actions", "queues", "defaultQueue", "voice"):
+    for key in ("id", "title", "industry", "company", "timeZone", "assistant", "agentName", "greeting", "summary",
+                "account", "records", "actions", "queues", "defaultQueue", "voice"):
         if not meta.get(key):
             problems.append(f"pack.json: {key} is required")
     if problems:
@@ -187,6 +196,8 @@ def validate(pack: Pack) -> list[str]:
         problems.append(f"pack.json: id {meta['id']!r} must match the folder name {pack.root.name!r}")
     if "virtual assistant" not in meta["greeting"].lower():
         problems.append("pack.json: the greeting must tell callers they are talking to a virtual assistant")
+    if meta["timeZone"] not in _time_zones():
+        problems.append("pack.json: timeZone must be a name like America/New_York")
     if meta["defaultQueue"] not in pack.queues:
         problems.append("pack.json: defaultQueue must be one of queues")
     for section, (needed, optional) in _KEYS.items():

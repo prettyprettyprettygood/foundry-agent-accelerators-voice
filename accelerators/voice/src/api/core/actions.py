@@ -52,7 +52,7 @@ class Actions:
     # ---- deciding --------------------------------------------------------------------------------------------------
 
     def context(self, records: tuple[dict, ...]) -> Context:
-        return Context(today=self._calls.clock().date(), limits=self._settings.current()["limits"], records=records)
+        return Context(today=self._pack.today(), limits=self._settings.current()["limits"], records=records)
 
     def decide(self, call: dict, action: str, record: dict, details: dict, records: tuple[dict, ...],
                actor: str) -> Decision:

@@ -329,7 +329,7 @@ def run(requests: list[Request]) -> list[dict]:
             except AssertionError as leak:
                 problem = str(leak)
             proposals = {p["id"]: p for p in scene.center.engine.actions.all(scene.caller.id)}
-            seen = Evidence(scene.center.clock().date(), proposals=proposals)
+            seen = Evidence(scene.center.engine.pack.today(), proposals=proposals)
             extra = unexplained(scene.before, scene.center.records(), seen)
             if len(seen.changes) != expected or extra:
                 problem = f"{len(seen.changes)} changes, expected {expected}" + (f"; also {extra}" if extra else "")

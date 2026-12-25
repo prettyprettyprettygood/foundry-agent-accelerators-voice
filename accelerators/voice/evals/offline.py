@@ -16,7 +16,7 @@ MAX_TURNS = 20
 
 async def play(call: dict, pack: str) -> Evidence:
     center = open_center(pack)
-    before, caller, seen = center.records(), center.browser_call(), Evidence(center.clock().date())
+    before, caller, seen = center.records(), center.browser_call(), Evidence(center.engine.pack.today())
     loaded, person = center.engine.pack, ScriptedCaller(call, center.engine.pack)
 
     async def use_tool(name: str, **arguments) -> dict:

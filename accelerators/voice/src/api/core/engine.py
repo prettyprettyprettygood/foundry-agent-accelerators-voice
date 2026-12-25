@@ -31,7 +31,7 @@ class Engine:
                  transfer_target: str = ""):
         self.pack, self.phone = pack, phone
         self.calls = Calls(pack.id, store, clock, publish)
-        self.records = records or Records(store, lambda: clock().date())
+        self.records = records or Records(store, pack.today)
         self.settings = Settings(pack, store, self.calls.now)
         self.identity = Identity(pack, store, self.calls, self.records)
         self.actions = Actions(pack, store, self.calls, self.records, self.settings)

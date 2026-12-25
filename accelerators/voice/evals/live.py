@@ -13,7 +13,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import date
 from typing import Any
 
 import aiohttp
@@ -44,7 +44,7 @@ class CallCenter:
         """One call. Returns what happened, and how long the caller waited for each answer in milliseconds."""
         await self.reset()
         async with self.http.ws_connect(f"{self.url}/ws/call", max_msg_size=0) as socket:
-            phone = Phone(socket, patience)
+            phone = Phone(socket, patience, pack.today())
             reading = asyncio.create_task(phone.read())
             try:
                 phone.seen.problem = await _talk(phone, call, pack)
@@ -83,9 +83,9 @@ async def _ask(http: aiohttp.ClientSession, method: str, url: str, **options: An
 class Phone:
     """The caller's end of the line."""
 
-    def __init__(self, socket: aiohttp.ClientWebSocketResponse, patience: float):
+    def __init__(self, socket: aiohttp.ClientWebSocketResponse, patience: float, today: date):
         self._socket, self._patience = socket, patience
-        self.seen, self.waits = Evidence(datetime.now(UTC).date()), []
+        self.seen, self.waits = Evidence(today), []
         self.keypad = self.with_people = self.over = self._working = False
         self._captions: dict[str, tuple[str, str]] = {}  # in the order they were spoken
         self._answer: list[str] = []                     # finished captions since the caller's last line

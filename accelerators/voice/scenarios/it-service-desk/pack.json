@@ -4,6 +4,7 @@
   "industry": "Internal IT",
   "summary": "Locked accounts, software requests, new tickets and ticket status for employees.",
   "company": "Fabrikam",
+  "timeZone": "America/Los_Angeles",
   "assistant": "Andrew",
   "agentName": "fabrikam-it-voice",
   "greeting": "Hi, this is Andrew, the Fabrikam service desk's virtual assistant. I can unlock your account, get you software, or open a ticket. What's going on?",

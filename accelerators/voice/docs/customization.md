@@ -10,7 +10,7 @@ need an edit are in [options.md](options.md). For a call center about something 
 
 | To change | Edit | Good to know |
 |---|---|---|
-| Name, greeting, voice | `<pack>/pack.json` | The greeting has to say "virtual assistant". `phrases` lists words that speech recognition tends to get wrong. |
+| Name, greeting, voice, time zone | `<pack>/pack.json` | The greeting has to say "virtual assistant". `phrases` lists words that speech recognition tends to get wrong. |
 | Personality, and what the assistant knows about your business | `<pack>/instructions.md` | It has three headings, and all three have to stay. |
 | How every assistant works, whatever the scenario | `src/agent/base_instructions.md` | The order of work, the tone and the guardrails. |
 | When it answers, how it treats noise, and what callers hear during a long pause | `src/agent/voice-agent.yaml` | Each setting has a comment. [What to try for phone calls](telephony.md#tune-it-for-the-phone). |

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from statistics import median
 
 import pytest
@@ -26,7 +27,7 @@ RECORDS = [{"id": "SO-50001", "account": "AW-10001", "kind": "order", "status": 
 
 @pytest.fixture
 def records() -> Records:
-    ours = Records(MemoryStore())
+    ours = Records(MemoryStore(), date.today)
     ours.seed(CUSTOMERS, RECORDS)
     return ours
 

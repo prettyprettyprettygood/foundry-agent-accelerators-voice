@@ -211,7 +211,7 @@ async function discard({ id }, proposal) {
 }
 
 function field([name, { type, enum: choices, format, earliest, latest, minimum, maximum, maxLength, description, required = true }]) {
-  const today = new Date().toLocaleDateString("sv");  // Swedish dates look like 2026-01-31
+  const today = new Date().toLocaleDateString("sv", { timeZone: setup.time_zone });  // Swedish dates look like 2026-01-31
   const limits = format === "date" ? { type: "date", min: earliest && today, max: latest && today }
     : type === "integer" ? { type: "number", min: minimum, max: maximum } : { maxLength, autocomplete: "off" };
   return { name, label: words(name), hint: description, required, ...(choices

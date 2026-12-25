@@ -36,7 +36,7 @@ def _hash(code: str, salt: str) -> str:
 
 
 class Records:
-    def __init__(self, store: Store, today: Callable[[], date] = date.today):
+    def __init__(self, store: Store, today: Callable[[], date]):
         self._store, self._today = store, today
         self._decoy_salt = secrets.token_hex(16)
 

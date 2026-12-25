@@ -66,7 +66,8 @@ You need the development environment from [CONTRIBUTING.md](../CONTRIBUTING.md#s
 
 `scenarios/city-power/pack.json` names everything: the company, the assistant, the records, what can be changed, the
 limits and the queues. The assistant sees only the `fields` that you list for a record. The value of a limit is what
-applies at first, and supervisors can change it up to `max` while the call center is running.
+applies at first, and supervisors can change it up to `max` while the call center is running. `timeZone` decides which
+day is "today" and "tomorrow", because Azure's clocks run on UTC.
 
 ```json
 {
@@ -75,6 +76,7 @@ applies at first, and supervisors can change it up to `max` while the call cente
   "industry": "Utilities",
   "summary": "More time to pay a bill, and quick help when a power line is down.",
   "company": "City Power & Light",
+  "timeZone": "America/New_York",
   "assistant": "Jenny",
   "agentName": "city-power-voice",
   "greeting": "Hi, this is Jenny, the City Power & Light virtual assistant. I can look up a bill, or give you more time to pay. What can I do for you?",

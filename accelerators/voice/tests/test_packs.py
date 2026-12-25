@@ -6,7 +6,7 @@ import json
 import re
 import shutil
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import product
 
 import pytest
@@ -328,6 +328,7 @@ def test_the_assistant_says_who_it_is_first(name):
 
 @pytest.mark.parametrize("change, problem", [
     (lambda p: p.update(greeting="Hi, this is Ava."), "virtual assistant"),
+    (lambda p: p.update(timeZone="Pacific"), "timeZone must be a name like"),
     (lambda p: p.update(defaultQueue="nobody"), "defaultQueue"),
     (lambda p: p["queues"]["care"].pop("slaMinutes"), "queues.care needs slaMinutes"),
     (lambda p: p["actions"]["cancel_order"].update(phnoe="assist"), "unknown key phnoe"),
@@ -354,6 +355,21 @@ def test_a_mistake_is_found_when_the_app_starts(tmp_path, change, problem):
     file.write_text(json.dumps(meta), encoding="utf-8")
     with pytest.raises(pack.PackError, match=re.escape(problem)):
         pack.load("retail-orders", root=tmp_path)
+
+
+def test_an_evening_call_is_about_the_callers_day(make_center):
+    """It's half past eight on Monday in Seattle, and already Tuesday in UTC."""
+    clock = Clock()
+    clock.time = datetime(2026, 6, 16, 3, 30, tzinfo=UTC)
+    caller = make_center("insurance-claims", clock=clock).verified_call("CI-30418", "274936")
+    found = caller.tool("lookup_records", record_id="CL-70231")
+    assert (found["today"], found["weekday"], found["records"][0]["facts"]["Happened on"]) == (
+        "2026-06-15", "Monday", "2026-06-11")
+    claim = {"action": "open_claim", "record_id": "VH-5512"}
+    assert "silver hatchback today. Nobody" in caller.tool(
+        "propose_action", **claim, details={**HAIL, "happened_on": "2026-06-15"})["read_back"]
+    assert caller.tool("propose_action", **claim, details={**HAIL, "happened_on": "2026-06-16"})[
+        "say"] == "What day did it happen?"
 
 
 @pytest.mark.parametrize("day, asked_again", [

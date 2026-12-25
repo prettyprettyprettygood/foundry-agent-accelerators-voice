@@ -85,7 +85,7 @@ def in_force(folder: Path, as_of: date) -> list[dict]:
 
 
 class Knowledge:
-    def __init__(self, folder: Path, today: Callable[[], date] = date.today):
+    def __init__(self, folder: Path, today: Callable[[], date]):
         self._folder, self._today = folder, today
         self._built: date | None = None
         self._passages: list[dict] = []

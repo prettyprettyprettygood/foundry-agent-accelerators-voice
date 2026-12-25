@@ -116,7 +116,7 @@ class Caller:
 def open_center(pack: str = "retail-orders", *, clock: Clock | None = None, store: MemoryStore | None = None,
                 **options) -> Center:
     clock, store, events = clock or Clock(), store or MemoryStore(), []
-    loaded = packs.load(pack, root=ROOT / "scenarios", today=lambda: clock().date())
+    loaded = packs.load(pack, root=ROOT / "scenarios", clock=clock)
     engine = Engine(loaded, store, clock=clock, publish=events.append, **options)
     engine.seed()
     return Center(engine, store, clock, events)

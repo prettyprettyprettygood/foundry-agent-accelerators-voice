@@ -7,6 +7,7 @@ import base64
 import http.client
 import json
 import time
+from datetime import date
 
 import pytest
 from conftest import KIM, SAM
@@ -123,7 +124,7 @@ def test_sample_data_and_codes_are_only_there_in_demo_mode(site):
 
 def test_turning_demo_mode_off_takes_away_the_customers_whose_codes_are_public():
     store = MemoryStore()
-    records = Records(store)
+    records = Records(store, date.today)
     records.seed([{"id": "AW-20981", "name": "Somebody real", "code": "111111"}], [])
     with TestClient(create_app(Config(sign_in=CONTAINER_APPS), store=store)):
         assert records.check_code("AW-10427", "482915") and records.all("AW-10427")
