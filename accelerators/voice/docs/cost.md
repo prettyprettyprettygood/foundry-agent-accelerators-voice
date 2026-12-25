@@ -84,7 +84,7 @@ Write down the model, the scenario and the date with every number, or nobody can
   belongs into `rules.py`, where it costs nothing and always applies.
 - **How long a quiet line stays open.** The assistant asks after 30 seconds of silence and then hangs up.
   `MAX_AI_MINUTES` ends long conversations, 20 minutes by default.
-- **The size of the API.** One vCPU should leave plenty of room for 20 calls at a time: they used 14 % of one core of an
+- **The size of the API.** One vCPU should leave plenty of room for 20 calls at a time: they used 15 % of one core of an
   Apple M5 Pro in our [load test](../scripts/perf/README.md). For a demo with a few calls, 0.25 vCPU and 0.5 GiB are
   enough, and cost about $6 a month at rest. The size is in `infra/bicep/modules/app.bicep` and
   `infra/terraform/app.tf`.
