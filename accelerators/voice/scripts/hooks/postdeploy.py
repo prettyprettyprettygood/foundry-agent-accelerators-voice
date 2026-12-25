@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import voice_agent
-from _common import ARM, NoToken, env, fetch, log, stop, token
+from _common import ARM, NoToken, env, fetch, log, sign_in, stop
 
 STARTING, ANSWERING = 300, 600  # seconds. New role assignments can take minutes to work.
 
@@ -25,7 +25,7 @@ def wait_until_started(values: Mapping[str, str]) -> None:
     url = (f"{ARM}/subscriptions/{values['AZURE_SUBSCRIPTION_ID']}/resourceGroups/{group}"
            f"/providers/Microsoft.App/containerApps/{app}?api-version=2024-03-01")
     try:
-        bearer = {"Authorization": f"Bearer {token(f'{ARM}/.default', values.get('AZURE_TENANT_ID', ''))}"}
+        bearer = sign_in(ARM, values)
     except NoToken as why:
         log(f"can't check that the new version started. {why}")
         return

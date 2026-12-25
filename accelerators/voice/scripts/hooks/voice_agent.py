@@ -42,11 +42,16 @@ def definition(scenario: str, values: Mapping[str, str], *, allow_missing: bool 
     return "\n".join((
         f"# Written by scripts/hooks/voice_agent.py for {scenario}. Changes to this copy are lost.\n#",
         settings(pack["voice"], model(values)),
-        f"name: {_json(_value(values, 'VOICE_AGENT_NAME') or pack['agentName'])}\n",
+        f"name: {_json(agent_name(scenario, values))}\n",
         _block("greeting", greeting),
         _block("tools", tools(values, allow_missing=allow_missing)),
         *([_block("telephony", {"bindings": [line]})] if line else []),
         f"instructions: |-\n{indent(prompt, '  ')}\n"))
+
+
+def agent_name(scenario: str, values: Mapping[str, str]) -> str:
+    pack = json.loads((SCENARIOS / scenario / "pack.json").read_text(encoding="utf-8"))
+    return _value(values, "VOICE_AGENT_NAME") or pack["agentName"]
 
 
 def settings(voice: Mapping[str, Any], model_name: str) -> str:

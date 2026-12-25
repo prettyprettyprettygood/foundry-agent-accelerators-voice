@@ -79,6 +79,7 @@ was friendly, or whether every sentence was true. Read some conversations yourse
 Add one for every rule you write and for every mistake that somebody reports. Test calls are in
 `scenarios/<scenario>/calls.json`:
 
+<!-- from scenarios/retail-orders/calls.json -->
 ```json
 {
   "id": "return-boots-too-late",

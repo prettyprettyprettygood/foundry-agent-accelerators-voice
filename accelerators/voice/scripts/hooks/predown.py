@@ -10,15 +10,12 @@ import os
 import re
 import sys
 from collections.abc import Mapping
-from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import quote
 
 import select_iac
 import voice_agent
-from _common import ARM, NoToken, call, env, fetch, log, token
-
-FOUNDRY = "https://ai.azure.com"
+from _common import ARM, FOUNDRY, NoToken, agent_url, call, env, fetch, log, phone_lines, sign_in, voice_agents
 
 
 def main() -> None:
@@ -45,7 +42,7 @@ def take_out_assistants(values: Mapping[str, str]) -> None:
     if not project:
         return
     bearer = sign_in(FOUNDRY, values)
-    names = [agent["name"] for agent in listed(f"{project}/agents", bearer, "&kind=voice")]
+    names = voice_agents(project, bearer)
     if not names:
         return
     if not agreed(values["AZURE_ENV_NAME"], " and ".join(names)):
@@ -53,7 +50,7 @@ def take_out_assistants(values: Mapping[str, str]) -> None:
         return
     for name in names:
         try:
-            delete(f"{project}/agents/{quote(name, safe='')}", bearer)
+            delete(project, name, bearer)
             log(f"deleted {name}")
         except (OSError, ValueError, KeyError) as why:
             log(f"couldn't delete {name}: {why}")
@@ -89,22 +86,15 @@ def agreed(environment: str, names: str) -> bool:
         return False
 
 
-def delete(agent: str, bearer: Mapping[str, str]) -> None:
-    for line in listed(f"{agent}/telephony/bindings", bearer):
+def delete(project: str, name: str, bearer: Mapping[str, str]) -> None:
+    agent = agent_url(project, name)
+    for line in phone_lines(project, name, bearer):
         binding = f"{agent}/telephony/bindings/{quote(line['id'], safe='')}?api-version=v1"
         version = call(binding, bearer)[0]["ETag"]
         call(binding, {**bearer, "If-Match": version}, "DELETE")
         log(f"disconnected {line.get('phone_number') or 'the phone line'}. "
             "What's left to do at the provider: docs/telephony.md#disconnect-a-line")
     call(f"{agent}?api-version=v1&force=true", bearer, "DELETE")
-
-
-def listed(url: str, bearer: Mapping[str, str], only: str = "") -> list[dict[str, Any]]:
-    return fetch(f"{url}?api-version=v1&limit=100{only}", bearer)["data"]
-
-
-def sign_in(service: str, values: Mapping[str, str]) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token(f'{service}/.default', values.get('AZURE_TENANT_ID', ''))}"}
 
 
 if __name__ == "__main__":

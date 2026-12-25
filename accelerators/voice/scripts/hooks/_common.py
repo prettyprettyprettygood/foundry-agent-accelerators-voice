@@ -8,6 +8,7 @@ import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NoReturn
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -15,9 +16,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from azd_env import NoToken, token  # noqa: E402
 from azd_env import values as env  # noqa: E402
 
-__all__ = ["ARM", "ROOT", "NoToken", "call", "env", "fetch", "log", "stop", "token"]
+__all__ = ["ARM", "FOUNDRY", "ROOT", "NoToken", "agent_url", "call", "env", "fetch", "log", "phone_lines", "sign_in",
+           "stop", "voice_agents"]
 
-ARM = "https://management.azure.com"
+ARM, FOUNDRY = "https://management.azure.com", "https://ai.azure.com"
 
 
 def log(message: str) -> None:
@@ -36,3 +38,20 @@ def call(url: str, headers: Mapping[str, str] | None = None, method: str = "GET"
 
 def fetch(url: str, headers: Mapping[str, str] | None = None) -> Any:
     return json.loads(call(url, headers)[1])
+
+
+def sign_in(service: str, values: Mapping[str, str]) -> dict[str, str]:
+    """The header that signs a request to ARM or FOUNDRY, as whoever is signed in to azd."""
+    return {"Authorization": f"Bearer {token(f'{service}/.default', values.get('AZURE_TENANT_ID', ''))}"}
+
+
+def agent_url(project: str, agent: str) -> str:
+    return f"{project}/agents/{quote(agent, safe='')}"
+
+
+def voice_agents(project: str, bearer: Mapping[str, str]) -> list[str]:
+    return [agent["name"] for agent in fetch(f"{project}/agents?api-version=v1&limit=100&kind=voice", bearer)["data"]]
+
+
+def phone_lines(project: str, agent: str, bearer: Mapping[str, str]) -> list[dict[str, Any]]:
+    return fetch(f"{agent_url(project, agent)}/telephony/bindings?api-version=v1&limit=100", bearer)["data"]

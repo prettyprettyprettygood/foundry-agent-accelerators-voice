@@ -68,7 +68,7 @@ azd also sets `AZURE_ENV_NAME`, `AZURE_PRINCIPAL_ID`, `AZURE_PRINCIPAL_TYPE`, `S
 
 | Choice | How | Where it's stored |
 |---|---|---|
-| Scenario | `python scripts/select_scenario.py insurance-claims`, then `azd up` | `scenarios/ACTIVE` |
+| Scenario | `python scripts/select_scenario.py insurance-claims`, then `azd deploy`. [What happens to the first one](customization.md#switch-to-another-scenario) | `scenarios/ACTIVE` |
 | Bicep or Terraform | `python scripts/select_iac.py terraform`, before the first `azd up` | `azure.yaml` |
 | Voice, greeting, persona, rules, policy | edit the scenario pack | `scenarios/<name>/`, see [customization.md](customization.md) |
 

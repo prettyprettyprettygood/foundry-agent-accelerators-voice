@@ -20,6 +20,7 @@ sys.path[:0] = [str(ROOT / "scripts" / "hooks")]
 
 import _common  # noqa: E402
 import postdeploy  # noqa: E402
+import predeploy  # noqa: E402
 import predown  # noqa: E402
 import select_iac  # noqa: E402
 import voice_agent  # noqa: E402
@@ -48,7 +49,7 @@ class Cloud:
         clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
         monkeypatch.setattr(postdeploy, "time", clock)
         monkeypatch.setattr(postdeploy, "fetch", self.fetch)
-        monkeypatch.setattr(postdeploy, "token", lambda scope, tenant: "a-token")
+        monkeypatch.setattr(_common, "token", lambda scope, tenant: "a-token")
         monkeypatch.setattr(postdeploy, "env", lambda: dict(DEPLOYED))
         monkeypatch.setattr(voice_agent, "active_scenario", lambda: "retail-orders")
 
@@ -99,7 +100,7 @@ def test_without_a_token_the_page_still_has_to_answer(monkeypatch, capsys):
     def no_token(scope, tenant):
         raise _common.NoToken("azd isn't signed in.")
 
-    monkeypatch.setattr(postdeploy, "token", no_token)
+    monkeypatch.setattr(_common, "token", no_token)
     postdeploy.main()
     assert "azd isn't signed in" in capsys.readouterr().out
     cloud.answers = [503]
@@ -144,6 +145,9 @@ def test_down_says_when_the_resources_stay(monkeypatch, capsys, flavor, group, m
 PROJECT = "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/ai-dev/projects/proj-dev"
 AGENTS = "/api/projects/proj-dev/agents"
 NUMBER = f"{AGENTS}/ava/telephony/bindings/b1"
+ACCOUNT = "aaaaaaaa-0000-0000-0000-000000000000"
+TWILIO = {"TELEPHONY_PROVIDER": "twilio", "TELEPHONY_IDENTIFIER": "+14255550100", "TELEPHONY_CONNECTION": "phone"}
+TEAMS = {**TWILIO, "TELEPHONY_PROVIDER": "acs", "TELEPHONY_IDENTIFIER": f"28:orgid:{ACCOUNT.upper()}"}
 
 
 class Answers(BaseHTTPRequestHandler):
@@ -151,9 +155,12 @@ class Answers(BaseHTTPRequestHandler):
         self.answer({
             f"{PROJECT}?api-version=2026-09-01": {"tags": {"azd-env-name": "dev"}},
             f"{AGENTS}?api-version=v1&limit=100&kind=voice": {"data": [{"name": "ava"}, {"name": "emma"}]},
-            f"{AGENTS}/ava/telephony/bindings?api-version=v1&limit=100": {"data": [{"id": "b1", "phone_number": "+1"}]},
-            f"{AGENTS}/emma/telephony/bindings?api-version=v1&limit=100": {"data": []},
+            f"{AGENTS}/ava/telephony/bindings?api-version=v1&limit=100": {
+                "data": [{"id": "b1", "phone_number": TWILIO["TELEPHONY_IDENTIFIER"]}]},
+            f"{AGENTS}/emma/telephony/bindings?api-version=v1&limit=100": {
+                "data": [{"id": "b2", "resource_account_object_id": ACCOUNT}]},
             f"{NUMBER}?api-version=v1": {"id": "b1"},
+            f"{AGENTS}/emma/telephony/bindings/b2?api-version=v1": {"id": "b2"},
         }.get(self.path))
 
     def do_DELETE(self) -> None:
@@ -177,7 +184,7 @@ class Answers(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def foundry(monkeypatch) -> Iterator[ThreadingHTTPServer]:
-    """Azure and Foundry as azd down finds them: a project with two voice agents, one of them with a phone number."""
+    """Azure and Foundry as azd finds them: a project with two voice agents, one with a number and one with Teams."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), Answers)
     server.deleted, server.refuses = [], set()
     real, base = _common.call, f"http://127.0.0.1:{server.server_port}"
@@ -189,7 +196,7 @@ def foundry(monkeypatch) -> Iterator[ThreadingHTTPServer]:
 
     monkeypatch.setattr(_common, "call", call)
     monkeypatch.setattr(predown, "call", call)
-    monkeypatch.setattr(predown, "token", lambda scope, tenant: f"for {scope}")
+    monkeypatch.setattr(_common, "token", lambda scope, tenant: f"for {scope}")
     monkeypatch.setattr(voice_agent, "write", lambda values, allow_missing: None)
     monkeypatch.delenv("AZD_CONFIRM_FOUNDRY_CLEANUP", raising=False)
     Thread(target=server.serve_forever, daemon=True).start()
@@ -208,14 +215,14 @@ def down(monkeypatch, answer: str | None = None, flavor: str = "bicep", **values
     predown.main()
 
 
-EVERYTHING = ["ava/telephony/bindings/b1", "ava", "emma"]
+EVERYTHING = ["ava/telephony/bindings/b1", "ava", "emma/telephony/bindings/b2", "emma"]
 
 
 @pytest.mark.parametrize("more", [{}, {"flavor": "terraform", "EXISTING_RESOURCE_GROUP": "rg-shared"}])
 def test_down_takes_the_assistants_out_of_foundry_first(monkeypatch, capsys, foundry, more):
     down(monkeypatch, "y", **more)
     assert foundry.deleted == EVERYTHING
-    assert "disconnected +1" in capsys.readouterr().out
+    assert "disconnected +14255550100" in (said := capsys.readouterr().out) and "disconnected the phone line" in said
 
 
 @pytest.mark.parametrize(("answer", "values"), [
@@ -242,8 +249,33 @@ def test_a_script_can_agree_beforehand(monkeypatch, foundry):
 def test_an_assistant_that_cannot_be_deleted_does_not_stop_azd_down(monkeypatch, capsys, foundry):
     foundry.refuses = {NUMBER}
     down(monkeypatch, "y")
-    assert foundry.deleted == ["emma"]
+    assert foundry.deleted == ["emma/telephony/bindings/b2", "emma"]
     assert "couldn't delete ava" in capsys.readouterr().out
-    monkeypatch.setattr(predown, "token", lambda scope, tenant: "not valid")
+    monkeypatch.setattr(_common, "token", lambda scope, tenant: "not valid")
     down(monkeypatch, "y")
     assert "couldn't look for assistants in Foundry: HTTP Error 401" in capsys.readouterr().out
+
+
+ENDPOINT = {"AZURE_AI_PROJECT_ENDPOINT": "https://ai-dev.services.ai.azure.com/api/projects/proj-dev"}
+
+
+@pytest.mark.parametrize(("line", "holder"), [(TWILIO, "ava"), (TEAMS, "emma")])
+def test_a_new_assistant_does_not_leave_the_phone_line_with_the_old_one(foundry, line, holder):
+    with pytest.raises(SystemExit) as stopped:
+        predeploy.keep_the_number({**ENDPOINT, **line})
+    assert f"belongs to the agent {holder}, and azd can't give it to adventure-works-voice" in str(stopped.value)
+    assert f"azd env set VOICE_AGENT_NAME {holder}\n" in str(stopped.value)
+
+
+@pytest.mark.parametrize("values", [
+    {}, {**TWILIO, "VOICE_AGENT_NAME": "ava"}, {**TWILIO, "TELEPHONY_IDENTIFIER": "+14255550199"},
+])
+def test_other_deployments_go_ahead(foundry, capsys, values):
+    predeploy.keep_the_number({**ENDPOINT, **values})
+    assert capsys.readouterr().out == ""
+
+
+def test_a_deployment_does_not_depend_on_the_check(monkeypatch, foundry, capsys):
+    monkeypatch.setattr(_common, "token", lambda scope, tenant: "not valid")
+    predeploy.keep_the_number({**ENDPOINT, **TWILIO})
+    assert "couldn't check which agent has +14255550100: HTTP Error 401" in capsys.readouterr().out

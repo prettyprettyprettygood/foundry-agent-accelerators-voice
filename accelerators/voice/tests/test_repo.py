@@ -141,6 +141,16 @@ def test_links_lead_somewhere(page):
         assert not anchor or target.suffix != ".md" or anchor in anchors(target), link
 
 
+QUOTES = [(page, *quote) for page in PAGES for quote in
+          re.findall(r"^<!-- from (\S+) -->\n```\w+\n(.*?)^```", page.read_text(encoding="utf-8"), re.M | re.S)]
+
+
+@pytest.mark.parametrize(("page", "source", "code"), QUOTES,
+                         ids=[f"{page.name}-{code.split()[0]}" for page, _, code in QUOTES])
+def test_quoted_code_is_still_in_its_file(page, source, code):
+    assert "".join(code.split()) in "".join(text(source).split()), f"{page.name} shows something else than {source}"
+
+
 @pytest.mark.parametrize("theme", draw.THEMES)
 @pytest.mark.parametrize("name", draw.PICTURES)
 def test_pictures_show_what_the_script_draws(name, theme):

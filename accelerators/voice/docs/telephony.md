@@ -137,7 +137,8 @@ Call from a phone that you control:
 | What happens | Why, and what to do |
 |---|---|
 | The phone is busy or nobody answers | The call doesn't reach Foundry. Check the number's voice URL and errors in the Twilio Console, or go through [Microsoft's list](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#resolve-common-symptoms) for Teams Phone. |
-| "Already bound" when you add a number | Another agent answers it. [Disconnect it](#disconnect-a-line) there first. |
+| "Already bound" when you add a number, or "telephony create outcome is unknown" from `azd deploy` | Another agent answers it. [Disconnect it](#disconnect-a-line) there first. |
+| `azd deploy` stops because the number belongs to another agent | The scenario that you switched to has an agent of its own. [How to go on](customization.md#switch-to-another-scenario). |
 | The assistant answers, but can't look anything up | Its tools fail. [What to do](operations.md#tools-fail). |
 | The assistant can't take the code | `TELEPHONY_PROVIDER` isn't set, so it has no keypad tool. Set the three values and run `azd up`. |
 | `azd deploy` says that a binding is different | azd adds missing lines, but never changes one. Disconnect the number, then run `azd deploy` again. |

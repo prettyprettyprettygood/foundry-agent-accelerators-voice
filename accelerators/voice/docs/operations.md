@@ -218,9 +218,9 @@ ContainerAppConsoleLogs
 
 | You changed | Run |
 |---|---|
-| Code, pages, or a scenario | `azd deploy` |
-| A setting or the infrastructure | `azd provision` |
-| Something the assistant itself needs: `VOICE_MODEL`, `VOICE_AGENT_NAME`, or the phone line | `azd up` |
+| Code, pages, the scenario, or `VOICE_MODEL` | `azd deploy` |
+| Another setting, or the infrastructure | `azd provision` |
+| `VOICE_AGENT_NAME` or the phone line, which the API and the assistant both need to know | `azd up` |
 
 Deploy the API and the agent together, as `azd deploy` does. Both come from the same scenario, and if you deploy only
 one of them, the assistant may follow instructions that the API doesn't know.
