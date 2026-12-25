@@ -115,6 +115,13 @@ def _parse(text: str) -> dict[str, Any] | None:
         return None
     try:
         message = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
-    return message if isinstance(message, dict) and isinstance(message.get("type"), str) else None
+    if not isinstance(message, dict) or not isinstance(message.get("type"), str):
+        return None
+    return {name: _writable(value) for name, value in message.items()}
+
+
+def _writable(value: Any) -> Any:
+    """JSON can hold half an emoji, UTF-8 can't. Passing one on would break the connection of everybody on the call."""
+    return value.encode("utf-8", "ignore").decode() if isinstance(value, str) else value

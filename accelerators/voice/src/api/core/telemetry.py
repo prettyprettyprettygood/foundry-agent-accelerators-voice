@@ -4,7 +4,7 @@ The metrics come from the same events the pages see, so nothing else in the app 
 carry names of tools, outcomes and reasons, and never anything a caller said.
 
 Automatic tracing would record a span for every WebSocket message. A call sends a hundred audio messages a second, so
-the call sockets are left out.
+the call sockets are left out. So are our own requests to other services: a storage URL contains the account number.
 """
 
 from __future__ import annotations
@@ -17,13 +17,15 @@ from opentelemetry import metrics
 from .events import Hub
 
 NOT_TRACED = "/ws/,/healthz,/readyz"
+OUR_REQUESTS = ("azure_sdk", "httpx", "requests", "urllib", "urllib3")
 
 
 def configure(app: Any, connection_string: str, credential: Any) -> None:
     from azure.monitor.opentelemetry import configure_azure_monitor
 
-    configure_azure_monitor(connection_string=connection_string, credential=credential, logger_name="voice",
-                            enable_live_metrics=False, instrumentation_options={"fastapi": {"enabled": False}})
+    configure_azure_monitor(
+        connection_string=connection_string, credential=credential, logger_name="voice", enable_live_metrics=False,
+        instrumentation_options={library: {"enabled": False} for library in ("fastapi", *OUR_REQUESTS)})
     trace_requests(app)
 
 

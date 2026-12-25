@@ -84,6 +84,10 @@ class VoiceService:
         self.link: SimulatorLink | None = None
         self.emit: Callable[..., Any] | None = None
         self.refuse_with: int | None = None
+        self.picks_up = asyncio.Event()
+        self.picks_up.set()
+        self.goodbye_takes = 0.0  # seconds, when our app hangs up
+        self.hung_up = False
         self.pack: Pack | None = None
 
     def backend(self, trust: ssl.SSLContext, port: int) -> Callable[..., Foundry]:
@@ -96,7 +100,8 @@ class VoiceService:
         self.requests.append(request)
         if self.refuse_with:
             return web.Response(status=self.refuse_with)
-        socket = web.WebSocketResponse(protocols=("realtime",))
+        await self.picks_up.wait()
+        socket = web.WebSocketResponse(protocols=("realtime",), autoclose=False)
         await socket.prepare(request)
         call_ref = json.loads(request.query["structured_inputs"])["call_ref"]
 
@@ -125,7 +130,9 @@ class VoiceService:
             async for event in link:
                 for spoken in _spoken(event, self.word):
                     await socket.send_json(spoken)
+        await asyncio.sleep(self.goodbye_takes)
         await socket.close()
+        self.hung_up = True
         await listening
 
     async def caller_says(self, text: str) -> None:

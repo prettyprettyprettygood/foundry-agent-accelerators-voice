@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 
@@ -10,6 +11,8 @@ from conftest import KIM, SAM
 from mcp.shared.exceptions import MCPError
 from running import eventually, running
 from stand_in import WORD, gate, mcp_client, token, voice_service
+
+from core import relay
 
 
 async def test_a_spoken_call_from_greeting_to_goodbye(tmp_path):
@@ -52,6 +55,26 @@ async def test_audio_reaches_the_other_side_unchanged(tmp_path):
         await caller.connection.send_bytes(WORD)
         sent = await eventually(lambda: [e for e in service.received if e["type"] == "input_audio_buffer.append"])
         assert base64.b64decode(sent[0]["audio"]) == WORD
+
+
+async def test_an_associate_can_be_faster_than_the_voice_agent(tmp_path, monkeypatch):
+    """The session is closed as soon as it opens. The service is slow to answer that, and the call goes on."""
+    monkeypatch.setattr(relay, "CLOSING_SECONDS", 0.1)
+    async with voice_service(tmp_path) as (service, backend), running(backend=backend, gate=gate()) as center:
+        service.tools_at, service.goodbye_takes = center.base, 0.5
+        service.picks_up.clear()
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        [ticket] = await center.ask(KIM, "GET", "/api/desk/queue")
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/claim")
+        await desk.send("join", ticket=ticket["id"])
+        await desk.until("joined")
+        service.picks_up.set()
+        await eventually(lambda: service.hung_up)
+        await asyncio.sleep(0.1)
+        await desk.send("text", text="Hi, this is Kim.")
+        assert (await caller.until("caption", speaker="associate"))["text"] == "Hi, this is Kim."
 
 
 async def test_a_refused_session_sends_the_caller_to_a_person_without_leaking_the_reference(tmp_path, caplog):

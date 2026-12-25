@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
+from concurrent.futures import ProcessPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from multiprocessing import get_context
 
+from azure.core.credentials import AzureNamedKeyCredential
 from conftest import KIM
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from opentelemetry import trace
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
@@ -16,7 +23,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from app import create_app
 from config import Config
 from core.events import BACKLOG, Hub
-from core.telemetry import Meters, trace_requests
+from core.store import TableStore
+from core.telemetry import Meters, configure, trace_requests
 
 
 async def test_events_from_worker_threads_reach_the_pages_that_want_them():
@@ -80,3 +88,42 @@ def test_requests_are_traced_but_call_sockets_are_not():
         with client.websocket_connect("ws://localhost/ws/call", headers={"origin": "http://localhost"}) as page:
             page.receive_json()
     assert [span.name for span in spans.get_finished_spans()] == ["GET /api/config"]
+
+
+def read_a_record() -> tuple[list[str], list[str]]:
+    """The addresses storage was asked for, and everything Application Insights would get to see of that."""
+    asked, spans = [], InMemorySpanExporter()
+
+    class Storage(BaseHTTPRequestHandler):
+        def do_POST(self):  # the table is there
+            self.send_response(204)
+            self.end_headers()
+
+        def do_GET(self):
+            asked.append(self.path)
+            body = b'{"PartitionKey": "p", "RowKey": "r", "data": "{}"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    os.environ["OTEL_TRACES_SAMPLER"] = "always_on"
+    configure(FastAPI(), "InstrumentationKey=00000000-0000-0000-0000-000000000000;IngestionEndpoint=http://localhost:9/",
+              None)
+    trace.get_tracer_provider().add_span_processor(SimpleSpanProcessor(spans))
+    with HTTPServer(("127.0.0.1", 0), Storage) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        store = TableStore(f"http://127.0.0.1:{server.server_port}", AzureNamedKeyCredential("test", "a2V5"))
+        store.get("record:AW10427", "SO48215")
+        server.shutdown()
+    return asked, [f"{span.name} {dict(span.attributes)}" for span in spans.get_finished_spans()]
+
+
+def test_reading_a_record_leaves_no_account_number_in_a_trace():
+    with ProcessPoolExecutor(1, get_context("spawn")) as another:  # tracing changes the libraries it watches
+        asked, traces = another.submit(read_a_record).result(timeout=60)
+    assert "AW10427" in str(asked) and traces == []

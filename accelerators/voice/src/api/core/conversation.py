@@ -37,6 +37,9 @@ TOOLS_SECONDS = 8.0        # after this, talk even if the service never said tha
 GOODBYE_SECONDS = 5.0      # the service hangs up after end_conversation; if it doesn't, we do
 AUDIO_BACKLOG = 500        # messages waiting for the voice agent, about ten seconds
 AUDIO_HEAD_START = 5.0     # seconds of audio a page may send ahead of real time
+TICK = 0.25                # seconds
+SILENCE = base64.b64encode(bytes(int(TICK * BYTES_PER_SECOND))).decode()
+CUT_OFF = 2.0              # seconds without any audio, not even silence, in the middle of the caller's turn
 SAMPLES = 200
 HARMLESS = ("response_cancel_not_active",)
 
@@ -78,7 +81,7 @@ class Conversation:
         self._caller: dict[str, Turn] = {}
         self._response: str | None = None
         self._failures = 0
-        self._started_at = self._last = self._plays_until = clock()
+        self._started_at = self._last = self._plays_until = self._heard_at = clock()
         self._session = self._tools_ready = self.said_goodbye = self._working = False
         self._answered_at: float | None = None      # when the caller's turn ended, until we hear the reply
         self._audio_seconds = 0.0
@@ -127,13 +130,16 @@ class Conversation:
 
     async def _keep_time(self) -> None:
         while not (self.said_goodbye and self._clock() > self._plays_until + GOODBYE_SECONDS):
-            await anyio.sleep(0.25)
+            await anyio.sleep(TICK)
             waited = self._clock() - self._started_at
             if not self._session and waited > STARTUP_SECONDS:
                 raise LinkError("The session never started.")
             if self._session and not self._tools_ready and waited > TOOLS_SECONDS:
                 log.warning("the voice agent never reported its tools as ready")
                 self._release_held()
+            if self.floor.caller_talking and self._clock() - self._heard_at > CUT_OFF:
+                # Their microphone is gone. The service would wait for the rest of the sentence, and answer nothing.
+                self._send("input_audio_buffer.append", audio=SILENCE)
             self._move_on()
 
     def _send(self, kind: str, **fields: Any) -> None:
@@ -151,7 +157,8 @@ class Conversation:
 
     def hear(self, pcm: bytes) -> None:
         """Microphone audio. A page can't send it faster than real time, because every second of it costs money."""
-        allowed = self._clock() - self._started_at + AUDIO_HEAD_START
+        self._heard_at = self._clock()
+        allowed = self._heard_at - self._started_at + AUDIO_HEAD_START
         if self._audio_seconds < allowed and self._outbox.qsize() < AUDIO_BACKLOG:
             self._audio_seconds += len(pcm) / BYTES_PER_SECOND
             self._send("input_audio_buffer.append", audio=base64.b64encode(pcm).decode())

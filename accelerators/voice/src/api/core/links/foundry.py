@@ -17,6 +17,7 @@ from . import LinkError
 
 CONNECT_SECONDS = 15
 HEARTBEAT_SECONDS = 20  # notices a dead connection that never sent a close frame
+_closing: set[asyncio.Task[None]] = set()
 
 
 class FoundryLink:
@@ -37,7 +38,11 @@ class FoundryLink:
             raise LinkError(str(error)) from error
 
     async def close(self) -> None:
-        await self._connection.close()
+        """The SDK can't be interrupted while it waits for the service's goodbye, so that happens in its own task."""
+        closing = asyncio.create_task(self._connection.close())
+        _closing.add(closing)
+        closing.add_done_callback(_closing.discard)
+        await asyncio.shield(closing)
 
 
 class Foundry:

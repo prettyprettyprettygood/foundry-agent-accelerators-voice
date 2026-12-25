@@ -40,6 +40,7 @@ log = logging.getLogger("voice.relay")
 CONNECTING = "connecting"
 MAX_TYPED = 500
 FAREWELL_SECONDS = 25.0
+CLOSING_SECONDS = 3.0
 
 RunInThread = Callable[..., Awaitable[Any]]
 
@@ -173,7 +174,7 @@ class CallRelay:
             self._conversation = None
             self._show_status()
             if link:
-                with anyio.move_on_after(3, shield=True):
+                with anyio.move_on_after(CLOSING_SECONDS, shield=True):
                     await link.close()
         if conversation and conversation.said_goodbye and self.stage != ASSOCIATE:
             self.finish("finished")
@@ -343,6 +344,7 @@ class CallRelay:
                 self._conversation.stop()
                 self._conversation = None
             self.associate, self._alone_since = associate, None if self._headset else time.monotonic()
+            self._leaving_at = None
             self._enter(ASSOCIATE)
         elif status == RESOLVED:
             self.release()
@@ -442,6 +444,8 @@ class CallRelay:
         """The wait is over. Let the assistant break the news, if it's still on the line."""
         call = await self._in_thread(self._engine.calls.get, self.id)
         later = await self._in_thread(self._engine.can_call_back, call)
+        if self.stage != WAITING:
+            return  # somebody came after all
         self._leaving_at = time.monotonic() + (FAREWELL_SECONDS if self._conversation else 0.0)
         if self._conversation:
             self._tell_assistant("handoff", {

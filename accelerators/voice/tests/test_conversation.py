@@ -244,6 +244,25 @@ async def test_a_page_cannot_send_audio_faster_than_real_time():
         assert len(on.told("input_audio_buffer.append")) == 30
 
 
+async def test_a_microphone_lost_in_the_middle_of_a_word_does_not_hold_up_the_call():
+    async with stage() as on:
+        on.conversation.hear(b"\1\0" * 100)
+        await on.does("input_audio_buffer.speech_started", item_id="c1")
+        on.time.now += 1
+        await asyncio.sleep(0.3)
+        assert len(on.told("input_audio_buffer.append")) == 1, "a slow network is no reason to end their sentence"
+        on.time.now += 2
+        await asyncio.sleep(0.3)
+        silence = on.told("input_audio_buffer.append")[-1]["audio"]
+        assert len(on.told("input_audio_buffer.append")) > 1 and not any(base64.b64decode(silence))
+        on.conversation.read("Can you hear me?")
+        await on.does("input_audio_buffer.speech_stopped", item_id="c1")
+        sent = len(on.told("input_audio_buffer.append"))
+        on.time.now += 3
+        await asyncio.sleep(0.6)
+        assert on.told("response.create") and len(on.told("input_audio_buffer.append")) == sent
+
+
 async def test_quiet_starts_when_playback_ends_and_not_while_a_tool_runs():
     async with stage() as on:
         await on.speaks("r1", "a1", "What can I do for you?", seconds=4)

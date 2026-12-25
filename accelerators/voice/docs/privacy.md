@@ -21,8 +21,9 @@ asked for, what was decided, and who agreed.
 | Log messages of the API: call IDs, errors and technical details. No names, no conversations, no codes | Log Analytics | 30 days | People with access to the workspace |
 | Traces and numbers from the API and from Foundry | Application Insights | 90 days | People with access to Application Insights or the workspace |
 
-The API deletes what is past its date once an hour, for as long as it runs. Codes are stored only as salted hashes, and
-the call reference that the assistant uses only as a hash.
+The API deletes what is past its date once an hour, for as long as it runs. If you shorten a period, that also applies
+to what is already there. Codes are stored only as salted hashes, and the call reference that the assistant uses only as
+a hash.
 
 Callers sometimes say a code or a card number out loud. The voice agent hears it, but the API doesn't write it down: in
 calls, tickets, captions and the audit trail, numbers with six digits or more are dots, unless they belong to the
@@ -38,6 +39,9 @@ can be in spans that Foundry writes itself. So make a test call, look at its tra
 Microsoft describes how to [keep such content in a separate, protected
 table](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-sensitive-content), a feature that is in
 preview.
+
+The API's traces only contain the addresses of its own pages, with the IDs of calls and tickets, and how long each
+request took. Its requests to storage aren't traced, because their addresses contain account numbers.
 
 Application Insights keeps its tables for 90 days, even though the workspace is set to 30. You can shorten that for each
 table. This is the one with the voice agent's steps:

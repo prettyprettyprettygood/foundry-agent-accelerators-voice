@@ -11,7 +11,7 @@ import pytest
 from conftest import KIM, LEE, SAM
 from running import SILENCE, eventually, running
 
-from core import switchboard
+from core import relay, switchboard
 from core.line import CONNECT_AGAIN
 from core.links import LinkError
 from core.links.simulator import Simulator
@@ -240,6 +240,38 @@ async def test_the_assistant_breaks_the_news_when_nobody_is_free():
         assert "Nobody is free" in await caller.hears()
 
 
+async def test_an_associate_who_comes_at_the_last_moment_keeps_the_caller(monkeypatch):
+    monkeypatch.setattr(relay, "FAREWELL_SECONDS", 0.6)
+    async with running(patience=Patience(person=0.3)) as center:
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.hears()
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        call = center.center.board.calls[(await waiting_ticket(center))["call_id"]]
+        await eventually(lambda: call._leaving_at)
+        await desk.send("join", ticket=(await claimed(center))["id"])
+        await desk.until("joined")
+        await asyncio.sleep(0.8)
+        await desk.send("text", text="Hi, this is Kim.")
+        assert (await caller.until("caption", speaker="associate"))["text"] == "Hi, this is Kim."
+
+
+async def test_an_associate_who_comes_while_we_give_up_keeps_the_caller(monkeypatch):
+    async with running(patience=Patience(person=0.3)) as center:
+        monkeypatch.setattr(center.engine, "can_call_back", lambda call: claim() and False)
+
+        def claim() -> dict:  # they press the button at the very moment
+            [ticket] = center.center.desk.queue()
+            return center.center.desk.claim(ticket["id"], KIM)
+
+        caller = await center.call()
+        await caller.hears()
+        await caller.send("person")
+        await caller.until("status", stage="associate")
+        with pytest.raises(AssertionError):
+            await caller.until("ended", seconds=0.7)
+
+
 async def test_only_an_open_desk_counts_as_someone_who_can_answer():
     async with running() as center:
         overview = await center.http.ws_connect(f"{center.base}/ws/desk?at_desk=false", headers=center.headers(SAM))
@@ -358,13 +390,28 @@ async def test_one_visitor_cannot_take_every_line():
 TOO_LONG = json.dumps({"type": "text", "text": "x" * 5000})
 
 
-@pytest.mark.parametrize("message", ["not json", "[]", "{}", '{"type": 3}', TOO_LONG])
+@pytest.mark.parametrize("message", ["not json", "[]", "{}", '{"type": 3}', TOO_LONG, "[" * 4000])
 async def test_a_page_that_sends_nonsense_is_disconnected(message):
     async with running() as center:
         caller = await center.call()
         await caller.until("call")
         await caller.connection.send_str(message)
         assert await caller.closed() == 1003
+
+
+async def test_half_an_emoji_disconnects_nobody():
+    async with running(transcript_days=1) as center:
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        ticket = await claimed(center)
+        await desk.send("join", ticket=ticket["id"])
+        await desk.until("joined")
+        await caller.connection.send_str('{"type": "text", "text": "Thanks \\ud83d\\ude00 bye \\ud83d"}')
+        for page in (caller, desk):
+            assert (await page.until("caption", speaker="caller"))["text"] == "Thanks \U0001f600 bye"
+        detail = await center.ask(SAM, "GET", f"/api/supervisor/calls/{ticket['call_id']}")
+        assert "bye" in str(detail["transcript"])
 
 
 async def test_a_page_that_floods_us_is_disconnected():
