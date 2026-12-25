@@ -104,7 +104,7 @@ def voice_agent(pipe: Connection, folder: str) -> None:
         app.router.add_get("/api/projects/demo/agents/call-center/endpoint/protocols/voice", serve)
         runner = web.AppRunner(app)
         await runner.setup()
-        site = web.TCPSite(runner, "localhost", 0, ssl_context=secure)
+        site = web.TCPSite(runner, "127.0.0.1", 0, ssl_context=secure)
         await site.start()
         pipe.send((site._server.sockets[0].getsockname()[1], str(certificate)))
         while True:
@@ -131,8 +131,7 @@ def api(pipe: Connection, voice_port: int, certificate: str, most_calls: int) ->
         Config(backend=FOUNDRY, project_endpoint=endpoint, sign_in=CONTAINER_APPS, caller_access=PUBLIC,
                max_live_calls=most_calls),
         backend=lambda *_: Foundry(endpoint, "call-center", Credential(), ssl=trust))
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
+    listener = socket.create_server(("127.0.0.1", 0), backlog=max(most_calls, 100))  # early callers wait in line
 
     def answer() -> None:
         with contextlib.suppress(EOFError):  # the measurement is over

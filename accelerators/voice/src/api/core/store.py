@@ -7,12 +7,15 @@ concurrency and all-or-nothing commits, and backs the tests and the local loop.
 from __future__ import annotations
 
 import json
+import random
 import re
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from typing import Any, Protocol
 
 MAX_CHARACTERS = 32_000  # Azure Tables caps one string property at 64 KiB of UTF-16
+CONNECTIONS = 64  # as many as the API has worker threads; the SDK keeps ten and logs a warning for each one above
 _NOT_A_KEY = re.compile(r"[/\\#?\x00-\x1f\x7f-\x9f]|^.{400,}$", re.DOTALL)  # Azure Tables answers these with an error
 
 
@@ -36,9 +39,17 @@ def _encode(doc: dict) -> str:
     return text
 
 
-def update(store: Store, pk: str, rk: str, change: Callable[[dict], Any], attempts: int = 8) -> dict:
+def tries(most: int = 8) -> Iterator[int]:
+    """Attempts at a write that another writer can win. The random pauses in between keep them from colliding again."""
+    for attempt in range(most):
+        if attempt:
+            time.sleep(random.uniform(0, 0.01 * 2**attempt))
+        yield attempt
+
+
+def update(store: Store, pk: str, rk: str, change: Callable[[dict], Any]) -> dict:
     """Read, change in place and write one document, retrying when another writer wins. `change` may raise to abort."""
-    for _ in range(attempts):
+    for _ in tries():
         doc = store.get(pk, rk)
         if doc is None:
             raise KeyError(f"{pk}/{rk}")
@@ -48,14 +59,22 @@ def update(store: Store, pk: str, rk: str, change: Callable[[dict], Any], attemp
             return doc
         except ConflictError:
             continue
-    raise ConflictError(f"{pk}/{rk} stayed contended after {attempts} attempts")
+    raise ConflictError(f"{pk}/{rk} stayed contended")
 
 
 class TableStore:
     def __init__(self, endpoint: str, credential, table: str = "voicecalls"):
+        from azure.core.pipeline.transport import RequestsTransport
         from azure.data.tables import TableServiceClient
+        from requests import Session
+        from requests.adapters import HTTPAdapter
 
-        self._table = TableServiceClient(endpoint=endpoint, credential=credential).create_table_if_not_exists(table)
+        session = Session()
+        for scheme in ("https://", "http://"):
+            session.mount(scheme, HTTPAdapter(pool_maxsize=CONNECTIONS))
+        service = TableServiceClient(endpoint=endpoint, credential=credential,
+                                     transport=RequestsTransport(session=session, session_owner=False))
+        self._table = service.create_table_if_not_exists(table)
 
     @staticmethod
     def _doc(entity) -> dict:

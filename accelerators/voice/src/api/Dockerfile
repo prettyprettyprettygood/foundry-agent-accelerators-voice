@@ -7,7 +7,7 @@ RUN mkdir /active && cp -r /all/ACTIVE "/all/$(cat /all/ACTIVE)" /active
 FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 WORKDIR /app
 COPY src/api/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --no-create-home voice
+RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --no-create-home app
 COPY src/api ./src/api
 COPY --from=scenario /active ./scenarios
 USER 10001

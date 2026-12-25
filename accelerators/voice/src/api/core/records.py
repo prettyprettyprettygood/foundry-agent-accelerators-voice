@@ -23,7 +23,7 @@ from typing import Any
 from .decisions import Change
 from .errors import Refusal
 from .speech import identifier
-from .store import ConflictError, Store
+from .store import ConflictError, Store, tries
 
 LEDGER = "-ledger"  # sorts before every record, so it is read first and guards everything read after it
 LEDGER_ENTRIES = 50
@@ -89,14 +89,14 @@ class Records:
         return matches[0] if len(matches) == 1 else None
 
     def apply(self, account_id: str, record_id: str, key: str, by: str, at: str,
-              change: Callable[[dict, tuple[dict, ...]], Change], attempts: int = 8) -> dict[str, Any]:
+              change: Callable[[dict, tuple[dict, ...]], Change]) -> dict[str, Any]:
         """Change one record exactly once and return the ledger entry.
 
         Every change also rewrites the account's ledger, so two changes to the same account can't interleave: the loser
         reads again, and `change` decides again on what is true now. `change` may raise to abort.
         """
         partition, target = self._partition(account_id), identifier(record_id)
-        for _ in range(attempts):
+        for _ in tries():
             rows = self._store.query(partition)
             ledger, record = rows.pop(LEDGER, None), rows.get(target)
             if ledger and key in ledger["applied"]:

@@ -161,7 +161,7 @@ async def voice_service(folder: Path, word: bytes = WORD) -> AsyncIterator[tuple
     app.router.add_get("/api/projects/demo/agents/call-center/endpoint/protocols/voice", service.serve)
     runner = web.AppRunner(app, shutdown_timeout=1)
     await runner.setup()
-    site = web.TCPSite(runner, "localhost", 0, ssl_context=server_side)
+    site = web.TCPSite(runner, "127.0.0.1", 0, ssl_context=server_side)
     await site.start()
     port = site._server.sockets[0].getsockname()[1]
     try:

@@ -1,0 +1,121 @@
+"""Both stores keep the same promises. The table store runs against Azurite, Microsoft's storage emulator."""
+
+import os
+import socket
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+import pytest
+from azure.data.tables import TableServiceClient
+from conftest import Caller
+
+from core.store import MAX_CHARACTERS, ConflictError, MemoryStore, TableStore, update
+
+START = "docker run --rm -p 127.0.0.1:10002:10002 mcr.microsoft.com/azure-storage/azurite"
+
+
+@pytest.fixture
+def table():
+    """Opens the same table each time it's called, as a restarted API would."""
+    try:
+        socket.create_connection(("127.0.0.1", 10002), timeout=1).close()
+    except OSError:
+        if os.environ.get("CI"):
+            raise
+        pytest.skip(f"The table store needs Azurite: {START}")
+    name = f"test{uuid4().hex}"
+    with TableServiceClient.from_connection_string("UseDevelopmentStorage=true") as emulator:
+        yield lambda: TableStore(emulator.url, emulator.credential, name)
+        emulator.delete_table(name)
+
+
+@pytest.fixture(params=["memory", "table"])
+def store(request):
+    return MemoryStore() if request.param == "memory" else request.getfixturevalue("table")()
+
+
+def content(document: dict | None) -> dict | None:
+    return document and {key: value for key, value in document.items() if key != "_etag"}
+
+
+def test_a_document_comes_back_as_it_was(store):
+    first = {"name": "Zoë O'Neill", "note": 'said "yes"\n', "lines": [{"price": 12.5, "back": None}], "open": True}
+    assert store.insert("call", "A-1", first)
+    assert not store.insert("call", "A-1", {"name": "someone else"})
+    assert content(store.get("call", "A-1")) == first
+
+    store.put("call", "A-1", {"name": "Lee"})
+    assert content(store.get("call", "A-1")) == {"name": "Lee"}
+
+    store.delete("call", "A-1")
+    store.delete("call", "A-1")
+    assert store.get("call", "A-1") is None
+
+
+@pytest.mark.parametrize("key", ["", "a/b", "a\\b", "#1", "why?", "it's", "100%", "ü", "x\n", "x" * 600])
+def test_whatever_someone_asks_for_is_simply_not_found(store, key):
+    assert store.get("call", key) is None
+
+
+def test_the_longest_document_fits(store):
+    room = MAX_CHARACTERS - len('{"text":""}')
+    assert store.insert("call", "long", {"text": "x" * room})
+    assert len(store.get("call", "long")["text"]) == room
+    with pytest.raises(ValueError, match="holds up to"):
+        store.insert("call", "longer", {"text": "x" * (room + 1)})
+
+
+def test_a_partition_is_listed_in_order(store):
+    for key in ("C", "A", "B"):
+        store.insert("call:1", key, {"key": key})
+    store.insert("call:10", "D", {"key": "D"})
+
+    listed = store.query("call:1")
+
+    assert list(listed) == ["A", "B", "C"]
+    store.commit("call:1", {"B": {**listed["B"], "seen": True}})  # what was listed can be written back
+    assert content(store.get("call:1", "B")) == {"key": "B", "seen": True}
+    assert store.query("nobody") == {}
+
+
+@pytest.mark.parametrize("meanwhile", ["changed", "deleted", "taken"])
+def test_a_transaction_happens_completely_or_not_at_all(store, meanwhile):
+    for key in ("ledger", "order"):
+        store.insert("account", key, {"status": "open"})
+    ledger, order = store.get("account", "ledger"), store.get("account", "order")
+    {"changed": lambda: store.put("account", "order", {"status": "shipped"}),
+     "deleted": lambda: store.delete("account", "order"),
+     "taken": lambda: store.insert("account", "refund", {"by": "someone else"})}[meanwhile]()
+    before = {key: content(document) for key, document in store.query("account").items()}
+
+    with pytest.raises(ConflictError):
+        store.commit("account", {"ledger": {**ledger, "status": "done"}, "order": {**order, "status": "cancelled"}},
+                     {"refund": {"by": "me"}})
+
+    assert {key: content(document) for key, document in store.query("account").items()} == before
+
+
+def test_no_update_gets_lost(store, caplog):
+    store.insert("call", "A-1", {"count": 0})
+
+    def add(_):
+        update(store, "call", "A-1", lambda document: document.update(count=document["count"] + 1))
+
+    with ThreadPoolExecutor(16) as pool:
+        list(pool.map(add, range(16)))
+
+    assert store.get("call", "A-1")["count"] == 16
+    assert "pool is full" not in caplog.text
+
+
+def test_a_restart_finds_everything_and_repeats_nothing(table, make_center):
+    call = make_center(store=table()).verified_call()
+    proposal = call.tool("propose_action", action="cancel_order", record_id="SO-48215")
+    done = call.agrees_to(proposal)
+
+    center = make_center(store=table())
+    again = Caller(center, call.id, call.ref).tool("confirm_action", proposal_id=proposal["proposal_id"])
+
+    assert done["status"] == again["status"] == "done"
+    assert done["reference"] == again["reference"]
+    assert center.records()["SO-48215"]["status"] == "cancelled"
