@@ -21,6 +21,6 @@
       show();
     });
     show();
-    document.querySelector("header")?.append(button);
+    document.querySelector("header .group")?.append(button);
   });
 })();

@@ -174,6 +174,7 @@ class Call {
     const steps = $("#steps"), following = steps.scrollHeight - steps.scrollTop - steps.clientHeight < 80;
     this.steps.add(event);
     if (following) steps.scrollTop = steps.scrollHeight;
+    if (event.event === "verified") $("#chips .account")?.remove();
   }
 
   // ---- who has the floor -----------------------------------------------------------------------------------------------
@@ -249,7 +250,7 @@ function say(text) {
 function fillChips() {
   const lines = customer ? [`My account number is ${customer.id}`, ...customer.try, ...setup.demo.suggestions] : [];
   $("#chips").replaceChildren(...lines.map((line) => {
-    const chip = h("button", { type: "button", class: "pill", onclick: () => {
+    const chip = h("button", { type: "button", class: line === lines[0] ? "pill account" : "pill", onclick: () => {
       say(line);
       chip.remove();
     } }, line);
