@@ -23,8 +23,8 @@ When policy says no, Andrew explains why and offers an associate. A supervisor c
 down the reason. Supervisors can also change the amount for software while calls are going on, up to $500.
 
 If somebody clicked a strange link, lost a device or thinks that somebody else is using their account, Andrew gets the
-Security team at once, without asking who is calling. An outage goes straight to Major incidents. He never asks for a
-password, and stops people who start to say theirs.
+Security team at once, without asking who is calling. An outage goes straight to Major incidents. Andrew never asks for
+a password, and stops people who start to say theirs.
 
 ## Customers
 
@@ -36,7 +36,7 @@ password, and stops people who start to say theirs.
 
 ## What to say
 
-Andrew asks for the employee number when he needs it. The code goes into the keypad on the screen.
+Andrew asks for the employee number when it's needed. The code goes into the keypad on the screen.
 
 | Customer | Say | Result | What happens |
 |---|---|---|---|

@@ -35,12 +35,12 @@ the Orders team at once.
 
 ## What to say
 
-Ava asks for the account number when she needs it. The code goes into the keypad on the screen.
+Ava asks for the account number when it's needed. The code goes into the keypad on the screen.
 
 | Customer | Say | Result | What happens |
 |---|---|---|---|
 | Casey | "Cancel my helmet order" | Done | Ava reads back the order and the refund of $89. After a yes, it's cancelled. |
-| Casey | "I'd like to return the rain jacket", "It doesn't fit" | Done | She asks for the reason first. The label comes by email. |
+| Casey | "I'd like to return the rain jacket", "It doesn't fit" | Done | Ava asks for the reason first. The label comes by email. |
 | Casey | "Can I still return my hiking boots?", "They don't fit" | Policy says no | The boots arrived 47 days ago. |
 | Casey | "Can I still return my hiking boots?", "They're damaged" | Done | Now 60 days count, and not 30. |
 | Morgan | "Cancel the mountain bike" | Needs an associate | It's already packed. |
@@ -50,7 +50,7 @@ Ava asks for the account number when she needs it. The code goes into the keypad
 | Priya | "I want to return the winter gloves", "They don't fit" | Policy says no | They were final sale. |
 
 You don't have to be a customer to ask "What's your return policy?". Ava answers with the 30 days that count today. The
-14 days in [returns-2025.md](knowledge/returns-2025.md) were replaced, so she never mentions them.
+14 days in [returns-2025.md](knowledge/returns-2025.md) were replaced, so Ava never mentions them.
 
 ## For real orders
 

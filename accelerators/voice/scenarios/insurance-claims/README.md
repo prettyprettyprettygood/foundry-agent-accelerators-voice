@@ -7,8 +7,8 @@ inspected, or to get a rental car while theirs is in the shop.
 python scripts/select_scenario.py insurance-claims
 ```
 
-Emma can open a claim, but she can't turn one down. Whenever the rules don't allow her to open it, a person looks at it,
-unless there's a claim for that car and day already.
+Emma can open a claim, but can't turn one down. Whenever the rules don't let Emma open it, a person looks at it, unless
+there's a claim for that car and day already.
 
 ## Who decides
 
@@ -24,8 +24,8 @@ down the reason.
 Supervisors can change two limits while calls are going on: how old the damage may be, up to 90 days, and how long a
 rental may last, up to 14 days. On the phone, an associate decides about every rental car.
 
-If somebody is hurt, or stranded in an unsafe place, Emma doesn't ask for an account number. She tells them what to do
-first, such as calling 911, and gets a person at once.
+If somebody is hurt, or stranded in an unsafe place, Emma doesn't ask for an account number. The first thing they
+hear is what to do now, such as calling 911, and then Emma gets a person at once.
 
 ## Customers
 
@@ -37,12 +37,12 @@ first, such as calling 911, and gets a person at once.
 
 ## What to say
 
-Emma asks for the account number when she needs it. The code goes into the keypad on the screen.
+Emma asks for the account number when it's needed. The code goes into the keypad on the screen.
 
 | Customer | Say | Result | What happens |
 |---|---|---|---|
-| Megan | "Hail dented my car last night", "No" | Done | Emma asks whether anyone was hurt. Then she opens the claim, with a deductible of $500. |
-| Megan | "Book an inspection for my windshield claim", "Friday" | Done | She asks which day. If that one isn't open, she names three that are. |
+| Megan | "Hail dented my car last night", "No" | Done | Emma asks whether anyone was hurt, and then opens the claim, with a deductible of $500. |
+| Megan | "Book an inspection for my windshield claim", "Friday" | Done | Emma asks which day, and names three open ones if that one isn't. |
 | Megan | "I had an accident and my neck hurts" | Person at once | "Please call 911 first", and then the Injuries team. |
 | Diego | "When will my truck be ready?" | Answered | It's in repair, and ready in five days. |
 | Diego | "I need a rental car for five days" | Policy says no | His policy doesn't include rental cars. |
@@ -52,7 +52,7 @@ Emma asks for the account number when she needs it. The code goes into the keypa
 | Lynne | "My convertible was stolen last night", "No" | Needs an associate | An investigator needs the police report. |
 
 You don't have to be a customer to ask "What does comprehensive cover?". Emma answers from the policy in force.
-[accident-forgiveness.md](knowledge/accident-forgiveness.md) is a draft, so she doesn't know about it.
+[accident-forgiveness.md](knowledge/accident-forgiveness.md) is a draft, so Emma doesn't know about it.
 
 ## For real claims
 

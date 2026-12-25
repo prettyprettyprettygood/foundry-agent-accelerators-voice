@@ -202,7 +202,7 @@ async def handoff(browser: Browser, center: Running, theme: str) -> None:
         await heard(caller, "reason for the return?")
         await say(caller, "It's the wrong size")
         await heard(caller, "Would you like me to connect you?")
-        await film.shot(caller, "Morgan's return is above Ava's limit. She prepares it and offers a person.", 4)
+        await film.shot(caller, "Morgan's return is above Ava's limit. Ava prepares it and offers a person.", 4)
         await say(caller, "Yes please")
         await desk.locator(".ticket").click()
         await expect(desk.locator("#prepared")).to_contain_text("wheelset")

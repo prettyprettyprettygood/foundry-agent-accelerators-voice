@@ -7,8 +7,8 @@ taken off.
 python scripts/select_scenario.py card-services
 ```
 
-Brian never judges whether something is fraud, and never says who is right in a dispute. He can lock a card in seconds,
-because that helps right away and can be undone.
+Brian never judges whether something is fraud, and never says who is right in a dispute. But Brian locks a card within
+seconds, because that helps right away and can be undone.
 
 ## Who decides
 
@@ -25,8 +25,9 @@ down the reason.
 Supervisors can change both amounts while calls are going on, up to $500 for a disputed charge and $50 for a fee. On the
 phone, an associate decides about every new card.
 
-If somebody else is using the card, or if the caller has trouble making payments, Brian gets a person at once. He never
-asks for a card number, an expiration date or a security code, and stops people who start to read one out.
+If somebody else is using the card, or if the caller has trouble making payments, Brian gets a person at once.
+
+Brian never asks for a card number, an expiration date or a security code, and stops people who start to read one out.
 
 ## Customers
 
@@ -38,7 +39,7 @@ asks for a card number, an expiration date or a security code, and stops people 
 
 ## What to say
 
-Brian asks for the account number when he needs it. The code goes into the keypad on the screen.
+Brian asks for the account number when it's needed. The code goes into the keypad on the screen.
 
 | Customer | Say | Result | What happens |
 |---|---|---|---|
@@ -53,7 +54,7 @@ Brian asks for the account number when he needs it. The code goes into the keypa
 | Henrietta | "I'm having trouble making payments" | Person at once | Brian doesn't give financial advice. |
 
 You don't have to be a customer to ask "How do disputes work?". Brian answers from the policy in force.
-[fees-pilot.md](knowledge/fees-pilot.md) is a draft that would waive every late fee, so he doesn't know about it.
+[fees-pilot.md](knowledge/fees-pilot.md) is a draft that would waive every late fee, so Brian doesn't know about it.
 
 ## For a real bank
 

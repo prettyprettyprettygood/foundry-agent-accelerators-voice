@@ -49,7 +49,7 @@ languages: [python]
 iac: [bicep, terraform]
 maturity: experimental
 owners: [prettyprettyprettygood]
-updated: 2026-12-24
+updated: 2026-12-25
 estimatedCost: About $37/month idle; about $0.13 for a three-minute call
 deployTime: TBD
 related: [event-driven]
