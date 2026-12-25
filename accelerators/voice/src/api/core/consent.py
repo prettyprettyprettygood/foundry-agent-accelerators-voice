@@ -2,8 +2,8 @@
 
 A yes counts only if the last thing the assistant said was the read-back, or just its question again:
 
-1. it said the read-back word for word (`readback.py`), and the caller heard it to its end. An "okay" halfway through
-   doesn't agree to a fee they haven't heard yet
+1. it said the read-back word for word (`readback.py`), and the caller's page has played it to its end. An "okay"
+   halfway through doesn't agree to a fee they haven't heard yet
 2. nothing else came in between, from either side. After a no, a question or another topic, the read-back is due again
 3. the answer is a clear yes and nothing else (`replies.py`). Anything hedged, mixed or questioning is asked again
 
@@ -39,22 +39,22 @@ _NOW = {
 class Turn:
     started: float                # when the caller began to speak, or when the assistant's audio begins to play
     seconds: float = 0.0          # length of the assistant's audio so far
+    heard: float = 0.0            # how much of that the caller's page has played
     text: str | None = None       # what was said. Still None once it's settled: nobody could make it out
     settled: float | None = None  # when the transcript became final
     finished: bool = False        # the assistant generated all of it
-    cut_short: bool = False       # but playback stopped before the end
+    cut_short: bool = False       # but the caller said something before they had heard the end
     typed: bool = False
 
-    def left(self, now: float) -> float:
-        return self.started + self.seconds - now
+    @property
+    def left(self) -> float:
+        return self.seconds - self.heard
 
     def was_heard(self, reply: Turn | None) -> bool:
         """All of it, by the time they answered? Without an answer yet: is it still going to be?"""
-        if not self.finished or reply is None:
-            return self.finished and not self.cut_short
-        if reply.typed:
-            return (self.settled or 0) <= reply.started
-        return not self.cut_short and self.left(reply.started) <= QUESTION_SECONDS
+        if reply and reply.typed:
+            return self.finished and (self.settled or 0) <= reply.started
+        return self.finished and not self.cut_short
 
 
 @dataclass(frozen=True)
@@ -136,7 +136,7 @@ class Witness:
         """The caller makes a sound, which stops playback. Whatever they hadn't heard by then was not read to them."""
         with self._changed:
             turn = Turn(self._clock())
-            self._cut_short(turn.started)
+            self._cut_short()
             self._caller.append(turn)
             self._report()
             return turn
@@ -144,13 +144,13 @@ class Witness:
     def caller_typed(self, text: str) -> None:
         with self._changed:
             now = self._clock()
-            self._cut_short(now)
+            self._cut_short()
             self._caller.append(Turn(now, text=text.strip(), settled=now, typed=True))
             self._report()
 
-    def _cut_short(self, now: float) -> None:
+    def _cut_short(self) -> None:
         for turn in self._assistant:
-            turn.cut_short = turn.cut_short or turn.left(now) > QUESTION_SECONDS
+            turn.cut_short = turn.cut_short or turn.left > QUESTION_SECONDS
 
     def settle(self, turn: Turn, text: str | None, *, finished: bool = True) -> None:
         """The turn is over. `text` is None when the caller said something that couldn't be transcribed, and `finished`

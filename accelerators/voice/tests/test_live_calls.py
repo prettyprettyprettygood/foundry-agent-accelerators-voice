@@ -13,7 +13,7 @@ from conftest import KIM, LEE, SAM
 from running import SILENCE, eventually, running
 from shaky import Shaky
 
-from core import relay, switchboard
+from core import relay, switchboard, turns
 from core.line import CONNECT_AGAIN
 from core.links import LinkError
 from core.links.simulator import Simulator
@@ -445,6 +445,73 @@ class Unreachable:
         pass
 
 
+class Mute:
+    """A voice agent that stays connected but never says a word, as when its model is overloaded."""
+
+    name = "mute"
+
+    async def connect(self, call_id: str, reference: str) -> Mute:
+        return self
+
+    async def send(self, event: dict) -> None:
+        pass
+
+    async def close(self) -> None:
+        pass
+
+    async def __aiter__(self):
+        yield {"type": "session.created"}
+        await asyncio.sleep(60)
+
+
+async def test_a_caller_reaches_a_person_when_the_voice_agent_says_nothing(monkeypatch):
+    monkeypatch.setattr(turns, "GREETING", 0.2)
+    monkeypatch.setattr(turns, "NO_REPLY", 0.2)
+    async with running(backend=lambda *_: Mute()) as center:
+        caller = await center.call()
+        assert "lost our assistant" in (await caller.until("notice"))["text"]
+        await caller.until("status", stage="waiting", assistant=False)
+        ticket = await waiting_ticket(center)
+        assert ticket["reason"] == "technical_problem" and "couldn't answer twice in a row" in ticket["summary"]
+        assert [m["on"] for m in caller.seen if m["type"] == "working"][-1] is False
+
+
+class GoesAway(Simulator):
+    """The connection to the voice agent breaks when the test says so."""
+
+    async def connect(self, call_id: str, reference: str):
+        self.link = await super().connect(call_id, reference)
+        return self.link
+
+
+async def test_a_caller_without_an_assistant_knows_who_reads_what_they_type():
+    backends = []
+
+    def backend(*arguments):
+        backends.append(GoesAway(*arguments, pace=0))
+        return backends[0]
+
+    async with running(backend=backend) as center:
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.hears()
+        await caller.send("text", text="AW-10427")
+        await caller.until("keypad", open=True)
+        await backends[0].link.close()
+        await caller.until("status", stage="waiting", assistant=False)
+        await caller.send("keypad_cancel")
+        assert (await caller.until("notice"))["text"] == "No problem. The associate can help you without the code."
+        await caller.send("text", text="My helmet is broken")
+        assert (await caller.until("notice"))["text"] == "The associate will read that when they join the call."
+        await caller.send("text", text="It fell down the stairs")
+        await caller.send("person")
+        await caller.until("caption", text="It fell down the stairs")
+        await desk.send("join", ticket=(await claimed(center))["id"])
+        said = [line["text"] for line in (await desk.until("joined"))["captions"]]
+        assert said[-2:] == ["My helmet is broken", "It fell down the stairs"]
+        await caller.until("status", stage="associate")
+        assert len([m for m in caller.seen if m["type"] == "notice" and "will read that" in m["text"]]) == 1
+
+
 async def test_a_caller_reaches_a_person_when_the_voice_agent_is_down():
     async with running(backend=lambda *_: Unreachable()) as center:
         caller = await center.call()
@@ -584,6 +651,15 @@ async def test_half_an_emoji_disconnects_nobody():
             assert (await page.until("caption", speaker="caller"))["text"] == "Thanks \U0001f600 bye"
         detail = await center.ask(SAM, "GET", f"/api/supervisor/calls/{ticket['call_id']}")
         assert "bye" in str(detail["transcript"])
+
+
+async def test_a_page_can_report_what_it_played_as_often_as_it_likes():
+    async with running() as center:
+        caller = await center.call()
+        await caller.hears()
+        for samples in range(100):
+            await caller.send("played", samples=samples)
+        assert "30 days" in await caller.says("What's your return policy?")
 
 
 async def test_a_page_that_floods_us_is_disconnected():

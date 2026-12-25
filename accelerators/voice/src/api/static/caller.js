@@ -18,7 +18,7 @@ let call = null;
 
 class Call {
   status = { stage: "connecting", associate: null, on_the_line: false, assistant: false };
-  sound = new Sound((pcm) => this.line?.audio(pcm), () => this.report());
+  sound = new Sound((pcm) => this.line?.audio(pcm), () => this.report(), (samples) => this.line?.send("played", { samples }));
   writing = false;    // the simulator is in the middle of a line
   working = false;    // an answer is on its way
   over = false;

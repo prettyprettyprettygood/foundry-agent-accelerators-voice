@@ -20,7 +20,7 @@ BACKLOG = 2000       # messages; a long answer can be a few hundred, because it 
 LIVE_BACKLOG = 50    # one second of a person talking: after that, late audio is worse than missing audio
 MAX_TEXT = 4000      # characters in a message from a page
 MAX_AUDIO = 9600     # bytes, 200 ms of PCM16 at 24 kHz
-MESSAGES, SECONDS = 40, 10  # messages a page may send in this many seconds, not counting audio
+MESSAGES, SECONDS = 40, 10  # messages a page may send in this many seconds, not counting audio in either direction
 LAST_WORDS = 5       # seconds to deliver what is still queued when a call ends
 _GONE = (WebSocketDisconnect, RuntimeError, OSError)
 
@@ -95,12 +95,9 @@ class Line:
                 if len(audio) <= MAX_AUDIO and len(audio) % 2 == 0:
                     yield audio
                 continue
-            if self._too_many():
-                self.hang_up(NOT_ALLOWED)
-                return
             parsed = _parse(message.get("text") or "")
-            if parsed is None:
-                self.hang_up(NOT_UNDERSTOOD)
+            if parsed is None or parsed["type"] != "played" and self._too_many():
+                self.hang_up(NOT_UNDERSTOOD if parsed is None else NOT_ALLOWED)
                 return
             yield parsed
 

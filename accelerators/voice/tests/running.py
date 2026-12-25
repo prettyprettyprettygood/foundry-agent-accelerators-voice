@@ -41,16 +41,25 @@ class Page:
     def __init__(self, connection: aiohttp.ClientWebSocketResponse):
         self.connection = connection
         self.seen: list[dict[str, Any]] = []
+        self.plays = True  # whatever arrives, at once
+        self.samples = 0
 
     async def send(self, kind: str, **fields: Any) -> None:
         await self.connection.send_json({"type": kind, **fields})
+
+    async def _play(self, pcm: bytes) -> bytes:
+        self.samples += len(pcm) // 2
+        if self.plays:
+            await self.send("played", samples=self.samples)
+        return pcm
 
     async def until(self, kind: str, *, seconds: float = 5, **expected: Any) -> dict[str, Any]:
         """The next message of this kind with these fields. `proposal__status="executed"` looks one level down."""
         try:
             async with asyncio.timeout(seconds):
                 async for message in self.connection:
-                    if message.type is not aiohttp.WSMsgType.TEXT:
+                    if message.type is aiohttp.WSMsgType.BINARY:
+                        await self._play(message.data)
                         continue
                     self.seen.append(json.loads(message.data))
                     if self.seen[-1]["type"] == kind and _matches(self.seen[-1], expected):
@@ -63,7 +72,7 @@ class Page:
         async with asyncio.timeout(seconds):
             async for message in self.connection:
                 if message.type is aiohttp.WSMsgType.BINARY:
-                    return message.data
+                    return await self._play(message.data)
         raise AssertionError("the page closed without any audio")
 
     async def hears(self, **options: Any) -> str:

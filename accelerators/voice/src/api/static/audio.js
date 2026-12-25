@@ -34,8 +34,8 @@ class Meter {
 }
 
 class Speaker {
-  /** `onPlaying` hears true when sound starts and false when it has stopped. */
-  static async open(onPlaying) {
+  /** `onReport` gets `{playing}` when sound starts and when it has stopped, and `{played}`: how many samples so far. */
+  static async open(onReport) {
     const speaker = new Speaker();
     speaker.context = new AudioContext({ sampleRate: 24000, latencyHint: "interactive" });
     try {
@@ -46,7 +46,7 @@ class Speaker {
       throw error;
     }
     speaker.player = new AudioWorkletNode(speaker.context, "playback", { numberOfInputs: 0, outputChannelCount: [1] });
-    speaker.player.port.onmessage = ({ data }) => onPlaying(data);
+    speaker.player.port.onmessage = ({ data }) => onReport(data);
     speaker.meter = new Meter(speaker.context);
     speaker.player.connect(speaker.meter.node).connect(speaker.context.destination);
     return speaker;
@@ -118,11 +118,14 @@ export class Sound {
   playing = false;
   closed = false;
   opening = {};  // what the browser is still working on
+  missed = 0;    // samples that came before there was a speaker
 
-  /** `onFrame` gets what the microphone hears, 20 ms at a time. `onChange` runs when the speaker or microphone comes or goes. */
-  constructor(onFrame, onChange) {
+  /** `onFrame` gets what the microphone hears, 20 ms at a time. `onChange` runs when the speaker or microphone comes or goes.
+   * `onPlayed` gets the number of samples that are done so far, a few times a second while the speaker plays. */
+  constructor(onFrame, onChange, onPlayed = () => {}) {
     this.onFrame = onFrame;
     this.onChange = onChange;
+    this.onPlayed = onPlayed;
   }
 
   /** Must run straight from a click. Opens what isn't open yet. */
@@ -141,7 +144,10 @@ export class Sound {
 
   async openSpeaker() {
     try {
-      this.speaker = await Speaker.open((playing) => { this.playing = playing; });
+      this.speaker = await Speaker.open(({ playing, played }) => {
+        if (played === undefined) this.playing = playing;
+        else this.onPlayed(this.missed + played);
+      });
     } catch {
       toast("This browser can't play sound, so the call goes on in writing.", "bad");
     }
@@ -170,7 +176,8 @@ export class Sound {
   }
 
   play(pcm, live) {
-    this.speaker?.play(pcm, live);
+    if (this.speaker) this.speaker.play(pcm, live);
+    else this.missed += pcm.byteLength / 2;
   }
 
   flush() {

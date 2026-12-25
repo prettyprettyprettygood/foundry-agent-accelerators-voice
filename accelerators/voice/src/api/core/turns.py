@@ -1,51 +1,96 @@
-"""When should we ask the assistant to speak? Usually never: it answers speech and finished tools by itself.
+"""When should we ask the assistant to speak, and when has it stopped answering?
 
-It doesn't answer typed text, or our notes about what happened on the caller's screen, until we ask. Asking while
-someone is talking or a tool is running would talk over them or fail, so `Floor` waits for the right moment.
+Usually we never ask: it answers speech and finished tools by itself. It doesn't answer typed text, or our notes about
+what happened on the caller's screen, until we do. Asking while someone is talking or a tool is running would talk over
+them or fail, so `Floor` waits for the right moment.
+
+A voice agent can also stay connected and say nothing, for example when its model is overloaded. So `Floor` knows by
+when an answer must have begun. If none has, or if it comes to nothing, we ask once more. If that doesn't help either,
+there's a `problem`, and a person takes over.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 
-AFTER_SPEECH = 1.0  # time for the service to start answering what the caller just said
-AFTER_TOOL = 2.0    # or to go on after a tool finished
+AFTER_SPEECH = 1.0    # time for the service to start answering what the caller just said
+AFTER_TOOL = 2.0      # or to go on after a tool finished
 RETRY = 1.0
-NO_REPLY = 5.0
+NO_REPLY = 5.0        # an answer that hasn't begun by then isn't coming
+GREETING = 15.0       # the first one can take longer
 STUCK_TOOL = 30.0
+STUCK_ANSWER = 15.0   # without a sign of life in the middle of it
+LONGEST_TURN = 120.0  # of a caller, without a pause
 
 
 class Floor:
     def __init__(self, clock: Callable[[], float] = time.monotonic):
         self._clock = clock
-        self._unseen: dict[str, bool] = {}  # items nobody has answered yet: has the service confirmed them?
-        self._asked: tuple[str, ...] = ()
-        self._asked_at: float | None = None
+        self._unseen: dict[str, bool] = {}    # items nobody has answered yet: has the service confirmed them?
+        self._asked: tuple[str, ...] = ()     # what we asked about last
+        self._asking = False                  # and no answer has begun yet
+        self._due: float | None = None        # when the next answer must have begun
+        self._again = False                   # the last one came to nothing
+        self._missed = 0                      # how many in a row did
+        self._ours = self._something = False  # the answer under way: did we ask for it, and is there anything in it?
         self._tools: dict[str, float] = {}
-        self._hold_until = 0.0
-        self.responding = self.caller_talking = False
+        self._hold_until = self._alive_at = 0.0
+        self._talking_since: float | None = None
+        self.responding = False
+
+    @property
+    def caller_talking(self) -> bool:
+        return self._talking_since is not None
 
     @property
     def answering(self) -> bool:
         """A response is under way, or we just asked for one."""
-        return self.responding or (self._asked_at is not None and self._clock() - self._asked_at < NO_REPLY)
+        return self.responding or self._asking
+
+    @property
+    def _using_tools(self) -> bool:
+        return any(self._clock() - started < STUCK_TOOL for started in self._tools.values())
 
     @property
     def busy(self) -> bool:
-        return self.answering or any(self._clock() - started < STUCK_TOOL for started in self._tools.values())
+        return self.answering or self._using_tools
 
     @property
     def taken(self) -> bool:
         """The assistant is answering, or about to. When False, it's the caller's turn."""
-        return self.busy or bool(self._unseen) or self._clock() < self._hold_until
+        return (self.busy or bool(self._unseen) or self._again or self._due is not None
+                or self._clock() < self._hold_until)
+
+    @property
+    def problem(self) -> str | None:
+        """Why the caller can't go on with this assistant."""
+        now = self._clock()
+        if self._missed > 1:
+            return "couldn't answer twice in a row"
+        if self.responding and now > max(self._alive_at + STUCK_ANSWER, self._due or 0.0) and not self._using_tools:
+            return "stopped in the middle of an answer"
+        if self._talking_since is not None and now > self._talking_since + LONGEST_TURN:
+            return "didn't notice that the caller had stopped talking"
+        return None
 
     def ask(self) -> bool:
         """True when it's time to send `response.create`. A True answer counts as having sent it."""
-        if not self._unseen or self.busy or self.caller_talking or self._clock() < self._hold_until:
+        now = self._clock()
+        if self.responding or self.caller_talking or self._using_tools:
             return False
-        self._asked, self._asked_at, self._unseen = tuple(self._unseen), self._clock(), {}
+        if self._due is not None and now >= self._due:
+            self._came_to_nothing()
+        if not (self._unseen or self._again) or self._asking or now < self._hold_until or self.problem:
+            return False
+        self._asked, self._unseen, self._asking, self._again = tuple(self._unseen), {}, True, False
+        self._due = min(self._due or math.inf, now + NO_REPLY)
         return True
+
+    def _came_to_nothing(self) -> None:
+        self._missed += 1
+        self._again, self._asking, self._due = True, False, None
 
     # ---- what we sent ----------------------------------------------------------------------------------------------
 
@@ -57,42 +102,70 @@ class Floor:
             self._unseen[item_id] = True
 
     def rejected(self) -> None:
-        """We asked while a response had just started. What we asked about still needs an answer."""
-        self._unseen = {**dict.fromkeys(self._asked, True), **self._unseen}
-        self._asked, self._asked_at = (), None
+        """We asked while a response had just started. What we asked about still needs an answer. Only when we had asked
+        before, and it took too long, this is it."""
+        if not self._missed:
+            self._unseen = {**dict.fromkeys(self._asked, True), **self._unseen}
+        self._asked, self._asking, self._ours = (), False, False
         self._hold(RETRY)
 
     # ---- what the service reports ----------------------------------------------------------------------------------
 
+    def session_started(self) -> None:
+        """The assistant speaks first."""
+        self._due = self._clock() + GREETING
+
+    def goes_on(self) -> None:
+        self._alive_at = self._clock()
+
     def response_started(self) -> None:
-        if self._asked_at is None:  # it answered by itself, having read everything it confirmed
+        if not self._asking:  # it answers by itself, having read everything it confirmed
             self._unseen = {item: confirmed for item, confirmed in self._unseen.items() if not confirmed}
-        self._asked_at, self.responding = None, True
+        self._ours, self._something = self._asking, False
+        self._asking, self._again, self._due, self.responding = False, False, None, True
+        self.goes_on()
 
     def starts_to_speak(self) -> None:
         """The assistant went on by itself, so there's nothing left to wait for."""
-        self._hold_until = 0.0
+        self._something, self._due, self._hold_until = True, None, 0.0
 
-    def response_ended(self) -> None:
+    def response_ended(self, status: str = "completed") -> None:
+        """An answer without words is right after a noise. After a question it isn't, and we only ask with one."""
         self.responding = False
+        if self._due is not None:  # a tool has finished meanwhile, and the answer to that begins now
+            self._due = max(self._due, self._clock() + NO_REPLY)
+        empty = not self._something and (status == "incomplete" or status == "completed" and self._ours)
+        if status == "failed" or empty:
+            self._came_to_nothing()
+            self._hold(RETRY)
+        elif status != "cancelled":
+            self._missed = 0
 
     def tool_requested(self) -> None:
         """It runs any moment now, sometimes only after the response has ended."""
+        self._something, self._due = True, self._clock() + STUCK_TOOL
         self._hold(AFTER_TOOL)
 
     def tool_started(self, item_id: str) -> None:
+        self._something, self._due = True, self._clock() + STUCK_TOOL
         self._tools[item_id] = self._clock()
 
     def tool_ended(self, item_id: str) -> None:
         self._tools.pop(item_id, None)
+        self._due = self._clock() + NO_REPLY
         self._hold(AFTER_TOOL)
 
     def speech_started(self) -> None:
-        self.caller_talking = True
+        self._talking_since, self._due = self._clock(), None
 
     def speech_stopped(self) -> None:
-        self.caller_talking = False
+        self._talking_since, self._due = None, self._clock() + NO_REPLY
         self._hold(AFTER_SPEECH)
+
+    def only_noise(self) -> None:
+        """The caller didn't say anything after all, so there may be no answer either."""
+        if not self.busy:
+            self._due = None
 
     def _hold(self, seconds: float) -> None:
         self._hold_until = max(self._hold_until, self._clock() + seconds)

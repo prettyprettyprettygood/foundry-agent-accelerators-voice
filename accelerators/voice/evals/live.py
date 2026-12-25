@@ -21,7 +21,7 @@ from calls import Evidence, ScriptedCaller, code_for
 
 from core.pack import Pack
 
-BYTES_PER_SECOND = 48_000
+RATE = 24_000          # samples per second, two bytes each
 MAX_TURNS = 20
 PAUSE = 0.5            # between the end of an answer and what the caller says next
 TRY_AGAIN = (1, 5, 15)  # seconds to wait when the data can't be put back before a call
@@ -117,12 +117,14 @@ class Phone:
         self._answer: list[str] = []                     # finished captions since the caller's last line
         self._asked_at: float | None = None
         self._plays_until = self._last_at = time.monotonic()
+        self._received = self._reported = 0  # samples of the assistant's voice
 
     async def read(self) -> None:
         async for message in self._socket:
             if message.type is aiohttp.WSMsgType.BINARY:
                 self._answered()
-                self._plays_until = max(time.monotonic(), self._plays_until) + len(message.data) / BYTES_PER_SECOND
+                self._received += len(message.data) // 2
+                self._plays_until = max(time.monotonic(), self._plays_until) + len(message.data) / 2 / RATE
             elif message.type is aiohttp.WSMsgType.TEXT:
                 self._on(json.loads(message.data))
         self.over = True
@@ -172,8 +174,17 @@ class Phone:
         """Everything the assistant says until it's the caller's turn, or nothing when there's no answer."""
         latest = time.monotonic() + self._patience
         while not self._my_turn() and time.monotonic() < max(latest, self._plays_until + PAUSE):
+            await self._report()
             await asyncio.sleep(0.05)
         return " ".join(self._answer)
+
+    async def _report(self) -> None:
+        """Say how much has been played, as often as a page does. The rest of a long answer waits for that."""
+        left = max(0.0, self._plays_until - time.monotonic())
+        played = self._received - int(left * RATE)
+        if played - self._reported >= RATE / 4 or (played > self._reported and not left):
+            self._reported = played
+            await self._send("played", samples=played)
 
     def _my_turn(self) -> bool:
         quiet_since = max(self._plays_until, self._last_at)

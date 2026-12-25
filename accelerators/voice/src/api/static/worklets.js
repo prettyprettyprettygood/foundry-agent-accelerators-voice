@@ -6,6 +6,8 @@ const ENOUGH = RATE * 0.06; // a person's voice arrives in real time, so collect
 const TOO_MUCH = RATE * 0.5;
 const KEEP = RATE * 0.1;    // when a person's voice falls behind, skip ahead to the last 100 ms
 const PAUSE = RATE * 0.2;   // silence this long means it has stopped playing
+const NEWS = RATE * 0.25;   // report how much was played this often
+const END = RATE * 0.05;    // and when nothing more has come for this long
 
 /** Microphone to PCM16, from whatever rate the device uses. A muted microphone sends silence, so the line stays open. */
 class Capture extends AudioWorkletProcessor {
@@ -42,11 +44,14 @@ class Capture extends AudioWorkletProcessor {
   }
 }
 
-/** Plays PCM16 as it arrives. The assistant's audio comes faster than it plays, so it waits here until it's heard. */
+/** Plays PCM16 as it arrives, and reports how much has been played. The assistant's audio comes faster than it plays, so it
+ * waits here until it's heard. */
 class Playback extends AudioWorkletProcessor {
   queue = [];
   offset = 0;     // how much of the first chunk has been played
   waiting = 0;    // samples in the queue
+  received = 0;   // samples since the call began
+  reported = 0;
   running = false;
   last = 0;
   silence = PAUSE;
@@ -59,6 +64,7 @@ class Playback extends AudioWorkletProcessor {
 
   add(chunk, live) {
     this.queue.push(chunk);
+    this.received += chunk.length;
     this.waiting += chunk.length;
     if (live && this.waiting > TOO_MUCH) while (this.waiting > KEEP) this.drop();
     this.running ||= !live || this.waiting >= ENOUGH;
@@ -95,7 +101,12 @@ class Playback extends AudioWorkletProcessor {
     }
     if (this.playing !== (this.silence < PAUSE)) {
       this.playing = !this.playing;
-      this.port.postMessage(this.playing);
+      this.port.postMessage({ playing: this.playing });
+    }
+    const played = this.received - this.waiting, news = played - this.reported;  // what was dropped won't be heard any more
+    if (news >= NEWS || (news && this.silence >= END)) {
+      this.reported = played;
+      this.port.postMessage({ played });
     }
     return true;
   }

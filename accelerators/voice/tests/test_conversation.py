@@ -18,6 +18,10 @@ from core.conversation import Conversation, Metrics
 from core.links import LinkError
 from core.turns import Floor
 
+RATE = 24_000
+TENTH = base64.b64encode(bytes(RATE // 10 * 2)).decode()  # of a second
+QUESTION = "Order 4 8 2 1 5, the helmet. I'll cancel it and refund 89 dollars. Should I go ahead?"
+
 
 class Time:
     def __init__(self) -> None:
@@ -28,17 +32,19 @@ class Time:
 
 
 class Screen:
-    """The caller's page."""
+    """The caller's page, counting samples."""
 
     def __init__(self) -> None:
         self.received: list[dict[str, Any]] = []
-        self.sound = 0
+        self.sound = self.played = 0
 
     def send(self, kind: str, **fields: Any) -> None:
         self.received.append({"type": kind, **fields})
+        if kind == "flush":
+            self.played = self.sound
 
     def audio(self, pcm: bytes, live: bool = False) -> None:
-        self.sound += len(pcm)
+        self.sound += len(pcm) // 2
 
 
 class Agent:
@@ -47,9 +53,13 @@ class Agent:
     def __init__(self) -> None:
         self.events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self.sent: list[dict[str, Any]] = []
+        self.when_asked: list[dict[str, Any]] = []  # what it does every time we ask for an answer
 
     async def send(self, event: dict[str, Any]) -> None:
         self.sent.append(event)
+        if event["type"] == "response.create":
+            for reaction in self.when_asked:
+                self.events.put_nowait(reaction)
 
     async def __aiter__(self) -> AsyncIterator[dict[str, Any]]:
         while (event := await self.events.get()) is not None:
@@ -74,6 +84,15 @@ class Stage:
         for _ in range(10):
             await asyncio.sleep(0)
 
+    async def passes(self, seconds: float, *, playing: bool = True) -> None:
+        """Time goes by, and the page plays what it has and says so."""
+        for _ in range(round(seconds * 10)):
+            self.time.now += 0.1
+            if playing:
+                self.screen.played = min(self.screen.played + RATE // 10, self.screen.sound)
+                self.conversation.played(self.screen.played)
+            await asyncio.sleep(0.002)
+
     async def starts(self) -> None:
         await self.does("session.created", session={})
         await self.does("mcp_list_tools.completed", item_id="tools")
@@ -82,8 +101,9 @@ class Stage:
         about = {"response_id": response, "item_id": item}
         await self.does("response.created", response={"id": response})
         await self.does("response.output_audio_transcript.delta", **about, delta=text)
-        pcm = base64.b64encode(bytes(int(seconds * 48_000))).decode()
-        await self.does("response.output_audio.delta", **about, delta=pcm)
+        for _ in range(round(seconds * 10)):
+            self.agent.events.put_nowait({"type": "response.output_audio.delta", **about, "delta": TENTH})
+        await self.settles()
         if done:
             await self.does("response.done", response={"id": response, "status": "completed"})
 
@@ -97,6 +117,12 @@ class Stage:
 
     def told(self, kind: str) -> list[dict[str, Any]]:
         return [event for event in self.agent.sent if event["type"] == kind]
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """For tests in which something has to happen because time goes by."""
+    monkeypatch.setattr("core.conversation.TICK", 0.001)
 
 
 @asynccontextmanager
@@ -122,13 +148,15 @@ async def test_typed_text_waits_for_the_tools():
         assert [event["type"] for event in on.agent.sent] == ["conversation.item.create", "response.create"]
 
 
-async def test_interrupting_stops_playback_and_tells_the_agent_what_was_heard():
+@pytest.mark.parametrize("reports", [True, False])
+async def test_interrupting_stops_playback_and_tells_the_agent_what_was_heard(reports):
+    """A page that doesn't say how much it has played is taken to play in real time."""
     async with stage() as on:
         await on.speaks("r1", "a1", "Your order ships on Friday from our warehouse.", seconds=3, done=False)
-        on.time.now += 1.2
+        await on.passes(1.2, playing=reports)
         await on.does("input_audio_buffer.speech_started", item_id="c1")
         [cut] = on.told("conversation.item.truncate")
-        assert (cut["item_id"], cut["audio_end_ms"]) == ("a1", 1200)
+        assert (cut["item_id"], cut["audio_end_ms"]) == ("a1", pytest.approx(1200, abs=1))
         assert {"type": "flush"} in on.screen.received
         assert on.metrics.interruptions == 1
         before = on.screen.sound
@@ -153,7 +181,7 @@ async def test_a_caller_without_sound_has_heard_what_is_on_the_screen():
         assert on.witness.agreement("P1", 0).verdict == "yes"
         on.conversation.audible = True
         await on.speaks("r2", "a2", "Done.", seconds=1)
-        assert on.screen.sound == 48_000
+        assert on.screen.sound == RATE
 
 
 async def test_talking_after_the_answer_has_played_is_not_an_interruption():
@@ -193,35 +221,94 @@ async def test_a_note_from_the_screen_silences_an_answer_that_is_out_of_date():
         assert note == {"event": "keypad", "status": "verified", "say": "Thanks, Casey."}
 
 
-async def test_a_yes_counts_only_after_the_question_was_heard():
-    question = "Order 4 8 2 1 5, the helmet. I'll cancel it and refund 89 dollars. Should I go ahead?"
-    for wait, verdict in ((1.0, "early"), (6.0, "yes")):
-        async with stage() as on:
-            on.witness.ask("P1", question)
-            await on.speaks("r1", "a1", question, seconds=6)
-            on.time.now += wait
-            await on.hears("c1", "Yes")
-            assert on.witness.agreement("P1", timeout=0).verdict == verdict
+@pytest.mark.parametrize(("played", "stalled", "verdict"), [(1, 0, "early"), (5, 0, "yes"), (2, 60, "early")])
+async def test_a_yes_counts_only_after_the_question_was_heard(quick, played, stalled, verdict):
+    """However long ago we sent it: the sound can be stuck on the way."""
+    async with stage() as on:
+        on.witness.ask("P1", QUESTION)
+        await on.speaks("r1", "a1", QUESTION, seconds=6)
+        await on.passes(played)
+        await on.passes(stalled, playing=False)
+        await on.hears("c1", "Yes")
+        assert on.witness.agreement("P1", timeout=0).verdict == verdict
+        assert [cut["audio_end_ms"] for cut in on.told("conversation.item.truncate")] == [played * 1000]
+
+
+async def test_a_question_we_stopped_in_the_middle_was_not_heard():
+    async with stage() as on:
+        on.witness.ask("P1", QUESTION)
+        await on.speaks("r1", "a1", QUESTION, seconds=6)
+        await on.passes(3)
+        on.conversation.hush()
+        await on.passes(10)
+        await on.hears("c1", "Yes")
+        assert on.witness.agreement("P1", timeout=0).verdict == "early"
+
+
+@pytest.mark.parametrize(("played", "verdict"), [(3, "early"), (6, "yes")])
+async def test_after_an_interruption_the_question_is_heard_from_the_start(played, verdict):
+    async with stage() as on:
+        on.witness.ask("P1", QUESTION)
+        await on.speaks("r1", "a1", QUESTION, seconds=6)
+        await on.passes(1)
+        before = on.screen.played
+        await on.hears("c1", "Which helmet?")
+        on.time.now += 1
+        await on.speaks("r2", "a2", QUESTION, seconds=6)
+        on.conversation.played(before)  # this report was on its way when the page stopped
+        await on.passes(played)
+        await on.hears("c2", "Yes")
+        assert on.witness.agreement("P1", timeout=0).verdict == verdict
+
+
+async def test_a_page_gets_a_few_seconds_in_advance_and_the_rest_while_it_plays(quick):
+    async with stage() as on:
+        await on.speaks("r1", "a1", "This takes a while to explain.", seconds=10)
+        assert on.screen.sound == pytest.approx(3 * RATE, abs=RATE / 10)
+        await on.passes(4)
+        assert on.screen.sound == pytest.approx(7 * RATE, abs=RATE / 10)
+        before = on.screen.sound
+        await on.passes(60, playing=False)
+        assert on.screen.sound == before, "it's stuck, and what it can't play yet would only delay an interruption"
+        await on.passes(6)
+        assert on.screen.sound == 10 * RATE
+
+
+async def test_a_page_that_reports_nothing_still_gets_everything(quick):
+    async with stage() as on:
+        await on.speaks("r1", "a1", "This takes a while to explain.", seconds=10)
+        await on.passes(4, playing=False)
+        assert on.screen.sound == pytest.approx(7 * RATE, abs=RATE / 10)
+        await on.passes(4, playing=False)
+        assert on.screen.sound == 10 * RATE
+
+
+async def test_what_was_not_sent_yet_is_forgotten_after_an_interruption(quick):
+    async with stage() as on:
+        await on.speaks("r1", "a1", "This takes a while to explain.", seconds=10)
+        await on.passes(1)
+        await on.hears("c1", "Never mind.")
+        before = on.screen.sound
+        await on.passes(10)
+        assert on.screen.sound == before
 
 
 async def test_a_no_that_was_said_out_loud_is_a_no():
-    question = "Order 4 8 2 1 5, the helmet. I'll cancel it and refund 89 dollars. Should I go ahead?"
     async with stage() as on:
-        on.witness.ask("P1", question)
-        await on.speaks("r1", "a1", question, seconds=6)
-        on.time.now += 7
+        on.witness.ask("P1", QUESTION)
+        await on.speaks("r1", "a1", QUESTION, seconds=6)
+        await on.passes(7)
         await on.hears("c1", "No, leave it as it is.")
         answer = on.witness.agreement("P1", timeout=0)
         assert (answer.verdict, answer.caller_said) == ("no", "No, leave it as it is.")
 
 
 async def test_what_nobody_could_make_out_may_have_been_a_no():
-    question = "Order 4 8 2 1 5, the helmet. I'll cancel it and refund 89 dollars. Should I go ahead?"
     for sound, verdict in ((" ", "yes"), (None, "unclear")):  # a cough, or words that the service couldn't transcribe
         async with stage() as on:
-            on.witness.ask("P1", question)
-            await on.speaks("r1", "a1", question, seconds=6)
-            on.time.now += 7
+            on.witness.ask("P1", QUESTION)
+            await on.speaks("r1", "a1", QUESTION, seconds=6)
+            await on.passes(7)
             await on.hears("c1", "Yes")
             on.time.now += 1
             await on.hears("c2", sound)
@@ -289,15 +376,107 @@ async def test_quiet_starts_when_playback_ends_and_not_while_a_tool_runs():
         assert on.conversation.quiet_for() == 0
 
 
-async def test_goodbye_plays_to_the_end_even_when_the_service_hangs_up_first():
+async def goodbye(on: Stage, response: str = "r1") -> None:
+    await on.does("response.system_tool_arguments.done", item_id="g1", response_id=response, name="end_conversation",
+                  arguments="{}")
+    await on.does("response.done", response={"id": response, "status": "completed"})
+
+
+async def test_goodbye_plays_to_the_end_even_when_the_service_hangs_up_first(quick):
     async with stage() as on:
-        await on.speaks("r1", "a1", "Goodbye.", seconds=0.2, done=False)
-        await on.does("response.system_tool_arguments.done", item_id="g1", response_id="r1", name="end_conversation",
-                      arguments="{}")
-        await on.does("response.done", response={"id": "r1", "status": "completed"})
+        await on.speaks("r1", "a1", "Goodbye, and thanks for calling.", seconds=4, done=False)
+        await goodbye(on)
         on.agent.events.put_nowait(None)
+        await on.passes(1)
+        await on.passes(2, playing=False)  # a short stall
+        await on.passes(2.5)
+        assert not on.running.done()
+        await on.passes(0.5)
         await asyncio.wait_for(on.running, 5)
-        assert on.conversation.said_goodbye
+        assert on.screen.played == 4 * RATE
+
+
+async def test_nothing_is_asked_after_the_goodbye(quick):
+    """The assistant can hang up without another word. That isn't an answer that came to nothing."""
+    async with stage() as on:
+        on.conversation.read("No, that's all. Bye.")
+        await on.passes(0.1)
+        await on.does("response.created", response={"id": "r1"})
+        await goodbye(on)
+        await on.passes(6)
+        await asyncio.wait_for(on.running, 5)
+        assert len(on.told("response.create")) == 1
+
+
+ANSWER = {"id": "r1", "output": []}
+RATE_LIMIT = {"type": "error", "error": {"code": "rate_limit_exceeded", "message": "Try again in 20 seconds."}}
+
+
+@pytest.mark.parametrize(("when_asked", "why"), [
+    ([], "twice in a row"),
+    ([RATE_LIMIT], "twice in a row"),
+    ([{"type": "response.created", "response": ANSWER},
+      {"type": "response.done", "response": {**ANSWER, "status": "incomplete"}}], "twice in a row"),
+    ([{"type": "response.created", "response": ANSWER},
+      {"type": "response.output_text.done", "response_id": "r1", "item_id": "a1", "text": ""},
+      {"type": "response.done", "response": {**ANSWER, "status": "completed"}}], "twice in a row"),
+    ([{"type": "response.created", "response": ANSWER}], "in the middle of an answer"),
+])
+async def test_a_silent_agent_is_a_broken_one(quick, when_asked, why):
+    """It's still connected, but the caller would wait forever."""
+    async with stage() as on:
+        on.agent.when_asked = when_asked
+        await on.hears("c1", "Where is my order?")
+        assert on.conversation.quiet_for() == 0
+        with pytest.raises(LinkError, match=why):
+            await on.passes(25)
+            await asyncio.wait_for(on.running, 5)
+
+
+async def test_an_agent_that_never_says_hello_is_a_broken_one(quick):
+    async with stage() as on:
+        await on.passes(14)
+        assert not on.told("response.create")
+        with pytest.raises(LinkError, match="twice in a row"):
+            await on.passes(10)
+            await asyncio.wait_for(on.running, 5)
+
+
+async def test_one_missed_answer_is_asked_for_again(quick):
+    async with stage() as on:
+        for turn in ("1", "2"):
+            await on.hears(f"c{turn}", "Where is my order?")
+            await on.passes(6)
+            assert len(on.told("response.create")) == int(turn)
+            await on.speaks(f"r{turn}", f"a{turn}", "It arrives on Friday.", seconds=2)
+            await on.passes(3)
+        assert not on.running.done()
+
+
+async def test_noise_needs_no_answer(quick):
+    async with stage() as on:
+        await on.speaks("r1", "a1", "Hello. How can I help?", seconds=1)
+        for turn in range(3):
+            await on.hears(f"c{turn}", " ")
+            await on.passes(6)
+        await on.hears("c4", " ")  # a service that answers it anyway, with nothing
+        await on.does("response.created", response={"id": "r2"})
+        await on.does("response.done", response={"id": "r2", "status": "completed"})
+        await on.passes(20)
+        assert not on.told("response.create") and on.conversation.quiet_for() == pytest.approx(20, abs=0.2)
+
+
+async def test_no_line_stays_open_when_the_agent_is_gone():
+    async with stage() as on:
+        await on.speaks("r1", "a1", "Your order ships", seconds=2, done=False)
+        await on.does("input_audio_buffer.speech_started", item_id="c1")
+        on.agent.events.put_nowait(None)
+        with pytest.raises(LinkError):
+            await asyncio.wait_for(on.running, 5)
+        shown = {line["id"]: line for line in on.screen.received if line["type"] == "caption"}
+        assert (shown["a1"]["text"], shown["a1"]["final"], shown["a1"]["cut"]) == ("Your order ships", True, True)
+        assert (shown["c1"]["text"], shown["c1"]["final"]) == ("", True)
+        assert [line for line in on.screen.received if line["type"] == "working"][-1]["on"] is False
 
 
 @pytest.mark.parametrize(("events", "why"), [
@@ -371,9 +550,42 @@ def test_a_rejected_request_is_made_again():
     floor = Floor(time)
     floor.added("n1")
     assert floor.ask()
+    floor.response_started()  # to something the caller said, at the same moment
     floor.rejected()
-    assert not floor.ask()
     time.now += 1.1
+    assert not floor.ask()
+    floor.starts_to_speak()
+    floor.response_ended()
+    assert floor.ask()
+
+
+def test_an_answer_that_was_only_slow_is_not_asked_for_again():
+    time = Time()
+    floor = Floor(time)
+    floor.added("n1")
+    assert floor.ask()
+    time.now += 5
+    assert floor.ask()
+    floor.response_started()  # to the first request
+    floor.rejected()          # the second one
+    floor.starts_to_speak()
+    floor.response_ended()
+    time.now += 2
+    assert not floor.ask() and not floor.taken
+
+
+def test_an_answer_that_goes_on_after_a_tool_has_time_to_begin():
+    time = Time()
+    floor = Floor(time)
+    floor.response_started()
+    floor.tool_started("t1")
+    floor.tool_ended("t1")
+    for _ in range(3):  # it's still talking
+        time.now += 3
+        floor.goes_on()
+    floor.response_ended()
+    assert not floor.ask()
+    time.now += 5
     assert floor.ask()
 
 

@@ -17,7 +17,9 @@ from running import eventually, running
 from app import create_app
 from config import Config, ConfigError
 from core import engine, pack, pack_check, tools
+from core.line import MAX_AUDIO, MESSAGES
 from core.records import Records, with_dates
+from core.relay import MAX_TYPED
 
 ADAPT = "adapt-to-your-scenario.md"
 
@@ -30,6 +32,11 @@ def code(page: str, heading: str, language: str = "python") -> list[str]:
         if section == heading and block.startswith(f"{language}\n"):
             found.append(block.split("\n", 1)[1])
     return found
+
+
+def section(page: str, heading: str) -> str:
+    after = (ROOT / "docs" / page).read_text(encoding="utf-8").split(f"\n## {heading}\n")[1]
+    return after.split("\n## ")[0]
 
 
 def test_the_tool_in_the_guide_works(monkeypatch, make_center):
@@ -69,6 +76,22 @@ async def test_your_own_system_works_for_a_whole_call(tmp_path):
         await casey.verify()
         assert "reference" in await casey.says("Yes, please.")
     assert ours.find("AW-10427", "48215")["status"] == "cancelled"
+
+
+def test_the_messages_of_a_page_are_all_explained():
+    page = section("customization.md", "Write your own page for callers")
+    _, theirs, ours = page.split("\n| `type` |")
+    source = {name: (ROOT / "src/api/core" / f"{name}.py").read_text(encoding="utf-8")
+              for name in ("relay", "conversation", "playback", "captions")}
+    understood = set(re.findall(r'case \{"type": "(\w+)"', source["relay"]))
+    sent = {kind for text in source.values() for kind in re.findall(r'(?:_line|reader)\.send\("(\w+)"', text)}
+
+    def explained(table: str) -> set[str]:
+        return {name for row in re.findall(r"^\| (`.+?`) \|", table, re.M) for name in re.findall(r"`(\w+)`", row)}
+    assert explained(theirs) == understood and "played" in understood
+    assert explained(ours) == sent and "flush" in sent
+    for limit in (f"{MAX_AUDIO:,} bytes", f"{MAX_TYPED} characters", f"more than {MESSAGES} messages"):
+        assert limit in page
 
 
 def test_the_scenario_in_the_guide_works(tmp_path):

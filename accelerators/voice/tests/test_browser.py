@@ -45,6 +45,14 @@ LISTEN = """const connect = AudioNode.prototype.connect;
       window.speaker?.getFloatTimeDomainData(samples);
       return Math.max(...samples.map(Math.abs));
     };"""
+SLOW_CONNECTION = """const load = AudioWorklet.prototype.addModule, send = WebSocket.prototype.send;
+    AudioWorklet.prototype.addModule = async function (...script) {
+      await new Promise((done) => setTimeout(done, 1000));
+      return load.apply(this, script);
+    };
+    WebSocket.prototype.send = function (message) {
+      setTimeout(() => this.readyState === WebSocket.OPEN && send.call(this, message), 300);
+    };"""
 SLOW_MICROPHONE = """const media = navigator.mediaDevices, open = media.getUserMedia.bind(media), all = [];
     media.getUserMedia = async (wanted) => {
       const stream = await open(wanted);
@@ -497,6 +505,52 @@ async def test_sound_goes_both_ways_and_stops_when_the_caller_talks(browser, tmp
         heard = len(microphone())
         await eventually(lambda: len(microphone()) > heard + 60)
         assert loudest(b"".join(microphone()[heard:])) == 0, "the line stays open, but nobody hears anything"
+
+
+@pytest.mark.parametrize("begins_by_typing", [False, True])
+async def test_a_spoken_yes_counts_once_the_page_has_played_the_question(browser, tmp_path, begins_by_typing):
+    """Someone who begins by typing gets the first seconds of sound before their page has a speaker for it."""
+    async with (voice_service(tmp_path, TONE) as (service, backend),
+                running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
+                someone(browser, script=LISTEN + SLOW_CONNECTION) as page):
+        service.tools_at = center.base
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Type instead" if begins_by_typing else "Start call").click()
+        await expect(page.locator(".captions")).to_contain_text("virtual assistant")
+        if begins_by_typing:
+            await page.get_by_role("button", name="Turn on microphone").click()
+        await page.get_by_role("button", name="Mute").wait_for()
+        await say(page, "AW-10427")
+        await page.locator("#code").fill(SAMPLE)
+        await page.get_by_role("button", name="Submit").click()
+        await expect(page.locator("#code")).to_be_hidden()
+
+        await service.caller_says("Please cancel order SO-48215")
+        questions = page.locator(".captions").get_by_text("Should I go ahead?")
+        await expect(questions).to_have_count(1)
+        await service.caller_says("Yes, please.")
+        await expect(page.locator("#steps")).to_contain_text("answered before hearing all of it")
+        await expect(questions).to_have_count(2)
+        await until(page, "volume()", lambda level: level > 0.1)
+        await until(page, "volume()", lambda level: level < 0.001, seconds=15)
+        await service.caller_says("Yes, please.")
+        await expect(page.locator(".receipt")).to_contain_text("SO-48215")
+
+
+async def test_nobody_seems_to_be_talking_after_the_assistant_is_gone(browser, tmp_path):
+    async with (voice_service(tmp_path) as (service, backend),
+                running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
+                someone(browser) as page):
+        service.tools_at, here = center.base, {"response_id": "r9", "item_id": "a9"}
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Type instead").click()
+        await expect(page.locator(".captions")).to_contain_text("virtual assistant")
+        await service.emit("response.created", response={"id": "r9"})
+        await service.emit("response.output_audio_transcript.delta", **here, delta="Your order ships on")
+        await expect(page.locator("#state")).to_have_text("Ava is speaking")
+        await service.link.close()
+        await expect(page.locator("#state")).to_have_text("An associate is on the way")
+        await expect(page.locator(".captions")).to_contain_text("Your order ships on (interrupted)")
 
 
 async def test_a_dead_audio_device_does_not_stop_the_call(browser, tmp_path):

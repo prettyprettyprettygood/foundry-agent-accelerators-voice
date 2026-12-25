@@ -37,6 +37,7 @@ sys.path[:0] = [str(ROOT / "src" / "api"), str(ROOT / "tests")]
 FRAME, FRAME_SECONDS = bytes(960), 0.02      # what a microphone sends at a time
 PIECE, PIECE_SECONDS = bytes(4800 - 8), 0.1  # what the voice agent sends at a time, after the time it was sent
 PIECES = 100                                 # in one answer, so ten seconds
+REPORT_SECONDS = 0.25                        # how often a page says how much of it has been played
 
 
 @dataclass
@@ -149,7 +150,13 @@ def api(pipe: Connection, voice_port: int, certificate: str, most_calls: int) ->
 
 async def caller(http: aiohttp.ClientSession, url: str, number: int, delays: list[float]) -> None:
     headers = {"origin": url, "x-forwarded-for": f"198.51.{number // 200}.{number % 200 + 1}"}
+    played = 0
     async with http.ws_connect(f"{url.replace('http', 'ws')}/ws/call", headers=headers) as page:
+        async def report() -> None:
+            while True:
+                await asyncio.sleep(REPORT_SECONDS)
+                await page.send_json({"type": "played", "samples": played})
+
         async def speak() -> None:
             due = time.monotonic()
             while True:
@@ -157,15 +164,17 @@ async def caller(http: aiohttp.ClientSession, url: str, number: int, delays: lis
                 due += FRAME_SECONDS
                 await asyncio.sleep(due - time.monotonic())
 
-        speaking = asyncio.create_task(speak())
+        sending = [asyncio.create_task(part()) for part in (speak, report)]
         try:
             async for message in page:
                 if message.type is aiohttp.WSMsgType.BINARY:
                     delays.append((time.monotonic() - struct.unpack("<d", message.data[:8])[0]) * 1000)
+                    played += len(message.data) // 2
                 elif json.loads(message.data)["type"] == "ended":
                     raise SystemExit(f"The API ended a call: {message.data}")
         finally:
-            speaking.cancel()
+            for part in sending:
+                part.cancel()
 
 
 async def measure(url: str, api_pipe: Connection, voice_pipe: Connection, calls: int, seconds: float) -> Step:

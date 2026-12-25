@@ -15,10 +15,16 @@ class Ears:
     """A witness with a clock that the test moves. Everything takes a second."""
 
     def __init__(self, *, asked=True):
-        self.time = 100.0
+        self.time, self.playing = 100.0, None
         self.witness = Witness(clock=lambda: self.time)
         if asked:
             self.ask()
+
+    def listen(self, seconds):
+        """Time goes by, and the page plays what the assistant said last."""
+        self.time += seconds
+        if self.playing:
+            self.playing.heard = min(self.playing.heard + seconds, self.playing.seconds)
 
     def ask(self):
         self.time += 1
@@ -26,12 +32,12 @@ class Ears:
 
     def assistant(self, text, *, seconds=0.0, finished=True):
         self.time += 1
-        turn = self.witness.assistant_starts()
+        turn = self.playing = self.witness.assistant_starts()
         turn.seconds = seconds
         self.witness.settle(turn, text, finished=finished)
 
     def caller(self, text, *, after=1.0):
-        self.time += after
+        self.listen(after)
         self.witness.settle(self.witness.caller_starts(), text)
 
     def agreement(self, timeout=0.0):
@@ -253,18 +259,18 @@ def test_the_relay_never_waits_for_a_tool_that_waits():
 def test_a_cough_that_stops_the_audio_means_reading_it_again():
     ears = Ears()
     ears.assistant(READ_BACK, seconds=8)
-    ears.time += 3
+    ears.listen(3)
     ears.witness.discard(ears.witness.caller_starts())
     ears.caller("Yes.", after=6)
     assert ears.verdict() == EARLY
 
 
-def test_audio_that_has_not_started_playing_was_not_heard():
+def test_what_the_page_has_not_played_was_not_heard_however_long_ago_it_was_said():
     ears = Ears()
-    turn = ears.witness.assistant_starts(at=ears.time + 4)
-    turn.seconds = 8
-    ears.witness.settle(turn, READ_BACK)
-    ears.caller("Yes.", after=9)
+    ears.assistant(READ_BACK, seconds=8)
+    ears.listen(3)
+    ears.time += 60
+    ears.caller("Yes.")
     assert ears.verdict() == EARLY
 
 

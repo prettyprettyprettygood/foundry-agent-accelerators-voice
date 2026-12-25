@@ -20,7 +20,7 @@ helmet order". The panel **Behind the call** lists the tool calls and decisions 
    call, so the model can't act for anybody else.
 2. **Ava answers.** [`Foundry.connect`](../src/api/core/links/foundry.py) starts a session with the voice agent and
    passes it the reference. From now on, [`Conversation`](../src/api/core/conversation.py) sends Casey's voice to the
-   agent and plays what comes back. It also keeps track of how much of that Casey has heard.
+   agent and plays what comes back. The page reports how much it has played, so the API knows what Casey has heard.
 3. **Casey asks: "Cancel my helmet order."** The agent has to find out who is calling. If it tried to read the orders
    first, [`Identity.verified`](../src/api/core/identity.py) would turn it down and tell it what to ask for.
 4. **Casey types the code.** With the account number, the agent calls `verify_caller`, and

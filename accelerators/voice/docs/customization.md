@@ -19,7 +19,7 @@ need an edit are in [options.md](options.md). For a call center about something 
 | What it can do | the pack, or `src/api/core/` | [An action](#add-an-action) changes a record. [A tool](#add-a-tool) does something else. |
 | The model | `VOICE_MODEL` | [Models](#use-another-model) |
 | Customers and their records | `src/api/core/records.py` | [Your own system](#connect-your-own-system) |
-| Pages, colors, icon | `src/api/static/` | Plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`, for light and dark. |
+| Pages, colors, icon | `src/api/static/` | Plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`, for light and dark. You can also [write your own](#write-your-own-page-for-callers). |
 
 If you work with a coding agent, `.claude/skills/` at the root of the repository has instructions for the longer tasks.
 GitHub Copilot and Claude Code find them by themselves when you open the repository.
@@ -296,6 +296,43 @@ To send customers a new code for each call, do it where `src/api/core/identity.p
 the web page, and before `code_needed` for the phone. If you don't know the number, ask just the same and send nothing.
 
 Calls, tickets, the audit trail and the count of failed attempts stay in the call center's own table.
+
+## Write your own page for callers
+
+You can replace our page with your own, for example in the design of your website. The API only talks to pages that it
+serves itself, so put yours into `src/api/static/` too.
+
+A call begins when the page opens a WebSocket to `/ws/call`, and lasts as long as that connection. Sound goes both ways
+as binary messages: PCM16, 24 kHz, mono, and from the page at most 9,600 bytes in each. Everything else is JSON with a
+`type`. This is what the page sends:
+
+| `type` | With | When |
+|---|---|---|
+| `sound` | `on`: whether the page plays the assistant's voice. `hears` and `talks`: whether it has a speaker and a microphone | First, and again when something about it changes |
+| `played` | `samples`: how much of the sound it got on this call is done, whether it was played or thrown away after `flush` | A few times a second while it plays. **Without it, the API never takes a spoken yes,** because the caller may not have heard the question yet. |
+| `text` | `text`, up to 500 characters | The caller typed something |
+| `code` | `code` | The caller typed the six digits on the keypad. Don't send them as `text`, which the assistant reads. |
+| `keypad_cancel` | | The caller closed the keypad |
+| `confirm`, `decline` | `proposal_id` | The caller pressed the button for yes or no |
+| `person` | | The caller wants to talk to a person |
+| `hang_up` | | The caller wants to end the call |
+
+And this is what it gets:
+
+| `type` | With | What to do with it |
+|---|---|---|
+| `call` | `id`, `started_at` | |
+| `status` | `stage` (`connecting`, `assistant`, `waiting`, `associate`), `associate`, `on_the_line`, `assistant` | Show who the caller is talking to |
+| `working` | `on` | Show that an answer is on its way |
+| `caption` | `id`, `speaker`, `text`, `final`, `cut` | Add this line, or replace the one with the same `id`. If it's `final` without a `text`, remove it. |
+| `flush` | | Stop playing at once, and throw away what's left |
+| `keypad` | `open`, and maybe `account`, `error`, `attempts_left` | Show or hide the keypad |
+| `proposal` | `proposal`, with `id`, `read_back` and `status` | While the status is `awaiting_confirmation`, show the sentence with a button for yes and one for no |
+| `notice` | `text` | Show it |
+| `behind` | `event` | Only in `DEMO_MODE`: what the assistant and the API do behind the call |
+| `ended` | `text`, `call_back` | Say goodbye with this text |
+
+The API hangs up on a page that sends more than 40 messages in ten seconds. Sound and `played` don't count.
 
 ## Switch to another scenario
 

@@ -57,6 +57,30 @@ async def test_audio_reaches_the_other_side_unchanged(tmp_path):
         assert base64.b64decode(sent[0]["audio"]) == WORD
 
 
+async def test_a_yes_does_not_count_while_the_question_is_stuck_on_a_slow_connection(tmp_path):
+    """We sent it long ago, but the caller has only heard the start of it."""
+    async with voice_service(tmp_path) as (service, backend), running(backend=backend, gate=gate()) as center:
+        service.tools_at = center.base
+        caller = await center.call()
+        await caller.hears()
+        await caller.verify()
+        service.word = bytes(4800)  # a tenth of a second for each word from here on
+        caller.plays = False
+        await service.caller_says("Cancel my helmet order")
+        question = await caller.hears()
+        assert question.endswith("Should I go ahead?")
+        await asyncio.sleep(len(question.split()) / 10)
+        await service.caller_says("Yes, please.")
+        rejected = await caller.until("behind", event__event="confirmation_rejected")
+        assert rejected["event"]["detail"]["why"] == "early"
+        assert await caller.hears() == question
+
+        caller.plays = True
+        await caller.send("played", samples=caller.samples)
+        await service.caller_says("Yes, please.")
+        await caller.until("proposal", proposal__status="executed")
+
+
 async def test_an_associate_can_be_faster_than_the_voice_agent(tmp_path, monkeypatch):
     """The session is closed as soon as it opens. The service is slow to answer that, and the call goes on."""
     monkeypatch.setattr(relay, "CLOSING_SECONDS", 0.1)

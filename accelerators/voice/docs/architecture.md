@@ -44,8 +44,10 @@ directions. That's a detour, and there are four reasons for it:
   the same call.
 - **Browsers need no access to Foundry.** The API signs in to it with its own identity.
 
-Sound is 24 kHz PCM, and the API doesn't save it. When the caller interrupts, the page stops playing at once and the API
-tells the agent how much the caller has heard. Otherwise the model would think that it had said the rest.
+Sound is 24 kHz PCM, and the API doesn't save it. The agent's voice arrives faster than it plays, so the page gets about
+three seconds in advance and reports how much it has played. That's how the API knows what the caller has really heard,
+also on a slow connection. When the caller interrupts, the page stops playing at once and the API tells the agent how
+far it got. Otherwise the model would think that it had said the rest.
 
 The page also gets the captions, the sentence that the caller has to agree to, and news about the line, such as "Kim
 Akers joined the call". Callers can type instead of talking, at any point.
@@ -141,7 +143,7 @@ kinds of events as Foundry and calls the same tools, so only the model and the s
 
 | What fails | What the caller notices | What happens |
 |---|---|---|
-| The voice agent, in a web call | "We lost our assistant. Please stay on the line while we get an associate." | The call stays open and goes to the queue. |
+| The voice agent, in a web call | "We lost our assistant. Please stay on the line while we get an associate." | The call stays open and goes to the queue. If the agent is still connected but silent, the API asks it once more before that, so it takes about ten seconds. |
 | A tool | A short wait | The agent tries once more, then gets a person. A change can't happen twice. |
 | Table Storage | New calls don't start, and the assistant can't look anything up or change anything. Callers who need a person stay on the line. | Whatever was interrupted gets finished once storage is back, by the next try or a few minutes later by the API itself, and nothing counts twice. The API logs errors. More than five in half an hour set off an alert. `/readyz` shows whether storage answers. |
 | The API, during an update | Web calls end. In a phone call, a tool can fail for a moment. | Calls are closed properly. Callers who were waiting for a person get a callback, if there's a number to call. |

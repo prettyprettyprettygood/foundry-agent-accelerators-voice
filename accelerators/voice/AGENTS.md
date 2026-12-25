@@ -30,7 +30,7 @@ voice agent, so everything but the model runs without Azure.
 | [`pack.py`](src/api/core/pack.py) with [`pack_check.py`](src/api/core/pack_check.py), [`knowledge.py`](src/api/core/knowledge.py) | Loads a scenario, and finds the mistakes in its files. The policy, with only what is in force today |
 | [`records.py`](src/api/core/records.py) | Customers and their records. Another class can take its place, to connect another system. |
 | [`store.py`](src/api/core/store.py), [`calls.py`](src/api/core/calls.py), [`handoff.py`](src/api/core/handoff.py), [`housekeeping.py`](src/api/core/housekeeping.py) | Storage, calls with their audit trail, requests for associates, and what gets deleted when |
-| [`relay.py`](src/api/core/relay.py), [`conversation.py`](src/api/core/conversation.py), [`turns.py`](src/api/core/turns.py), [`links/`](src/api/core/links) | A live call in the browser, and the other end of it: Foundry or the simulator |
+| [`relay.py`](src/api/core/relay.py), [`conversation.py`](src/api/core/conversation.py) with [`turns.py`](src/api/core/turns.py) and [`playback.py`](src/api/core/playback.py), [`links/`](src/api/core/links) | A live call in the browser, whose turn it is and how much the caller has heard, and the other end of it: Foundry or the simulator |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
 | [`src/api/static/`](src/api/static) | The pages, in plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`. |
 | [`infra/`](infra) | The same Azure resources twice, in `bicep/` and `terraform/`. Alerts and the workbook are in `shared/`. |

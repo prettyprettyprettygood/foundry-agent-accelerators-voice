@@ -87,6 +87,7 @@ class CallRelay:
         self._early: deque[str] = deque(maxlen=20)  # typed before the assistant picked up
         self._alone_since: float | None = None
         self._keypad_open, self._sound = False, True
+        self._assistant_gone = self._told_who_reads = False
         self._unsure = False  # whether a change was made
         self._wants_person = False  # they pressed the button, so the call goes on when the assistant says goodbye
         self.caller_sound = {"hears": True, "talks": True}  # until their page says otherwise
@@ -149,6 +150,7 @@ class CallRelay:
         if settings["ai_calls"]:
             await self._talk()
         else:
+            self._assistant_gone = True
             self._notice("Our assistant isn't available right now, so an associate will help you.")
             await self._request_person("caller_request", "The assistant is switched off, so this call came to you.")
 
@@ -177,7 +179,7 @@ class CallRelay:
                 self._notice("We lost our assistant. Please stay on the line while we get an associate.")
                 await self._request_person("technical_problem", f"The assistant stopped working. {error}")
         finally:
-            self._conversation = None
+            self._conversation, self._assistant_gone = None, True
             self._show_status()
             if link:
                 with anyio.move_on_after(CLOSING_SECONDS, shield=True):
@@ -217,7 +219,8 @@ class CallRelay:
     async def _listen(self) -> None:
         async for message in self._line.read():
             if isinstance(message, dict):
-                self._nudged_at = None
+                if message["type"] != "played":  # which the page does by itself
+                    self._nudged_at = None
                 self._from_page(message)
             elif self._headset:
                 self._headset.audio(message, live=True)
@@ -234,6 +237,9 @@ class CallRelay:
                 if self._conversation:
                     self._conversation.audible = on
                 self._works(hears=message.get("hears", on), talks=message.get("talks", on))
+            case {"type": "played", "samples": int(samples)}:
+                if self._conversation:
+                    self._conversation.played(samples)
             case {"type": "code", "code": str(code)}:
                 self._start(self._enter_code, code)
             case {"type": "keypad_cancel"}:
@@ -288,6 +294,9 @@ class CallRelay:
             self._conversation.read(text)
         elif self.stage != ASSOCIATE:
             self._early.append(text)
+            if self._assistant_gone and not self._told_who_reads:
+                self._told_who_reads = True
+                self._notice("The associate will read that when they join the call.")
 
     async def _enter_code(self, code: str) -> None:
         try:
@@ -301,9 +310,12 @@ class CallRelay:
 
     async def _close_keypad(self) -> None:
         await self._in_thread(self._engine.identity.cancel, self.id)
-        self._tell_assistant("keypad", {
-            "status": "closed", "say": "No problem. Without the code I can answer general questions, or get an "
-            "associate for you.", "next": "Say that, then wait."})
+        if self._conversation:
+            self._tell_assistant("keypad", {
+                "status": "closed", "say": "No problem. Without the code I can answer general questions, or get an "
+                "associate for you.", "next": "Say that, then wait."})
+        else:
+            self._notice("No problem. The associate can help you without the code.")
 
     async def _confirm(self, proposal_id: str) -> None:
         try:

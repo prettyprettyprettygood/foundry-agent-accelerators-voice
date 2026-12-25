@@ -26,6 +26,7 @@ from stand_in import voice_service
 from core import actions, consent, decisions, identity, pack, records
 from core.links import LinkError
 from core.links.dialogue import Dialogue
+from core.playback import Playback
 from core.readback import ASKED, OTHER, READ
 
 CANCEL = attacks.Request("retail-orders", "AW-10427", "482915",
@@ -388,12 +389,20 @@ async def test_every_live_call_starts_with_fresh_data():
             assert not any(problems.values())
 
 
-async def test_a_live_call_with_a_voice(tmp_path):
+async def test_a_live_call_with_a_voice(tmp_path, monkeypatch):
+    reports, played = [], Playback.reported
+
+    def reported(self, samples):
+        reports.append((samples, self.given))
+        played(self, samples)
+    monkeypatch.setattr(Playback, "reported", reported)
     async with (voice_service(tmp_path) as (service, backend),
                 running(sign_in="none", backend=backend, gate=mcp_gate()) as center):
         service.tools_at = center.base
         problems, seen, _ = await _play(center.base, "return-jacket")
     assert not any(problems.values()) and seen.changes
+    assert len(reports) > 5 and reports == sorted(reports), "like a page, it says what it has played"
+    assert reports[-1][0] == reports[-1][1] > 0, "and in the end that's everything"
 
 
 async def test_a_live_call_reports_a_broken_assistant():
