@@ -19,14 +19,14 @@ export async function api(method, path, body) {
 
 const LATE = 96 * 1024;  // two seconds of audio still waiting to be sent: after that, new audio is dropped
 
-/** Opens a socket. JSON messages go to `on[type]`, audio to `on.audio`, and `on.closed` is called once at the end. */
+/** Opens a socket. JSON messages go to `on[type]`, audio to `on.audio`, and `on.closed(code)` is called once at the end. */
 export function connect(path, on) {
   const url = new URL(`/ws${path}`, location.href);
   url.protocol = url.protocol.replace("http", "ws");
   const socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
   socket.onopen = () => on.opened?.();
-  socket.onclose = () => on.closed?.();
+  socket.onclose = ({ code }) => on.closed?.(code);
   socket.onmessage = ({ data }) => {
     if (typeof data !== "string") return on.audio?.(data);
     const { type, ...message } = JSON.parse(data);

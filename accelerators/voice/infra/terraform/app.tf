@@ -185,7 +185,11 @@ resource "azapi_resource" "sign_in" {
           validation = { allowedAudiences = ["api://${local.client_id}"] }
         }
       }
-      login = { tokenStore = { enabled = false } }
+      # Roles are read at sign-in, so somebody who loses one keeps it until the sign-in runs out.
+      login = {
+        tokenStore       = { enabled = false }
+        cookieExpiration = { convention = "FixedTime", timeToExpiration = "08:00:00" }
+      }
     }
   }
 }

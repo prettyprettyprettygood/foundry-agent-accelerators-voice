@@ -11,6 +11,8 @@ import pytest
 from conftest import KIM, LEE, SAM
 from running import SILENCE, eventually, running
 
+from core import switchboard
+from core.line import CONNECT_AGAIN
 from core.links import LinkError
 from core.links.simulator import Simulator
 from core.relay import Patience
@@ -252,6 +254,23 @@ async def test_a_supervisor_reads_along_and_steps_in():
         ticket = await center.ask(SAM, "POST", f"/api/supervisor/calls/{call['id']}/take-over")
         assert ticket["claimed_by"]["name"] == "Sam Centrell"
         await caller.until("status", stage="associate", assistant=False)
+
+
+async def test_staff_prove_their_role_again_but_never_in_the_middle_of_a_call(monkeypatch):
+    monkeypatch.setattr(switchboard, "RENEW", 0.4)
+    async with running() as center:
+        caller, kim, lee, sam = await center.call(), *[await center.desk(user) for user in (KIM, LEE, SAM)]
+        call = await caller.until("call")
+        await sam.send("watch", call_id=call["id"])
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        await kim.send("join", ticket=(await claimed(center))["id"])
+        await kim.until("joined")
+        assert [await page.closed() for page in (lee, sam)] == [CONNECT_AGAIN] * 2
+        await kim.send("text", text="I'm still here.")
+        await caller.until("caption", speaker="associate", text="I'm still here.")
+        await caller.send("hang_up")
+        assert await kim.closed() == CONNECT_AGAIN
 
 
 async def test_calls_go_straight_to_people_when_the_assistant_is_off():

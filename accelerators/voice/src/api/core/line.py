@@ -24,7 +24,7 @@ MESSAGES, SECONDS = 40, 10  # messages a page may send in this many seconds, not
 LAST_WORDS = 5       # seconds to deliver what is still queued when a call ends
 _GONE = (WebSocketDisconnect, RuntimeError, OSError)
 
-NOT_UNDERSTOOD, NOT_ALLOWED, RESTARTING, TOO_SLOW = 1003, 1008, 1012, 1013
+NOT_UNDERSTOOD, NOT_ALLOWED, RESTARTING, TOO_SLOW, CONNECT_AGAIN = 1003, 1008, 1012, 1013, 4000
 
 
 class Line:

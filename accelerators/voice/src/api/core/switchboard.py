@@ -13,12 +13,13 @@ from .desk import User
 from .errors import DeskError, Refusal
 from .events import Subscription
 from .handoff import ACTIVE
-from .line import Line
+from .line import CONNECT_AGAIN, Line
 from .relay import CallRelay, Services
 
 log = logging.getLogger("voice.switchboard")
 
 CALLS_PER_CALLER = 2
+RENEW = 15 * 60  # seconds until a page for staff has to connect again
 BUSY = "All our lines are busy right now. Please try again in a minute."
 
 
@@ -70,6 +71,7 @@ class Headset:
             with self._services.hub.subscribe(self._concerns_us) as events:
                 async with anyio.create_task_group() as tasks:
                     tasks.start_soon(self._forward, events)
+                    tasks.start_soon(self._renew)
                     await self._listen()
                     tasks.cancel_scope.cancel()
         finally:
@@ -91,6 +93,14 @@ class Headset:
                 if event["status"] != ACTIVE:  # released or closed, so what follows isn't ours to see
                     self._call.release()
                     self._leave()
+
+    async def _renew(self) -> None:
+        """Roles are read when a page connects, so it has to connect again to notice that one was taken away or that
+        the sign-in ran out. An associate who is talking to a caller finishes that call first."""
+        await anyio.sleep(RENEW)
+        while self._call and self._call.id in self._board.calls:
+            await anyio.sleep(RENEW / 60)
+        self._line.hang_up(CONNECT_AGAIN)
 
     async def _listen(self) -> None:
         async for message in self._line.read():

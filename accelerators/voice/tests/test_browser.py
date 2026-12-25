@@ -20,6 +20,7 @@ from playwright.async_api import Browser, Error, Page, async_playwright, expect
 from running import eventually, running, signed_in_as
 from stand_in import gate, voice_service
 
+from core import switchboard
 from core.desk import User
 from core.store import MemoryStore
 
@@ -207,6 +208,22 @@ async def test_reading_along_ends_with_the_call_even_if_that_message_gets_lost(b
         await expect(sam.locator("#said")).to_contain_text("What can I do for you?")
         await caller.get_by_role("button", name="Hang up").click()
         await expect(sam.locator("#said .event")).to_have_text(["The call has ended."])
+
+
+async def test_a_page_stays_open_until_the_role_is_taken_away(browser, monkeypatch):
+    monkeypatch.setattr(switchboard, "RENEW", 0.5)
+    async with running() as center, someone(browser, SAM, expected="403") as sam:
+        connections, warnings = [], []
+        sam.on("websocket", lambda socket: connections.append(socket))
+        await sam.expose_function("warn", lambda: warnings.append("Reconnecting"))
+        await sam.goto(f"{center.base}/supervisor")
+        await sam.evaluate("""new MutationObserver(() => document.querySelector("#offline").hidden || warn())
+            .observe(document.querySelector("#offline"), { attributes: true })""")
+        await eventually(lambda: len(connections) >= 3)
+        assert not warnings
+        await expect(sam.locator("#floor")).to_contain_text("Nobody is on the line")
+        await sam.context.set_extra_http_headers(signed_in_as(KIM))
+        await expect(sam.get_by_role("heading", name="You don't have access to this page")).to_be_visible()
 
 
 async def test_sound_goes_both_ways_and_stops_when_the_caller_talks(browser, tmp_path):

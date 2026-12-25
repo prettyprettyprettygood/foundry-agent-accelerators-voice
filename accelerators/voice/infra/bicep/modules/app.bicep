@@ -198,7 +198,8 @@ resource signIn 'Microsoft.App/containerApps/authConfigs@2025-07-01' = {
         validation: { allowedAudiences: [ 'api://${clientId}' ] }
       }
     }
-    login: { tokenStore: { enabled: false } }
+    // Roles are read at sign-in, so somebody who loses one keeps it until the sign-in runs out.
+    login: { tokenStore: { enabled: false }, cookieExpiration: { convention: 'FixedTime', timeToExpiration: '08:00:00' } }
   }
 }
 

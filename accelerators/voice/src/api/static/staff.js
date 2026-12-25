@@ -4,6 +4,8 @@ import { api, connect } from "./api.js";
 import { readable } from "./captions.js";
 import { $, clock, grouped, h, toast, words } from "./dom.js";
 
+const CONNECT_AGAIN = 4000;  // the API checks our role again now and then, which isn't worth a warning
+
 /** Keeps a socket for staff open. `on.opened` runs after every connection, so that's the place to load everything. */
 export function stayConnected(path, on) {
   let socket, wait = 1000;
@@ -15,13 +17,15 @@ export function stayConnected(path, on) {
         $("#offline").hidden = true;
         on.opened();
       },
-      closed: () => {
-        $("#offline").hidden = false;
+      closed: (code) => {
+        const planned = code === CONNECT_AGAIN;
+        $("#offline").hidden = planned;
         setTimeout(async () => {
-          await api("GET", "/desk").catch(() => {});  // goes to the sign-in page if that's why the socket closed
+          // Goes to the sign-in page if that's why the socket closed. Without the role, the page says so when it reloads.
+          await api("GET", location.pathname).catch((error) => error.status === 403 && location.reload());
           open();
-        }, wait);
-        wait = Math.min(wait * 2, 15000);
+        }, planned ? 0 : wait);
+        if (!planned) wait = Math.min(wait * 2, 15000);
       },
     });
   };
