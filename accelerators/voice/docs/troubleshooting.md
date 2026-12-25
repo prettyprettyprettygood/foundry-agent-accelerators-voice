@@ -1,0 +1,83 @@
+# Troubleshooting
+
+Look for the message or the symptom in these tables. Two kinds of problems are described elsewhere: [a phone call that
+doesn't get through](telephony.md#when-a-call-doesnt-get-through), and [an alert](operations.md#alerts) about a call
+center that worked before.
+
+## On your machine
+
+| What you see | Why | What to do |
+|---|---|---|
+| `pip install` finds no matching version | Python is older than 3.11, or your organization's package feed doesn't have the version | Check `python --version`. If your organization has its own feed, set `PIP_INDEX_URL` to its address. New versions often arrive there later. |
+| `CERTIFICATE_VERIFY_FAILED` from `pip` or from an azd hook | A proxy in your network replaces certificates with its own | Save your organization's root certificate as a `.pem` file, and set `PIP_CERT` (for `pip`) and `SSL_CERT_FILE` (for the hooks) to its path. Don't turn the check off. |
+| "The call center can't start." | A setting is missing, or has a value that doesn't work | The rest of the message names the setting and what it takes. |
+| "address already in use" | Another program has port 8000 | `PORT=8001 python src/api/app.py` |
+| "This app only answers on localhost." | You used the name or the IP address of your computer. Nobody signs in on your machine, so the app refuses every other name. | Open `http://localhost:8000`. |
+| The assistant only writes, and there's no microphone button | That's the simulator. Its answers are scripted, and it can't hear. | Turn on **Read replies aloud** to listen to it. To talk to the real assistant, [deploy it](deployment.md). |
+| Your change to a scenario does nothing | The API reads the scenario once, when it starts | Restart it. |
+
+## Deploying
+
+| What you see | Why | What to do |
+|---|---|---|
+| `AuthorizationFailed`, with `roleAssignments/write` in the message | You may create resources, but not give anyone access to them | Ask for [one of these roles](deployment.md#before-you-start). |
+| `Authorization_RequestDenied`, "Insufficient privileges to complete the operation" | You may not register applications in your tenant | Ask for a role that can, or [use a registration that somebody else made](security.md#your-own-app-registration). |
+| "ServiceManagementReference field is required" | Your tenant wants to know which service a new app registration belongs to | `azd env set SERVICE_MANAGEMENT_REFERENCE <ID>`, with the ID from your service catalog. |
+| `RequestDisallowedByPolicy` | An Azure policy of your organization. The message names it. | If it asks for tags, set `RESOURCE_TAGS`. If it forbids public endpoints, you need an exemption, because this accelerator [doesn't use private ones](security.md#network). |
+| The region is "not part of the allowed value(s)" | Foundry voice agents aren't available there | Choose [one of these regions](deployment.md#regions). |
+| `FlagMustBeSetForRestore`, or a resource that "has been soft-deleted" | An environment of the same name was deleted without `--purge`. Foundry keeps the name for 48 hours. | Find it with `az cognitiveservices account list-deleted`. Then `az cognitiveservices account purge --name <name> --resource-group <group> --location <region>`. |
+| "Another object with the same value for property uniqueName already exists" | Somebody deleted the app registration by hand. Microsoft Entra ID keeps it for 30 days, and its unique name too. | [Restore it, or delete it for good](https://learn.microsoft.com/entra/identity-platform/howto-restore-app). |
+| "The new version isn't running" | The new container didn't start. If there was an older one, it still answers. | Run the command from the message. If the log says "The call center can't start.", the setting to correct comes next. |
+| "… isn't ready: HTTP Error 500" | The API runs, but can't read its storage. New permissions can take several minutes to work. | Wait a little, then run `azd hooks run postdeploy`. If that doesn't help, [read the log](operations.md#the-api-is-silent). |
+| "Anyone can open the associate desk!" | The sign-in settings of the container app are gone. Without them, the app believes whoever claims to be a supervisor. | Run both commands from the message at once. |
+| "Didn't find new changes." although you changed something | azd compares the templates with the last deployment, and your change isn't in there | If you changed the [assistant](options.md#the-assistant) or the scenario, run `azd deploy`. If something was changed or deleted in the portal, `azd provision --no-state` puts it back. |
+| `409` "The project workspace identity changed during version creation", or `404` "Project not found" that stays | An agent from a deleted project of the same name is in the way. It happened with another accelerator in this repository, and it isn't known whether voice agents can cause it too. | Start a new environment: `azd env new <name>`. Next time, let `azd down` [delete the voice agent first](deployment.md#take-it-down). |
+
+## Signing in
+
+| What you see | Why | What to do |
+|---|---|---|
+| "You don't have access to this page" | You have no role, or you got it after you signed in | [Get the role](deployment.md#let-colleagues-in), then sign out and in again. |
+| "Need admin approval", `AADSTS65001`, `AADSTS90094` | In your tenant, people can't agree to a new application themselves | An administrator [agrees for everyone](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent). The call center only asks for the name and the email address. |
+| `AADSTS50011` | The registration doesn't know the address that you came from: it's your own registration, or a new domain | Add `https://<address>/.auth/login/aad/callback` as a redirect URI for the platform **Web**. |
+| `AADSTS50105` | **Assignment required** is turned on for the enterprise application | Assign the person or their group. The assistant's tools [need a role as well](security.md#sign-in) then. |
+| An error page after the password, with your own registration | It lacks something that Container Apps needs | Compare it with [these settings](security.md#your-own-app-registration), the federated credential above all. |
+| "You need to sign in again." | A sign-in lasts eight hours | Load the page again. |
+
+## Calls from the web page
+
+| What you see | Why | What to do |
+|---|---|---|
+| "The browser is blocking the microphone." | You or a policy said no when the browser asked | Allow it next to the page's address. On a Mac, the browser also needs permission under **System Settings** > **Privacy & Security** > **Microphone**. |
+| "Another app is using the microphone." | A video call, for example | Close the other program. |
+| You hear the assistant, but it doesn't hear you | The browser uses another microphone | Choose the right one in the browser's settings for this page. |
+| The assistant stops in the middle of a sentence | It took a noise for the caller, or its own voice from the loudspeaker | Use a headset. To make it less sensitive for everybody, raise `threshold` in `src/agent/voice-agent.yaml` and run `azd deploy`. |
+| It asks for the code again, although the caller said it | Codes that are spoken never count | Type it on the keypad of the page, or of the phone. |
+| It keeps asking whether it should go ahead | The answer wasn't a clear yes, or came too early. "Behind the call" shows which. | Listen to the end and say "yes, go ahead", or press the button. Only English is understood. [Other languages](customization.md#other-languages) need a change in the code. |
+| "All our lines are busy right now." | Someone has two calls open already, `MAX_LIVE_CALLS` is reached, or there were 60 new calls in a minute | Close other tabs with a call. For more calls, see [capacity](operations.md#capacity). |
+| Every call goes straight to an associate | **Ava answers calls** is turned off, or the assistant can't be reached | Look at **Controls** on the supervisor page. If it's on, [find out why the assistant is lost](operations.md#callers-lose-the-assistant). |
+| The call ends by itself | Nobody said anything for a minute, or the API was restarted | The page says which. |
+
+## What the assistant says and does
+
+| What you see | Why | What to do |
+|---|---|---|
+| It doesn't know a policy that you wrote | The deployed assistant still has the old files, or the document is marked as a draft | Run `azd deploy`. Check `status` at the top of the document. |
+| It hands over what it could do itself | A supervisor lowered a limit or turned something off, or the scenario leaves this action to people on the phone | The desk shows the reason next to the request. The rules and limits are explained in [customization.md](customization.md). |
+| It doesn't follow your new instructions | They're part of the voice agent, and a restart of the API doesn't change that | Run `azd deploy`, and make a new call. |
+| It gets a name wrong | Speech recognition doesn't know the word | Add it to `phrases` in `pack.json`, and run `azd deploy`. |
+
+## Live evaluations and monitoring
+
+| What you see | Why | What to do |
+|---|---|---|
+| "… turned us away (403)" | You aren't a supervisor, or azd's token is older than your role | `azd auth logout`, then `azd auth login`. For a pipeline, see [its permissions](deployment.md#deploy-from-a-pipeline). |
+| "It has no sample customers, because DEMO_MODE is off." | The test callers are the sample customers | Run them against [another environment](deployment.md#more-than-one-environment). |
+| The workbook is empty | Measurements take a few minutes to arrive, or you may not read them | Make a call and wait five minutes. You need the role **Log Analytics Reader**. |
+
+## If nothing here fits
+
+[Operations](operations.md#where-to-look) lists where each kind of problem leaves its traces. If you think that the
+accelerator is wrong, [open an issue](https://github.com/microsoft-foundry/foundry-agent-accelerators/issues). Say what
+you did, what you saw, and which versions you have (`azd version`, `azd extension list --installed`). Leave out names,
+phone numbers, subscription IDs and anything that a caller said.

@@ -88,8 +88,9 @@ def test_a_version_that_does_not_run_fails_the_deployment(monkeypatch, revisions
 
 async def test_a_deployment_that_believes_made_up_sign_ins_is_stopped():
     async with running() as center:  # signs people in by header, with nothing in front that would remove one
-        with pytest.raises(SystemExit, match="Anyone can open the associate desk"):
+        with pytest.raises(SystemExit, match="Anyone can open the associate desk") as warning:
             await asyncio.to_thread(postdeploy.refuse_forged_sign_in, DEPLOYED, center.base)
+    assert "azd provision --no-state" in str(warning.value)  # azd skips unchanged templates, however little is left
 
 
 def test_without_a_token_the_page_still_has_to_answer(monkeypatch, capsys):

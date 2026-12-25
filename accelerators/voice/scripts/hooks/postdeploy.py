@@ -63,8 +63,9 @@ def refuse_forged_sign_in(values: Mapping[str, str], url: str) -> None:
             return ""
         app, group = values["API_CONTAINER_APP_NAME"], values["AZURE_RESOURCE_GROUP"]
         stop(f"Anyone can open the associate desk! {url} believes sign-in headers that visitors make up, so its "
-             "sign-in settings are missing. Take it offline now, then run azd provision, which restores them:\n"
-             f"  az containerapp ingress disable --name {app} --resource-group {group}")
+             "sign-in settings are missing. Take it offline now, then put the settings back:\n"
+             f"  az containerapp ingress disable --name {app} --resource-group {group}\n"
+             "  azd provision --no-state")  # without it, azd skips templates that haven't changed
 
     if problem := wait(refused, STARTING):
         stop(f"Couldn't check that {url} turns strangers away: {problem}.")
