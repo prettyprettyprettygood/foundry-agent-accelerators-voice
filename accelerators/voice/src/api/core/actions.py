@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from .calls import BROWSER, Calls
@@ -27,6 +27,7 @@ TRANSCRIPT_WAIT_SECONDS = 2.5
 PHONE_MIN_SECONDS = 2.0
 WAITING, NEEDS_PERSON, NOT_ELIGIBLE = "awaiting_confirmation", "needs_associate", "not_eligible"
 CLOSED = ("executed", "declined", "superseded")
+CHANGED = "read_back_changed"
 _STATUS = {ALLOW: WAITING, HUMAN: NEEDS_PERSON, REFUSE: NOT_ELIGIBLE}
 _OFFER_A_PERSON = ("Explain that in one sentence. Offer an associate, who can review it. If the caller agrees, call "
                    "request_handoff with reason policy_review. Never promise what they will decide.")
@@ -117,9 +118,9 @@ class Actions:
     def prepare(self, call: dict, action: str, record: dict, details: dict, actor: str) -> dict:
         """Decide, write the read-back and save the proposal. It replaces any earlier one still waiting for a yes."""
         records = self._records.all(call["account"])
-        decision = self.decide(call, action, record, details, records, actor)
+        decision, context = self.decide(call, action, record, details, records, actor), self.context(records)
         account = self._records.account(call["account"]) or {}
-        read_back = self._pack.rules.read_back(action, record, details, account, self.context(records))
+        read_back = self._pack.rules.read_back(action, record, details, account, context)
         status, taken = _STATUS[decision.outcome], {}
 
         def register(c: dict) -> None:
@@ -131,8 +132,9 @@ class Actions:
             if earlier["status"] == WAITING:
                 self._set(call["id"], earlier["id"], status="superseded")
         proposal = {"id": taken["id"], "action": action, "record_id": record["id"], "details": details,
-                    "read_back": read_back, "status": status, "decision": decision.as_dict(),
-                    "created_at": self._calls.now(), "expires_at": self._calls.later(PROPOSAL_TTL)}
+                    "read_back": read_back, "day": context.today.isoformat(), "status": status,
+                    "decision": decision.as_dict(), "created_at": self._calls.now(),
+                    "expires_at": self._calls.later(PROPOSAL_TTL)}
         self._store.insert(f"proposal:{call['id']}", proposal["id"], proposal)
         witness = self._calls.witness(call["id"])
         if witness:
@@ -200,8 +202,8 @@ class Actions:
         return self._drop(proposal, call_id, actor, {"method": "discarded"})
 
     def _drop(self, proposal: dict, call_id: str, actor: str, evidence: dict) -> dict:
-        dropped = self._set(call_id, proposal["id"], status="declined", by=actor, evidence=evidence)
-        if dropped["status"] == "declined":
+        dropped, ours = self._set(call_id, proposal["id"], status="declined", by=actor, evidence=evidence)
+        if ours:
             self._calls.log(call_id, actor, "action_declined", proposal=proposal["id"], **evidence)
         return dropped
 
@@ -209,13 +211,17 @@ class Actions:
         status = proposal["status"]
         if call["status"] == "ended":
             raise Refusal("call_ended", "This call has ended.", "Stop.")
-        if status == WAITING and proposal["expires_at"] <= self._calls.now():
-            status = self._set(call["id"], proposal["id"], status="expired")["status"]
+        if status == WAITING and (proposal["expires_at"] <= self._calls.now() or self.outdated(proposal)):
+            status = self._set(call["id"], proposal["id"], status="expired")[0]["status"]
         if status in (NEEDS_PERSON, NOT_ELIGIBLE):
             raise Refusal(status, proposal["decision"]["say"], _OFFER_A_PERSON)
         if status != WAITING:
-            raise Refusal(f"proposal_{status}", "Let me check that again.",
-                          "Call propose_action again if the caller still wants this.")
+            raise _closed(status)
+
+    def outdated(self, proposal: dict) -> bool:
+        """A deployment can rename an action or its details while a request is open, and days go by."""
+        action, details = proposal["action"], proposal["details"]
+        return action not in self._pack.actions or self._pack.check_details(action, details) is not None
 
     # ---- executing -------------------------------------------------------------------------------------------------
 
@@ -226,38 +232,52 @@ class Actions:
         action, details, decided = proposal["action"], proposal["details"], []
 
         def change(record: dict, records: tuple[dict, ...]) -> Change:
+            decided.clear()
+            status = self.get(call["id"], proposal["id"])["status"]
+            if status in ("declined", "superseded"):  # they pressed No while we waited for what they had said
+                raise _closed(status)
             decision = self.decide(call, action, record, details, records, authority.actor)
             decided.append(decision)
             if decision.final or decision.outcome not in authority.outcomes:
                 raise Refusal("no_longer_allowed", decision.say or "Something changed while we were talking.",
                               _OFFER_A_PERSON)
-            account = self._records.account(call["account"]) or {}
-            return self._pack.rules.apply(action, record, details, account, self.context(records), reference)
+            account, context = self._records.account(call["account"]) or {}, self.context(records)
+            that_day = replace(context, today=date.fromisoformat(proposal["day"]))  # or "tomorrow" turns into "today"
+            if self._pack.rules.read_back(action, record, details, account, that_day) != proposal["read_back"]:
+                raise Refusal(CHANGED, "Something about this has changed. Let me check it again.",
+                              "Call propose_action again and say the new read_back word for word.")
+            return self._pack.rules.apply(action, record, details, account, context, reference)
 
         try:
             self._records.apply(call["account"], proposal["record_id"], key, authority.actor, self._calls.now(), change)
         except Refusal as refusal:
             decision = decided[-1] if decided else None
-            if decision and decision.outcome != ALLOW:
+            if refusal.code == CHANGED:
+                self._set(call["id"], proposal["id"], status="superseded")
+            elif decision and decision.outcome != ALLOW:
                 self._set(call["id"], proposal["id"], status=_STATUS[decision.outcome], decision=decision.as_dict())
-            self._calls.log(call["id"], "system", "recheck_blocked", proposal=proposal["id"], code=refusal.code,
-                            reason=decision.reason if decision else refusal.say)
+            if not refusal.code.startswith("proposal_"):  # otherwise the audit trail already says how it was closed
+                why = decision.reason if decision and refusal.code != CHANGED else refusal.say
+                self._calls.log(call["id"], "system", "recheck_blocked", proposal=proposal["id"], code=refusal.code,
+                                reason=why)
             raise
         except ConflictError as exc:
             raise Refusal("try_again", "That's taking longer than usual. One moment.",
                           "Call confirm_action once more. It can't run twice.") from exc
-        done = self._set(call["id"], proposal["id"], status="executed", by=authority.actor, reference=reference,
-                         evidence=evidence, note=authority.note, executed_at=self._calls.now())
-        exception = bool(decided) and decided[-1].outcome == REFUSE
-        self._calls.log(call["id"], authority.actor, "action_completed", proposal=proposal["id"], action=action,
-                        record=proposal["record_id"], reference=reference, exception=exception, note=authority.note,
-                        **evidence)
+        done, ours = self._set(call["id"], proposal["id"], status="executed", by=authority.actor, reference=reference,
+                               evidence=evidence, note=authority.note, executed_at=self._calls.now())
+        if ours:
+            exception = bool(decided) and decided[-1].outcome == REFUSE
+            self._calls.log(call["id"], authority.actor, "action_completed", proposal=proposal["id"], action=action,
+                            record=proposal["record_id"], reference=reference, exception=exception,
+                            note=authority.note, **evidence)
         return self._done(done)
 
     def _done(self, proposal: dict) -> dict:
-        action, details = proposal["action"], self._pack.spoken_details(proposal["action"], proposal["details"])
-        sentence = self._pack.actions[action]["done"].format(record=spell(proposal["record_id"]), **details)
-        code = proposal["reference"]
+        action, code, sentence = proposal["action"], proposal["reference"], "That's done."
+        if not self.outdated(proposal):
+            details = self._pack.spoken_details(action, proposal["details"])
+            sentence = self._pack.actions[action]["done"].format(record=spell(proposal["record_id"]), **details)
         return {"status": "done", "reference": code,
                 "say": f"{sentence} Your reference is {spell(code[:4])}, {spell(code[4:])}.",
                 "next": "Tell the caller, then ask if there's anything else."}
@@ -274,16 +294,27 @@ class Actions:
             raise Refusal("unknown_proposal", "Let me check that again.", "Call propose_action first.")
         return proposal
 
-    def _set(self, call_id: str, proposal_id: str, **changes: Any) -> dict:
-        """What's done stays done, even when a "no" arrives at the same moment."""
+    def _set(self, call_id: str, proposal_id: str, **changes: Any) -> tuple[dict, bool]:
+        """The proposal, and whether its new status is our doing, so that two answers at once are reported once.
+
+        What's done stays done, even when a "no" arrives at the same moment.
+        """
+        before = []
+
         def write(document: dict, new: dict) -> None:
             if document["status"] != "executed":
                 document.update(new)
-        proposal = update(self._store, f"proposal:{call_id}", proposal_id, lambda p: write(p, changes))
+
+        def save(document: dict) -> None:
+            before[:] = [document["status"]]
+            write(document, changes)
+        proposal = update(self._store, f"proposal:{call_id}", proposal_id, save)
         brief = {"status": proposal["status"], "by": proposal.get("by")}
         self._calls.edit(call_id, lambda c: write(c["proposals"][proposal_id], brief))
-        self._announce(call_id, proposal)
-        return proposal
+        ours = before != [proposal["status"]]
+        if ours or "decision" in changes:
+            self._announce(call_id, proposal)
+        return proposal, ours
 
     def _announce(self, call_id: str, proposal: dict) -> None:
         who = (proposal.get("by") or "").partition(":")[0]
@@ -291,11 +322,19 @@ class Actions:
 
     def public(self, proposal: dict) -> dict:
         return {"id": proposal["id"], "action": proposal["action"], "record_id": proposal["record_id"],
-                "label": self._pack.actions[proposal["action"]]["label"], "read_back": proposal["read_back"],
+                "label": self._pack.label("actions", proposal["action"]), "read_back": proposal["read_back"],
                 "status": proposal["status"], "expires_at": proposal["expires_at"],
                 "outcome": proposal["decision"]["outcome"], "final": proposal["decision"]["final"],
                 "policy": proposal["decision"]["policy"],
                 "reference": proposal.get("reference")}
+
+
+def _closed(status: str) -> Refusal:
+    if status == "declined":
+        return Refusal("proposal_declined", "No problem. I haven't changed anything.",
+                       "Ask what they'd like to do instead. If they want this after all, call propose_action again.")
+    return Refusal(f"proposal_{status}", "Let me check that again.",
+                   "Call propose_action again if the caller still wants this.")
 
 
 def _short(text: str | None) -> str | None:

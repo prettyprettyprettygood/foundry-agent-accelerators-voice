@@ -57,6 +57,21 @@ def test_a_no_at_the_same_moment_does_not_hide_a_change(center, monkeypatch):
     assert "action_declined" not in caller.audit()
 
 
+def test_a_no_while_we_wait_for_the_transcript_stops_the_change(center, monkeypatch):
+    """They say yes, think again and press No, before the service has written down what they said."""
+    caller = center.verified_call()
+    proposal, heard = cancel(caller), caller.witness.agreement
+
+    def slowly(*arguments):
+        center.engine.actions.decline(caller.id, "P1", {"method": "on-screen button"})
+        return heard(*arguments)
+    monkeypatch.setattr(caller.witness, "agreement", slowly)
+    refused = caller.agrees_to(proposal)
+    assert (refused["code"], refused["say"]) == ("proposal_declined", "No problem. I haven't changed anything.")
+    assert caller.record("48215")["status"] == "processing" and caller.proposal()["status"] == "declined"
+    assert caller.audit().count("action_declined") == 1 and "action_completed" not in caller.audit()
+
+
 def test_confirming_twice_changes_the_record_once(center):
     caller = center.verified_call()
     proposal = caller.tool("propose_action", action="start_return", record_id="47130",
@@ -74,8 +89,27 @@ def test_parallel_confirmations_change_the_record_once(center):
     caller.says("Yes.")
     with ThreadPoolExecutor(8) as pool:
         results = list(pool.map(lambda _: caller.tool("confirm_action", proposal_id="P1"), range(8)))
-    assert {r.get("reference") for r in results if r["status"] == "done"} == {caller.proposal()["reference"]}
+    assert {(r["status"], r.get("reference")) for r in results} == {("done", caller.proposal()["reference"])}
     assert len([r for r in center.engine.records.all("AW-10427") if r["kind"] == "return"]) == 1
+
+
+def test_a_yes_that_was_overtaken_by_another_gets_the_same_answer(center, monkeypatch):
+    """The caller says yes and presses the button. One of them finds the record changed since it was read."""
+    caller = center.verified_call()
+    cancel(caller)
+    read, first = center.store.query, []
+
+    def overtaken(partition):
+        rows = read(partition)
+        if partition.startswith("record:"):
+            monkeypatch.setattr(center.store, "query", read)
+            first.append(center.engine.actions.confirm_on_screen(caller.id, "P1"))
+        return rows
+    monkeypatch.setattr(center.store, "query", overtaken)
+    second = center.engine.actions.confirm_on_screen(caller.id, "P1")
+    assert first == [second] and second["status"] == "done"
+    assert caller.audit().count("action_completed") == 1
+    assert [e["proposal"]["status"] for e in center.of_type("proposal")] == ["awaiting_confirmation", "executed"]
 
 
 def test_two_calls_cannot_return_the_same_item(center):
@@ -101,6 +135,19 @@ def test_the_decision_is_made_again_when_the_record_changes(center):
     assert caller.record("48215")["status"] == "shipped"
 
 
+def test_only_what_was_read_back_is_done(center):
+    caller = center.verified_call()
+    proposal = cancel(caller)
+    order = center.store.get("record:AW10427", "SO48215")
+    center.store.put("record:AW10427", "SO48215", {**order, "total": 64})
+    refused = caller.agrees_to(proposal)
+    assert (refused["code"], caller.proposal()["status"]) == ("read_back_changed", "superseded")
+    assert caller.record("48215")["status"] == "processing"
+    again = cancel(caller)
+    assert "$89" in proposal["read_back"] and "$64" in again["read_back"]
+    assert caller.agrees_to(again)["status"] == "done"
+
+
 def test_a_record_that_disappears_is_a_normal_refusal(center):
     caller = center.verified_call()
     proposal = cancel(caller)
@@ -121,6 +168,15 @@ def test_proposals_expire(center):
     proposal = cancel(caller)
     center.clock.tick(minutes=6)
     assert caller.agrees_to(proposal)["code"] == "proposal_expired"
+
+
+def test_a_request_from_before_an_update_is_asked_again(center):
+    """The next version of a scenario can rename what the caller is about to say yes to."""
+    caller = center.verified_call()
+    proposal, actions = cancel(caller), center.engine.pack.meta["actions"]
+    actions["stop_order"] = actions.pop("cancel_order")
+    assert caller.agrees_to(proposal)["code"] == "proposal_expired"
+    assert caller.record("48215")["status"] == "processing"
 
 
 def test_a_new_request_replaces_the_open_one(center):

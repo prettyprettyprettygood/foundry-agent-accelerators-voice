@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from .actions import Authority
+from .actions import CHANGED, Authority
 from .calls import BROWSER, call_seconds, seconds_between
 from .decisions import ALLOW, HUMAN, REFUSE, Decision
 from .engine import Engine
@@ -24,6 +24,11 @@ ASSOCIATE, SUPERVISOR = "Associate", "Supervisor"
 RESOLUTIONS = {"completed": "Completed", "declined": "Declined", "called_back": "Called back", "no_answer": "No answer",
                "not_needed": "No longer needed", "caller_left": "Caller left"}
 MOST_CALLS = 200  # in the list for supervisors. The numbers above it cover every call
+_NOT_OPEN = "That request isn't open anymore. Start it again from the record."
+_NOT_THEIRS = "That record isn't on this caller's account."
+_REFUSED = {"proposal_declined": _NOT_OPEN, "proposal_superseded": _NOT_OPEN, "not_found": _NOT_THEIRS,
+            CHANGED: "The record has changed since then. Start this again from the record.",
+            "try_again": "Someone else is changing this account. Try again in a moment."}
 _ORDER = {ACTIVE: 0, WAITING: 1, CALLBACK: 2}
 
 
@@ -56,8 +61,8 @@ class Desk:
     def _card(self, ticket: dict) -> dict:
         shown = ("id", "call_id", "channel", "status", "reason", "queue", "priority", "created_at", "due_at",
                  "claimed_by", "summary", "summary_by", "callback_number")
-        return {**{k: ticket[k] for k in shown}, "queue_label": self._pack.queues[ticket["queue"]]["label"],
-                "reason_label": self._pack.reasons[ticket["reason"]]["label"]}
+        return {**{k: ticket[k] for k in shown}, "queue_label": self._pack.label("queues", ticket["queue"]),
+                "reason_label": self._pack.label("reasons", ticket["reason"])}
 
     def brief(self, ticket_id: str) -> dict:
         """What an associate needs in the first few seconds, taken from server state.
@@ -109,8 +114,14 @@ class Desk:
         return self._card(ticket)
 
     def release(self, ticket_id: str, user: User) -> dict:
-        """Put it back in the queue."""
-        return self._give_back(self._owned(ticket_id, user), user.actor)
+        """Put it back in the queue. A supervisor can do that for a colleague who left without finishing."""
+        ticket = self._handoffs.get(ticket_id)
+        owner = ticket["claimed_by"]
+        if not (owner and user.is_supervisor):
+            self._check_owner(ticket, user)
+        elif owner["id"] != user.id and self._live(ticket):
+            raise DeskError(409, f"{owner['name']} is talking to this caller.")
+        return self._give_back(ticket, user.actor)
 
     def disconnected(self, ticket_id: str) -> None:
         """The associate's page went away in the middle of a call, so someone else should take it."""
@@ -119,8 +130,7 @@ class Desk:
             self._give_back(ticket, "system")
 
     def _give_back(self, ticket: dict, actor: str) -> dict:
-        owner, call = ticket["claimed_by"]["id"], self._calls.get(ticket["call_id"])
-        status = WAITING if call["status"] == "active" and call["channel"] == BROWSER else CALLBACK
+        owner, status = ticket["claimed_by"]["id"], WAITING if self._live(ticket) else CALLBACK
 
         def give_back(t: dict) -> None:
             if (t["claimed_by"] or {}).get("id") != owner:
@@ -129,6 +139,11 @@ class Desk:
         ticket = self._handoffs.change(ticket["id"], give_back)
         self._calls.log(ticket["call_id"], actor, "ticket_released", ticket=ticket["id"])
         return self._card(ticket)
+
+    def _live(self, ticket: dict) -> bool:
+        """The caller is on the line, where only a browser call can have an associate."""
+        call = self._calls.get(ticket["call_id"])
+        return call["status"] == "active" and call["channel"] == BROWSER
 
     def resolve(self, ticket_id: str, user: User, resolution: str, note: str) -> None:
         if resolution not in RESOLUTIONS:
@@ -156,8 +171,8 @@ class Desk:
         """Complete what the assistant or an associate prepared."""
         ticket = self._owned(ticket_id, user)
         proposal = self._request(ticket, proposal_id)
-        if proposal["status"] in ("declined", "superseded"):
-            raise DeskError(409, "That request isn't open anymore. Start it again from the record.")
+        if proposal["status"] in ("declined", "superseded") or self._actions.outdated(proposal):
+            raise DeskError(409, _NOT_OPEN)
         if proposal["status"] != "executed":
             self._complete(ticket, user, proposal, note)
         return self.brief(ticket_id)
@@ -209,6 +224,8 @@ class Desk:
         """Going against policy takes a supervisor and a reason. Everything else is up to the associate."""
         call = self._calls.get(ticket["call_id"])
         record = self._engine.records.find(call["account"], proposal["record_id"])
+        if record is None:
+            raise DeskError(409, _NOT_THEIRS)
         decision, outcomes = self._decide(call, user, proposal["action"], record, proposal["details"]), (ALLOW, HUMAN)
         if decision.outcome == REFUSE:
             if not user.is_supervisor:
@@ -221,7 +238,7 @@ class Desk:
             self._actions.execute(call, proposal, Authority(user.actor, outcomes, note.strip()[:1000]),
                                   {"method": "associate"})
         except Refusal as refusal:
-            raise DeskError(409, refusal.say) from refusal
+            raise DeskError(409, _REFUSED.get(refusal.code, refusal.say)) from refusal
 
     def _owned(self, ticket_id: str, user: User) -> dict:
         ticket = self._handoffs.get(ticket_id)
@@ -283,7 +300,7 @@ class Desk:
                         "by_assistant": sum(p["by"] == "ai" for p in done),
                         "by_people": sum(p["by"] != "ai" for p in done)},
             "handoffs": {"total": len(handoffs), "open": sum(h["status"] != RESOLVED for h in handoffs),
-                         "by_reason": Counter(self._pack.reasons[h["reason"]]["label"] for h in handoffs),
+                         "by_reason": Counter(self._pack.label("reasons", h["reason"]) for h in handoffs),
                          "typical_wait_seconds": _median(seconds_between(h["created_at"], h["claimed_at"])
                                                          for h in handoffs if h["claimed_at"])},
             "voice": {"turns": sum(c["metrics"].get("turns", 0) for c in calls),

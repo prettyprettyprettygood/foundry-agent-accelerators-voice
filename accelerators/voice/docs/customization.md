@@ -123,7 +123,9 @@ if action == "cancel_order":
 ```
 
 Put in everything they agree to: what, for how much, until when. The API makes sure that the assistant said all of it.
-Stay below 50 words, because people have to remember it. `apply` returns what changes:
+Right before the change it asks for the sentence again. If the amount is a different one by then, for example, nothing
+happens, and the caller hears the new sentence first. So leave out what changes by itself, such as the time. Stay below
+50 words, because people have to remember it. `apply` returns what changes:
 
 <!-- from scenarios/retail-orders/rules.py -->
 ```python

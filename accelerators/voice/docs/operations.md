@@ -235,6 +235,9 @@ one of them, the assistant may follow instructions that the API doesn't know.
 Phone calls go on while the API is replaced, because everything they need is in storage. Microsoft doesn't say what a
 new version of the agent means for calls that are going on, so choose a quiet moment for those too.
 
+Callbacks can stay open for days. If a release renames a queue or an action, older tickets keep the old name. A request
+for an action that is gone can't be approved any more: start it again from the record.
+
 ### Go back
 
 Check out the last commit that worked and deploy it:
@@ -257,9 +260,9 @@ agent gets a new version with the old content.
 | 100 new voice connections a minute | [Foundry's quota](https://learn.microsoft.com/azure/ai-services/speech-service/speech-services-quotas-and-limits), shared by all voice agents in the Foundry resource | Callers lose the assistant at the start of the call |
 | 60 minutes for each call | Foundry | The session ends |
 
-One replica with 1 vCPU used 14 % of a processor core with 20 calls in our [load test](../scripts/perf/README.md), so there's
-room to raise `MAX_LIVE_CALLS`. Raise it in steps, and watch the container app's CPU. More replicas need a change in the
-code first: [Production readiness](production-readiness.md) says which.
+One replica with 1 vCPU used 14 % of a processor core with 20 calls in our [load test](../scripts/perf/README.md), so
+there's room to raise `MAX_LIVE_CALLS`. Raise it in steps, and watch the container app's CPU. More replicas need a
+change in the code first: [Production readiness](production-readiness.md) says which.
 
 Foundry doesn't limit the calls at the same time, only the new ones. The **Monitor** tab shows how much of the quota you
 use, and **Request quota** next to it asks for more. There's a limit on tokens too, which grows with that quota.
@@ -283,7 +286,7 @@ scenario says**, so a supervisor should check them before anyone calls.
 
 | When | What |
 |---|---|
-| Every day | Empty the group "To call back" at the desk. On the supervisor page, set the list of calls to "Not resolved" and read a few. |
+| Every day | Empty the group "To call back" at the desk. If somebody claimed a callback and went home, a supervisor can put it back. On the supervisor page, set the list of calls to "Not resolved" and read a few. |
 | Every week | Look at the workbook, and at "Why callers needed a person". Turn a call that went wrong into a [test call](evaluation.md#add-a-test-call). |
 | Every month | Check [who has a role](security.md#who-can-do-what), what the call center [cost](cost.md#measure-your-own-calls), and whether the policy documents are still in force. |
 | With each update of a package or the model | Run the offline and the live test calls, and compare them with the last run. |

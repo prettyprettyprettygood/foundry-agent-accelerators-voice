@@ -94,6 +94,11 @@ class Pack:
     def default_queue(self) -> str:
         return self.meta["defaultQueue"]
 
+    def label(self, section: str, name: str) -> str:
+        """What the desk calls it. A request can outlive the name it was made under, when a deployment changes it."""
+        known = self.reasons if section == "reasons" else self.meta[section]
+        return known[name]["label"] if name in known else name.replace("_", " ")
+
     def limits(self) -> dict[str, float]:
         return {name: spec["value"] for name, spec in self.meta.get("limits", {}).items()}
 

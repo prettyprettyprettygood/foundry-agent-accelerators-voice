@@ -71,6 +71,17 @@ def test_nothing_happens_on_a_ticket_someone_else_has(center):
     fails(409, center.desk.release, ticket, LEE)
 
 
+def test_a_supervisor_can_put_back_what_a_colleague_left_behind(center):
+    caller, ticket = handed_off(center)
+    center.desk.claim(ticket, KIM)
+    assert "Kim Akers is talking" in fails(409, center.desk.release, ticket, SAM)
+    center.engine.end_call(caller.id, "caller hung up")
+    fails(409, center.desk.release, ticket, LEE)
+    assert center.desk.release(ticket, SAM)["status"] == "callback"
+    assert center.desk.claim(ticket, LEE)["claimed_by"]["name"] == "Lee Gu"
+    assert center.engine.calls.audit(caller.id)[-2]["actor"] == "supervisor:Sam Centrell"
+
+
 def test_going_against_policy_takes_a_supervisor_and_a_reason(center):
     caller, ticket = handed_off(center)
     center.desk.claim(ticket, KIM)
@@ -111,6 +122,46 @@ def test_what_the_assistant_may_not_finish_waits_for_an_approval(center, channel
     assert (waiting["status"], waiting["final"], waiting["facts"]) == ("needs_associate", False, {"address": "cabin"})
     center.desk.approve(ticket, KIM, waiting["id"], "")
     assert caller.record("48377")["ship_to"] == "cabin"
+
+
+def test_an_approval_can_wait_until_the_next_day(make_center):
+    """The caller agreed to "today", which is yesterday by the time someone approves it."""
+    center = make_center("insurance-claims")
+    center.engine.settings.change("Sam", {"ai_actions": False})
+    caller = center.verified_call("CI-30418", "274936")
+    caller.tool("propose_action", action="open_claim", record_id="VH-5512",
+                details={"happened_on": "2026-06-15", "incident": "weather", "injuries": "no"})
+    ticket = caller.tool("request_handoff", reason="policy_review", summary="Hail damage.")["ticket"]
+    center.engine.end_call(caller.id, "caller hung up")
+    center.clock.tick(days=1)
+    center.desk.claim(ticket, KIM)
+    proposal = center.desk.approve(ticket, KIM, "P1", "")["proposals"][0]
+    assert proposal["status"] == "executed" and " today. " in proposal["read_back"]
+
+
+def test_the_desk_still_works_after_an_update_renames_things(center):
+    """Callbacks stay open for days. The next version of the scenario may not know what they were about."""
+    caller, ticket = handed_off(center)
+    center.desk.claim(ticket, KIM)
+    meta = center.engine.pack.meta
+    meta["actions"]["send_back"] = meta["actions"].pop("start_return")
+    meta["queues"]["parcels"] = meta["queues"].pop("returns")
+    record = center.store.get(f"ticket:{center.engine.pack.id}", ticket)
+    center.store.put(f"ticket:{center.engine.pack.id}", ticket, {**record, "reason": "late_parcel"})
+    card, brief = center.desk.queue()[0], center.desk.brief(ticket)
+    assert (card["queue_label"], card["reason_label"]) == ("returns", "late parcel")
+    assert brief["proposals"][0]["label"] == "start return"
+    assert "isn't open anymore" in fails(409, center.desk.approve, ticket, KIM, "P1", "Told to wait for a restock.")
+    assert center.desk.overview(24)["handoffs"]["total"] == 1
+    assert center.engine.hand_off(caller.id, "caller_request", "", "caller")["id"] == ticket
+
+
+def test_a_request_belongs_to_the_account_it_was_made_for(center):
+    caller, ticket = handed_off(center)
+    center.desk.claim(ticket, KIM)
+    center.desk.verify(ticket, KIM, "AW-20981", "Calls about their partner's order")
+    assert "isn't on this caller's account" in fails(409, center.desk.approve, ticket, KIM, "P1", "")
+    assert caller.proposal()["status"] == "not_eligible"
 
 
 def test_an_associate_can_act_for_the_caller(center):
