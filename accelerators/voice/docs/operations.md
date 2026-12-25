@@ -1,0 +1,292 @@
+# Operations
+
+How to see whether calls are going well, what to do when an alert fires, and how to change the call center while people
+are calling it. The commands use the names that azd saved:
+
+```bash
+app=$(azd env get-value API_CONTAINER_APP_NAME)
+group=$(azd env get-value AZURE_RESOURCE_GROUP)
+```
+
+## Where to look
+
+| Question | Where |
+|---|---|
+| Is it up? | `/readyz` on the address of the call center. It says `ready` when the API runs and can read its storage. `/healthz` only says that the process is alive. |
+| Who is on the line now, and what happened in a call? | The supervisor page, `/supervisor`. |
+| Do calls go well? | "How it's going" on the supervisor page, for the last hour, day or week. |
+| Is something slow or failing? | The workbook **Call center operations**: open Application Insights in the Azure portal, then **Workbooks**. |
+| What did the model do, and how long did each step take? | The agent's traces in the Foundry portal. Its **Monitor** tab, in preview, has charts for latency, tokens and connections. |
+| What did the API log? | `az containerapp logs show --name $app --resource-group $group --tail 100`. Older lines are in Log Analytics, in the table `ContainerAppConsoleLogs`. |
+
+### Find one call
+
+Every call has an ID such as `261224-7KQ2MD`, which begins with the date. The supervisor page lists the calls, and
+**Details** shows each step: who was verified, what was proposed, who agreed, and why something went to a person. The
+API writes the same ID into its log when a call fails.
+
+For a call from the web page, the details also have a **Conversation ID**. That's Foundry's name for the call. To see
+what the model did, run this in Application Insights, under **Logs**:
+
+```kusto
+let session = toscalar(
+    union dependencies, requests
+    | where customDimensions["gen_ai.conversation.id"] == "<conversation ID>"
+    | take 1
+    | project operation_Id);
+union dependencies, requests
+| where operation_Id == session
+| project timestamp, name, duration, success, resultCode
+| order by timestamp asc
+```
+
+Phone calls connect straight to Foundry, so the API doesn't know their conversation ID. Look for them by time. Foundry
+also [keeps a record of each phone
+call](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#inspect-call-records-and-conversations).
+
+## Switch the assistant off, or hold it back
+
+A supervisor does this on the supervisor page, under **Controls** and **Limits**. Nothing has to be deployed, and every
+change is in the audit trail.
+
+| To | Do this | What happens |
+|---|---|---|
+| Stop all changes by the assistant | Turn off "Ava makes changes" | From that moment every request waits for an associate, also in calls that are going on |
+| Stop one kind of change | Set it to "Always with approval" | The same, for this kind only |
+| Allow only smaller amounts | Lower the limit | Anything above it waits for an associate |
+| Stop the assistant from talking to callers | Turn off "Ava answers calls" | New web calls go to associates at once. Phone calls are still answered, but the assistant hands them over at once. Calls that are going on carry on |
+
+Two more switches need a command, and both end the web calls that are going on. This one closes the caller page. Phone
+calls still work:
+
+```bash
+azd env set CALLER_ACCESS off
+azd provision
+```
+
+And this one cuts the API off from the internet, desk included:
+
+```bash
+az containerapp ingress disable --name $app --resource-group $group
+az containerapp ingress enable --name $app --resource-group $group --type external --target-port 8080   # open again
+```
+
+The assistant would still answer the phone, but without its tools. Send the number somewhere else at your phone provider
+first.
+
+## Alerts
+
+The deployment creates six alerts. With `ALERT_EMAIL` set, you get one email when an alert fires and one when it's over.
+Without it, they only show in the Azure portal, under **Monitor** and **Alerts**. To check that the email arrives, open
+the action group in the portal and select **Test**.
+
+| Alert | Fires when | Severity |
+|---|---|---|
+| [`api-silent`](#the-api-is-silent) | the API hasn't sent a measurement for 15 minutes | 1 |
+| [`assistant-lost`](#callers-lose-the-assistant) | more than 2 calls in 15 minutes went to a person because of a technical problem | 1 |
+| [`tools-failing`](#tools-fail) | more than 2 tool calls in 30 minutes ended in an error | 2 |
+| [`nobody-free`](#nobody-picks-up) | more than 2 callers in 30 minutes waited in vain for a person | 2 |
+| [`slow-answers`](#answers-are-slow) | 10 or more answers in 30 minutes took more than 3 seconds on average | 3 |
+| [`api-errors`](#the-api-logs-errors) | more than 5 errors in the API's log in 30 minutes | 3 |
+
+The numbers suit a small call center. Change them in `infra/shared/alerts.json`, which both Bicep and Terraform use, and
+run `azd provision`.
+
+Several of the causes below are a missing role or a changed setting. `azd provision --no-state` puts them all back to
+what the templates say.
+
+### The API is silent
+
+The caller page and the desk are probably down. On the phone the assistant still answers, but it can't look anything up.
+After the very first `azd provision` this alert is normal, and it ends once `azd deploy` has put the API in place.
+
+1. Open `/readyz`. If it says `ready`, callers are fine and only the measurements are missing. Check that the identity
+   `id-<name>-api` still has the role **Monitoring Metrics Publisher** on Application Insights.
+2. If it doesn't, read the log of the platform and the log of the API:
+
+   ```bash
+   az containerapp logs show --name $app --resource-group $group --type system --tail 50
+   az containerapp logs show --name $app --resource-group $group --type console --tail 100
+   ```
+
+   "The call center can't start." is followed by the setting to correct. An error from storage means that the account is
+   gone, can't be reached, or no longer lets the API in: its identity needs **Storage Table Data Contributor**.
+3. If it began with a release, [go back](#go-back).
+4. If you find nothing, restart it. `az containerapp revision list --name $app --resource-group $group --output table`
+   shows the name of the revision:
+
+   ```bash
+   az containerapp revision restart --name $app --resource-group $group --revision <revision>
+   ```
+
+### Callers lose the assistant
+
+These callers are still on the line and wait for an associate. They read "We lost our assistant. Please stay on the line
+while we get an associate."
+
+1. Tell the associates that more calls are coming.
+2. If it goes on, turn off "Ava answers calls". New web calls then go straight to people, and callers don't have to lose
+   the assistant first.
+3. Find the reason. It's in the summary of the ticket at the desk, and in the log after "lost the voice agent:".
+
+| Reason in the log | What to check |
+|---|---|
+| `The voice agent refused the session: HTTP 401` or `HTTP 403` | The API's identity needs the role **Foundry Agent Consumer** on the project. After the first deployment it can take a few minutes until that works. |
+| `… HTTP 404` | Foundry doesn't know this agent. Run `azd deploy`. If you use `VOICE_AGENT_NAME`, run `azd up` so that the API and the agent get the same name. |
+| `… HTTP 429` | Too many new connections in a minute. See [Capacity](#capacity). |
+| `The voice agent didn't answer in time.`, `The session never started.` | Foundry is slow or down. Look at Azure Service Health for your region. |
+| `The voice agent couldn't load its tools.` | Foundry can't reach `/mcp`, or the API turns it away. See [Tools fail](#tools-fail). |
+| `The voice agent couldn't answer twice in a row.` | The lines above it begin with "the voice agent reported" and have Foundry's own error. |
+| `The session ended without a goodbye.`, `The voice agent connection was lost while sending.` | The connection broke. One is no reason to worry. For many, look at the trace of [one of the calls](#find-one-call). |
+
+A ticket that says "The call reached the assistant's time limit." counts here too. If your calls really take that long,
+raise `MAX_AI_MINUTES`.
+
+### Tools fail
+
+The assistant says "I'm having trouble with that right now.", tries once more, and then gets a person. A change that
+failed is safe to try again, because the API never makes the same one twice.
+
+1. See which tools fail and how often: "The assistant's tools" in the workbook.
+2. Look for `tool <name> failed` in the API's log. The lines after it show where it broke. In a new deployment it's
+   usually storage. Once you have [connected your own system](customization.md#connect-your-own-system), it's usually
+   that one.
+3. If only changes fail, turn off "Ava makes changes" until it's fixed. Callers can still ask questions, and associates
+   see what was requested.
+
+When the assistant has no tools at all, its calls never got as far as a tool. The log then says `refused a tool
+request:` and why:
+
+| Reason in the log | What to check |
+|---|---|
+| `This identity may not call the tools.` | The API accepts only the project's own identity. If the project was created again, it has a new one: run `azd provision --no-state`. |
+| `The token isn't valid here: …` | The token is meant for another app registration. If you use `EXISTING_ENTRA_CLIENT_ID`, check the [settings of that registration](security.md#your-own-app-registration), then run `azd provision`. |
+| `The signing keys can't be reached right now.` | The API can't reach `login.microsoftonline.com`. |
+
+If there's no such line, the requests don't arrive. Check the ingress of the container app, and any proxy or firewall in
+front of it.
+
+### Nobody picks up
+
+These callers waited ten minutes on the web page. They were told that somebody will call them back, or to try again
+later if their account has no number.
+
+1. Somebody has to open `/desk` and take calls. "Ring for new calls" makes the page ring.
+2. Call back the people in the group "To call back".
+3. Look at "Why callers needed a person" on the supervisor page. If it's a technical problem, start with [Callers lose
+   the assistant](#callers-lose-the-assistant). If most calls need an approval, the limits may be too low for the work
+   that people have to do.
+
+Outside your working hours, callers can still ask for a person, and the page lets them wait. If you have fixed hours,
+let the assistant say so: write them into the scenario's instructions.
+
+### Answers are slow
+
+The time runs from the end of the caller's sentence to the first sound of the answer. After a second and a half the
+assistant says something like "One moment, please.", which counts as sound. The alert covers calls from the web page
+only.
+
+1. Look at "The assistant's tools" in the workbook. If a tool takes a second or more, the answer has to wait for it.
+   Storage in another region does that, and so does a slow system behind `records.py`.
+2. If the tools are quick, open the agent's **Monitor** tab in Foundry. It shows separately how long speech recognition,
+   the model and the voice take.
+3. If it's the model, try `gpt-realtime-2.1-mini` in a second environment and [compare the
+   runs](evaluation.md#compare-runs). A region closer to your callers may help too.
+
+### The API logs errors
+
+Group them first. This query is for Log Analytics:
+
+```kusto
+ContainerAppConsoleLogs
+| where Log has_cs " ERROR "
+| extend error = tostring(split(Log, " ERROR ")[1])
+| summarize times = count(), last_seen = max(TimeGenerated) by error
+| order by times desc
+```
+
+| Message | Meaning |
+|---|---|
+| `POST /api/… failed, error id by3qgbez` | Somebody saw "Something went wrong on our side" with this ID. The traceback follows. |
+| `tool … failed` | See [Tools fail](#tools-fail). |
+| `housekeeping failed and will try again in a minute` | Old calls aren't deleted while this goes on. If it lasts, you keep data longer than you promised. |
+| `call … failed` | Something broke on our side and ended the call. The desk has a ticket for it, and the caller gets a callback if their account has a number. |
+| `call … couldn't be closed properly` | The call still counts as open. Housekeeping closes it a little later. |
+| `ignored an event that wasn't in the expected shape` | Foundry sends something new. Update `azure-ai-projects` and run the [live calls](evaluation.md#live). |
+
+## Release a change
+
+| You changed | Run |
+|---|---|
+| Code, pages, or a scenario | `azd deploy` |
+| A setting or the infrastructure | `azd provision` |
+| Something the assistant itself needs: `VOICE_MODEL`, `VOICE_AGENT_NAME`, or the phone line | `azd up` |
+
+Deploy the API and the agent together, as `azd deploy` does. Both come from the same scenario, and if you deploy only
+one of them, the assistant may follow instructions that the API doesn't know.
+
+1. Run `pytest` and `python evals/run_evals.py` first. They need no Azure.
+2. Wait until nobody is under "On the line now" on the supervisor page. A new version of the API ends the web calls that
+   are going on. Callers who were waiting for a person get a callback if their account has a number.
+3. Deploy.
+4. Make the short set of live calls: `python evals/run_evals.py --live --tier smoke`. They need `DEMO_MODE`, use the
+   real model, and put the sample data back.
+
+Phone calls go on while the API is replaced, because everything they need is in storage. Microsoft doesn't say what a
+new version of the agent means for calls that are going on, so choose a quiet moment for those too.
+
+### Go back
+
+Check out the last commit that worked and deploy it:
+
+```bash
+git checkout <commit>
+azd deploy
+```
+
+Run `azd up` instead if the release changed settings or infrastructure. Calls, tickets and records stay as they are. The
+agent gets a new version with the old content.
+
+## Capacity
+
+| Limit | Where it comes from | What happens above it |
+|---|---|---|
+| 20 web calls at once | `MAX_LIVE_CALLS`, up to 200 | New callers read "All our lines are busy right now. Please try again in a minute." |
+| 2 web calls for each caller | `CALLS_PER_CALLER` in `src/api/core/switchboard.py` | The third one is turned away |
+| 60 new calls a minute, web and phone together | `NEW_CALLS_PER_MINUTE` in `src/api/core/calls.py` | The same message as above |
+| 100 new voice connections a minute | [Foundry's quota](https://learn.microsoft.com/azure/ai-services/speech-service/speech-services-quotas-and-limits), shared by all voice agents in the Foundry resource | Callers lose the assistant at the start of the call |
+| 60 minutes for each call | Foundry | The session ends |
+
+One replica with 1 vCPU used 14 % of a processor core with 20 calls in our [load test](../perf/README.md), so there's
+room to raise `MAX_LIVE_CALLS`. Raise it in steps, and watch the container app's CPU. More replicas need a change in the
+code first: [Production readiness](production-readiness.md) says which.
+
+Foundry doesn't limit the calls at the same time, only the new ones. The **Monitor** tab shows how much of the quota you
+use, and **Request quota** next to it asks for more. There's a limit on tokens too, which grows with that quota.
+
+## Data and backup
+
+Calls, tickets, decisions, settings, the audit trail and the sample records are in one table, `voicecalls`, in the
+storage account. Every hour the API deletes what is older than `RETENTION_DAYS`.
+
+**There's no backup.** `STORAGE_SKU` can add copies in other data centers, but a copy doesn't help when somebody deletes
+the table. Table Storage has [no point-in-time
+restore](https://learn.microsoft.com/azure/reliability/reliability-storage-table#backup-and-restore); Microsoft suggests
+a scheduled export with Azure Data Factory. If you have to keep the audit trail, export it, and protect the storage
+account with a [lock](https://learn.microsoft.com/azure/azure-resource-manager/management/lock-resources). With a lock,
+`azd down` fails until you remove it.
+
+If the table is lost, restart the API and it creates an empty one. **The switches and limits are then back to what the
+scenario says**, so a supervisor should check them before anyone calls.
+
+## Routine work
+
+| When | What |
+|---|---|
+| Every day | Empty the group "To call back" at the desk. On the supervisor page, set the list of calls to "Not resolved" and read a few. |
+| Every week | Look at the workbook, and at "Why callers needed a person". Turn a call that went wrong into a [test call](evaluation.md#add-a-test-call). |
+| Every month | Check [who has a role](security.md#who-can-do-what), what the call center [cost](cost.md#measure-your-own-calls), and whether the policy documents are still in force. |
+| With each update of a package or the model | Run the offline and the live test calls, and compare them with the last run. |
+
+There are no passwords or keys to rotate, with one exception: Twilio's auth token is stored in the connection of the
+Foundry project. If you change it at Twilio, change it there too.

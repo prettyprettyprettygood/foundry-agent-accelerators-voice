@@ -105,6 +105,10 @@ run "a_new_environment" {
     condition     = azurerm_container_app.api.template[0].min_replicas == 1 && azurerm_container_app.api.template[0].max_replicas == 1
     error_message = "Live calls share the memory of one replica."
   }
+  assert {
+    condition     = alltrue([for alert in azurerm_monitor_scheduled_query_rules_alert_v2.alerts : alert.auto_mitigation_enabled])
+    error_message = "An alert sends one email when it starts and one when it's over."
+  }
 }
 
 run "a_shared_resource_group_and_difficult_values" {

@@ -31,6 +31,7 @@ resource alerts 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [f
     evaluationFrequency: rule.every
     windowSize: rule.window
     skipQueryValidation: true // some tables appear only after the first data arrives
+    autoMitigate: true // one email when it starts and one when it's over
     criteria: {
       allOf: [
         {

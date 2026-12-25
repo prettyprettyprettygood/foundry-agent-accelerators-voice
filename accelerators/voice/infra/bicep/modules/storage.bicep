@@ -14,6 +14,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' = {
   sku: { name: storageSku }
   properties: {
     allowSharedKeyAccess: false
+    defaultToOAuthAuthentication: true
     allowBlobPublicAccess: false
     minimumTlsVersion: 'TLS1_2'
     supportsHttpsTrafficOnly: true
