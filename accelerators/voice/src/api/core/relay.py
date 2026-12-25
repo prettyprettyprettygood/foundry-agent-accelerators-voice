@@ -34,7 +34,7 @@ from .events import Hub, Subscription
 from .handoff import ACTIVE, CALLBACK, KEEP_TALKING, ON_THE_WAY, RESOLVED, WAITING
 from .line import RESTARTING, Line
 from .links import Backend, LinkError
-from .speech import digits
+from .speech import digits, long_numbers
 
 log = logging.getLogger("voice.relay")
 
@@ -360,8 +360,10 @@ class CallRelay:
                     self._wrapped_up_at = self.metrics.turns
                 case "activity" if event["event"] == "records_read":  # their numbers aren't a secret on this call
                     self.captions.references.update(map(digits, event["detail"]["records"]))
-                case "tool" if event["status"] == "error":
-                    await self._catch_up()
+                case "tool":  # nor is what we told the assistant, such as the tracking number of a parcel
+                    self.captions.references.update(long_numbers(json.dumps(event["result"], ensure_ascii=False)))
+                    if event["status"] == "error":
+                        await self._catch_up()
 
     def _look_again(self) -> None:
         """An error can come back for something that did happen, and then nobody told us about it."""

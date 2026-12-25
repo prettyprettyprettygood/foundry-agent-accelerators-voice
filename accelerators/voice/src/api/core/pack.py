@@ -117,6 +117,11 @@ class Pack:
         fields = self.meta["records"][record["kind"]]["fields"]
         return {label: record[key] for key, label in fields.items() if record.get(key) not in (None, "")}
 
+    def free_text(self, action: str) -> set[str]:
+        """The details that can say anything. What has an `enum`, a `format` or a `pattern` is checked instead."""
+        return {name for name, spec in self.actions[action].get("params", {}).items()
+                if spec["type"] == "string" and not {"enum", "format", "pattern"} & set(spec)}
+
     def check_details(self, action: str, details: dict) -> str | None:
         """Validate an action's details. Returns the question to ask the caller, or None when they are complete.
 

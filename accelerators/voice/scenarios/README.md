@@ -39,10 +39,10 @@ last test.
 | `demo.json` | The customers and sentences that the caller page suggests. The simulator also finds here which words mean what, and a voice agent in Foundry doesn't need that. |
 | `calls.json` | [Test calls](../docs/evaluation.md#add-a-test-call) for the evaluations. |
 
-The API checks these files when it starts, all but `calls.json`, and stops with a list of what's wrong.
-`python scripts/select_scenario.py --check` does the same for every scenario without starting anything, and includes the
-test calls. It finds typos, dates that aren't dates and names that don't match. Whether the rules say what the policy
-says is up to [your tests](../docs/customization.md#add-an-action).
+The API checks these files when it starts, all but `calls.json`, and stops with a list of what's wrong. `python
+scripts/select_scenario.py --check` does the same for every scenario without starting anything, and includes the test
+calls. It finds typos, dates that aren't dates and names that don't match. Whether the rules say what the policy says is
+up to [your tests](../docs/customization.md#add-an-action).
 
 ## pack.json
 
@@ -82,6 +82,10 @@ caller when it's missing or doesn't fit. What fits is up to *`enum`*, *`pattern`
 only information for associates, such as a description of the problem. Callers hear every other detail [before they
 agree](../docs/customization.md#add-an-action). If two actions have a parameter with the same name, it has to mean the
 same in both.
+
+In free text, numbers with six digits or more are [replaced with dots](../docs/privacy.md#what-is-kept), because callers
+say codes and card numbers out loud. If you need such a number, such as a phone number or a meter reading, give it a
+parameter of its own with a *`pattern`*. Then it stays as it is.
 
 ### Reasons
 

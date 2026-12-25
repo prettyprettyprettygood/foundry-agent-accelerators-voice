@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from datetime import date, timedelta
 
 MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
@@ -19,10 +19,18 @@ _REPEAT = {"double": 2, "triple": 3}
 NUMBER_WORDS = frozenset((*_VALUES, *_REPEAT, "hundred", "thousand"))
 
 _O = r"\b(?<!\b[a-z][\s.-])o\b(?!['\u2019])"  # the O in "S O, 4 8" and in "o'clock" is a letter
-_ONE = rf"(?:(?:double|triple)\s+)?(?:\d|\b(?:oh|{'|'.join(_CARDINALS)})\b|{_O})"
-_NUMBERS = re.compile(rf"(?P<harmless>[$€£]\s?\d[\d,.]*|\b\d{{4}}-\d\d-\d\d\b"
-                      rf"|\b(?:{'|'.join(MONTHS)})\s\d{{1,2}},?\s\d{{4}}\b)|{_ONE}(?:[\s,.-]*{_ONE})*", re.I)
 HIDE_FROM = 6  # digits: the length of a verification code
+_WORD = rf"\b(?:{'|'.join(_CARDINALS)}|hundred|thousand)\b"
+_HARMLESS = "|".join((
+    r"[$€£]\s?(?:\d{1,3}(?:,\d{3})+|\d{1,5}(?!\d)|\d+(?=\.\d\d(?!\d)))(?:\.\d\d?)?",  # but not "$482915"
+    rf"(?:(?:\d[\d,.]{{0,12}}|{_WORD})[\s-]+(?:and\s+)?){{1,12}}(?:dollars?|euros?|pounds?|cents?|percent|miles?|kilometers?)\b",
+    r"(?<!\d)(?:19|20)\d\d-(?:0\d|1[0-2])-(?:[0-2]\d|3[01])(?!\d)", r"(?<!\d)\d\d?[/.]\d\d?[/.](?:19|20)\d\d(?!\d)",
+    rf"\b(?:{'|'.join(MONTHS)})\s\d{{1,2}}(?:st|nd|rd|th)?,?\s\d{{4}}\b", r"(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)",
+    r"\b0x[\da-f]+\b", r"(?-i:\b(?!PIN|CODE|CV[CV])[A-Z]{2,5}\d{4,8}\b)"))  # an error code, and "KB5034441"
+_PART = re.compile(rf"(?P<harmless>{_HARMLESS})"
+                   rf"|(?P<number>(?:(?:double|triple)\s+)?(?:\d+|\boh\b|{_WORD}|{_O}))"
+                   r"|\b(?:um|uh|erm?|hmm?|and|then|ok|okay|like|no|wait|sorry|dash|hyphen|space|slash|dot|point)\b"
+                   r"|(?P<word>[^\W\d_]+|[$€£])", re.I)
 
 _CURRENCIES = {"$": "dollars", "€": "euros", "£": "pounds"}
 _AMOUNT = re.compile(r"([$€£])\s?(\d[\d,]*)(?:\.(\d\d))?\b")
@@ -113,16 +121,63 @@ def digits(text: str) -> str:
 
 
 def mask_numbers(text: str, keep: Collection[str] = ()) -> str:
-    """Hide long numbers, because callers sometimes say a code or a card number out loud. Amounts and dates stay.
+    """Hide long numbers, because callers sometimes say a code or a card number out loud. Amounts, dates and times stay.
 
-    `keep` holds the reference numbers we gave out. Half of one is kept too, so it doesn't flicker while it's spoken.
+    `keep` holds the digits of numbers that are ours, such as the order that a call is about.
     """
-    def hide(match: re.Match) -> str:
-        number = digits(match.group())
-        if match["harmless"] or len(number) < HIDE_FROM or any(known.startswith(number) for known in keep):
-            return match.group()
-        return "\u2022" * len(number)
-    return _NUMBERS.sub(hide, text)
+    for start, end in reversed(list(_long_numbers(text, keep))):
+        text = text[:start] + "\u2022" * len(digits(text[start:end])) + text[end:]
+    return text
+
+
+def long_numbers(text: str) -> set[str]:
+    """The numbers that `mask_numbers` would hide in a text of our own. With these in `keep`, they stay readable."""
+    return {digits(text[start:end]) for start, end in _long_numbers(text)}
+
+
+def _long_numbers(text: str, keep: Collection[str] = ()) -> Iterator[tuple[int, int]]:
+    """Where they are. "4 8 2, um, 9 1 5" is one number, because nothing but a pause is in the middle of it."""
+    said: list[re.Match] = []
+    for part in (*_PART.finditer(text), None):
+        if part and part["number"]:
+            said.append(part)
+        elif said and (part is None or part.lastgroup):
+            for first, last in _not_ours([_digits(p.group()) for p in said], keep):
+                start, end = said[first].start(), said[last].end()
+                if len(digits(text[start:end])) >= HIDE_FROM:
+                    yield start, end
+            said = []
+
+
+def _not_ours(said: list[str], keep: Collection[str]) -> Iterator[tuple[int, int]]:
+    """The first and last part of every stretch that isn't one of our numbers."""
+    begin = at = 0
+    while at < len(said):
+        number, end = "", at
+        while end < len(said) and number not in keep and any(ours.startswith(number + said[end]) for ours in keep):
+            number, end = number + said[end], end + 1
+        if number in keep or number and at == begin and end == len(said):  # or the first half of one we're saying
+            if at > begin:
+                yield begin, at - 1
+            begin = at = end
+        else:
+            at += 1
+    if at > begin:
+        yield begin, at - 1
+
+
+def _digits(part: str) -> str:
+    """`double four` -> `44`. "Hundred" has none, because nobody says one of our numbers like that."""
+    *repeat, one = part.lower().split()
+    return (one if one.isdigit() else str(_VALUES.get(one, "?" if one in NUMBER_WORDS else 0))) * _REPEAT.get(
+        "".join(repeat), 1)
+
+
+def phone_number(text: str) -> str | None:
+    """A number to call, as it was given to us. None if it can't be one: a code is shorter, a card number is longer."""
+    text = text.strip()
+    number = re.fullmatch(r"(\+?[\d\s().-]+?)(?:[\s,]*(?:x|ext\.?|extension)\s*\d{1,6})?", text, re.I)
+    return text if number and 7 <= len(digits(number[1])) <= 15 else None
 
 
 def identifier(text: str) -> str:

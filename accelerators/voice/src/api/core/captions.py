@@ -1,6 +1,7 @@
 """The written side of a call, shared by the caller, the associate who joins and a supervisor who watches.
 
-Long numbers are hidden before anyone sees them, because callers sometimes say a code or a card number out loud.
+Long numbers are hidden before anyone sees them, because callers sometimes say a code or a card number out loud. What an
+associate types stays as it is. It may be a phone number for the caller.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ class Captions:
 
     def write(self, line_id: str, speaker: str, text: str, *, final: bool = False, cut: bool = False) -> None:
         """Add or replace a line. One that turns out to be empty disappears again. `cut` means it was interrupted."""
-        text = mask_numbers(text.strip(), self.references)
+        text = text.strip() if speaker == ASSOCIATE else mask_numbers(text.strip(), self.references)
         line = {"id": line_id, "speaker": speaker, "text": text, "final": final, "cut": cut}
         if final and not text:
             self._lines.pop(line_id, None)

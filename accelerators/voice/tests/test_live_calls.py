@@ -89,6 +89,27 @@ async def test_long_numbers_are_hidden_from_everybody_unless_we_gave_them_out():
         assert (await caller.until("caption", speaker="caller", final=True))["text"] == "My order is SO-7339124."
 
 
+async def test_what_the_assistant_found_out_and_what_an_associate_types_stays_readable():
+    async with running() as center:
+        caller, desk = await center.call(), await center.desk(KIM)
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        await desk.send("join", ticket=(await claimed(center))["id"])
+        await desk.until("joined")
+        await desk.send("text", text="You can also call us at 425 555 0123.")
+        assert (await caller.until("caption", speaker="associate"))["text"] == "You can also call us at 425 555 0123."
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        center.center.board.services.hub.publish({
+            "type": "tool", "call_id": call["id"], "tool": "lookup_records", "status": "ok", "milliseconds": 1,
+            "arguments": {}, "result": {"records": [{"facts": {"tracking number": "94001000 00000000"}}]}})
+        await caller.until("behind", event__tool="lookup_records")
+        await caller.send("text", text="Is that 9400100000000000, and my card 4111 1111 1111 1111?")
+        shown = (await caller.until("caption", speaker="caller", final=True))["text"]
+        assert shown == f"Is that 9400100000000000, and my card {DOT * 16}?"
+
+
 async def test_the_buttons_on_the_card_agree_and_decline():
     async with running() as center:
         caller = await center.call()

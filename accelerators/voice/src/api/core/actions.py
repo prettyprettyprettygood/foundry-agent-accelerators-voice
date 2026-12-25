@@ -11,6 +11,7 @@ change was made, and finishes the paperwork. Until then, nobody is told that not
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -24,7 +25,7 @@ from .pack import AUTONOMOUS, Pack
 from .records import Records
 from .replies import MORE, NO, UNCLEAR, YES
 from .settings import Settings
-from .speech import digits, mask_numbers, spell
+from .speech import digits, long_numbers, mask_numbers, spell
 from .store import ConflictError, Store, content, update
 
 log = logging.getLogger("voice.actions")
@@ -103,6 +104,7 @@ class Actions:
                           f"You can: {', '.join(self._pack.actions)}. For anything else, offer an associate.")
         details = {k: int(v) if isinstance(v, float) and v.is_integer() else v for k, v in (details or {}).items()
                    if v not in (None, "")}  # JSON doesn't tell 5.0 from 5, but callers would hear it
+        details = {k: self.masked(call, v) if k in self._pack.free_text(action) else v for k, v in details.items()}
         question = self._pack.check_details(action, details)
         if question:
             return {"status": "details_needed", "say": question, "next": "Ask that, then call propose_action again."}
@@ -376,13 +378,15 @@ class Actions:
                 "next": "Tell the caller, then ask if there's anything else."}
 
     def masked(self, call: dict | None, text: str) -> str:
-        """Callers say codes and card numbers out loud, and the model repeats them. Only numbers that we know stay."""
+        """Callers say codes and card numbers out loud, and the model repeats them. Only numbers that we know stay: the
+        caller's own, the ones in their records, and references that we gave out."""
         if call is None or mask_numbers(text) == text:
             return mask_numbers(text)
         ours = [call["account"]]
         try:
-            ours += [r["id"] for r in (self._records.all(call["account"]) if call["account"] else ())]
-            ours += [p.get("reference") for p in self.all(call["id"])]
+            records = self._records.all(call["account"]) if call["account"] else ()
+            ours += [r["id"] for r in records] + [p.get("reference") for p in self.all(call["id"])]
+            ours += long_numbers(json.dumps(records, ensure_ascii=False, default=str))
         except Exception as error:  # rather hide a number too many than lose the request it's about
             log.warning("call %s: can't look up which numbers are ours (%s)", call["id"], type(error).__name__)
         return mask_numbers(text, [digits(number) for number in ours if number])

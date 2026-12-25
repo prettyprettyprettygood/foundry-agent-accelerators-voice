@@ -2,6 +2,7 @@
 
 import jsonschema
 import pytest
+from conftest import KIM
 from shaky import Shaky
 
 DOT = "\u2022"
@@ -105,6 +106,51 @@ def test_the_numbers_of_the_caller_stay_readable(center, monkeypatch):
     assert center.desk.queue()[0]["summary"] == f"{known} Card {DOT * 16}."
 
 
+def test_a_number_from_the_records_of_the_caller_stays_readable(center, monkeypatch):
+    caller = center.verified_call()
+    parcel = {**caller.record("47130"), "tracking": "9400 1000 0000 0000 0000 00"}
+    monkeypatch.setattr(center.engine.records, "all", lambda account: [parcel])
+    caller.tool("request_handoff", reason="caller_request", summary="Parcel 9400100000000000000000, code 733912.")
+    assert center.desk.queue()[0]["summary"] == f"Parcel 9400100000000000000000, code {DOT * 6}."
+
+
+@pytest.mark.parametrize("pack, action, record, details", [
+    ("it-service-desk", "open_ticket", "LT-5582",
+     {"area": "network", "impact": "slowed_down", "problem": "The VPN refuses my code {}."}),
+    ("it-service-desk", "request_software", "LT-5582", {"software": "Visio, code {}"}),
+    ("retail-orders", "start_return", "46002", {"item": "boots, code {}", "reason": "wrong_size"}),
+])
+def test_a_code_in_a_detail_is_hidden_before_anyone_sees_it(make_center, pack, action, record, details):
+    center = make_center(pack)
+    account = center.engine.pack.seed()[0][0]
+    caller, code = center.verified_call(account["id"], account["code"]), account["code"]
+    result = caller.tool("propose_action", action=action, record_id=record,
+                         details={name: said.format(code) for name, said in details.items()})
+    assert code not in repr([result, *center.store._rows.values(), center.events])
+    assert caller.proposal()["details"] == {name: said.format(DOT * 6) for name, said in details.items()}
+
+
+def test_a_detail_with_a_pattern_can_be_a_long_number(make_center, monkeypatch):
+    center = make_center("it-service-desk")
+    params = center.engine.pack.actions["open_ticket"]["params"]
+    monkeypatch.setitem(params, "problem", {**params["problem"], "pattern": r"\d{10}"})
+    caller = center.verified_call("FB-20417", "351846")
+    details = {"area": "network", "impact": "slowed_down", "problem": "4255550123"}
+    caller.tool("propose_action", action="open_ticket", record_id="LT-5582", details=details)
+    assert caller.proposal()["details"] == details
+
+
+def test_what_an_associate_enters_is_kept_as_it_is(make_center):
+    center = make_center("it-service-desk")
+    caller = center.verified_call("FB-20417", "351846")
+    caller.tool("request_handoff", reason="caller_request", summary="Wants a person.")
+    ticket = center.desk.queue()[0]["id"]
+    center.desk.claim(ticket, KIM)
+    details = {"area": "network", "impact": "slowed_down", "problem": "Call back at 425 555 0123."}
+    center.desk.act(ticket, KIM, "open_ticket", "LT-5582", details, "")
+    assert caller.proposal()["details"] == details
+
+
 def test_new_tickets_do_not_hide_the_laptop(make_center, monkeypatch):
     center = make_center("it-service-desk")
     caller = center.verified_call("FB-48125", "628493")
@@ -163,6 +209,15 @@ def test_a_caller_who_was_not_put_through_is_called_back(make_center):
     third, ticket = ask(callback_number="+1 425 555 0100")
     assert "transfer" not in third["say"] + third["next"] and "call you back" in third["say"]
     assert (ticket["status"], ticket["callback_number"]) == ("callback", "+1 425 555 0100")
+
+
+def test_a_request_does_not_get_lost_over_a_number_that_cannot_be_called(center):
+    caller = center.phone_call()
+    result = caller.tool("request_handoff", reason="caller_request", summary="Wants a person.",
+                         callback_number="4111 1111 1111 1111")
+    assert result["status"] == "queued" and "isn't a phone number" in result["next"]
+    assert "Ask for the best number" in result["next"] and center.desk.queue()[0]["callback_number"] is None
+    assert "1111" not in repr([*center.store._rows.values(), center.events])
 
 
 def test_a_number_we_already_have_is_confirmed_not_asked_for(center):

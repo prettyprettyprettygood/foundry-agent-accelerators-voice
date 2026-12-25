@@ -18,16 +18,18 @@ asked for, what was decided, and who agreed.
 | Audio | Nowhere | | |
 | Changes to the supervisor's settings, with names | Table Storage | `RETENTION_DAYS` | Supervisors |
 | How often a wrong code was entered for an account | Table Storage | One day | Nobody, on the pages |
-| Log messages of the API: call IDs, errors and technical details. No names, no conversations, no codes | Log Analytics | 30 days | People with access to the workspace |
+| Log messages of the API: call IDs, errors and technical details. No names, no conversations, no codes | Log Analytics and Application Insights | 30 days in the first, 90 days in the second | People with access to the workspace or to Application Insights |
 | Traces and numbers from the API and from Foundry | Application Insights | 90 days | People with access to Application Insights or the workspace |
 
 The API deletes what is past its date once an hour, for as long as it runs. If you shorten a period, that also applies
 to what is already there. Codes are stored only as salted hashes, and the call reference that the assistant uses only as
 a hash.
 
-Callers sometimes say a code or a card number out loud. The voice agent hears it, but the API doesn't write it down: in
-calls, tickets, captions and the audit trail, numbers with six digits or more are dots, unless they belong to the
-caller's account, like the number of an order. What associates type isn't changed.
+Callers sometimes say a code or a card number out loud. The voice agent hears it, and may repeat it in a summary or in
+the details of a request. So before the API saves or shows any of that, it replaces numbers with six digits or more with
+dots, unless they are in the caller's records, like the number of an order. That works for the usual ways to say or
+write a number, also in words or with a pause in the middle. It's a filter, not a guarantee. Two things stay as they
+are: what associates type, and a phone number that a caller leaves for a callback.
 
 Everyone with data access to the storage account in Azure can read all of it, whatever their role in the app.
 
@@ -40,8 +42,10 @@ Microsoft describes how to [keep such content in a separate, protected
 table](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-sensitive-content), a feature that is in
 preview.
 
-The API's traces only contain the addresses of its own pages, with the IDs of calls and tickets, and how long each
-request took. Its requests to storage aren't traced, because their addresses contain account numbers.
+The API's traces contain the addresses of its own pages, with the IDs of calls and tickets, how long each request took,
+and the name and version of the browser. Application Insights looks up the country and city for an IP address, and [then
+drops the address](https://learn.microsoft.com/azure/azure-monitor/app/ip-collection). Requests to storage aren't
+traced, because their addresses contain account numbers.
 
 Application Insights keeps its tables for 90 days, even though the workspace is set to 30. You can shorten that for each
 table. This is the one with the voice agent's steps:

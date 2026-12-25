@@ -19,7 +19,7 @@ from .identity import Identity
 from .pack import Pack
 from .records import Records
 from .settings import Settings
-from .speech import listed, mask_numbers
+from .speech import listed, mask_numbers, phone_number
 from .store import Store
 
 log = logging.getLogger("voice.engine")
@@ -150,19 +150,21 @@ class Engine:
     def request_handoff(self, call_ref: str, reason: str, summary: str, callback_number: str | None = None,
                         transfer_failed: bool = False) -> dict:
         call = self.calls.resolve(call_ref)
-        ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai", callback_number,
-                               transfer_failed)
+        ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai",
+                               phone_number(callback_number or ""), transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
         first = f"{first} " if first else ""
         if call["channel"] == BROWSER:
             return {**result, "say": f"{first}{ON_THE_WAY}",
                     "next": "Say that, then stop. An associate joins this same call."}
-        number = self._callback_step(call, ticket)
         if ticket["status"] == WAITING:
             return {**result, "say": f"{first}I'm transferring you to an associate now.",
                     "next": f"Say that, then use the transfer tool with target {self.handoffs.transfer_target}, once. "
                             "Never say it worked. If the caller is still with you afterwards, it didn't, whatever the "
                             "result says: call request_handoff again with transfer_failed true."}
+        number = self._callback_step(call, ticket)
+        if callback_number and not phone_number(callback_number):  # it could be anything, so nobody keeps it
+            number = f"What you gave as callback_number isn't a phone number in digits. {number}"
         told = "I couldn't put you through, so" if transfer_failed else f"{first}I've passed this on, and"
         return {**result, "say": f"{told} an associate will call you back.",
                 "next": f"Say that. {number} When they need nothing else, call wrap_up."}

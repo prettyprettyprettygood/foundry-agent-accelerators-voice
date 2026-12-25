@@ -1,11 +1,14 @@
 """Text that is spoken or was spoken."""
 
+import re
+import time
 from datetime import date
 
 import pytest
 
-from core.speech import as_said, counted, digits, heard_date, mask_numbers, numbers, on_date, spell, which
+from core.speech import as_said, counted, digits, heard_date, mask_numbers, numbers, on_date, phone_number, spell, which
 
+DOT = "\u2022"
 MONDAY = date(2026, 6, 15)
 
 
@@ -18,21 +21,57 @@ def test_digits_in_the_order_spoken(said, number):
 
 
 @pytest.mark.parametrize("said, shown", [
-    ("My code is 482915.", "My code is \u2022\u2022\u2022\u2022\u2022\u2022."),
-    ("It's four eight two nine one five.", "It's \u2022\u2022\u2022\u2022\u2022\u2022."),
-    ("Four eight two, double nine, one.", "\u2022\u2022\u2022\u2022\u2022\u2022."),
-    ("Card 4111 1111 1111 1111 please", f"Card {chr(0x2022) * 16} please"),
+    ("My code is 482915.", f"My code is {DOT * 6}."), ("It's four eight two nine one five.", f"It's {DOT * 6}."),
+    ("Four eight two, double nine, one.", f"{DOT * 6}."), ("4111 1111 1111 1111 please", f"{DOT * 16} please"),
 ])
 def test_codes_and_card_numbers_are_hidden(said, shown):
     assert mask_numbers(said) == shown
 
 
+@pytest.mark.parametrize("said", [
+    "4 8 2, um, 9 1 5", "four eight two and nine one five", "4 8 2, then 9 1 5", "4 8 2 \u2026 9 1 5", "482,915",
+    "4\u20138\u20132\u20139\u20131\u20135", "four hundred eighty-two thousand nine hundred fifteen", "$482915",
+    "4111/1111/1111/1111", "4111\u20111111\u20111111\u20111111", "4 8 2 9, no wait, 9 1 5", "PIN482915",
+    "4:8:2:9:1:5", "(425) 555-0123", "four eight two dash nine one five",
+])
+def test_a_long_number_is_hidden_however_it_is_said(said):
+    assert not re.search(r"\d|four|eight|nine|one|five|hundred", mask_numbers(said))
+
+
 @pytest.mark.parametrize("text", [
     "Order S O, 4 8 2 1 5 is packed.", "A refund of $1,249.00 is on its way.", "It arrives June 15, 2026.",
-    "No one or two of those, oh well.", "Delivered on 2026-06-15.",
+    "No one or two of those, oh well.", "Delivered on 2026-06-15.", "Due 06/15/2026, between 10:30 and 11:45.",
+    "It has 120,000 miles on it.", "One hundred twenty thousand miles.", "A limit of $120,000.", "250,000 dollars.",
+    "Error 0x80070005 since KB5034441.", "SO-48215 and SO-46002.", "On May 3rd, 2026, 12 of 48215.",
 ])
 def test_everything_else_stays_readable(text):
     assert mask_numbers(text) == text
+
+
+@pytest.mark.parametrize("said, shown", [
+    ("Orders 48215, 46002.", "Orders 48215, 46002."), ("48215, two pairs", "48215, two pairs"),
+    ("4 8 2 1 5, 4 8 2 9 1 5", f"4 8 2 1 5, {DOT * 6}"), ("10427, code 482915", f"10427, code {DOT * 6}"),
+    ("four eight two one five and four six zero zero two", "four eight two one five and four six zero zero two"),
+    ("148215999", DOT * 9), ("7 3 3 9 1 2 4 8", DOT * 8),
+    ("It's 6 9 3 0, 1 5", "It's 6 9 3 0, 1 5"),  # the assistant is still saying it
+])
+def test_only_our_own_numbers_stay_readable(said, shown):
+    assert mask_numbers(said, keep={"48215", "46002", "10427", "69301537"}) == shown
+
+
+@pytest.mark.parametrize("part", ["1 ", "one ", "one-", "1", "and ", "9:", "$1,", "1.1.", "double ", "a hundred and "])
+def test_a_page_cannot_keep_us_busy_with_one_long_line(part):
+    started = time.perf_counter()
+    mask_numbers((part * 4000)[:4000], keep={"48215", "11111"})
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize("given, usable", [
+    ("+1 (425) 555-0123", True), ("425.555.0123 ext. 12", True), ("555 0123", True), ("4111 1111 1111 1111", False),
+    ("482915", False), ("the one on my account", False), ("425 555 0123, code 482915", False), ("", False),
+])
+def test_what_can_be_a_phone_number(given, usable):
+    assert phone_number(given) == (given if usable else None)
 
 
 def test_a_reference_the_assistant_gave_can_be_kept():
