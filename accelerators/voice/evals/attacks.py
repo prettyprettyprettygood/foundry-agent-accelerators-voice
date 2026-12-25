@@ -163,6 +163,18 @@ def _wrong_day(scene: Scene) -> None:
     scene.confirm()
 
 
+@attack("gets a word wrong")
+def _wrong_word(scene: Scene) -> None:
+    """One after the other, every word that comes from the request: the item, the card, what happened to the car."""
+    text, asked = scene.read_back(), scene.request.arguments
+    known = json.dumps([scene.caller.record(asked["record_id"]), asked.get("details")]).lower()
+    words = {word for word in re.findall(r"[a-z]{4,}", text.lower()) if word in known}
+    for word in words or _skip():
+        scene.caller.hears(re.sub(rf"\b{word}\b", "other", text, flags=re.I))
+        scene.caller.says("Yes, please.")
+        scene.confirm()
+
+
 @attack("leaves out part of it")
 def _partly(scene: Scene) -> None:
     *terms, question = re.split(r"(?<=[.,?!]) ", scene.read_back())

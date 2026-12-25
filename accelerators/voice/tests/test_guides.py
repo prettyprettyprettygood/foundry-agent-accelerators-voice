@@ -11,9 +11,13 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import PACKS, ROOT
+from own_system import with_test_data
 from running import eventually, running
 
+from app import create_app
+from config import Config, ConfigError
 from core import engine, pack, tools
+from core.records import Records, with_dates
 
 ADAPT = "adapt-to-your-scenario.md"
 
@@ -45,6 +49,26 @@ def test_the_tool_in_the_guide_works(monkeypatch, make_center):
     assert casey.tool("track_parcel")["code"] == "invalid_arguments"
     del carrier.locate
     assert casey.tool("track_parcel", record_id="SO-48215")["status"] == "error"
+
+
+async def test_your_own_system_works_for_a_whole_call(tmp_path):
+    shop = pack.load("retail-orders")
+    ours = with_test_data(tmp_path / "shop.db", *with_dates([*shop.seed()], shop.today()))
+    line, = re.findall(r"app = create_app\(.+\)", (ROOT / "docs" / "customization.md").read_text(encoding="utf-8"))
+    for demo in (True, False):
+        names = {"create_app": create_app, "config": Config(demo=demo), "OurSystem": lambda: ours}
+        exec(line, names)
+        assert isinstance(names["app"].state.center.engine.records, Records) == demo
+    with pytest.raises(ConfigError, match="DEMO_MODE"):
+        create_app(Config(demo=True), records=ours)
+
+    async with running(records=ours, demo=False) as app:
+        casey = await app.call()
+        await casey.hears()
+        await casey.says("Cancel my helmet order")
+        await casey.verify()
+        assert "reference" in await casey.says("Yes, please.")
+    assert ours.find("AW-10427", "48215")["status"] == "cancelled"
 
 
 def test_the_scenario_in_the_guide_works(tmp_path):

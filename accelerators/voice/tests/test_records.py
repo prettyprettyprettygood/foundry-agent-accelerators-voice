@@ -1,17 +1,21 @@
 """What the call center relies on when it reads and changes business data.
 
-If you replace `Records` with your own system, return it from the `records` fixture, with the customers and records
-below in a test system. See docs/customization.md#connect-your-own-system.
+If you connect your own system, add it to `SYSTEMS`, with the customers and records below in a test system. See
+docs/customization.md#connect-your-own-system.
 """
 
 from __future__ import annotations
 
+import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from pathlib import Path
 from statistics import median
 
 import pytest
+from own_system import OurSystem, with_test_data
 
 from core.decisions import Change
 from core.errors import Refusal
@@ -25,11 +29,22 @@ RECORDS = [{"id": "SO-50001", "account": "AW-10001", "kind": "order", "status": 
            {"id": "SO-60003", "account": "AW-10002", "kind": "order", "status": "processing", "changes": 0}]
 
 
-@pytest.fixture
-def records() -> Records:
-    ours = Records(MemoryStore(), date.today)
-    ours.seed(CUSTOMERS, RECORDS)
-    return ours
+def sample_data(folder: Path) -> Records:
+    records = Records(MemoryStore(), date.today)
+    records.seed(CUSTOMERS, RECORDS)
+    return records
+
+
+def own_system(folder: Path) -> OurSystem:
+    return with_test_data(folder / "shop.db", CUSTOMERS, RECORDS)
+
+
+SYSTEMS: list[Callable[[Path], Records | OurSystem]] = [sample_data, own_system]
+
+
+@pytest.fixture(params=SYSTEMS, ids=lambda system: system.__name__)
+def records(request, tmp_path):
+    return request.param(tmp_path)
 
 
 def change(records: Records, key: str, how, record: str = "SO-50001") -> None:
@@ -45,7 +60,12 @@ def test_only_the_right_code_opens_an_account(records):
     assert (found["id"], found["name"]) == ("AW-10001", "Robin Counts")
     assert "135790" not in str(found) and "135790" not in str(records.account("AW-10001"))
     assert records.check_code("AW-10001", "864209") is None
-    assert records.check_code("AW-99999", "135790") is None
+    assert records.check_code("AW-99999", "135790") is None and records.account("AW-99999") is None
+
+
+def test_a_number_can_come_without_its_hyphen(records):
+    """That's how it looks after a caller has said it."""
+    assert records.check_code("AW10001", "135790")["id"] == records.account("AW10001")["id"] == "AW-10001"
 
 
 def test_the_time_it_takes_does_not_tell_who_is_a_customer(records):
@@ -92,6 +112,18 @@ def test_each_change_sees_the_one_before(records):
     with ThreadPoolExecutor(len(keys)) as pool:
         list(pool.map(patiently, keys))
     assert records.find("AW-10001", "SO-50001")["changes"] == 6
+
+
+def test_a_rule_can_look_at_the_customer(records):
+    """While the change is being saved, so that read mustn't wait for a lock that `apply` holds."""
+    def greet(record: dict, others: tuple[dict, ...]) -> Change:
+        return Change({"status": f"ready for {records.account('AW-10001')['name']}"})
+
+    changing = threading.Thread(target=change, args=(records, "call-1/P1", greet), daemon=True)
+    changing.start()
+    changing.join(timeout=10)
+    assert not changing.is_alive(), "`apply` and `account` are waiting for each other"
+    assert records.find("AW-10001", "SO-50001")["status"] == "ready for Robin Counts"
 
 
 def test_a_rule_that_says_no_leaves_everything_as_it_was(records):

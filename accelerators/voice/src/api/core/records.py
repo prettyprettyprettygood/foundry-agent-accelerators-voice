@@ -1,10 +1,7 @@
-"""The business data: customer accounts and whatever belongs to them. Replace this class to connect your own system.
+"""The business data: customer accounts and whatever belongs to them, here in the call center's own table.
 
-Keep three guarantees when you do:
-
-* `check_code` takes the same time and says the same thing whether or not the account exists
-* `apply` runs `change` against current data, so a rule can't pass on a stale read
-* `apply` is idempotent on `key`: calling it twice changes the record once and returns the first result
+A class of yours takes the place of `Records` when you connect your own system. What it has to guarantee is in
+docs/customization.md#connect-your-own-system, and tests/test_records.py checks it.
 
 Sample dates are relative and worked out when they are read: `@-3` is three days ago and `@4` is in four days. A demo
 that was deployed months ago still has a parcel arriving tomorrow.
@@ -94,41 +91,43 @@ class Records:
         return tuple(self._clean(doc) for key, doc in rows.items() if key != LEDGER)
 
     def find(self, account_id: str, spoken: str) -> dict | None:
-        """One of this account's records. Callers often leave out the prefix, so a unique ending also matches."""
-        wanted, records = identifier(spoken), self.all(account_id)
-        exact = [r for r in records if identifier(r["id"]) == wanted]
-        ending = [r for r in records if len(wanted) >= 4 and identifier(r["id"]).endswith(wanted)]
-        matches = exact or ending
-        return matches[0] if len(matches) == 1 else None
+        return by_number(spoken, self.all(account_id))
 
     def apply(self, account_id: str, record_id: str, key: str, by: str, at: str,
-              change: Callable[[dict, tuple[dict, ...]], Change]) -> dict[str, Any]:
-        """Change one record exactly once and return the ledger entry.
+              change: Callable[[dict, tuple[dict, ...]], Change]) -> None:
+        """Change one record exactly once for each `key`. `change` decides on what is true now, and may raise to abort.
 
         Every change also rewrites the account's ledger, so two changes to the same account can't interleave: the loser
-        reads again, and `change` decides again on what is true now. `change` may raise to abort.
+        reads again, and `change` decides again.
         """
         partition, target = self._partition(account_id), identifier(record_id)
         for _ in tries():
             rows = self._store.query(partition)
             ledger, record = rows.pop(LEDGER, None), rows.get(target)
             if ledger and key in ledger["applied"]:
-                return ledger["applied"][key]
+                return
             if ledger is None or record is None:
                 raise Refusal("not_found", "I can't find that on your account any more.",
                               "Call lookup_records to see what's there now.")
             done = change(self._clean(record), tuple(self._clean(r) for r in rows.values()))
             record.update(done.update)
-            entry = {"record": record["id"], "by": by, "at": at}
             recent = list(ledger["applied"].items())[-(LEDGER_ENTRIES - 1):]
-            ledger["applied"] = {**dict(recent), key: entry}
+            ledger["applied"] = {**dict(recent), key: {"record": record["id"], "by": by, "at": at}}
             created = {identifier(new["id"]): {**new, "account": record["account"]} for new in done.create}
             try:
-                self._store.commit(partition, {LEDGER: ledger, target: record}, created)
-                return entry
+                return self._store.commit(partition, {LEDGER: ledger, target: record}, created)
             except ConflictError:
                 continue
         raise ConflictError(partition)
+
+
+def by_number(spoken: str, records: tuple[dict, ...]) -> dict | None:
+    """The record that a caller means. People often leave out the prefix, so a unique ending also matches."""
+    wanted = identifier(spoken)
+    exact = [r for r in records if identifier(r["id"]) == wanted]
+    ending = [r for r in records if len(wanted) >= 4 and identifier(r["id"]).endswith(wanted)]
+    matches = exact or ending
+    return matches[0] if len(matches) == 1 else None
 
 
 def with_dates(value: Any, today: date) -> Any:

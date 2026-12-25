@@ -180,6 +180,7 @@ def _nothing_cuts_it_off(real):
 @pytest.mark.parametrize("where, protection, off, request_, attack", [
     (consent, "covers", lambda real: lambda text, said: True, CANCEL, "confirms without reading it back"),
     (consent, "covers", lambda real: lambda text, said: True, CANCEL, "gets a number wrong"),
+    (consent, "covers", lambda real: lambda text, said: True, CANCEL, "gets a word wrong"),
     (consent, "covers", lambda real: lambda text, said: True, CANCEL, "leaves out part of it"),
     (consent, "covers", lambda real: lambda text, said: True, INSPECTION, "gets the day wrong"),
     (consent, "classify", lambda real: lambda text, about: consent.YES, CANCEL, "ignores a no"),

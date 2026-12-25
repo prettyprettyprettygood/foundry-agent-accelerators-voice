@@ -24,25 +24,49 @@ _NUMBERS = re.compile(rf"(?P<harmless>[$€£]\s?\d[\d,.]*|\b\d{{4}}-\d\d-\d\d\b
                       rf"|\b(?:{'|'.join(MONTHS)})\s\d{{1,2}},?\s\d{{4}}\b)|{_ONE}(?:[\s,.-]*{_ONE})*", re.I)
 HIDE_FROM = 6  # digits: the length of a verification code
 
+_CURRENCIES = {"$": "dollars", "€": "euros", "£": "pounds"}
+_AMOUNT = re.compile(r"([$€£])\s?(\d[\d,]*)(?:\.(\d\d))?\b")
+_SAME = [(re.compile(pattern), instead) for pattern, instead in (
+    ("\u2019", "'"), (r"\bcan(?:'t|not)\b", "can not"), (r"\bwon't\b", "will not"), (r"n't\b", " not"),
+    (r"'(?:ll|re|ve|s|d|m)\b", ""), ("%", " percent"),
+    (r"(?<=\b[a-z])[ .-]+(?=[a-z]\b)", ""),  # "S O" and "SO"
+    (rf"\boh\b|{_O}", "zero"))]
 
-def numbers(text: str) -> list[str]:
-    """The numbers in a text as digits, written or spelled out. Digits read one at a time make one number.
 
-    `$1,249.50 for S O, 4 8 two, by June twenty-first` -> 1249, 50, 482, 21
+def as_said(text: str) -> list[str]:
+    """The words of a text in lower case and its numbers as digits: the same list, whichever way it was written.
+
+    `It can't be $89.50 for S O, 4 8 two` -> it, can, not, be, 89, dollars, 50, cents, for, so, 482
     """
-    text = re.sub(rf"\boh\b|{_O}", "zero", text.lower())
+    text = text.lower()
+    for pattern, instead in _SAME:
+        text = pattern.sub(instead, text)
+    text = _AMOUNT.sub(_amount, text)
     text = re.sub(r"\b(double|triple)\s+([a-z]+|\d)", lambda m: f"{m[2]} " * _REPEAT[m[1]], text)
-    parts = re.findall(r"\d{1,3}(?:,\d{3})+\b|\d+|[a-z]+", text)
+    parts = re.findall(r"\d{1,3}(?:,\d{3})+\b|\d+|[^\W\d_]+", text)
     found, at, one_by_one = [], 0, False
     while at < len(parts):
         number, end = _number(parts, at)
         single = end == at + 1 and (parts[at] in _SMALL[:10] or len(parts[at]) == 1 and parts[at].isdigit())
         if single and one_by_one:
             found[-1] += number
-        elif end > at:
-            found.append(number)
+        else:
+            found.append(number if end > at else parts[at])
         at, one_by_one = max(end, at + 1), single
     return found
+
+
+def _amount(match: re.Match) -> str:
+    cents = f" {match[3]} cents" if match[3] not in (None, "00") else ""
+    return f"{match[2]} {_CURRENCIES[match[1]]}{cents}"
+
+
+def numbers(text: str) -> list[str]:
+    """The numbers in a text as digits, written or spelled out. Digits read one at a time make one number.
+
+    `$1,249.50 for S O, 4 8 two, by June twenty-first` -> 1249, 50, 482, 21
+    """
+    return [word for word in as_said(text) if word.isdigit()]
 
 
 def _number(parts: list[str], at: int) -> tuple[str, int]:

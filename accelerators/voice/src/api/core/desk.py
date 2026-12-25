@@ -214,8 +214,9 @@ class Desk:
         return self.brief(ticket_id)
 
     def _decide(self, call: dict, user: User, action: str, record: dict, details: dict) -> Decision:
+        account = self._engine.records.account(call["account"]) or {}
         records = self._engine.records.all(call["account"])
-        decision = self._actions.decide(call, action, record, details, records, user.actor)
+        decision = self._actions.decide(call, action, record, details, account, records, user.actor)
         if decision.final:
             raise DeskError(409, decision.reason)
         return decision

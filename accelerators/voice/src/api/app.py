@@ -38,6 +38,7 @@ from core.links import Backend
 from core.mcp import PATH as MCP
 from core.mcp import McpEndpoint
 from core.pack import Pack, PackError, load
+from core.records import Records
 from core.relay import Patience, Services
 from core.store import ConflictError, MemoryStore, Store, TableStore
 from core.switchboard import Switchboard
@@ -55,12 +56,15 @@ RunInThread = Callable[..., Awaitable[Any]]
 MakeBackend = Callable[[Pack, Toolbox, RunInThread], Backend]
 
 
-def create_app(config: Config | None = None, *, store: Store | None = None, pack: Pack | None = None,
+def create_app(config: Config, *, records: Records | None = None, store: Store | None = None, pack: Pack | None = None,
                backend: MakeBackend | None = None, gate: AgentGate | None = None,
                patience: Patience | None = None) -> FastAPI:
-    config, pack, hub = config or Config.from_env(), pack or load(), Hub()
-    store = store or _store(config)
-    engine = Engine(pack, store, publish=hub.publish, phone=config.phone or config.demo,
+    """`records` connects your own system. Without it, the customers are those of the scenario, in our own table."""
+    if records and config.demo:
+        raise ConfigError("DEMO_MODE shows the scenario's sample customers, and your own system doesn't have them. Set "
+                          "it to false.")
+    pack, hub, store = pack or load(), Hub(), store or _store(config)
+    engine = Engine(pack, store, records=records, publish=hub.publish, phone=config.phone or config.demo,
                     transfer_target=config.transfer_target)
     tools, in_thread = Toolbox(engine), _on_worker_threads()
     link = (backend or _backend(config))(pack, tools, in_thread)
@@ -72,7 +76,8 @@ def create_app(config: Config | None = None, *, store: Store | None = None, pack
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         hub.attach(asyncio.get_running_loop())
-        await in_thread(engine.seed if config.demo else engine.remove_samples)
+        if records is None:
+            await in_thread(engine.seed if config.demo else engine.remove_samples)
         async with mcp.manager.run(), anyio.create_task_group() as tasks:
             tasks.start_soon(telemetry.Meters(lambda: len(board.calls)).follow, hub)
             tasks.start_soon(partial(housekeeping.run, engine, in_thread, retention_days=config.retention_days,
@@ -169,7 +174,8 @@ def main() -> None:
     for chatty in ("azure", "httpx", "mcp"):
         logging.getLogger(chatty).setLevel(logging.WARNING)
     try:
-        app = create_app()
+        config = Config.from_env()
+        app = create_app(config)
     except (ConfigError, PackError) as error:
         sys.exit(f"The call center can't start. {error}")
     uvicorn.run(app, host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")), access_log=False,

@@ -219,35 +219,69 @@ lists what can be used.
 ## Connect your own system
 
 Customers and records come from one class, `Records` in `src/api/core/records.py`. Write one with the same methods for
-your system, and pass it to `Engine` in `create_app` in `src/api/app.py`, as `records=`.
+your system, in a new file next to it. [`tests/own_system.py`](../tests/own_system.py) does that for a SQL database, so
+you can start with a copy.
 
 | Method | What it returns | What it has to guarantee |
 |---|---|---|
 | `check_code(number, code)` | The customer, or `None` | It takes as long, and says the same, for a wrong code as for a customer that doesn't exist. |
 | `account(number)` | The customer: `id`, `name`, and what your rules need. With a `phone`, associates can call back. | The code isn't in it. |
 | `all(account_id)` | Every record of this customer, each with `id`, `kind` and its fields | |
-| `find(account_id, spoken)` | The record that the caller means, or `None`. People often say only the last digits. | It looks only at this customer's records. |
+| `find(account_id, spoken)` | The record that the caller means, or `None`. People often say only the last digits. `by_number` in `records.py` allows for that. | It looks only at this customer's records. |
 | `apply(account_id, record_id, key, by, at, change)` | Not used | It calls `change(record, records)` with what's true at this moment, and saves what that returns. It does so **once for each `key`**, however often it's called. |
 
+The first two have to find a customer by the number that a caller says, which comes without hyphens and spaces
+(`AW10427`), and by the `id` that you returned (`AW-10427`).
+
 `apply` is the one to be careful with. `change` checks the rules again and raises an exception if the answer is
-different now. Nothing may be saved in that case. In a database, use one transaction: lock the customer, read, call
-`change`, write, and store the `key`. With an API, send the version that you read along with the change, start again if
-it's no longer the current one, and pass `key` as the idempotency key. Then a timeout does no harm either, because the
-assistant tries again with the same `key`.
+different now. Nothing may be saved in that case. It also calls `account`, so that method mustn't wait for a lock that
+`apply` holds. In a database, one transaction does it all:
+
+<!-- from tests/own_system.py -->
+```python
+    def apply(self, account_id: str, record_id: str, key: str, by: str, at: str,
+              change: Callable[[dict, tuple[dict, ...]], Change]) -> None:
+        with self._open() as db, db:  # one transaction: if anything goes wrong, nothing is saved
+            db.execute("BEGIN IMMEDIATE")  # other changes wait from here on, but everybody can still read
+            if db.execute("SELECT 1 FROM changes WHERE key = ?", (key,)).fetchone():
+                return  # it was saved the first time, and only the answer got lost
+            records = {record["id"]: record for record in self._records(db, account_id)}
+            if record_id not in records:
+                raise Refusal("not_found", "I can't find that on your account any more.",
+                              "Call lookup_records to see what's there now.")
+            result = change(records[record_id], tuple(records.values()))
+            for record in ({**records[record_id], **result.update}, *result.create):
+                db.execute("INSERT OR REPLACE INTO records VALUES (?, ?, ?)",
+                           (account_id, record["id"], json.dumps(record)))
+            db.execute("INSERT INTO changes VALUES (?, ?, ?)", (key, by, at))
+```
+
+With an API instead of a database, send the version that you read along with the change, start again if it's no longer
+the current one, and pass `key` as the idempotency key. Then a timeout does no harm either, because the assistant tries
+again with the same `key`.
 
 What `change` returns comes from `apply` in your pack's `rules.py`. It knows the action and its details, so add whatever
 your system has to be told.
 
-The other methods may return something a few seconds old, because `apply` looks again. Keep them fast. For one request
-the API reads the customer or their records five times, and the caller waits.
+The other methods may return something a few seconds old, because `apply` looks again. Keep them fast. Before the
+assistant can read a request back, the API calls `find`, `account` and `all`, and the caller waits.
 
 Then:
 
-1. Point the fixture in `tests/test_records.py` at your class, and run `pytest tests/test_records.py`. It tests the
+1. Add your class to `SYSTEMS` in `tests/test_records.py`, and run `pytest tests/test_records.py`. It tests the
    guarantees in the table.
-2. Set `DEMO_MODE` to `false`, so that nobody gets in with a sample customer's code. The API then calls
-   `remove_samples(accounts)` when it starts. Yours can do nothing.
-3. Give the API's identity access to your system. It's the principal in `azd env get-value API_IDENTITY_PRINCIPAL_ID`.
+2. Use it in `main`, in `src/api/app.py`. In demo mode the call center keeps its sample customers, which the [live
+   evaluations](evaluation.md) need:
+
+   ```python
+   app = create_app(config, records=None if config.demo else OurSystem())
+   ```
+
+3. Give the API's identity access to your system. It's the principal in `azd env get-value API_IDENTITY_PRINCIPAL_ID`,
+   and `_credential(config)` in `src/api/app.py` signs in with it. Packages go into `src/api/requirements.txt`.
+   Settings, such as an address, go into `env` in `infra/bicep/modules/app.bicep`, or into `settings` in
+   `infra/terraform/app.tf`.
+4. Set `DEMO_MODE` to `false`. From then on your customers can call, and nobody gets in with a sample customer's code.
 
 To send customers a new code for each call, do it where `src/api/core/identity.py` asks for one: in `_open_keypad` for
 the web page, and before `code_needed` for the phone. If you don't know the number, ask just the same and send nothing.

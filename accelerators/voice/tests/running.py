@@ -21,6 +21,7 @@ from core.desk import User
 from core.line import MAX_AUDIO
 from core.links.simulator import Simulator
 from core.pack import load
+from core.records import Records
 from core.relay import Patience
 from core.store import Store
 
@@ -142,13 +143,13 @@ class Running:
 @asynccontextmanager
 async def running(*, backend: Any = None, patience: Patience | None = None, scenario: str = "retail-orders",
                   gate: Any = None, speaks: bool = False, store: Store | None = None, port: int = 0,
-                  **settings: Any) -> AsyncIterator[Running]:
+                  records: Records | None = None, **settings: Any) -> AsyncIterator[Running]:
     """`speaks` makes the caller's page expect a voice, as it does with Foundry. The same `store` and `port` again make
     it a restart."""
     config = Config(**{"backend": FOUNDRY if speaks else SIMULATOR, "sign_in": CONTAINER_APPS, "caller_access": PUBLIC,
                        **settings})
-    app = create_app(config, store=store, pack=load(scenario), backend=backend or partial(Simulator, pace=0), gate=gate,
-                     patience=patience)
+    app = create_app(config, records=records, store=store, pack=load(scenario), gate=gate, patience=patience,
+                     backend=backend or partial(Simulator, pace=0))
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", port))

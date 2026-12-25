@@ -33,6 +33,7 @@ _OFFER_A_PERSON = ("Explain that in one sentence. Offer an associate, who can re
                    "request_handoff with reason policy_review. Never promise what they will decide.")
 _OFFER_A_CHOICE = ("Ask that, then call propose_action again with what the caller chooses. If nothing suits them, "
                    "offer an associate.")
+_ON_SCREEN = "The caller can also answer with the button on their screen."
 
 
 @dataclass(frozen=True)
@@ -56,10 +57,9 @@ class Actions:
     def context(self, records: tuple[dict, ...]) -> Context:
         return Context(today=self._pack.today(), limits=self._settings.current()["limits"], records=records)
 
-    def decide(self, call: dict, action: str, record: dict, details: dict, records: tuple[dict, ...],
+    def decide(self, call: dict, action: str, record: dict, details: dict, account: dict, records: tuple[dict, ...],
                actor: str) -> Decision:
         """Pack rules first. Then the operating settings, which can only hold the assistant back further."""
-        account = self._records.account(call["account"]) or {}
         decision = self._pack.rules.evaluate(action, record, details, account, self.context(records))
         if decision.outcome != ALLOW or actor != ASSISTANT.actor:
             return decision
@@ -117,9 +117,8 @@ class Actions:
 
     def prepare(self, call: dict, action: str, record: dict, details: dict, actor: str) -> dict:
         """Decide, write the read-back and save the proposal. It replaces any earlier one still waiting for a yes."""
-        records = self._records.all(call["account"])
-        decision, context = self.decide(call, action, record, details, records, actor), self.context(records)
-        account = self._records.account(call["account"]) or {}
+        account, records = self._records.account(call["account"]) or {}, self._records.all(call["account"])
+        decision, context = self.decide(call, action, record, details, account, records, actor), self.context(records)
         read_back = self._pack.rules.read_back(action, record, details, account, context)
         status, taken = _STATUS[decision.outcome], {}
 
@@ -173,9 +172,8 @@ class Actions:
             why = "That yes wasn't about this change." if answer.verdict == MOVED_ON else \
                 "The caller hasn't heard all of this."
             raise Refusal("read_back_first", proposal["read_back"],
-                          f"{why} Say it word for word, then wait for their answer.")
-        raise Refusal("not_confirmed", "Just to be sure, should I go ahead?",
-                      "Ask that and wait. The caller can also answer with the button on their screen.")
+                          f"{why} Say it word for word, then wait for their answer. {_ON_SCREEN}")
+        raise Refusal("not_confirmed", "Just to be sure, should I go ahead?", f"Ask that and wait. {_ON_SCREEN}")
 
     def confirm_on_screen(self, call_id: str, proposal_id: str) -> dict:
         """The caller read the request and pressed the button to agree. The model isn't involved."""
@@ -236,12 +234,12 @@ class Actions:
             status = self.get(call["id"], proposal["id"])["status"]
             if status in ("declined", "superseded"):  # they pressed No while we waited for what they had said
                 raise _closed(status)
-            decision = self.decide(call, action, record, details, records, authority.actor)
+            account, context = self._records.account(call["account"]) or {}, self.context(records)
+            decision = self.decide(call, action, record, details, account, records, authority.actor)
             decided.append(decision)
             if decision.final or decision.outcome not in authority.outcomes:
                 raise Refusal("no_longer_allowed", decision.say or "Something changed while we were talking.",
                               _OFFER_A_PERSON)
-            account, context = self._records.account(call["account"]) or {}, self.context(records)
             that_day = replace(context, today=date.fromisoformat(proposal["day"]))  # or "tomorrow" turns into "today"
             if self._pack.rules.read_back(action, record, details, account, that_day) != proposal["read_back"]:
                 raise Refusal(CHANGED, "Something about this has changed. Let me check it again.",

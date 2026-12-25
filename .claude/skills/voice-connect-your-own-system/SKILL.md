@@ -10,7 +10,7 @@ description: Replace the sample customers and records of the voice call center w
 
 Customers and records come from one class, `Records` in `src/api/core/records.py`. You write another one with the same
 methods. [Connect your own system](../../../accelerators/voice/docs/customization.md#connect-your-own-system) says what
-each has to guarantee.
+each has to guarantee, and `tests/own_system.py` is a complete example with a SQL database.
 
 1. **Find out how the system works**, and ask for what you can't look up:
    - How does it check who somebody is? The assistant needs a number, and a code that the caller types.
@@ -19,16 +19,20 @@ each has to guarantee.
    - How does the API sign in? Best with its managed identity. If the system takes only a secret, ask how to go on. It
      would be the only one here, and needs a safe place such as Azure Key Vault.
    - Is there a test system with made-up customers? Never develop against real ones.
-2. **Write the class** in a new file next to `records.py`, and pass it to `Engine` in `create_app`, in `src/api/app.py`.
-   The rest of `src/` stays as it is.
+2. **Write the class** in a new file next to `records.py`. The rest of `src/` stays as it is, apart from step 5.
 3. **Take the most care with `apply`.** It reads, calls `change(record, records)`, saves the result, and does all that
-   once for each `key`. If `change` raises an exception, nothing may be saved.
-4. **Run the contract.** Point the `records` fixture in `tests/test_records.py` at your class, and run that file with
-   pytest. Don't change what the tests expect. They make sure that nothing is changed twice, that customers see only
-   what is theirs, and that nobody can find out who is a customer.
-5. **Match the scenario.** The fields in `pack.json`, and what `rules.py` reads, have to be what your system delivers.
+   once for each `key`. If `change` raises an exception, nothing may be saved. `change` also calls `account`, which
+   mustn't wait for a lock that `apply` holds.
+4. **Run the contract.** Add your class to `SYSTEMS` in `tests/test_records.py`, and run that file with pytest. Don't
+   change what the tests expect. They make sure that nothing is changed twice, that customers see only what is theirs,
+   and that nobody can find out who is a customer.
+5. **Use it** in `main`, in `src/api/app.py`, with the line from the guide. The sample customers have to stay for demo
+   mode, because tests and live evaluations call with them.
+6. **Match the scenario.** The fields in `pack.json`, and what `rules.py` reads, have to be what your system delivers.
    Then run `python scripts/select_scenario.py --check` and all tests.
-6. **Before it's deployed**, `DEMO_MODE` has to be `false`, and the API's identity needs access to the system.
+7. **Before it's deployed**, `DEMO_MODE` has to be `false`, and the API's identity needs access to the system. Add
+   packages to `src/api/requirements.txt`, and settings such as an address to `infra/bicep/modules/app.bicep` and
+   `infra/terraform/app.tf`.
 
 Point out what the person you work for has to decide: how callers [prove who they
 are](../../../accelerators/voice/docs/production-readiness.md#what-to-replace-and-what-to-keep), and everything else on

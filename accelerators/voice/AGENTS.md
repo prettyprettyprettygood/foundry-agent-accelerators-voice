@@ -27,7 +27,7 @@ voice agent, so everything but the model runs without Azure.
 | [`app.py`](src/api/app.py), [`routes.py`](src/api/routes.py), [`guards.py`](src/api/guards.py), [`config.py`](src/api/config.py) | How the API is put together, its routes and who may use them, checks for every request, and settings from the environment |
 | [`tools.py`](src/api/core/tools.py), [`engine.py`](src/api/core/engine.py) | The assistant's tools: how the model sees them, and what they do |
 | [`identity.py`](src/api/core/identity.py), [`actions.py`](src/api/core/actions.py), [`consent.py`](src/api/core/consent.py) with [`replies.py`](src/api/core/replies.py), [`settings.py`](src/api/core/settings.py) | What the API enforces: who is calling, whether a change is allowed, whether the caller agreed, and what a supervisor has restricted |
-| [`records.py`](src/api/core/records.py) | Customers and their records. This is the class to replace to connect another system. |
+| [`records.py`](src/api/core/records.py) | Customers and their records. Another class can take its place, to connect another system. |
 | [`store.py`](src/api/core/store.py), [`calls.py`](src/api/core/calls.py), [`handoff.py`](src/api/core/handoff.py), [`housekeeping.py`](src/api/core/housekeeping.py) | Storage, calls with their audit trail, requests for associates, and what gets deleted when |
 | [`relay.py`](src/api/core/relay.py), [`conversation.py`](src/api/core/conversation.py), [`turns.py`](src/api/core/turns.py), [`links/`](src/api/core/links) | A live call in the browser, and the other end of it: Foundry or the simulator |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |

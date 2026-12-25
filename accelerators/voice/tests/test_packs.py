@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from collections import defaultdict
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from itertools import product
+from itertools import permutations, product
 
 import pytest
 from calls import TIERS, Evidence, load, score
@@ -212,27 +213,43 @@ def variety(pack, action, record, account):
     return (details for details in every if pack.check_details(action, details) is None)
 
 
+def requests(engine):
+    """Everything that the sample customers could ask for, and that somebody may do."""
+    pack = engine.pack
+    for account in (engine.records.account(a["id"]) for a in pack.seed()[0]):
+        context = Context(pack.today(), pack.limits(), tuple(engine.records.all(account["id"])))
+        for record, action in product(context.records, pack.actions):
+            for details in variety(pack, action, record, account) if pack.applies(action, record) else ():
+                if not pack.rules.evaluate(action, record, details, account, context).final:
+                    yield action, record, details, account, context
+
+
 @pytest.mark.parametrize("name", PACKS)
 def test_whatever_a_person_may_approve_can_be_carried_out_once(make_center, name):
     """Including what only a supervisor may do. Without this, an unusual exception is found out on a live call."""
     engine = make_center(name).engine
-    pack, rules = engine.pack, engine.pack.rules
-    for account in (engine.records.account(a["id"]) for a in pack.seed()[0]):
-        records = engine.records.all(account["id"])
-        for record, action in product(records, pack.actions):
-            if not pack.applies(action, record):
-                continue
-            for details in variety(pack, action, record, account):
-                context = Context(pack.today(), pack.limits(), tuple(records))
-                if rules.evaluate(action, record, details, account, context).final:
-                    continue
-                assert rules.read_back(action, record, details, account, context)
-                change = rules.apply(action, record, details, account, context, "12345678")
-                changed = {**record, **change.update}
-                after = replace(context, records=(changed, *change.create, *(r for r in records if r is not record)))
-                assert all(rules.summarize(r, after) for r in (changed, *change.create))
-                again = rules.evaluate(action, changed, details, account, after)
-                assert again.outcome != ALLOW, f"{action} on {record['id']} with {details} can be done twice"
+    rules = engine.pack.rules
+    for action, record, details, account, context in requests(engine):
+        assert rules.read_back(action, record, details, account, context)
+        change = rules.apply(action, record, details, account, context, "12345678")
+        changed = {**record, **change.update}
+        others = (r for r in context.records if r is not record)
+        after = replace(context, records=(changed, *change.create, *others))
+        assert all(rules.summarize(r, after) for r in (changed, *change.create))
+        again = rules.evaluate(action, changed, details, account, after)
+        assert again.outcome != ALLOW, f"{action} on {record['id']} with {details} can be done twice"
+
+
+@pytest.mark.parametrize("name", PACKS)
+def test_a_yes_to_one_request_never_counts_for_another(make_center, name):
+    """The assistant may tell the caller about one card, and ask us to close the other one."""
+    engine, by_account = make_center(name).engine, defaultdict(set)
+    for action, record, details, account, context in requests(engine):
+        by_account[account["id"]].add(engine.pack.rules.read_back(action, record, details, account, context))
+    for texts in by_account.values():
+        assert len(texts) > 1
+        for read_back, said in permutations(texts, 2):
+            assert not covers(read_back, said), f"{said!r} counts as {read_back!r}"
 
 
 @pytest.mark.parametrize("name, constant, section, wording", [

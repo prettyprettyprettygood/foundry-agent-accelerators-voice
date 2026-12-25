@@ -2,8 +2,7 @@
 
 A spoken yes counts only when all of this is true:
 
-1. the assistant said every part of the read-back, close to word for word and with every number and day right, and
-   nothing cut it off
+1. the assistant said the read-back word for word, apart from small words such as "the", and nothing cut it off
 2. the caller answered after hearing it, so an "okay" halfway through doesn't agree to a fee they haven't heard yet
 3. the answer is a clear yes and nothing else: anything hedged, mixed or questioning is asked again
 4. it answers this request. After a no, or once the assistant has asked about something else, the read-back is due again
@@ -22,29 +21,27 @@ from dataclasses import dataclass
 from itertools import dropwhile
 
 from .replies import NO, UNCLEAR, YES, asks_to_go_ahead, classify, terms
-from .speech import MONTHS, WEEKDAYS, numbers
+from .speech import as_said
 
 EARLY, NOT_READ, MOVED_ON = "early", "not_read", "moved_on"
 QUESTION_SECONDS = 1.5  # callers often answer while "Should I go ahead?" is still playing
-COVERAGE = 0.6          # share of the words in each part of the read-back that the assistant must have said
-
-_DAY = re.compile(rf"\b(?:(?:{'|'.join(MONTHS)})(?= \d)|{'|'.join(WEEKDAYS)}|today|tomorrow|yesterday)\b")
+_SMALL_WORDS = frozenset(
+    "a an the i you he she it we they me him her us them my your his our their its this that these those am is are was "
+    "were be been will do does did has have had and so then of to in on at by for with now just also number okay ok um "
+    "uh".split())  # leaving one out, or adding one, doesn't change what the caller agrees to
 
 
 def covers(read_back: str, said: str) -> bool:
-    """Every part of it close to word for word, and exact where a slip would matter: amounts, dates and order numbers.
+    """Did the assistant say it word for word? Small words don't matter, nor what comes before and after it.
 
-    Parts are checked one by one. Otherwise a long read-back would still pass with "New purchases will be declined"
-    left out. How the assistant words the closing question doesn't matter.
+    Everything else does. The assistant could have another card in mind than the request, and say "your platinum card",
+    or "lock" for a card that will be closed. Then the caller would agree to one thing, and something else would change.
     """
-    heard, words = numbers(said), set(re.findall(r"[a-z]+", said.lower()))
-    in_order = "".join(heard)  # "forty-eight two fifteen" is still 48215
-    if not all(n in heard or len(n) > 3 and n in in_order for n in numbers(read_back)):
-        return False
-    if not words.issuperset(_DAY.findall(read_back.lower())):
-        return False
-    parts = [set(re.findall(r"[a-z]{4,}", part)) for part in re.split(r"[.,;:!]\s", terms(read_back).lower())]
-    return any(parts) and all(len(part & words) >= COVERAGE * len(part) for part in parts)
+    asked, heard = (" ".join(word for word in as_said(text) if word not in _SMALL_WORDS)
+                    for text in (terms(read_back), said))
+    for number in re.findall(r"\b\d{4,}\b", asked):
+        heard = re.sub(rf"\b{' ?'.join(number)}\b", number, heard)  # "forty-eight two fifteen" is still 48215
+    return bool(asked) and f" {asked} " in f" {heard} "
 
 
 @dataclass

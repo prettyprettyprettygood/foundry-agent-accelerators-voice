@@ -17,6 +17,9 @@ def test_a_read_back_must_carry_its_substance():
 
 INSPECTION = "I'll book the inspection of your silver hatchback for Thursday, June 18, at our Eastgate center. Ready?"
 WHEELS = "I'll set up a return for the wheels. $1,249.50 goes back to your Visa once we have them. Should I go ahead?"
+CLAIM = "I'll open a claim for hail damage to your red car. Nobody was hurt, and you pay $1,000. Should I go ahead?"
+CARD = "I'll close your travel card for good. New purchases will be declined. Should I go ahead?"
+VISIT = "I'll move your visit from Tuesday to Thursday. After that, it can't be moved again. Should I go ahead?"
 
 
 @pytest.mark.parametrize("terms, said", [
@@ -26,6 +29,12 @@ WHEELS = "I'll set up a return for the wheels. $1,249.50 goes back to your Visa 
                  "Eastgate center."),
     (WHEELS, "I'll set up a return for the wheels. One thousand two hundred forty-nine dollars and fifty cents goes "
              "back to your Visa once we have them."),
+    (READ_BACK, "Sure, Casey. I will cancel order number SO-48215, that's the Trail 3 helmet, and refund $89.00 to "
+                "your Visa. It's a pity! Is that right?"),
+    (READ_BACK, "I'll cancel order SO forty-eight two fifteen, the Trail three helmet, and refund $89 to your Visa."),
+    (CLAIM, "I\u2019ll open the claim for hail damage on your red car. Nobody\u2019s been hurt, and you\u2019ll pay "
+            "a thousand dollars."),
+    (VISIT, "I'll move your visit from Tuesday to Thursday, and after that it cannot be moved again. OK?"),
 ])
 def test_it_can_be_read_in_the_assistants_own_way(terms, said):
     assert covers(terms, said)
@@ -37,7 +46,12 @@ def test_it_can_be_read_in_the_assistants_own_way(terms, said):
     (INSPECTION, "Thursday", "Friday"), (INSPECTION, "June 18", "June 19"),
     (INSPECTION, "for Thursday, June 18, ", ""), (INSPECTION, "at our Eastgate center", ""),
     (WHEELS, "$1,249.50", "$1,249.15"), (WHEELS, "I'll set up a return for the wheels. ", ""),
-    (WHEELS, "$1,249.50 goes back to your Visa once we have them. ", ""),
+    (WHEELS, "$1,249.50 goes back to your Visa once we have them. ", ""), (WHEELS, "once we have them", "today"),
+    (CLAIM, "$1,000", "$10.00"), (CLAIM, "$1,000", "1,000 euros"), (CLAIM, "red", "blue"), (CLAIM, "hail", "glass"),
+    (CLAIM, "Nobody", "Someone"),
+    (CARD, "travel card", "platinum card"), (CARD, "travel card", "platinum travel card"), (CARD, "close", "lock"),
+    (CARD, " for good", ""), (CARD, "New purchases will be declined. ", ""),
+    (VISIT, "Tuesday to Thursday", "Thursday to Tuesday"), (VISIT, "can't", "can"),
 ])
 def test_a_term_that_is_wrong_or_missing_was_not_read(terms, right, wrong):
     assert covers(terms, terms) and right in terms
