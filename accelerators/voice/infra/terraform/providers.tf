@@ -2,7 +2,7 @@
 # Feature parity with infra/bicep: same resources, names, roles, options and azd output names.
 # Switch with: python scripts/select_iac.py terraform
 terraform {
-  required_version = ">= 1.6"
+  required_version = ">= 1.11"
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"

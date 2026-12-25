@@ -221,7 +221,8 @@ speech into text before the model, and text into speech after it. That takes lon
    models](https://github.com/microsoft/voice-agent/blob/main/samples/digit_recognition/README.md).
 
 **A model that you deploy yourself** needs `modelType: self_deployed` in `src/agent/voice-agent.yaml`, and the name of
-your deployment in `VOICE_MODEL`. azd doesn't create that deployment. The [Foundry
+your deployment in `VOICE_MODEL`. Give a speech-to-speech model a name with `realtime` in it, such as
+`contoso-realtime`, because the script from step 1 goes by the name. azd doesn't create the deployment. The [Foundry
 documentation](https://learn.microsoft.com/azure/foundry/agents/how-to/configure-voice-agent#choose-a-managed-or-self-deployed-model)
 lists what can be used.
 

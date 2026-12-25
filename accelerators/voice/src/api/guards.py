@@ -3,7 +3,8 @@
 Another website can make a visitor's browser send requests here with the visitor's sign-in attached, but it can't fake
 the Origin header or add our own. So anything that changes something must come from our own pages. On a developer's
 machine nobody signs in, so the host name is checked as well: otherwise any website could reach the app by pointing a
-domain name at 127.0.0.1.
+domain name at 127.0.0.1. In a GitHub codespace, the browser uses a name that GitHub made up (`forwarded`), and either
+header can arrive with that name or with localhost.
 """
 
 from __future__ import annotations
@@ -39,20 +40,18 @@ def _host(value: str) -> str:
     return urlsplit(f"//{value}").hostname or ""
 
 
-def _same_origin(headers: Mapping[str, str]) -> bool:
-    origin = headers.get("origin", "")
-    return bool(origin) and urlsplit(origin).netloc.lower() == headers.get("host", "").lower()
-
-
-def refusal(kind: str, method: str, path: str, headers: Mapping[str, str], *, local: bool) -> tuple[int, str] | None:
+def refusal(kind: str, method: str, path: str, headers: Mapping[str, str], *, local: bool,
+            forwarded: str = "") -> tuple[int, str] | None:
     """The status and reason to turn a request away with, or None to let it in."""
-    if local and _host(headers.get("host", "")) not in _LOOPBACK:
+    host, origin = headers.get("host", "").lower(), urlsplit(headers.get("origin", "")).netloc.lower()
+    if local and not (_host(host) in _LOOPBACK or host and host == forwarded):
         return 403, "This app only answers on localhost."
+    ours = bool(origin) and origin in (host, forwarded)
     if kind == "websocket":
-        return None if _same_origin(headers) else (403, "This connection must come from one of our pages.")
+        return None if ours else (403, "This connection must come from one of our pages.")
     if method in _READS:
         return None
-    if "origin" in headers and not _same_origin(headers):
+    if "origin" in headers and not ours:
         return 403, "This request came from another website."
     if path == MCP:
         return None  # called by a service, which has no page behind it and proves its identity with a token
@@ -65,15 +64,15 @@ def refusal(kind: str, method: str, path: str, headers: Mapping[str, str], *, lo
 
 
 class Guard:
-    def __init__(self, app: ASGIApp, *, local: bool):
-        self._app, self._local = app, local
+    def __init__(self, app: ASGIApp, *, local: bool, forwarded: str = ""):
+        self._app, self._local, self._forwarded = app, local, forwarded
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
             await self._app(scope, receive, send)
             return
         turned_away = refusal(scope["type"], scope.get("method", ""), scope["path"], Headers(scope=scope),
-                              local=self._local)
+                              local=self._local, forwarded=self._forwarded)
         if turned_away and scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008, "reason": turned_away[1]})
         elif turned_away:

@@ -84,8 +84,8 @@ impairments or background noise. Whether all groups of callers are served equall
 - A code that is typed on the keypad goes to the API, and the model never gets it. If a caller says the code out loud,
   the model hears it.
 - Callers can ask for a person at any time. If the assistant fails, web calls stay open and wait for an associate.
-- Supervisors can read along, lower the limits, have a person approve every change, and switch the assistant off for new
-  calls.
+- Supervisors can lower the limits, have a person approve every change, and switch the assistant off for new calls. In
+  web calls they can also read along and take over.
 - The web page says that the assistant is virtual before a call starts. The greeting says it again, on the phone too.
 - Every lookup, proposal, decision and change is in an audit trail, with who agreed. By default there's no recording and
   no transcript.

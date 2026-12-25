@@ -55,7 +55,8 @@ store: false  # true keeps every conversation in Foundry for 60 days, with its a
 
 # Settings azd has no field for yet, in the service's own names.
 definitionOverlay:
-  # What callers hear when an answer is slow. Keep these neutral: nothing is done yet.
+  # What callers hear when an answer is slow. Keep these neutral: nothing is done yet. Whether it works with a realtime
+  # model isn't clear from Microsoft's pages (docs/operations.md#answers-are-slow).
   interim_response:
     type: static_interim_response
     triggers:

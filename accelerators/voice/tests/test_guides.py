@@ -135,7 +135,7 @@ def same_reference(text: str) -> str:
 
 def follow(command: str, folder: Path) -> str:
     program, *rest = command.split()
-    start = {"python": [], "pytest": ["-m", "pytest"]}[program]
+    start = {"python": [], "pytest": ["-m", "pytest"], "ruff": ["-m", "ruff"]}[program]
     done = subprocess.run([sys.executable, *start, *rest], cwd=folder, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stdout + done.stderr
     return done.stdout

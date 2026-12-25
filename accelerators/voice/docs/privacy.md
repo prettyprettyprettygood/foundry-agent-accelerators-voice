@@ -37,7 +37,9 @@ Everyone with data access to the storage account in Azure can read all of it, wh
 
 Foundry writes a trace for every call. **For phone calls, it contains the caller's number and the number they dialed.**
 Microsoft says that transcripts and audio aren't part of traces by default, but also that messages and tool arguments
-can be in spans that Foundry writes itself. So make a test call, look at its trace, and decide who may see that.
+can be in spans that Foundry writes itself. On the phone, one of these arguments is the code that the caller typed. The
+model doesn't get it, but Microsoft doesn't say whether a trace does. So make a test call, look at its trace, and decide
+who may see that.
 Microsoft describes how to [keep such content in a separate, protected
 table](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-sensitive-content), a feature that is in
 preview.
@@ -132,6 +134,7 @@ filtered by it, so go through all calls.
   `RETENTION_DAYS`. If you need it sooner, delete the entries of each call. `purge` in `src/api/core/calls.py` shows
   which ones belong to a call.
 - **To answer a request for access**, collect the same entries. The supervisor page shows a call as people can read it.
+  For a call that's older than a week, [open it by its ID](operations.md#find-one-call).
 - **For traces**, Azure Monitor has [its own ways to find and delete personal
   data](https://learn.microsoft.com/azure/azure-monitor/logs/personal-data-mgmt).
 

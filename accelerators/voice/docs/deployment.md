@@ -10,7 +10,7 @@ Run every command from `accelerators/voice`, the folder with `azure.yaml`.
 | You need | Why |
 |---|---|
 | An Azure subscription where you're **Owner**, or **Contributor** together with **User Access Administrator** or **Role Based Access Control Administrator** | The deployment creates resources and gives their identities access to each other. |
-| Permission to register applications in Microsoft Entra ID | People sign in to the call center with an app registration that the deployment creates. In most tenants every member may do this. If yours doesn't allow it, ask for the **Application Developer** role or [bring a registration](security.md#your-own-app-registration). |
+| The role **Application Developer** in Microsoft Entra ID, or [an app registration that somebody else made](security.md#your-own-app-registration) | People sign in to the call center with an app registration, and the deployment creates it together with its enterprise application. Where every member may register applications, it might work without the role. Nobody has tried that yet. |
 | [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) (`azd`) 1.37.0 or later | It runs the deployment. The first time, it offers to install the `azure.ai.agents` extension, 1.2.0 or later. If you have an older one, run `azd extension upgrade azure.ai.agents`. |
 | Python 3.11 or later | The deployment runs a few Python scripts. They don't need any packages. |
 
@@ -115,6 +115,7 @@ Nobody has deployed this version to Azure yet. This is what was checked, and how
 | Storage | The tests also run against Azurite, Microsoft's storage emulator |
 | Alerts and workbook | Every query ran in the Kusto emulator, with made-up telemetry |
 | Pipeline | Checked with a linter, and its steps tried one by one without Azure |
+| Hooks | Each one started by azd 1.40.1, without Azure. What they send to Foundry was only tested against a stand-in |
 | Dev container | Built on a Mac, and every check in the [contribution guide](contributing.md) run in it. Not tried in a codespace |
 
 Only a real deployment can show whether Azure accepts the templates, how the assistant sounds, how well it follows its
@@ -130,7 +131,7 @@ Set it before the first `azd up` of an environment. If you set it later, the dep
 creates a second set of resources. The group itself is left as it is, and several environments can share it.
 
 With Bicep you still need the permissions on the subscription, because that's where the deployment is recorded. Also,
-[`azd down` won't run](#take-it-down) for a group that you brought, so you delete the resources yourself.
+[`azd down` doesn't delete resources](#take-it-down) in a group that you brought, so you do that yourself.
 
 With Terraform, these [resource
 providers](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-providers-and-types) have to be
@@ -147,7 +148,7 @@ az login
 azd up
 ```
 
-Terraform needs its own sign-in, which it takes from the Azure CLI, and version 1.6 or later. azd calls its [support for
+You need Terraform 1.11 or later. It takes its sign-in from the Azure CLI, not from azd. azd calls its [support for
 Terraform](https://learn.microsoft.com/azure/developer/azure-developer-cli/use-terraform-for-azd) a beta feature.
 
 Both flavors create the same resources with the same settings. Don't switch an environment that's already deployed: each
@@ -195,7 +196,14 @@ Microsoft Graph resources](https://learn.microsoft.com/graph/templates/bicep/lim
 ## Deploy from a pipeline
 
 [`voice-deploy.yml`](../../../.github/workflows/voice-deploy.yml) tests the accelerator, deploys it and lets the
-assistant take a few calls. It does nothing until you have set it up in your copy of the repository, once. With Bicep:
+assistant take a few calls. It does nothing until you have set it up in your copy of the repository, once.
+
+Use a private repository. GitHub writes the settings into the log, with the subscription, the address for alerts and the
+phone numbers, and everybody can read the logs of a public one. A fork of a public repository can't be made private, so
+[duplicate it](https://docs.github.com/repositories/creating-and-managing-repositories/duplicating-a-repository)
+instead. If you do deploy from a fork, switch its workflows on first, on the **Actions** page.
+
+With Bicep:
 
 1. Run `azd up` from your computer. Then give the app registration that this created to the pipeline, so that the
    pipeline doesn't need permission to register applications:
@@ -212,6 +220,7 @@ assistant take a few calls. It does nothing until you have set it up in your cop
      identity that azd recommends doesn't have one.
    - Whether to add `azure-dev.yml`: no, because `voice-deploy.yml` takes its place.
    - Which subjects to use: the ones that it detects.
+   - Whether to commit and push your changes: no, because the next steps have to come first.
 
 3. In the settings of the repository, create an
    [environment](https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
@@ -225,6 +234,9 @@ assistant take a few calls. It does nothing until you have set it up in your cop
      `main` and copy its subject. Then select **Add credential** > **Other issuer**. The issuer is
      `https://token.actions.githubusercontent.com`. For the subject, take the one you copied and replace
      `ref:refs/heads/main` at the end with `environment:voice`.
+   - Then delete the credentials that azd created: their names end in `-pull_request`, `-main` and the name of your
+     branch. With them, whoever can push a branch could write a workflow that signs in to your subscription without the
+     environment, and so without its approval. If you run `azd pipeline config` again, it creates them again.
    - Let the pipeline make test calls. Under **API permissions**, add **Call center (contoso-calls)** > **Application
      permissions** > **Supervisor**, and grant admin consent.
 
@@ -233,9 +245,6 @@ assistant take a few calls. It does nothing until you have set it up in your cop
 
 From then on, a push to `main` that changes the accelerator deploys it. A change to its docs doesn't. To change a
 setting, change its variable. The scenario is the one in `scenarios/ACTIVE`.
-
-GitHub writes the settings into the log, with the subscription, the address for alerts and the phone numbers. Everybody
-can read the logs of a public repository, so deploy from a private one.
 
 If another accelerator deploys from the same repository, move the variables of this one to its environment, except for
 `VOICE_DEPLOY_ENABLED`. GitHub reads that one before it opens the environment.
@@ -264,6 +273,13 @@ To continue on another computer, create an environment with the same name, subsc
 refresh`, and set your options again. A team can share them with [remote
 environments](https://learn.microsoft.com/azure/developer/azure-developer-cli/remote-environments-support).
 
+With Bicep, every `azd up` also updates the app registration, and only its owners may do that. Before a colleague
+deploys the same environment, take the registration out of the deployment, or add your colleague as an owner:
+
+```bash
+azd env set EXISTING_ENTRA_CLIENT_ID "$(azd env get-value ENTRA_CLIENT_ID)"
+```
+
 ## Take it down
 
 ```bash
@@ -277,7 +293,11 @@ fails.
 
 First, a script asks whether to delete the voice agent and disconnect its phone number. Say yes: an agent that outlives
 its project can block the next deployment under the same name. This happens right away, before azd asks about the rest.
-If nobody is there to answer, set `AZD_CONFIRM_FOUNDRY_CLEANUP` to the name of the environment.
+In a script, where nobody can answer, both questions need their answer in the command:
+
+```bash
+AZD_CONFIRM_FOUNDRY_CLEANUP=contoso-calls azd down --purge --force
+```
 
 What stays:
 
@@ -285,7 +305,8 @@ What stays:
 |---|---|---|
 | The app registration | Bicep | `azd down` prints the command, unless `EXISTING_ENTRA_CLIENT_ID` is set. Then it's `az ad app delete --id <client ID>`. If you keep it, the next deployment of the environment uses it again. |
 | The pipeline's identity | You ran `azd pipeline config` | Delete its app registration, which starts with `az-dev-`. Until then it may change everything in the subscription. |
-| All Azure resources | Bicep with `EXISTING_RESOURCE_GROUP` | `azd down` stops before it deletes anything. After a failed deployment, azd would take your group for its own and delete all of it. Filter the group by the tag `azd-env-name` with the name of your environment, and delete what you find. |
+| All Azure resources | Bicep with `EXISTING_RESOURCE_GROUP` | `azd down` only asks about the voice agent, and then stops. After a failed deployment, azd would take your group for its own and delete all of it. Filter the group by the tag `azd-env-name` with the name of your environment, and delete what you find. |
+| The name of the Foundry resource, for 48 hours | `EXISTING_RESOURCE_GROUP`, with or without `--purge` | Run the command that `azd down` prints, after the resource is deleted. It needs permissions on the subscription. |
 | Settings at the phone provider | Twilio or Teams Phone | [Disconnect a line](telephony.md#disconnect-a-line) |
 
 Terraform deletes everything that it created, in an existing group too.

@@ -14,9 +14,9 @@ replace, what to keep, and what else changes when real people call.
 | **The caller's yes** | On the web page, the API compares the answer with what was read back, in English. On the phone, it has to believe the assistant. | Decide what may be completed [on the phone](telephony.md#what-is-different-on-the-phone). For everything else, a person decides, or the caller confirms in your app. | The API words the question, and in web calls it checks the answer itself. |
 | **The assistant** | Instructions and voices for companies that don't exist | Your own words, tried with the accents, names and noise of your callers. A model that [processes speech where you're allowed to](privacy.md#where-speech-is-processed). | A new model, new instructions or new policy go live after the live evaluations have passed in a test environment. Nothing here enforces that. |
 | **The desk** | One page for one team: a queue, callbacks and approvals. No shifts, no skills, no numbers for each person. | Enough people for the queues. Or your own contact center software: `src/api/core/handoff.py` creates the tickets, and `src/api/core/desk.py` has everything that a person can do with them. | One person owns a ticket and approves in their own name. A request that nobody picks up becomes a callback if there's a number to call. |
-| **The phone line** | One number, no recording, and no transfer with Twilio | Opening hours, what to say in an emergency, unwanted calls, and the notices that your country requires | Callers hear at once that they talk to an assistant, and can always ask for a person. |
+| **The phone line** | One number, no recording, and no transfer with Twilio. [Nothing notices](operations.md#callers-lose-the-assistant) when the assistant fails in a phone call | Opening hours, what to say in an emergency, unwanted calls, an alert for calls that fail, and the notices that your country requires | Callers hear at once that they talk to an assistant, and can always ask for a person. |
 | **Calls and audit trail** | One table in one region, [without a backup](operations.md#data-and-backup) | A copy that nobody can change, if you have to prove something later | Each change has the sentence that the API wrote, how the caller agreed, and which rule allowed it. |
-| **The API** | One replica. A restart ends the calls from the web page. | [More than one replica](#more-than-one-replica), when you need it | If the assistant fails, the caller gets a person, or a callback if there's a number to call. |
+| **The API** | One replica. A restart ends the calls from the web page. | [More than one replica](#more-than-one-replica), when you need it | If the assistant fails in a web call, the caller gets a person, or a callback if there's a number to call. |
 | **Access** | Public addresses, sign-in with Microsoft Entra ID, no keys | Your own address, a proxy that filters, multifactor authentication for staff | Two roles for people, a narrow role for each service, and no keys. |
 | **Monitoring** | A workbook, and six alerts that nobody gets until you set `ALERT_EMAIL` | Somebody who is on call, and limits that fit your number of calls | What callers say stays out of logs and metrics. |
 | **Releases** | `azd up` from your computer, or a [pipeline](deployment.md#deploy-from-a-pipeline) | A test environment with live evaluations, and an approval before production | The offline evaluations pass before anything is deployed. The pipeline sees to that. Before `azd up` from your computer, run them yourself. |
@@ -86,8 +86,8 @@ resource. Every call needs one, from the web page or the phone, and all voice ag
 stops at 60 new calls a minute. Ask Foundry for more before you raise that number.
 
 Keep the API and its storage in the same region, as the templates do. Preparing or making a change takes about 20
-requests to the table, one after the other, while the caller waits. Your own system adds to that. If an answer takes
-longer than a second and a half, the assistant says "One moment, please."
+requests to the table, one after the other, while the caller waits. Your own system adds to that. The assistant says
+"Let me check." first, but nobody has measured yet how long the wait is in Azure.
 
 ## Go-live checklist
 

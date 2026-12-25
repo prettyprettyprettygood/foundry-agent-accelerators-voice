@@ -6,7 +6,7 @@ You pay for two things: a small set of resources that run all the time, and spee
 - About **$0.13 for a three-minute call** with the default model, and about half of that with `gpt-realtime-2.1-mini`.
 
 A month with 1,000 such calls and associates at their desks during working hours comes to about $180. A day of trying it
-out, with ten calls, costs about $4.
+out, with ten calls, costs about $3.
 
 These are estimates from Azure's public list prices for East US 2 in US dollars, on December 24, 2026. Nobody has
 compared them with a bill yet. They leave out taxes, discounts, free amounts, your phone provider and plans that cover

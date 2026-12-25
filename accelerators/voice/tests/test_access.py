@@ -7,6 +7,7 @@ import base64
 import http.client
 import json
 import time
+from contextlib import nullcontext
 from datetime import date
 
 import pytest
@@ -169,12 +170,30 @@ LOCAL = {**OURS, "host": "localhost:8000", "origin": "http://localhost:8000"}
     ("http", "GET", "/", {}, True, 403),  # a domain name that points at this machine
     ("http", "GET", "/", LOCAL, True, None),
     ("http", "GET", "/", {**LOCAL, "host": "[::1]:8000"}, True, None),
-    ("http", "POST", "/api/desk/x", {**LOCAL, "x-forwarded-host": "x-8000.app.github.dev"}, True, None),  # a codespace
+    ("http", "GET", "/", {"host": None}, True, 403),
 ])
 def test_requests_must_come_from_our_own_pages(kind, method, path, changes, local, status):
     headers = {k: v for k, v in {**OURS, **changes}.items() if v is not None}
     refused = refusal(kind, method, path, headers, local=local)
     assert (refused[0] if refused else None) == status
+
+
+@pytest.mark.parametrize("host", ["localhost:8000", "fluffy-robot-8000.app.github.dev"])
+@pytest.mark.parametrize(("origin", "status"), [
+    ("https://fluffy-robot-8000.app.github.dev", 204), ("https://other-robot-8000.app.github.dev", 403),
+    ("https://evil.example", 403),
+])
+def test_the_pages_work_in_a_codespace(host, origin, status):
+    """GitHub says which name the browser uses, but not whether its port forwarding puts localhost in the headers."""
+    place = {"CODESPACE_NAME": "fluffy-robot", "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN": "app.github.dev"}
+    with TestClient(create_app(Config.from_env(place)), headers={"host": host}) as client:
+        assert client.get("/").status_code == 200
+        assert client.get("/", headers={"host": "other-robot-8000.app.github.dev"}).status_code == 403
+        asked = client.post("/api/supervisor/reset", json={}, headers={"origin": origin, "x-voice-page": "1"})
+        assert asked.status_code == status
+        with (nullcontext() if status == 204 else pytest.raises(WebSocketDisconnect),
+              client.websocket_connect("/ws/call", headers={"origin": origin})):
+            pass
 
 
 # ---- the voice agent -------------------------------------------------------------------------------------------------

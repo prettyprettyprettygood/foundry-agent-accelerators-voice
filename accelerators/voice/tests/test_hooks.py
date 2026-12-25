@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
+import subprocess
 import sys
 from collections.abc import Iterator
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from types import SimpleNamespace
@@ -22,7 +26,6 @@ import _common  # noqa: E402
 import postdeploy  # noqa: E402
 import predeploy  # noqa: E402
 import predown  # noqa: E402
-import select_iac  # noqa: E402
 import voice_agent  # noqa: E402
 
 DEPLOYED = {"API_URL": "https://api.example", "API_CONTAINER_APP_NAME": "ca-api", "AZURE_RESOURCE_GROUP": "rg-dev",
@@ -39,6 +42,31 @@ def test_azd_never_reads_a_definition_that_is_not_written_yet():
     for name in ("preup", "prepackage", "preprovision", "predeploy", "predown"):
         source = hooks[name].read_text(encoding="utf-8")
         assert "write(" in source, f"{name} doesn't write the definition"
+
+
+def test_azd_finds_nothing_to_install_for_the_hooks():
+    """In a folder with one of these files, azd makes a virtual environment and runs pip before every Python hook. That
+    needs a package index and leaves files behind, and the hooks don't need any packages."""
+    for hook in (ROOT / "scripts" / "hooks").glob("*.py"):
+        for folder in hook.parents[:len(hook.relative_to(ROOT).parts)]:
+            for name in ("pyproject.toml", "requirements.txt", "package.json", "*.*proj"):
+                assert not list(folder.glob(name)), f"azd would install {folder / name}"
+
+
+@pytest.mark.parametrize(("name", "says"), [
+    ("preup", "voice agent: retail-orders"), ("prepackage", "voice agent: retail-orders"),
+    ("preprovision", "voice agent: retail-orders"), ("predeploy", "Run azd provision"),
+    ("postdeploy", "Run azd provision"), ("predown", "to protect rg-shared"),
+])
+def test_a_hook_starts_on_its_own(tmp_path, name, says):
+    """azd runs each of them as a process of its own, in which nobody has imported anything yet."""
+    for part in ("azure.yaml", "scripts", "scenarios", "src/agent"):
+        (shutil.copytree if (ROOT / part).is_dir() else shutil.copy)(ROOT / part, tmp_path / part)
+    script = yaml.safe_load((ROOT / "azure.yaml").read_text(encoding="utf-8"))["hooks"][name]["run"]
+    outside = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    done = subprocess.run([sys.executable, tmp_path / script], cwd=tmp_path, capture_output=True, text=True, timeout=30,
+                          env={**outside, "PATH": "", "EXISTING_RESOURCE_GROUP": "rg-shared"})  # and no azd to ask
+    assert says in done.stdout + done.stderr
 
 
 class Cloud:
@@ -124,7 +152,7 @@ def test_the_last_message_says_what_the_phone_line_needs(phone, says):
 def test_down_says_when_the_app_registration_stays(monkeypatch, capsys, flavor, mine, mentioned):
     written = []
     monkeypatch.setattr(voice_agent, "write", lambda values, allow_missing: written.append(allow_missing))
-    monkeypatch.setattr(select_iac, "active", lambda: flavor)
+    monkeypatch.setattr(predown, "infrastructure", lambda: flavor)
     monkeypatch.setattr(predown, "env", lambda: {"ENTRA_CLIENT_ID": "app-1", "EXISTING_ENTRA_CLIENT_ID": mine})
     predown.main()
     assert written == [True]
@@ -199,7 +227,7 @@ def down(monkeypatch, answer: str | None = None, flavor: str = "bicep", **values
     asked = iter([] if answer is None else [answer])
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: answer is not None))
     monkeypatch.setattr("builtins.input", lambda question: next(asked))
-    monkeypatch.setattr(select_iac, "active", lambda: flavor)
+    monkeypatch.setattr(predown, "infrastructure", lambda: flavor)
     monkeypatch.setattr(predown, "env", lambda: {"AZURE_ENV_NAME": "dev", "AZURE_AI_PROJECT_ID": PROJECT, **values})
     predown.main()
 
@@ -225,12 +253,23 @@ def test_down_leaves_the_assistants_alone(monkeypatch, capsys, foundry, answer, 
     assert "couldn't" not in capsys.readouterr().out
 
 
-def test_down_never_touches_a_group_that_you_brought(monkeypatch, capsys, foundry):
+@pytest.mark.parametrize(("answer", "deleted"), [("y", EVERYTHING), ("n", [])])
+def test_down_never_touches_a_group_that_you_brought(monkeypatch, capsys, foundry, answer, deleted):
     with pytest.raises(SystemExit) as stopped:
-        down(monkeypatch, "y", EXISTING_RESOURCE_GROUP="rg-shared", ENTRA_CLIENT_ID="app-1")
+        down(monkeypatch, answer, EXISTING_RESOURCE_GROUP="rg-shared", ENTRA_CLIENT_ID="app-1")
     assert "to protect rg-shared" in (why := str(stopped.value)) and "azd-env-name=dev" in why
-    assert foundry.deleted == []
+    assert foundry.deleted == deleted
     assert "az ad app delete --id app-1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flavor", ["bicep", "terraform"])
+def test_down_says_how_to_free_the_name_in_a_group_that_you_brought(monkeypatch, capsys, foundry, flavor):
+    where = {"AZURE_AI_ACCOUNT_NAME": "ai-dev", "AZURE_LOCATION": "eastus2"}
+    with suppress(SystemExit):
+        down(monkeypatch, "n", flavor, EXISTING_RESOURCE_GROUP="rg-shared", **where)
+    assert "--name ai-dev --resource-group rg-shared --location eastus2" in capsys.readouterr().out
+    down(monkeypatch, "n", flavor, **where)  # in a group of its own, azd or Terraform does it
+    assert "purge" not in capsys.readouterr().out
 
 
 def test_a_script_can_agree_beforehand(monkeypatch, foundry):

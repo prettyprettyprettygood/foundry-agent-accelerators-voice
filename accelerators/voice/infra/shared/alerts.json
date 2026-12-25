@@ -61,12 +61,12 @@
     "scope": "metrics",
     "every": "PT15M",
     "window": "PT30M",
-    "description": "Callers wait more than three seconds on average for an answer (runbook: docs/operations.md#answers-are-slow).",
+    "description": "The answers, or one of the assistant's tools, take more than three seconds on average (runbook: docs/operations.md#answers-are-slow).",
     "query": [
       "customMetrics",
-      "| where name == \"voice.first_audio\"",
-      "| summarize answers = sum(valueCount), average_ms = sum(valueSum) / sum(valueCount)",
-      "| where answers >= 10 and average_ms > 3000"
+      "| where name in (\"voice.first_audio\", \"voice.tool.duration\")",
+      "| summarize times = sum(valueCount), average_ms = sum(valueSum) / sum(valueCount) by name, tool = tostring(customDimensions.tool)",
+      "| where times >= 5 and average_ms > 3000"
     ]
   },
   {

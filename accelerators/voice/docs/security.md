@@ -16,7 +16,7 @@ what to decide and to add.
 | A verified caller | Hear about their own account, and agree to changes in it | With an account number and a six-digit code that they type on a keypad |
 | The assistant | Use eight tools, only for calls that are going on | With a Microsoft Entra token of your Foundry project |
 | An associate | See the tickets of all callers who need a person, with their records. For a ticket they took: talk to the caller, approve what the assistant prepared, and make changes that policy allows | With a Microsoft Entra account that has the app role **Associate** |
-| A supervisor | Everything an associate can. Also: see all calls, read along, take over, make exceptions, put back a ticket that somebody else has, change limits, and switch the assistant off | With the app role **Supervisor** |
+| A supervisor | Everything an associate can. Also: see all calls, read along in web calls and take them over, make exceptions, put back a ticket that somebody else has, change limits, and switch the assistant off | With the app role **Supervisor** |
 
 The API checks the role on every request. `tests/test_access.py` goes through the list of all routes, so a new route
 without a check fails the tests.
@@ -143,8 +143,8 @@ Everyone in your tenant can sign in and make calls. [The desk and the supervisor
 role](deployment.md#let-colleagues-in).
 
 To let only a pilot group call, or to ask staff for multifactor authentication, use a [Conditional
-Access](https://learn.microsoft.com/entra/identity/conditional-access/overview) policy for this application. It applies
-to people and leaves the assistant's tools alone. The setting **Assignment required** on the enterprise application is
+Access](https://learn.microsoft.com/entra/identity/conditional-access/overview) policy for this application, which needs
+Microsoft Entra ID P1. It applies to people and leaves the assistant's tools alone. The setting **Assignment required** on the enterprise application is
 different: it also applies to services, so the assistant's tools stop working until the managed identity of the Foundry
 project has [a role
 there](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-assign-app-role-managed-identity).

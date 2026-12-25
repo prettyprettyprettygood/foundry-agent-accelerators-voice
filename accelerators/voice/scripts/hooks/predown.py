@@ -13,30 +13,46 @@ from collections.abc import Mapping
 from urllib.error import HTTPError
 from urllib.parse import quote
 
-import select_iac
 import voice_agent
-from _common import ARM, FOUNDRY, NoToken, agent_url, call, env, fetch, log, phone_lines, sign_in, stop, voice_agents
+from _common import (
+    ARM,
+    FOUNDRY,
+    NoToken,
+    agent_url,
+    call,
+    env,
+    fetch,
+    infrastructure,
+    log,
+    phone_lines,
+    sign_in,
+    stop,
+    voice_agents,
+)
 
 
 def main() -> None:
     values = env()
     voice_agent.write(values, allow_missing=True)  # azd reads the definition even to delete it
-    bicep = select_iac.active() == "bicep"  # Terraform deletes whatever it created, wherever that is
+    bicep = infrastructure() == "bicep"  # Terraform deletes whatever it created, wherever that is
     group, app = values.get("EXISTING_RESOURCE_GROUP"), values.get("ENTRA_CLIENT_ID")
-    if not (bicep and group):
-        try:
-            take_out_assistants(values)
-        except (NoToken, OSError, ValueError, KeyError) as why:  # never a reason to stop azd down
-            log(f"couldn't look for assistants in Foundry: {why}")
+    try:
+        take_out_assistants(values)
+    except (NoToken, OSError, ValueError, KeyError) as why:  # never a reason to stop azd down
+        log(f"couldn't look for assistants in Foundry: {why}")
     if bicep and app and not values.get("EXISTING_ENTRA_CLIENT_ID"):
         log(f"azd down keeps the app registration {app}, because it lives in Microsoft Entra ID and not in Azure.\n"
             "       The next deployment of this environment uses it again. If there won't be one, delete it: "
             f"az ad app delete --id {app}")
+    if group and (foundry := values.get("AZURE_AI_ACCOUNT_NAME")):
+        log(f"once the Foundry resource is deleted, its name stays blocked for 48 hours. --purge can't free it in a "
+            "group that\n       you brought. This does, with rights on the subscription: az cognitiveservices account "
+            f"purge \\\n         --name {foundry} --resource-group {group} --location {values.get('AZURE_LOCATION')}")
     if bicep and group:
         # After a deployment that failed, azd takes every group in it for its own and deletes it, with all that's in it.
         # After one that worked, it finds nothing to delete. So it can only do harm.
-        stop(f"azd down stops here to protect {group}, because the group isn't its own. Nothing was deleted.\n"
-             f"       Delete the resources with the tag azd-env-name={values.get('AZURE_ENV_NAME')} there yourself.\n"
+        stop(f"azd down stops here to protect {group}, because the group isn't its own. No Azure resource was "
+             f"deleted.\n       Delete those with the tag azd-env-name={values.get('AZURE_ENV_NAME')} there yourself.\n"
              "       To deploy this environment again after that, run azd provision --no-state and then azd deploy.")
 
 
@@ -81,8 +97,8 @@ def agreed(environment: str, names: str) -> bool:
         return True
     if not sys.stdin.isatty():
         return False
-    print(f"\nazd down can leave {names} behind in Foundry, where it gets in the way of the next deployment.\n"
-          "Deleting it now also disconnects its phone number. azd asks about everything else afterwards.")
+    print(f"\n{names} can outlive the Foundry project, and then gets in the way of the next deployment.\n"
+          "Deleting it now also disconnects its phone number. Nothing else is deleted yet.")
     try:
         return input(f"Delete {names}? [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:

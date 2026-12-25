@@ -105,7 +105,8 @@ doesn't use.
 | Changes | As the scenario and the supervisor allow | Actions that the pack marks with `"phone": "assist"` always go to an associate, such as sending an order to another address |
 | Getting a person | An associate joins the same call | A transfer or a callback |
 | Supervisor | Can read along and take over | Sees the steps and decisions. The conversation itself doesn't pass through the API |
-| Limits | `MAX_LIVE_CALLS` and `MAX_AI_MINUTES` | Your [Foundry quota](operations.md#capacity), and 60 minutes for each call |
+| When the assistant fails | The caller waits for an associate, who takes over | It's up to Foundry what the caller hears, and [nothing here notices](operations.md#callers-lose-the-assistant) |
+| Limits | `MAX_LIVE_CALLS`, `MAX_AI_MINUTES`, and 60 new calls a minute | Your [Foundry quota](operations.md#capacity), 60 minutes for each call, and the same 60 new calls a minute, web and phone together |
 | An update of the API | Ends the call | The call goes on. A tool that's called in that moment fails, and the assistant tries again |
 
 The API doesn't know the caller's phone number and doesn't use it to identify anyone, since numbers can be faked. The

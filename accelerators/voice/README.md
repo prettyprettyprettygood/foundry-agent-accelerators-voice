@@ -94,7 +94,7 @@ sign-in, and everything is gone when you stop the app.
 
 ### Deploy it to Azure
 
-You need a subscription where you can create resources and assign roles, permission to register an app in Microsoft
+You need a subscription where you can create resources and assign roles, the role Application Developer in Microsoft
 Entra ID, [azd](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) 1.37.0 or later, and
 Python. You don't need Docker. [Before you start](docs/deployment.md#before-you-start) has the details.
 
@@ -114,7 +114,7 @@ tested](docs/deployment.md#what-has-been-tested) lists what was checked instead.
 
 **What it costs.** At list prices in East US 2, the deployment costs about **$37 a month when nobody calls**, mostly for
 the API, which has to run all the time. A **three-minute call costs about $0.13**, or about half of that with the
-smaller model. A day of trying it out with ten calls comes to about $4. Phone companies charge extra. See
+smaller model. A day of trying it out with ten calls comes to about $3. Phone companies charge extra. See
 [Cost](docs/cost.md) for how this was calculated.
 
 ## Adapt it to your scenario

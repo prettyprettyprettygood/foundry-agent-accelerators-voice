@@ -175,8 +175,8 @@ MOST_DAYS = 14
 
 
 def evaluate(action: str, record: dict, details: dict, account: dict, context: Context) -> Decision:
-    due, day, limit = date.fromisoformat(record["due"]), date.fromisoformat(details["day"]), context.limits["bill_amount"]
-    latest = due + timedelta(days=MOST_DAYS)
+    due, day = date.fromisoformat(record["due"]), date.fromisoformat(details["day"])
+    latest, limit = due + timedelta(days=MOST_DAYS), context.limits["bill_amount"]
     if record["status"] == "paid":
         return refuse("The bill is paid.", "PAY-1.1", queue="billing", final=True, say="That bill is already paid.")
     if due < context.today or record.get("first_due"):
@@ -187,7 +187,7 @@ def evaluate(action: str, record: dict, details: dict, account: dict, context: C
                      say="For a bill of that size, an associate has to agree to the new date.")
     if not due < day <= latest:
         return refuse(f"The new date has to be after {due} and no later than {latest}.", "PAY-1.1", queue="billing",
-                      say=f"I can move it to {spoken_date(latest, context.today)} at the latest. What day works for you?")
+                      say=f"I can move it to {spoken_date(latest, context.today)} at the latest. What day works?")
     return allow("The date wasn't moved before, and the new one is soon enough.", "PAY-1.1", "PAY-1.2")
 
 
@@ -396,6 +396,7 @@ And this row goes into the first table of [scenarios/README.md](../scenarios/REA
 ```bash
 python scripts/select_scenario.py --check              # are the files complete, and do they fit together?
 pytest -k city-power                                   # do the rules follow the policy, and is the page right?
+ruff check .                                           # is the code as tidy as the rest?
 python evals/run_evals.py --pack city-power --show     # does every test call end the way it should?
 ```
 

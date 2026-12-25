@@ -171,7 +171,7 @@ SIDES = [
     ("08 / ASSOCIATE DESK", "Take over, or call back", "headset", "amber",
      "An associate sees who is calling, why, and what|is prepared. Then a person decides."),
     ("09 / SUPERVISOR", "Watch, limit, stop", "eye", "green",
-     "A supervisor reads along, changes the limits, and|can switch the assistant off."),
+     "A supervisor reads along in web calls, sets the|limits, and can switch the assistant off."),
 ]
 FAILURES = [
     ("The assistant is lost", "again", "The call stays open and|waits for an associate."),

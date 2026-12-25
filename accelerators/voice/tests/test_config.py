@@ -7,7 +7,8 @@ import pytest
 from config import AUTHENTICATED, CONTAINER_APPS, FOUNDRY, SIMULATOR, Config, ConfigError
 
 HOSTED = {"CONTAINER_APP_NAME": "ca-api", "FOUNDRY_PROJECT_ENDPOINT": "https://ai.services.ai.azure.com/api/projects/p",
-          "AZURE_TENANT_ID": "t", "MCP_AUDIENCE": "a, api://a", "MCP_CALLER_OBJECT_IDS": "o"}
+          "AZURE_TENANT_ID": "t", "MCP_AUDIENCE": "a, api://a", "MCP_CALLER_OBJECT_IDS": "o",
+          "STORAGE_TABLE_ENDPOINT": "https://st.table.core.windows.net/"}
 
 
 def test_nothing_set_is_a_developers_machine():
@@ -19,6 +20,7 @@ def test_in_container_apps_everyone_signs_in():
     config = Config.from_env(HOSTED)
     assert (config.backend, config.sign_in, config.caller_access) == (FOUNDRY, CONTAINER_APPS, AUTHENTICATED)
     assert not config.local and config.mcp_audiences == ("a", "api://a") and config.mcp_callers == {"o"}
+    assert config.table_endpoint == HOSTED["STORAGE_TABLE_ENDPOINT"]
 
 
 def test_calls_are_transferred_only_where_there_is_a_phone():
@@ -38,6 +40,7 @@ def test_calls_are_transferred_only_where_there_is_a_phone():
     ({**HOSTED, "MCP_CALLER_OBJECT_IDS": " , "}, "MCP_CALLER_OBJECT_IDS"),
     ({**HOSTED, "MCP_AUDIENCE": ""}, "MCP_AUDIENCE"),
     ({**HOSTED, "AZURE_TENANT_ID": ""}, "AZURE_TENANT_ID"),
+    ({"STORAGE_TABLE_ENDPOINT": HOSTED["STORAGE_TABLE_ENDPOINT"]}, "delete and change what it finds"),
     ({"VOICE_BACKEND": "foundry"}, "FOUNDRY_PROJECT_ENDPOINT"),
     ({"FOUNDRY_PROJECT_ENDPOINT": "http://somewhere"}, "https://"),
     ({"CALLER_ACCESS": "everyone"}, "authenticated, public, off"),

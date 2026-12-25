@@ -47,7 +47,7 @@ Leave these empty for browser calls only. [telephony.md](telephony.md) has the s
 | Setting | Default | Values | What it changes |
 |---|---|---|---|
 | `RETENTION_DAYS` | `30` | 1 to 365 | Days to keep a call with its audit trail, requests and ticket. When callers ask, the assistant tells them the number in passage CAL-1.2 of the scenario's `knowledge/calls.md`, so change it there too. |
-| `TRANSCRIPT_RETENTION_DAYS` | `0` | 0 to 365 | Days to keep what was said in browser calls. `0` means it's never stored. A transcript is deleted with its call, so this can't be more than `RETENTION_DAYS`. The API doesn't start if it is. |
+| `TRANSCRIPT_RETENTION_DAYS` | `0` | 0 to 365 | Days to keep what was said in browser calls. `0` means it's never stored. A transcript is deleted with its call, so a deployment uses `RETENTION_DAYS` if this is more. The app on your machine doesn't start then. |
 | `STORAGE_SKU` | `Standard_LRS` | `Standard_LRS`, `Standard_ZRS` | Copies of your data in one datacenter, or in three availability zones. Set it before the first `azd up`. An existing account needs a [conversion](https://learn.microsoft.com/azure/storage/common/redundancy-migration#perform-a-conversion), which Azure does separately. |
 
 ## Azure
@@ -88,7 +88,7 @@ trail, and none can go beyond what the scenario pack allows.
 
 ## On your machine
 
-`python src/api/app.py` reads its settings from the shell, not from azd. Without any, it runs the simulator, keeps
+`python src/api/app.py` reads its settings from the shell, not from azd. Without any, it runs the simulator. It keeps
 everything in memory and needs no sign-in.
 
 | Variable | Default | What it does |
@@ -97,7 +97,6 @@ everything in memory and needs no sign-in.
 | `PORT` | `8000` | The port to listen on. |
 | `HOST` | `127.0.0.1` | The address to listen on. Keep it: there's no sign-in on your machine, so anybody who can reach another address could use every page. |
 | `VOICE_BACKEND` | `simulator` | Who answers: the scripted simulator, or the voice agent in Foundry (`foundry`, the default once `FOUNDRY_PROJECT_ENDPOINT` is set). |
-| `STORAGE_TABLE_ENDPOINT` | none | Keeps everything in this storage account, using your Azure sign-in, instead of in memory. |
 
 `DEMO_MODE`, `CALLER_ACCESS`, `RETENTION_DAYS` and the other settings above that belong to the API work here too.
 

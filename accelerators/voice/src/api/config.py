@@ -35,6 +35,7 @@ class Config:
     mcp_audiences: tuple[str, ...] = ()
     mcp_callers: frozenset[str] = frozenset()  # object ids allowed to call the tools: the Foundry project's identity
     table_endpoint: str = ""
+    forwarded: str = ""               # the name that a GitHub codespace gives this app in the browser
     phone: bool = False
     phone_number: str = ""
     transfer_target: str = ""
@@ -62,6 +63,7 @@ class Config:
             mcp_audiences=_list(env, "MCP_AUDIENCE"),
             mcp_callers=frozenset(_list(env, "MCP_CALLER_OBJECT_IDS")),
             table_endpoint=env.get("STORAGE_TABLE_ENDPOINT", ""),
+            forwarded="" if hosted else _codespace(env),
             phone=bool(phone),
             phone_number=env.get("TELEPHONY_IDENTIFIER", "").strip() if phone == TWILIO else "",  # Teams: an object id
             # Foundry's transfer tool works on Teams Phone only. Elsewhere associates call people back.
@@ -85,6 +87,10 @@ class Config:
             raise ConfigError("TRANSCRIPT_RETENTION_DAYS can't be longer than RETENTION_DAYS, because a transcript is "
                               "deleted with its call.")
         if not self.hosted:
+            if self.table_endpoint:
+                raise ConfigError("STORAGE_TABLE_ENDPOINT is for the API in Azure. On your own machine everything "
+                                  "stays in memory, because this app would delete and change what it finds in a "
+                                  "storage account by its own settings.")
             return
         if self.sign_in == NO_SIGN_IN:
             raise ConfigError("AUTH_MODE=none is for your own machine. Container Apps needs AUTH_MODE=container-apps.")
@@ -95,6 +101,11 @@ class Config:
     @property
     def local(self) -> bool:
         return self.sign_in == NO_SIGN_IN
+
+
+def _codespace(env: Mapping[str, str]) -> str:
+    name, domain = env.get("CODESPACE_NAME"), env.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN")
+    return f"{name}-{env.get('PORT', '8000')}.{domain}".lower() if name and domain else ""
 
 
 def _choice(env: Mapping[str, str], name: str, allowed: tuple[str, ...], default: str) -> str:

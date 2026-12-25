@@ -91,8 +91,8 @@
 <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" transform="translate(553.347 521.347) scale(0.971111)" fill="none" stroke="#17703f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="600" y="526" font-size="14" font-weight="700" fill="#17703f" text-anchor="start" letter-spacing="1.2">09 / SUPERVISOR</text>
 <text x="600" y="552" font-size="18" font-weight="700" fill="#1b2333" text-anchor="start">Watch, limit, stop</text>
-<text x="600" y="582" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">A supervisor reads along, changes the limits, and</text>
-<text x="600" y="603" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">can switch the assistant off.</text>
+<text x="600" y="582" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">A supervisor reads along in web calls, sets the</text>
+<text x="600" y="603" font-size="15" font-weight="400" fill="#4a5873" text-anchor="start">limits, and can switch the assistant off.</text>
 <path d="M268 447 L268 492" fill="none" stroke="#8a5a00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 6"/>
 <path d="M261 485 L268 492 L275 485" fill="none" stroke="#8a5a00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M772 447 L772 492" fill="none" stroke="#17703f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 6"/>

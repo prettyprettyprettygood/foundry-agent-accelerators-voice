@@ -96,7 +96,7 @@ def create_app(config: Config, *, records: Records | None = None, store: Store |
         app.include_router(router)
     app.router.routes.append(Route(MCP, mcp))
     app.mount("/static", _Assets(directory=routes.STATIC))
-    app.add_middleware(Guard, local=config.local)
+    app.add_middleware(Guard, local=config.local, forwarded=config.forwarded)
     _explain_errors(app)
     return app
 

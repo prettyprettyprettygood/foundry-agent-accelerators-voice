@@ -83,7 +83,8 @@ def test_the_api_gets_every_setting_it_reads():
 
     for provider in ("acs", "twilio"):
         Config.from_env(Watched(TELEPHONY_PROVIDER=provider))
-    read -= {"VOICE_BACKEND", "CONTAINER_APP_NAME"}  # for local use, and set by the platform
+    read -= {"VOICE_BACKEND", "CODESPACE_NAME", "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN"}  # only on your own machine
+    read -= {"CONTAINER_APP_NAME"}  # set by Azure
     for name, pattern in (("bicep/modules/app.bicep", r"\{ name: '([A-Z_]+)', value"),
                           ("terraform/app.tf", r'(?:^    |name  = ")([A-Z][A-Z_]+)')):
         assert set(re.findall(pattern, text(f"infra/{name}"), re.M)) - {"OTEL_SERVICE_NAME"} == read, name

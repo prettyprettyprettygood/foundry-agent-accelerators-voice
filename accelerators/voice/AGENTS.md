@@ -76,8 +76,8 @@ Run the small test first, and everything before you finish.
    desk. On browser calls, `consent.py` works it out from what was said, and never takes the assistant's word for it. On
    the phone the API can't hear the caller, so risky actions go to a person there. The sentence contains every detail
    that a decision depends on, because the assistant may have understood one wrong.
-3. **A code from the keypad never reaches the model**, a log, an event or a trace. The model does hear a code that a
-   caller says out loud, so whatever is saved of a conversation goes through `mask_numbers` first.
+3. **A code from the keypad never reaches the model**, and never our own logs, events or traces. The model does hear a
+   code that a caller says out loud, so whatever is saved of a conversation goes through `mask_numbers` first.
 4. **A call belongs to one account.** A tool that says anything about an account starts with
    `self.identity.verified(call_ref)`, and looks only at `call["account"]`.
 5. **A change happens once**, however often it's confirmed. Decide again when you make it, because the record may be

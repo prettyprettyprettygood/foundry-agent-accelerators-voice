@@ -15,9 +15,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from azd_env import NoToken, token  # noqa: E402
 from azd_env import values as env  # noqa: E402
+from select_iac import active as infrastructure  # noqa: E402
 
-__all__ = ["ARM", "FOUNDRY", "ROOT", "NoToken", "agent_url", "call", "env", "fetch", "log", "phone_lines", "sign_in",
-           "stop", "voice_agents"]
+__all__ = ["ARM", "FOUNDRY", "ROOT", "NoToken", "agent_url", "call", "env", "fetch", "infrastructure", "log",
+           "phone_lines", "sign_in", "stop", "voice_agents"]
 
 ARM, FOUNDRY = "https://management.azure.com", "https://ai.azure.com"
 

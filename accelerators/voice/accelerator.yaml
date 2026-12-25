@@ -21,7 +21,7 @@ diagramSteps:
   - When the caller says yes to it, the API makes the change, exactly once. On the phone, the assistant reports the yes.
   - The audit trail names who agreed, and to what. Azure Monitor gets timings, tokens and failures.
   - When a person has to decide, an associate sees who is calling, why, and what is prepared.
-  - A supervisor reads along, changes the limits, and can switch the assistant off.
+  - A supervisor reads along in web calls, changes the limits, and can switch the assistant off.
   - If the assistant is lost, the call stays open for an associate. If nobody is free and there's a number, they call back.
 screenshot: docs/media/caller-light.png
 demoClips:

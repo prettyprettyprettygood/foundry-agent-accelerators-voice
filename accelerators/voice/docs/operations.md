@@ -25,6 +25,10 @@ Every call has an ID such as `261224-7KQ2MD`, which begins with the date. The su
 one, and **What happened** shows each step: who was verified, what was proposed, who agreed, and why something went to a
 person. The API writes the same ID into its log when a call fails.
 
+The list goes back a week at most, and ends after 200 calls. If you have the ID of an older call, open
+`/api/supervisor/calls/<call ID>` on the address of the call center while you're signed in as a supervisor. It has the
+same details, as JSON.
+
 A call from the web page also has a **Conversation ID** there. That's Foundry's name for the call. To see what the model
 did, run this in Application Insights, under **Logs**:
 
@@ -86,7 +90,7 @@ the action group in the portal and select **Test**.
 | [`assistant-lost`](#callers-lose-the-assistant) | more than 2 calls in 15 minutes went to a person because of a technical problem | 1 |
 | [`tools-failing`](#tools-fail) | more than 2 tool calls in 30 minutes ended in an error | 2 |
 | [`nobody-free`](#nobody-picks-up) | more than 2 callers in 30 minutes waited in vain for a person | 2 |
-| [`slow-answers`](#answers-are-slow) | 10 or more answers in 30 minutes took more than 3 seconds on average | 3 |
+| [`slow-answers`](#answers-are-slow) | the answers in web calls, or one of the assistant's tools, took more than 3 seconds on average, at least 5 times in 30 minutes | 3 |
 | [`api-errors`](#the-api-logs-errors) | more than 5 errors in the API's log in 30 minutes | 3 |
 
 The numbers suit a small call center. Change them in `infra/shared/alerts.json`, which both Bicep and Terraform use, and
@@ -144,6 +148,12 @@ while we get an associate."
 A ticket that says "The call reached the assistant's time limit." counts here too. If your calls really take that long,
 raise `MAX_AI_MINUTES`.
 
+**This alert is about calls from the web page.** On the phone, callers talk to Foundry without the API in between, so
+nothing here notices when the assistant fails them, and nobody takes over. Foundry [keeps a record of each phone
+call](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#inspect-call-records-and-conversations)
+and can list the ones with the status `failed`. If you take calls on the phone, look at that list, and set up an alert
+at your phone provider.
+
 ### Tools fail
 
 The assistant says "I'm having trouble with that right now.", tries once more, and then gets a person. A change that
@@ -184,17 +194,23 @@ let the assistant say so: write them into the scenario's instructions.
 
 ### Answers are slow
 
-The time runs from the end of the caller's sentence to the first sound of the answer. After a second and a half the
-assistant says something like "One moment, please.", which counts as sound. The alert covers calls from the web page
-only.
+The alert looks at two times:
 
-1. Look at "The assistant's tools" in the workbook. If a tool takes a second or more, the answer has to wait for it.
-   Storage in another region does that, and so does a slow system behind `records.py`.
+- How long each tool takes, in web calls and on the phone. The caller has to wait for it.
+- How long it takes from the end of the caller's sentence to the first sound of the answer, in web calls. "Let me
+  check." is already a sound, so a slow tool doesn't show up in this one.
+
+1. Look at "The assistant's tools" in the workbook. Storage in another region makes them slow, and so does a slow system
+   behind `records.py`.
 2. If the tools are quick, open the agent's **Monitor** tab in Foundry. It shows separately how long speech recognition,
    the model and the voice take.
 3. If it's the model, try `gpt-realtime-2.1-mini` in a second environment and [compare the
    runs](evaluation.md#compare-runs). Four regions don't have it, and Microsoft may process its speech anywhere in the
    world: see [`VOICE_MODEL`](options.md). A region closer to your callers may help too.
+
+After a second and a half without an answer, Foundry should say something like "One moment, please.": the definition of
+the assistant asks for it. Microsoft's pages disagree about whether that works with a model like `gpt-realtime-2.1`, so
+listen for it in your first calls.
 
 ### The API logs errors
 
