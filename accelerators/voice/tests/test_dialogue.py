@@ -1,7 +1,10 @@
 """The scripted assistant handles the turns a conversation takes, so the simulator is worth talking to."""
 
+import re
+
 import pytest
 from callbox import open_center
+from conftest import PACKS, ROOT
 
 from core.links.dialogue import Dialogue
 
@@ -20,6 +23,9 @@ class Chat:
 
     async def verified(self, request: str) -> str:
         await self.say(request)
+        return await self.verify()
+
+    async def verify(self) -> str:
         await self.say(self.account)
         result = self.center.engine.identity.submit(self.caller.id, self.code)
         return self._heard(await self.assistant.told({"event": "keypad", **result}))
@@ -127,3 +133,47 @@ async def test_not_being_understood_twice_leads_to_a_person():
     chat = Chat("retail-orders", "AW-10427")
     assert "I can check an order" in await chat.say("Purple monkey dishwasher.")
     assert "get an associate" in await chat.say("Fish.")
+
+
+# ---- the pages of the scenarios --------------------------------------------------------------------------------------
+
+def rows(pack: str, heading: str) -> list[list[str]]:
+    page = (ROOT / "scenarios" / pack / "README.md").read_text(encoding="utf-8")
+    table = re.findall(r"^\| (.+) \|$", re.split(rf"^## {heading}$", page, flags=re.M)[1].split("\n## ")[0], re.M)
+    return [row.split(" | ") for row in table[1:]]
+
+
+@pytest.mark.parametrize(("pack", "row"), [(pack, row) for pack in PACKS for row in rows(pack, "What to say")],
+                         ids=lambda value: value if isinstance(value, str) else value[1].strip('"'))
+async def test_what_the_page_tells_people_to_say_has_the_result_it_promises(pack, row):
+    name, lines, result, what_happens = row
+    chat = Chat(pack, next(number for customer, number, *_ in rows(pack, "Customers") if customer.startswith(name)))
+    heard = []
+    for line in re.findall(r'"([^"]+)"', lines):
+        heard.append(await chat.say(line))
+        if chat.center.engine.pack.meta["account"]["hint"] in heard[-1]:
+            heard.append(await chat.verify())
+    if heard[-1].endswith("Should I go ahead?"):
+        heard.append(await chat.say("Yes, please."))
+
+    proposals = chat.center.engine.actions.all(chat.caller.id)
+    decided = {"executed": "Done", "needs_associate": "Needs an associate", "not_eligible": "Policy says no"}
+    if chat.caller.doc["handoff"]:
+        assert result == "Person at once" and not proposals and not chat.caller.doc.get("account")
+    else:
+        assert result == (decided[proposals[-1]["status"]] if proposals else "Answered")
+    known = " ".join([*heard, *(proposal["decision"]["reason"] for proposal in proposals)])
+    promised = re.findall(r'"([^"]+)"|(\$[\d,.]*\d)', what_happens)
+    assert not [quote or amount for quote, amount in promised if (quote or amount).lower() not in known.lower()]
+
+
+@pytest.mark.parametrize("pack", PACKS)
+def test_the_page_introduces_everybody_and_everything_there_is_to_try(pack):
+    loaded = Chat(pack, rows(pack, "Customers")[0][1]).center.engine.pack
+    people = {account["id"]: account for account in loaded.seed()[0]}
+    assert rows(pack, "Customers") == [[people[caller["account"]]["name"], caller["account"],
+                                        people[caller["account"]]["code"], caller["about"]]
+                                       for caller in loaded.demo["callers"]]
+    said = {(name, re.match(r'"([^"]+)"', lines)[1]) for name, lines, *_ in rows(pack, "What to say")}
+    assert said == {(people[caller["account"]]["name"].split()[0], line)
+                    for caller in loaded.demo["callers"] for line in caller["try"]}

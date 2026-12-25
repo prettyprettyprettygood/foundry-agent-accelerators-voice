@@ -51,13 +51,14 @@ The first four are included and tested. The one for electricity bills is built b
 Before you write any file, fill in one row for each thing that callers want. This is the table for the example, City
 Power & Light, where people call because they can't pay their electricity bill yet:
 
-| Callers want | The assistant may | An associate decides | Nobody can |
+| Callers want | The assistant may | An associate decides | Policy says no |
 |---|---|---|---|
 | More time to pay | Move the due date once, by up to 14 days, if the bill isn't above $300 | If the bill is larger or overdue, or its date was moved before | If it's already paid |
 | To report a power line on the ground | Tell them to stay away and get a person, without asking who they are | Everything else | |
 
-The second column becomes `allow` in the rules, the third `human` and the fourth `refuse`. If you can't fill in a cell,
-the policy isn't clear enough yet, for an assistant or for a new colleague. Ask the people who own it.
+The second column becomes `allow` in the rules, the third `human` and the fourth `refuse`. A supervisor can still make
+an exception from a `refuse`, with a written reason, unless you add `final=True`. If you can't fill in a cell, the
+policy isn't clear enough yet, for an assistant or for a new colleague. Ask the people who own it.
 
 ## Write the scenario
 

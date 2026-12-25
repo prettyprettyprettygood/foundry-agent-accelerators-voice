@@ -9,9 +9,10 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from conftest import ROOT
+import pytest
+from conftest import PACKS, ROOT
 
-from core import engine, tools
+from core import engine, pack, tools
 
 ADAPT = "adapt-to-your-scenario.md"
 
@@ -83,3 +84,25 @@ def follow(command: str, folder: Path) -> str:
     done = subprocess.run([sys.executable, *start, *rest], cwd=folder, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stdout + done.stderr
     return done.stdout
+
+
+@pytest.mark.parametrize("name", PACKS)
+def test_the_page_of_a_scenario_has_its_limits(name):
+    page = (ROOT / "scenarios" / name / "README.md").read_text(encoding="utf-8")
+    for limit in pack.load(name).meta["limits"].values():
+        for value in (limit["value"], limit["max"]):
+            assert (f"${value:,}" if limit["unit"] == "USD" else f"{value} {limit['unit']}") in page, limit["label"]
+
+
+def test_every_key_of_a_scenario_is_explained():
+    page = (ROOT / "scenarios" / "README.md").read_text(encoding="utf-8")
+    needed, optional = ({key for section in pack._KEYS.values() for key in section[i]} for i in (0, 1))
+    optional |= {*pack._CHECKS, "earliest", "latest", "required"} - {"type"}
+    keys = needed | optional | pack._VOICE
+    for name in PACKS:
+        meta = pack.load(name).meta
+        params = [spec for action in meta["actions"].values() for spec in action.get("params", {}).values()]
+        keys |= {key for entry in (meta, meta["account"], *params) for key in entry}
+    assert not [key for key in keys if f"`{key}`" not in page]
+    assert not [key for key in optional if f"*`{key}`*" not in page]
+    assert not [reason for reason in pack.BASE_REASONS if f"`{reason}`" not in page]
