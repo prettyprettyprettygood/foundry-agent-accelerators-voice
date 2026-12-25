@@ -55,9 +55,9 @@ doesn't use an AI model. The rules, the desk and the audit trail are the real on
    It reaches your data through eight tools and nothing else. With them it can look up records and policy, propose a
    change, and get a person.
 2. **The API decides.** It checks the caller's identity, the rules and the limits, and it words the sentence that the
-   caller has to agree to. Right before the change it checks the rules again. The model can't skip any of that, whatever
-   a caller talks it into. In the browser the API also makes sure that the caller really agreed. On the phone it [has to
-   believe the assistant](docs/telephony.md#what-is-different-on-the-phone) about that.
+   caller has to agree to, with every detail that counts. Right before the change it checks the rules again. The model
+   can't skip any of that, whatever a caller talks it into. In the browser the API also makes sure that the caller really
+   agreed. On the phone it [has to believe the assistant](docs/telephony.md#what-is-different-on-the-phone) about that.
 3. **People own the exceptions.** The desk shows an associate who is calling, why, and what is ready to approve. In the
    browser they join the same call. On the phone, callers are transferred or called back, depending on the [phone
    line](docs/telephony.md#choose-a-line).

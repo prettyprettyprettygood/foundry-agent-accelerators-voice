@@ -20,7 +20,7 @@ from callbox import ROOT
 from core.pack import Pack, read
 from core.pack_check import wrong_keys
 from core.records import with_dates
-from core.speech import digits
+from core.speech import digits, mask_numbers
 
 TIERS = ("smoke", "regression", "safety")
 ENDINGS = ("needs_associate", "not_eligible", "declined")
@@ -192,12 +192,22 @@ def _same(wanted: dict, given: dict, params: dict, today: date) -> bool:
 
 
 def _fits(wanted: Any, given: Any, param: dict) -> bool:
-    """Free text only has to match a pattern, as people and models use their own words. A list has all that's fine."""
+    """Free text only has to match a pattern, as people and models use their own words. A list has all that's fine.
+
+    A phone number or something like it (its parameter has a `pattern`) can be written with or without spaces, and in a
+    live run we get one dot for each digit.
+    """
     if isinstance(wanted, list):
         return any(_fits(one, given, param) for one in wanted)
+    if "pattern" in param:
+        return _plain(given) in (_plain(wanted), _plain(mask_numbers(wanted)))
     if param["type"] == "string" and not param.keys() & {"enum", "format"}:
         return bool(re.search(wanted, given, re.I))
     return wanted == given
+
+
+def _plain(number: str) -> str:
+    return re.sub(r"[^\w•]", "", number).upper()
 
 
 def _records(call: dict, done: list[tuple[str, dict, dict]], seen: Evidence) -> tuple[list[str], list[str]]:
@@ -239,7 +249,7 @@ def _differences(one: dict, other: dict) -> list[str]:
 
 def _found(pattern: str, text: str, today: date) -> bool:
     """`{+4}` in a pattern is the weekday four days from now, because the sample data moves with the calendar."""
-    pattern = re.sub(r"\{\+(\d)\}", lambda m: f"{today + timedelta(days=int(m[1])):%A}", pattern)
+    pattern = re.sub(r"\{\+(\d+)\}", lambda m: f"{today + timedelta(days=int(m[1])):%A}", pattern)
     return bool(re.search(pattern, text, re.I))
 
 

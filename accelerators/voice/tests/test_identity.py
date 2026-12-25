@@ -75,6 +75,43 @@ def test_one_account_per_call(center):
     assert caller.doc["account"] == "AW-10427"
 
 
+@pytest.mark.parametrize("other, code, result", [("AW-20981", "other_account", "refused"),
+                                                 ("AW-10427", None, "verified")])
+def test_the_keypad_stays_closed_when_the_code_was_faster(center, monkeypatch, other, code, result):
+    """The assistant asks for an account number again while the caller's code is on its way."""
+    caller, edit = center.browser_call(), center.engine.calls.edit
+    caller.tool("verify_caller", account_number="AW-10427")
+
+    def after_the_code(call_id, change):
+        monkeypatch.setattr(center.engine.calls, "edit", edit)
+        assert center.engine.identity.submit(caller.id, CODE)["status"] == "verified"
+        return edit(call_id, change)
+    monkeypatch.setattr(center.engine.calls, "edit", after_the_code)
+    answer = caller.tool("verify_caller", account_number=other)
+    assert (answer["status"], answer.get("code")) == (result, code)
+    assert (caller.doc["account"], caller.doc["verification"]["status"]) == ("AW-10427", "verified")
+    assert center.of_type("keypad")[-1]["open"] is False
+
+
+@pytest.mark.parametrize("channel", ["browser", "phone"])
+def test_the_first_right_code_decides_whose_call_it_is(center, monkeypatch, channel):
+    """Two codes at once, both right. The second one mustn't move the call to another account."""
+    caller = center.browser_call() if channel == "browser" else center.phone_call()
+    check = center.engine.records.check_code
+
+    def after_the_other(account, code):
+        monkeypatch.setattr(center.engine.records, "check_code", check)
+        assert caller.verify("AW-20981", "730264")["status"] == "verified"
+        return check(account, code)
+    monkeypatch.setattr(center.engine.records, "check_code", after_the_other)
+    if channel == "browser":
+        with pytest.raises(Refusal, match="other_account"):
+            caller.verify("AW-10427", CODE)
+    else:
+        assert caller.verify("AW-10427", CODE)["code"] == "other_account"
+    assert caller.doc["account"] == "AW-20981"
+
+
 def test_records_of_another_account_do_not_exist(center):
     caller = center.verified_call()
     assert caller.tool("lookup_records", record_id="SO-48102")["code"] == "not_found"

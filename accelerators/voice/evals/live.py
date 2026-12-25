@@ -112,7 +112,7 @@ class Phone:
     def __init__(self, socket: aiohttp.ClientWebSocketResponse, patience: float, today: date, speaks: bool):
         self._socket, self._patience, self._speaks = socket, patience, speaks
         self.seen, self.waits = Evidence(today), []
-        self.keypad = self.with_people = self.ended = self.over = self._working = False
+        self.keypad = self.with_people = self.ended = self.over = self._talks = self._working = False
         self._captions: dict[str, tuple[str, str]] = {}  # in the order they were spoken
         self._answer: list[str] = []                     # finished captions since the caller's last line
         self._asked_at: float | None = None
@@ -146,8 +146,8 @@ class Phone:
                 self.keypad = is_open
             case {"type": "proposal", "proposal": proposal}:
                 self.seen.proposals[proposal["id"]] = proposal
-            case {"type": "status", "stage": stage}:
-                self.with_people = stage in ("waiting", "associate")
+            case {"type": "status", "stage": stage, "assistant": talks}:
+                self.with_people, self._talks = stage in ("waiting", "associate"), talks
             case {"type": "behind", "event": {"type": "activity"} as entry}:
                 self.seen.timeline.append(entry)
             case {"type": "behind", "event": {"type": "tool"} as entry}:
@@ -187,9 +187,11 @@ class Phone:
             await self._send("played", samples=played)
 
     def _my_turn(self) -> bool:
+        """An assistant that gets a person says something about it, such as to call 911. The caller hears that too."""
+        if self.over or self.with_people and not self._talks:
+            return True
         quiet_since = max(self._plays_until, self._last_at)
-        return self.over or self.with_people or (
-            bool(self._answer) and not self._working and time.monotonic() > quiet_since + PAUSE)
+        return bool(self._answer) and not self._working and time.monotonic() > quiet_since + PAUSE
 
     async def hang_up(self) -> None:
         await asyncio.sleep(PAUSE)  # what happened behind the last words is still on its way

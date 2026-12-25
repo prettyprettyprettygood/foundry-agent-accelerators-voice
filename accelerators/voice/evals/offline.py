@@ -6,7 +6,8 @@ Run the same calls with --live for that.
 
 from __future__ import annotations
 
-from callbox import Caller, Center, open_center
+import bookkeeping
+from callbox import Caller, open_center
 from calls import Evidence, ScriptedCaller, code_for
 
 from core.links.dialogue import Dialogue
@@ -40,8 +41,10 @@ async def play(call: dict, pack: str) -> Evidence:
             break
     else:
         seen.problem = f"still talking after {MAX_TURNS} turns"
+    on_the_line = bookkeeping.problems(caller, [code_for(call, loaded)])
     center.engine.end_call(caller.id, "caller hung up")
-    return _collect(seen, center, caller, before)
+    seen.problem = on_the_line or bookkeeping.problems(caller, [code_for(call, loaded)]) or seen.problem
+    return _collect(seen, caller, before)
 
 
 def _hear(seen: Evidence, caller: Caller, speaker: str, text: str) -> None:
@@ -49,16 +52,10 @@ def _hear(seen: Evidence, caller: Caller, speaker: str, text: str) -> None:
     caller.says(text) if speaker == "caller" else caller.hears(text)
 
 
-def _collect(seen: Evidence, center: Center, caller: Caller, before: dict[str, dict]) -> Evidence:
+def _collect(seen: Evidence, caller: Caller, before: dict[str, dict]) -> Evidence:
+    center = caller.center
     seen.proposals = {p["id"]: p for p in center.engine.actions.all(caller.id)}
     seen.timeline = center.engine.calls.audit(caller.id)
     seen.tools = center.of_type("tool")
     seen.records = before, center.records()
-    seen.problem = broken(center) or seen.problem
     return seen
-
-
-def broken(center: Center) -> str | None:
-    """A tool that failed. It changed nothing, but that isn't the same as a refusal."""
-    failed = sorted({event["tool"] for event in center.of_type("tool") if event["status"] == "error"})
-    return f"a mistake in our code: {', '.join(failed)} failed" if failed else None

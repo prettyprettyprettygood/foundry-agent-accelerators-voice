@@ -33,6 +33,11 @@ def _failed() -> Refusal:
                    "Say that, then call request_handoff with reason verification_failed.")
 
 
+def _other_account() -> Refusal:
+    return Refusal("other_account", "I can only help with one account on each call.",
+                   "Offer an associate for the other account.")
+
+
 class Identity:
     def __init__(self, pack: Pack, store: Store, calls: Calls, records: Records):
         self._pack, self._store, self._calls, self._records = pack, store, calls, records
@@ -51,10 +56,7 @@ class Identity:
             hint = self._pack.meta["account"]["hint"]
             raise Refusal("invalid_number", f"I didn't catch that number. It's {hint}.", "Ask for it again.")
         if call["verification"]["status"] == "verified":
-            if self._pack.account_number(call["account"]) == account:
-                return {"status": "verified", "next": "Continue with the caller's request."}
-            raise Refusal("other_account", "I can only help with one account on each call.",
-                          "Offer an associate for the other account.")
+            return self._already(call, account)
         if call["verification"]["attempts"] >= CALL_ATTEMPTS:
             raise _failed()
         if call["channel"] == BROWSER:
@@ -65,10 +67,20 @@ class Identity:
                     "say": f"I have {spell(account)}. Please enter your six-digit code on your phone's keypad."}
         return self._check(call, account, entered, "phone keypad")
 
+    def _already(self, call: dict, account: str) -> dict:
+        if self._pack.account_number(call["account"]) != account:
+            raise _other_account()
+        return {"status": "verified", "next": "Continue with the caller's request."}
+
     def _open_keypad(self, call: dict, account: str, code: str | None) -> dict:
+        def ask(c: dict) -> None:
+            if c["verification"]["status"] != "verified":
+                c["verification"].update(status="requested", candidate=account)
         if code:
             self._calls.log(call["id"], "ai", "spoken_code_ignored")
-        self._calls.edit(call["id"], lambda c: c["verification"].update(status="requested", candidate=account))
+        call = self._calls.edit(call["id"], ask)
+        if call["verification"]["status"] == "verified":  # the code they entered, or an associate, was faster
+            return self._already(call, account)
         self._calls.log(call["id"], "ai", "code_requested")
         self._calls.publish({"type": "keypad", "call_id": call["id"], "open": True, "account": account})
         return {"status": "waiting_for_keypad", "say": "Please enter your six-digit code on your screen.",
@@ -115,7 +127,7 @@ class Identity:
         open_account = self._reserve_attempt(call, account_number)
         account = self._records.check_code(account_number, code)
         if account and open_account:
-            self._accept(call["id"], account["id"], method)
+            self._accept(call["id"], account["id"], method, only_first=True)
             self._store.delete("attempts", account_number)
             self._calls.log(call["id"], "caller", "verified", method=method, account=account["id"])
             first_name = account["name"].split()[0]
@@ -140,8 +152,11 @@ class Identity:
             self._store.delete("attempts", key)
         return len(old)
 
-    def _accept(self, call_id: str, account_id: str, method: str) -> None:
+    def _accept(self, call_id: str, account_id: str, method: str, *, only_first: bool = False) -> None:
+        """A call stays with the first account that a code was right for. An associate can correct that."""
         def accept(call: dict) -> None:
+            if only_first and call["verification"]["status"] == "verified" and call["account"] != account_id:
+                raise _other_account()
             call["account"] = account_id
             call["verification"].update(status="verified", method=method, candidate=None)
         self._calls.edit(call_id, accept)

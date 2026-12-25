@@ -291,6 +291,14 @@ def test_missing_and_invalid_details_become_a_question(center):
                      "next": "Ask that, then call propose_action again."}
 
 
+def test_a_detail_of_another_action_is_not_the_callers_problem(center):
+    """All actions share one list of details, so models mix them up. The caller would hear "reason doesn't apply"."""
+    caller = center.verified_call()
+    asked = caller.tool("propose_action", action="cancel_order", record_id="48215", details={"reason": "changed_mind"})
+    assert (asked["code"], asked["say"]) == ("invalid_arguments", "One moment.")
+    assert "cancel_order doesn't take reason" in asked["next"] and not caller.doc["proposals"]
+
+
 def test_a_whole_number_is_one_in_the_rules_too(make_center):
     """JSON doesn't tell 5.0 from 5, and models write both. A rule that puts it into a sentence would say "5.0 days"."""
     caller = make_center("insurance-claims").verified_call("CI-52863", "640172")

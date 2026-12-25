@@ -25,7 +25,7 @@ from .pack import AUTONOMOUS, Pack
 from .records import Records
 from .replies import MORE, NO, UNCLEAR, YES
 from .settings import Settings
-from .speech import digits, long_numbers, mask_numbers, spell
+from .speech import digits, listed, long_numbers, mask_numbers, spell
 from .store import ConflictError, Store, content, update
 
 log = logging.getLogger("voice.actions")
@@ -104,6 +104,9 @@ class Actions:
                           f"You can: {', '.join(self._pack.actions)}. For anything else, offer an associate.")
         details = {k: int(v) if isinstance(v, float) and v.is_integer() else v for k, v in (details or {}).items()
                    if v not in (None, "")}  # JSON doesn't tell 5.0 from 5, but callers would hear it
+        if misplaced := self._pack.misplaced(action, details):  # not a question for the caller
+            raise Refusal("invalid_arguments", "One moment.", f"{action} doesn't take {listed(misplaced)}. Call "
+                          "propose_action again without that. The caller will hear exactly what you can do.")
         details = {k: self.masked(call, v) if k in self._pack.free_text(action) else v for k, v in details.items()}
         question = self._pack.check_details(action, details)
         if question:

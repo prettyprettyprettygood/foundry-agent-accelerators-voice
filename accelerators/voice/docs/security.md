@@ -64,7 +64,7 @@ The API's settings do contain the connection string of Application Insights, but
 | use another call | Every tool needs the call's reference, which is long and random. The API stores only its hash. |
 | carry on after a supervisor switched it off | The switch applies to the very next change, even if it has already been read back. |
 
-`evals/attacks.py` tries 28 such tricks on the requests in the test calls, each one wherever it fits.
+`evals/attacks.py` tries 30 such tricks on the requests in the test calls, each one wherever it fits.
 [Evaluation](evaluation.md) explains how to add your own. The [walkthrough](call-walkthrough.md) links each rule to its
 code and its test.
 
@@ -74,6 +74,11 @@ code and its test.
 includes whatever the assistant adds to a sentence that the API wrote, such as a promise that isn't true. The
 instructions tell the assistant to say only what a tool returned, and the [live evaluations](evaluation.md) measure how
 well the model follows them. If it says something wrong anyway, the audit trail shows what was really decided and done.
+
+**What the caller says about the facts.** Only they know why they return something, or whether somebody was hurt. The
+rules decide by the answer that the assistant passes on. The caller hears it in the read-back, so a misunderstanding
+comes out before anything changes, but nobody checks whether it's true. If a false answer would be expensive, let an
+associate decide.
 
 **A yes on the phone.** The API can't hear phone calls, so it has to believe the assistant when it reports a yes. That's
 why the scenarios send risky requests from the phone to an associate. You decide which ones: [what is different on the

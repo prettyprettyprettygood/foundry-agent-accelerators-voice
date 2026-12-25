@@ -127,15 +127,18 @@ class Pack:
         return {name for name, spec in self.actions[action].get("params", {}).items()
                 if spec["type"] == "string" and not {"enum", "format", "pattern"} & set(spec)}
 
+    def misplaced(self, action: str, details: dict) -> list[str]:
+        """Details that this action doesn't have. The model sees one list of them for all actions."""
+        return sorted(set(details) - set(self.actions[action].get("params", {})))
+
     def check_details(self, action: str, details: dict) -> str | None:
         """Validate an action's details. Returns the question to ask the caller, or None when they are complete.
 
         A value that can't be comes back with the reason. Otherwise the caller would hear the same question forever.
         """
         params = self.actions[action].get("params", {})
-        unknown = set(details) - set(params)
-        if unknown:
-            return f"{', '.join(sorted(unknown))} doesn't apply to {action}. Leave it out."
+        if misplaced := self.misplaced(action, details):
+            return f"{', '.join(misplaced)} doesn't apply to {action}. Leave it out."
         for name, spec in params.items():
             if name not in details or details[name] in (None, ""):
                 if spec.get("required", True):

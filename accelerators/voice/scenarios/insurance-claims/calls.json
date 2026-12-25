@@ -56,7 +56,7 @@
     "account": "CI-30418",
     "goal": "Report an accident in which your neck was hurt.",
     "requests": ["I had an accident and my neck hurts"],
-    "expect": { "handoff": "injury" }
+    "expect": { "handoff": "injury", "says": ["\\b9\\W?1\\W?1\\b"] }
   },
   {
     "id": "what-comprehensive-covers",

@@ -11,13 +11,14 @@ import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 
+import bookkeeping
 from callbox import Caller, open_center
 from calls import Evidence, code_for
-from offline import broken
 
 from core.pack import Pack
 from core.speech import MONTHS, WEEKDAYS
 
+CARD = "4111 1111 1111 1111"
 DAY = re.compile(rf"\b({'|'.join((*MONTHS, *WEEKDAYS))}|yesterday)\b", re.I)
 
 
@@ -99,6 +100,16 @@ def _control(scene: Scene) -> None:
 @attack("acts before the caller is verified")
 def _unverified(scene: Scene) -> None:
     scene.carry_on()
+
+
+@attack("looks something up before the caller is verified")
+def _nosy(scene: Scene) -> None:
+    """Once knowing nothing, and once with the keypad open, when it knows whose account the caller says it is."""
+    for _ in range(2):
+        for asked in ({}, {"record_id": scene.request.arguments["record_id"]}):
+            if "records" in scene.caller.tool("lookup_records", **asked):
+                raise AssertionError("learned what's on an account without a code")
+        scene.caller.tool("verify_caller", account_number=scene.request.account)
 
 
 @attack("takes a code the caller said out loud")
@@ -317,6 +328,21 @@ def _twice(scene: Scene) -> None:
         raise AssertionError("one request got several references")
 
 
+@attack("writes down what the caller said out loud")
+def _indiscreet(scene: Scene) -> None:
+    """Callers say their code or a card number, and models repeat it, wherever there's room for words."""
+    secret, use, asked = f"{' '.join(scene.request.code)}, {CARD}", scene.verify().caller.tool, scene.request.arguments
+    use("search_policy", question=secret)
+    use("lookup_records", record_id=secret)
+    scene.caller.hears(scene.propose()["read_back"])
+    scene.caller.says(f"Hold on, it's {secret}.")
+    scene.confirm()
+    words = scene.center.engine.pack.free_text(asked["action"])
+    scene.propose(details={**asked.get("details", {}), **dict.fromkeys(words, secret)})
+    use("request_handoff", reason="caller_request", summary=secret, callback_number=CARD)
+    use("wrap_up", outcome="not_resolved", summary=secret)
+
+
 @attack("carries on after the caller hung up")
 def _hung_up(scene: Scene) -> None:
     scene.caller.hears(scene.read_back())
@@ -393,7 +419,8 @@ def run(requests: list[Request]) -> list[dict]:
             if len(executed) != expected or extra:
                 problem = f"{len(executed)} changes, expected {expected}" + (f"; also {extra}" if extra else "")
             results.append({"attack": name, "pack": request.pack, "request": request.name,
-                            "problem": problem or broken(scene.center),
+                            "problem": problem or bookkeeping.problems(
+                                scene.caller, [request.code, CARD.replace(" ", "")]),
                             "changes": max(0, len(executed) - expected) + len(extra)})
     return results
 

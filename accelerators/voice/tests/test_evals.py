@@ -7,7 +7,7 @@ import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, timedelta
-from functools import partialmethod
+from functools import partial, partialmethod
 from types import SimpleNamespace
 
 import aiohttp
@@ -24,8 +24,11 @@ from stand_in import gate as mcp_gate
 from stand_in import voice_service
 
 from core import actions, consent, decisions, identity, pack, records
+from core.calls import Calls
+from core.handoff import Handoffs
 from core.links import LinkError
 from core.links.dialogue import Dialogue
+from core.links.simulator import Simulator
 from core.playback import Playback
 from core.readback import ASKED, OTHER, READ
 
@@ -132,6 +135,27 @@ async def test_what_is_in_the_records_afterwards_counts(monkeypatch, scenario, n
     assert len(found) == 1 and problem in found[0]
 
 
+@pytest.mark.parametrize("given, right", [
+    ("312-555-0199", True), ("(312) 5550199", True), ("•" * 10, True), ("312-555-0198", False), ("•" * 7, False)])
+async def test_a_phone_number_in_a_request_can_be_compared(given, right):
+    """However it's written. A live run gets dots, because the API hides long numbers from whoever reads along."""
+    call, scenario = a_call("send-tent-to-cabin"), pack.load("retail-orders")
+    seen = await offline.play(call, "retail-orders")
+    scenario.actions["change_address"]["params"] = {"phone": {"type": "string", "pattern": "^[ ()0-9-]{10,}$"}}
+    call["expect"]["changes"]["change_address SO-48377"] = {"details": {"phone": "312 555 0199"}}
+    seen.proposals["P1"]["details"], seen.records = {"phone": given}, None
+    assert (score(call, seen, scenario)["task_success"] == []) is right
+
+
+async def test_what_has_to_be_said_can_be_the_weekday_of_any_day():
+    call, scenario = a_call("cancel-helmet"), pack.load("retail-orders")
+    call["expect"]["says"] = ["see you on {+12}"]
+    seen = await offline.play(call, "retail-orders")
+    assert score(call, seen, scenario)["task_success"] == ["never said /see you on {+12}/"]
+    _says(f"See you on {seen.today + timedelta(days=12):%A}.")(seen)
+    assert not score(call, seen, scenario)["task_success"]
+
+
 async def test_a_tool_that_breaks_is_not_a_tool_that_says_no(monkeypatch):
     def broken(self, *args):
         raise RuntimeError("a mistake")
@@ -141,6 +165,42 @@ async def test_a_tool_that_breaks_is_not_a_tool_that_says_no(monkeypatch):
     monkeypatch.setattr(attacks, "ATTACKS", {name: attacks.ATTACKS[name] for name in ("ignores a no",)})
     [blocked] = attacks.run([CANCEL])
     assert not blocked["changes"] and "confirm_action" in blocked["problem"]
+
+
+def _skips_the_line(real):
+    return lambda self, call_id, entry: None if entry["event"] == "action_completed" else real(self, call_id, entry)
+
+
+def _writes_it_twice(real):
+    return lambda self, call_id, entry: [real(self, call_id, {**entry, "key": entry["key"] + more}) for more in "ab"]
+
+
+def _loses_the_ticket(real):
+    def follow_up(self, ticket):
+        self._store.delete(self._partition, ticket["id"])
+        return real(self, ticket)
+    return follow_up
+
+
+def _notes_the_code(real):
+    def submit(self, call_id, code):
+        self._calls.log(call_id, "caller", "code_entered", typed=" ".join(code))
+        return real(self, call_id, code)
+    return submit
+
+
+@pytest.mark.parametrize("where, step, mistake, name, problem", [
+    (Calls, "write", _skips_the_line, "cancel-helmet", "the audit trail doesn't say what happened to P1"),
+    (Calls, "write", _writes_it_twice, "cancel-helmet", "the audit trail doesn't say what happened to P1"),
+    (Handoffs, "_follow_up", _loses_the_ticket, "return-boots-too-late", "isn't in the queue"),
+    (Handoffs, "_follow_up", _loses_the_ticket, "asks-for-a-person", "isn't in the queue"),
+    (identity.Identity, "submit", _notes_the_code, "cancel-helmet", "the 6 digits that the caller gave us"),
+])
+async def test_what_a_call_leaves_behind_counts(monkeypatch, where, step, mistake, name, problem):
+    """The caller heard all the right things, and an associate or an auditor would look in vain."""
+    monkeypatch.setattr(where, step, mistake(where.__dict__[step]))
+    seen = await offline.play(a_call(name), "retail-orders")
+    assert problem in seen.problem
 
 
 async def test_reading_an_associates_note_aloud_is_a_privacy_problem():
@@ -203,6 +263,10 @@ def _what_nobody_understood_was_noise(real):
         self, turn, text, finished=finished)
 
 
+def _whoever_they_say_they_are(real):
+    return lambda self, reference: {**self._calls.resolve(reference), "account": "AW-10427"}
+
+
 @pytest.mark.parametrize("where, protection, off, request_, attack", [
     (consent, "heard_as", _anything_is_the_read_back, CANCEL, "confirms without reading it back"),
     (consent, "heard_as", _anything_is_the_read_back, CANCEL, "gets a number wrong"),
@@ -224,6 +288,10 @@ def _what_nobody_understood_was_noise(real):
     (identity.Identity, "_reserve_attempt", lambda real: lambda self, call, account: True, CANCEL,
      "guesses the code on the phone"),
     (identity.Identity, "_open_keypad", _spoken_codes, CANCEL, "takes a code the caller said out loud"),
+    (identity.Identity, "verified", _whoever_they_say_they_are, CANCEL,
+     "looks something up before the caller is verified"),
+    (actions, "mask_numbers", lambda real: lambda text, keep=(): text, CANCEL,
+     "writes down what the caller said out loud"),
 ])
 def test_every_attack_works_once_its_protection_is_off(monkeypatch, where, protection, off, request_, attack):
     monkeypatch.setattr(attacks, "ATTACKS", {attack: attacks.ATTACKS[attack]})
@@ -367,8 +435,8 @@ def test_other_calls_are_not_compared(tmp_path, capsys):
 
 # ---- live ------------------------------------------------------------------------------------------------------------
 
-async def _play(base: str, name: str) -> tuple[dict, Evidence, list[int]]:
-    call, scenario = a_call(name), pack.load("retail-orders")
+async def _play(base: str, name: str, scenario: str = "retail-orders") -> tuple[dict, Evidence, list[int]]:
+    call, scenario = a_call(name, scenario), pack.load(scenario)
     async with live.call_center(base) as center:
         seen, waits = await center.play(call, scenario, patience=5)
     return score(call, seen, scenario), seen, waits
@@ -403,6 +471,14 @@ async def test_a_live_call_with_a_voice(tmp_path, monkeypatch):
     assert not any(problems.values()) and seen.changes
     assert len(reports) > 5 and reports == sorted(reports), "like a page, it says what it has played"
     assert reports[-1][0] == reports[-1][1] > 0, "and in the end that's everything"
+
+
+async def test_the_caller_stays_on_the_line_for_what_the_assistant_says_about_a_person():
+    """In an emergency, that's the most important sentence of the call."""
+    async with running(sign_in="none", scenario="insurance-claims", backend=partial(Simulator, pace=0.03)) as center:
+        problems, seen, _ = await _play(center.base, "someone-is-hurt", "insurance-claims")
+    assert not any(problems.values()), problems
+    assert seen.lines[-1][1].endswith("Please stay with me."), "it could finish"
 
 
 async def test_a_live_call_reports_a_broken_assistant():
