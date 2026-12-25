@@ -231,7 +231,7 @@ class CallRelay:
     def _from_page(self, message: dict[str, Any]) -> None:
         match message:
             case {"type": "text", "text": str(text)} if text.strip():
-                self._typed(text.strip()[:MAX_TYPED])
+                self._typed(text.strip()[:MAX_TYPED], message.get("seen"))
             case {"type": "sound", "on": bool(on)}:
                 self._sound = on
                 if self._conversation:
@@ -288,10 +288,10 @@ class CallRelay:
             self._headset.send("caller_sound", **now)
         self.caller_sound = now
 
-    def _typed(self, text: str) -> None:
+    def _typed(self, text: str, seen: Any) -> None:
         self.captions.write(f"typed_{random_id(12)}", CALLER, text, final=True)
         if self._conversation:
-            self._conversation.read(text)
+            self._conversation.read(text, seen)
         elif self.stage != ASSOCIATE:
             self._early.append(text)
             if self._assistant_gone and not self._told_who_reads:

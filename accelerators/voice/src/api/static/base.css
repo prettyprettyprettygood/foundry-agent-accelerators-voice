@@ -27,9 +27,9 @@ button { font: inherit; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 13px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); color: var(--txt); cursor: pointer; }
 .btn:hover { border-color: var(--acc); }
-.btn:disabled { opacity: .55; cursor: default; border-color: var(--line); }
+.btn:is(:disabled, [aria-disabled]) { opacity: .55; cursor: default; border-color: var(--line); }
 .btn.primary { background: var(--acc-strong); border-color: var(--acc-strong); color: var(--on-acc); font-weight: 600; }
-.btn.primary:hover:not(:disabled) { filter: brightness(1.1); }
+.btn.primary:hover:not(:disabled, [aria-disabled]) { filter: brightness(1.1); }
 .btn.danger { background: var(--hang-up); border-color: var(--hang-up); color: var(--on-acc); font-weight: 600; }
 .btn.danger:hover { filter: brightness(1.1); }
 .btn.quiet { background: none; }

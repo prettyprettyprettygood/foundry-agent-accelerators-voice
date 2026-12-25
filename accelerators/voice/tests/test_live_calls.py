@@ -58,6 +58,20 @@ async def test_a_caller_verifies_agrees_and_hangs_up():
         assert await ended_because(center, call["id"]) == "caller hung up"
 
 
+@pytest.mark.parametrize("seen", [None, {"id": "a1"}])
+async def test_a_typed_yes_without_the_line_it_answers_is_asked_again(seen):
+    async with running() as center:
+        caller = await center.call()
+        await caller.hears()
+        await caller.says("Cancel my helmet order")
+        question = await caller.verify()
+        await caller.send("text", text="Yes, please.", seen=seen)
+        assert question.endswith(await caller.hears())
+        assert not any(message.get("proposal", {}).get("status") == "executed" for message in caller.seen)
+        await caller.send("text", text="Yes, please.")
+        await caller.until("proposal", proposal__status="executed")
+
+
 async def test_a_wrong_code_can_be_corrected_and_never_shows_up():
     async with running(transcript_days=1) as center:
         caller = await center.call()

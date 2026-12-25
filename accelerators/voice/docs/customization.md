@@ -418,7 +418,7 @@ as binary messages: PCM16, 24 kHz, mono, and from the page at most 9,600 bytes i
 |---|---|---|
 | `sound` | `on`: whether the page plays the assistant's voice. `hears` and `talks`: whether it has a speaker and a microphone | First, and again when something about it changes |
 | `played` | `samples`: how much of the sound it got on this call is done, whether it was played or thrown away after `flush` | A few times a second while it plays. **Without it, the API never takes a spoken yes,** because the caller may not have heard the question yet. |
-| `text` | `text`, up to 500 characters | The caller typed something |
+| `text` | `text`, up to 500 characters. `seen`: the `id` of the assistant's last `caption` that was complete (`final`, and not `cut`) when the caller began to type | The caller typed something. **Without `seen`, the API never takes a typed yes,** because the question may not have been on the screen yet. |
 | `code` | `code` | The caller typed the six digits on the keypad. Don't send them as `text`, which the assistant reads. |
 | `keypad_cancel` | | The caller closed the keypad |
 | `confirm`, `decline` | `proposal_id` | The caller pressed the button for yes or no |
@@ -435,7 +435,7 @@ And this is what it gets:
 | `caption` | `id`, `speaker`, `text`, `final`, `cut`, and the associate's `name` | Add this line, or replace the one with the same `id`. If it's `final` without a `text`, remove it. |
 | `flush` | | Stop playing at once, and throw away what's left |
 | `keypad` | `open`, and maybe `account`, `error`, `attempts_left` | Show or hide the keypad |
-| `proposal` | `proposal`, with `id`, `read_back` and `status` | While the status is `awaiting_confirmation`, show the sentence with a button for yes and one for no |
+| `proposal` | `proposal`, with `id`, `read_back` and `status` | While the status is `awaiting_confirmation`, show the sentence with a button for yes and one for no. Let half a second go by before the yes works, because the caller may be about to click on something else there. |
 | `notice` | `text` | Show it |
 | `behind` | `event` | Only in `DEMO_MODE`: what the assistant and the API do behind the call |
 | `ended` | `text`, `call_back` | Say goodbye with this text |

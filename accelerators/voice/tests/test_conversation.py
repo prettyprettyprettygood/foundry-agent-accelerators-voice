@@ -167,18 +167,19 @@ async def test_interrupting_stops_playback_and_tells_the_agent_what_was_heard(re
         assert last["final"] and last["cut"]
 
 
-async def test_a_caller_without_sound_has_heard_what_is_on_the_screen():
+@pytest.mark.parametrize(("seen", "verdict"), [("a1", "yes"), (None, "early")])
+async def test_a_caller_without_sound_has_heard_what_is_on_the_screen(seen, verdict):
     async with stage() as on:
         on.conversation.audible = False
         read_back = "I'll cancel order S O, 4 8 2 1 5. Should I go ahead?"
         on.witness.ask("P1", read_back)
         await on.speaks("r1", "a1", read_back, seconds=8)
         on.time.now += 3
-        on.conversation.read("Yes, please.")
+        on.conversation.read("Yes, please.", seen)
         await on.settles()
         assert not on.told("conversation.item.truncate") and not on.screen.sound
         assert not any(m.get("cut") for m in on.screen.received)
-        assert on.witness.agreement("P1", 0).verdict == "yes"
+        assert on.witness.agreement("P1", 0).verdict == verdict
         on.conversation.audible = True
         await on.speaks("r2", "a2", "Done.", seconds=1)
         assert on.screen.sound == RATE

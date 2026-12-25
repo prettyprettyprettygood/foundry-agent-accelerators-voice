@@ -115,6 +115,7 @@ class Phone:
         self.keypad = self.with_people = self.ended = self.over = self._talks = self._working = False
         self._captions: dict[str, tuple[str, str]] = {}  # in the order they were spoken
         self._answer: list[str] = []                     # finished captions since the caller's last line
+        self.shown: str | None = None                    # the assistant's last line that's complete
         self._asked_at: float | None = None
         self._plays_until = self._last_at = time.monotonic()
         self._received = self._reported = 0  # samples of the assistant's voice
@@ -138,6 +139,8 @@ class Phone:
                 self._captions[line] = (speaker, text)
                 if speaker == "assistant" and message["final"] and text:
                     self._answer.append(text)
+                    if not message["cut"]:
+                        self.shown = line
             case {"type": "flush"}:
                 self._plays_until = self._last_at
             case {"type": "working", "on": on}:
@@ -214,7 +217,7 @@ async def _talk(phone: Phone, call: dict, pack: Pack) -> str | None:
         return "nobody answered the call"
     says = caller.opens()
     for _ in range(MAX_TURNS):
-        await phone.say("text", text=says)
+        await phone.say("text", text=says, seen=phone.shown)
         answer = await phone.listen()
         if phone.keypad:
             await phone.say("code", code=code_for(call, pack))

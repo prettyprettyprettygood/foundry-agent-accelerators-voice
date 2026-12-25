@@ -7,7 +7,9 @@ A yes counts only if the last thing the assistant said was the read-back, or jus
 2. nothing else came in between, from either side. After a no, a question or another topic, the read-back is due again
 3. the answer is a clear yes and nothing else (`replies.py`). Anything hedged, mixed or questioning is asked again
 
-A typed yes counts once the whole read-back was on the screen, because people read faster than they listen.
+A typed yes counts if the whole read-back was on the screen when they began to type, because people read faster than
+they listen. Only their page knows when that was: what we sent can be stuck on the way.
+
 A transcript can arrive after the model has already asked to confirm, so the check waits briefly for it. If it never
 arrives, nobody knows what the caller said, and an earlier yes doesn't count any more.
 """
@@ -19,6 +21,7 @@ import time
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from typing import Any
 
 from .readback import ASKED, BEGUN, FILLER, OTHER, READ, heard_as
 from .replies import MORE, NO, POLITE, UNCLEAR, YES, classify
@@ -44,7 +47,9 @@ class Turn:
     settled: float | None = None  # when the transcript became final
     finished: bool = False        # the assistant generated all of it
     cut_short: bool = False       # but the caller said something before they had heard the end
+    line: str = ""                # the ID of the assistant's caption
     typed: bool = False
+    saw: float | None = None      # when the last line settled that was on the screen as they began to type
 
     @property
     def left(self) -> float:
@@ -53,7 +58,7 @@ class Turn:
     def was_heard(self, reply: Turn | None) -> bool:
         """All of it, by the time they answered? Without an answer yet: is it still going to be?"""
         if reply and reply.typed:
-            return self.finished and (self.settled or 0) <= reply.started
+            return self.finished and reply.saw is not None and (self.settled or 0) <= reply.saw
         return self.finished and not self.cut_short
 
 
@@ -125,10 +130,11 @@ class Witness:
 
     # ---- what the relay reports ------------------------------------------------------------------------------------
 
-    def assistant_starts(self, at: float | None = None) -> Turn:
-        """`at` is when its audio starts to play. Audio arrives faster than it plays, so that can be in the future."""
+    def assistant_starts(self, at: float | None = None, line: str = "") -> Turn:
+        """`at` is when its audio starts to play. Audio arrives faster than it plays, so that can be in the future.
+        `line` is the ID of its caption."""
         with self._changed:
-            turn = Turn(self._clock() if at is None else at)
+            turn = Turn(self._clock() if at is None else at, line=line)
             self._assistant.append(turn)
             return turn
 
@@ -141,11 +147,14 @@ class Witness:
             self._report()
             return turn
 
-    def caller_typed(self, text: str) -> None:
+    def caller_typed(self, text: str, seen: Any = None) -> None:
+        """`seen` is the ID of the assistant's last line that was complete on their screen when they began to type. It's
+        what their page says, so it can be anything."""
         with self._changed:
             now = self._clock()
             self._cut_short()
-            self._caller.append(Turn(now, text=text.strip(), settled=now, typed=True))
+            saw = next((turn.settled for turn in self._assistant if seen and turn.line == seen), None)
+            self._caller.append(Turn(now, text=text.strip(), settled=now, typed=True, saw=saw))
             self._report()
 
     def _cut_short(self) -> None:

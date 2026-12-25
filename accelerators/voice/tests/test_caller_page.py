@@ -115,6 +115,68 @@ async def test_a_spoken_yes_counts_once_the_page_has_played_the_question(browser
         await expect(page.locator(".receipt")).to_contain_text("SO-48215")
 
 
+@pytest.mark.parametrize("arrives_while_they_type", [False, True])
+async def test_a_typed_yes_counts_if_the_question_was_there_when_they_began(browser, arrives_while_they_type):
+    """Our question is stuck on the way. It's not what they answer, even if it arrives just before they press Enter."""
+    stuck, waiting, sockets = False, [], []
+
+    def connect(socket):
+        sockets.append(socket)
+        socket.connect_to_server().on_message(lambda message: (waiting.append if stuck else socket.send)(message))
+
+    async with running(sign_in="none") as center, someone(browser) as page:
+        await page.route_web_socket("**/ws/call", connect)
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await say(page, "Please cancel order SO-48215")
+        await say(page, "AW-10427")
+        await page.locator("#code").fill(SAMPLE)
+        stuck = True
+        await page.get_by_role("button", name="Submit").click()
+        await eventually(lambda: any("Should I go ahead?" in m and '"final": true' in m for m in waiting))
+        await page.fill("#message", "Yes, please.")
+        if not arrives_while_they_type:
+            await page.press("#message", "Enter")
+            await eventually(lambda: any('"speaker": "caller"' in m for m in waiting))
+
+        stuck = False
+        for message in waiting:
+            sockets[0].send(message)
+        questions = page.locator(".captions").get_by_text("Should I go ahead?")
+        if arrives_while_they_type:
+            await expect(questions).to_have_count(1)
+            await page.press("#message", "Enter")
+        await expect(questions).to_have_count(2)
+        await expect(page.locator(".receipt")).to_have_count(0)
+        await say(page, "Yes, please.")
+        await expect(page.locator(".receipt")).to_contain_text("SO-48215")
+
+
+async def test_a_click_meant_for_something_else_agrees_to_nothing(browser):
+    """The button for yes appears where the sample sentences were."""
+    async with running(sign_in="none") as center, someone(browser) as page:
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await say(page, "Please cancel order SO-48215")
+        await say(page, "AW-10427")
+        await page.locator("#code").fill(SAMPLE)
+        await page.evaluate("""() => new MutationObserver((_, watch) => {
+            const yes = document.querySelector(".card.ask .primary");
+            if (!yes) return;
+            watch.disconnect();
+            yes.focus();
+            yes.click();
+          }).observe(document.body, { childList: true, subtree: true })""")
+        await page.get_by_role("button", name="Submit").click()
+        await expect(page.locator(".card.ask")).to_contain_text("Should I go ahead?")
+        yes = page.get_by_role("button", name="Yes, go ahead")
+        await expect(yes).to_be_focused()  # nobody who uses the keyboard loses their place
+        await page.wait_for_timeout(300)  # longer than it takes to cancel an order
+        await expect(page.locator(".receipt")).to_have_count(0)
+        await yes.click()
+        await expect(page.locator(".receipt")).to_contain_text("SO-48215")
+
+
 async def test_nobody_seems_to_be_talking_after_the_assistant_is_gone(browser, tmp_path):
     async with (voice_service(tmp_path) as (service, backend),
                 running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
@@ -260,6 +322,7 @@ async def test_a_page_that_hears_everything_again_stays_as_it_is(browser):
         await yes.focus()
         await again("proposal")
         await expect(yes).to_be_focused()
+        await expect(yes).to_be_enabled()
         await yes.press("Enter")
         await expect(page.locator(".receipt")).to_have_count(1)
 

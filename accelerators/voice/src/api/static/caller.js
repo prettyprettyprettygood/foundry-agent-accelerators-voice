@@ -20,6 +20,7 @@ class Call {
   status = { stage: "connecting", associate: null, on_the_line: false, assistant: false };
   sound = new Sound((pcm) => this.line?.audio(pcm), () => this.report(), (samples) => this.line?.send("played", { samples }));
   writing = false;    // the simulator is in the middle of a line
+  shown = null;       // the assistant's last line that's complete
   working = false;    // an answer is on its way
   over = false;
   pressed = new Set();
@@ -147,6 +148,7 @@ class Call {
     this.captions.show(line);
     if (line.speaker !== "assistant") return;
     this.writing = !line.final;
+    if (line.final && !line.cut) this.shown = line.id;
     this.reader?.follow(line);
   }
 
@@ -280,8 +282,9 @@ function showEnd(text, receipts) {
   $("#state").focus();
 }
 
-function say(text) {
-  if (text.trim()) call.send("text", { text: text.trim() });
+/** `seen` is the last line that this can be an answer to. A yes doesn't count for anything that came later. */
+function say(text, seen) {
+  if (text.trim()) call.send("text", { text: text.trim(), seen });
 }
 
 /** In demos, one click says something worth trying as this customer. */
@@ -290,7 +293,7 @@ function fillChips() {
   const lines = customer ? [`My ${number} is ${customer.id}`, ...customer.try, ...setup.demo.suggestions] : [];
   $("#chips").replaceChildren(...lines.map((line) => {
     const chip = h("button", { type: "button", class: line === lines[0] ? "pill account" : "pill", onclick: () => {
-      say(line);
+      say(line, call.shown);
       chip.remove();
       focusOnTalking();
     } }, line);
@@ -373,10 +376,17 @@ $("#start-typing").onclick = () => begin(false);
 $("#microphone").onclick = () => attempt(() => call.toggleMicrophone(), $("#microphone"));
 $("#person").onclick = () => call.press("person");
 $("#hang-up").onclick = () => call.hangUp();
+
+/** A question can appear while the caller is typing, or just before they press Enter. What they write is no answer to that one. */
+let draft = "", seen = null;
+$("#message").oninput = ({ target }) => {
+  if (!draft) seen = call.shown;
+  draft = target.value;
+};
 $("#write").onsubmit = (event) => {
   event.preventDefault();
-  say($("#message").value);
-  $("#message").value = "";
+  say($("#message").value, seen);
+  $("#message").value = draft = "";
 };
 
 /** The second half of a double click lands on whatever has taken the button's place: after "Call again", that's "Talk to a person". */

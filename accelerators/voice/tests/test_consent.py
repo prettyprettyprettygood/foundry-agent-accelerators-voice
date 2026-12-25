@@ -30,9 +30,9 @@ class Ears:
         self.time += 1
         self.witness.ask("P1", READ_BACK, "Casey Jensen")
 
-    def assistant(self, text, *, seconds=0.0, finished=True):
+    def assistant(self, text, *, seconds=0.0, finished=True, line=""):
         self.time += 1
-        turn = self.playing = self.witness.assistant_starts()
+        turn = self.playing = self.witness.assistant_starts(line=line)
         turn.seconds = seconds
         self.witness.settle(turn, text, finished=finished)
 
@@ -274,15 +274,21 @@ def test_what_the_page_has_not_played_was_not_heard_however_long_ago_it_was_said
     assert ears.verdict() == EARLY
 
 
-def test_a_typed_yes_counts_once_the_whole_text_was_there():
-    for typed_after, verdict in ((False, EARLY), (True, YES)):
-        ears = Ears()
-        turn = ears.witness.assistant_starts()
-        turn.seconds = 8
-        for step in (1, 2) if typed_after else (2, 1):
-            ears.time += 1
-            if step == 1:
-                ears.witness.settle(turn, READ_BACK)
-            else:
-                ears.witness.caller_typed("yes")
-        assert ears.verdict() == verdict
+@pytest.mark.parametrize(("seen", "verdict"), [("a1", EARLY), ("a2", YES), ("a3", YES), (None, EARLY), ("", EARLY),
+                                               (["a2"], EARLY)])
+def test_a_typed_yes_counts_once_the_page_has_shown_the_whole_question(seen, verdict):
+    """However long ago we sent it: the text can be stuck on the way, and only the page knows."""
+    ears = Ears()
+    for line, text in (("a1", "One moment."), ("a2", READ_BACK), ("a3", "Should I go ahead?")):
+        ears.assistant(text, seconds=8, line=line)
+    ears.time += 60
+    ears.witness.caller_typed("Yes.", seen)
+    assert ears.verdict() == verdict
+
+
+def test_a_typed_yes_does_not_count_while_the_question_is_still_being_written():
+    ears = Ears()
+    turn = ears.witness.assistant_starts(line="a1")
+    ears.witness.caller_typed("Yes.", "a1")
+    ears.witness.settle(turn, READ_BACK)
+    assert ears.verdict() == EARLY

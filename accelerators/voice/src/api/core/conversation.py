@@ -5,8 +5,8 @@ up by a slow page or a slow tool.
 
 Audio arrives faster than it plays, so this module keeps track of what the caller has heard, which their page reports
 (`playback.py`). That matters twice: when they interrupt, the model has to know where it stopped, and a yes only counts
-after the question was heard. A caller who reads instead of listening has heard a line as soon as all of it was sent to
-their screen.
+after the question was heard. A caller who reads instead of listening has heard a line as soon as their page has shown
+all of it.
 """
 
 from __future__ import annotations
@@ -195,9 +195,9 @@ class Conversation:
             if not spoken.dropped:
                 spoken.turn.heard = spoken.heard(self._playback.position) / RATE
 
-    def read(self, text: str) -> None:
-        """A typed message, which interrupts like speech does."""
-        self._witness.caller_typed(text)
+    def read(self, text: str, seen: Any = None) -> None:
+        """A typed message, which interrupts like speech does. `seen` is the last of our lines that it can answer."""
+        self._witness.caller_typed(text, seen)
         self.hush()
         self.metrics.turns += 1
         self._answered_at = self._clock()
@@ -304,7 +304,7 @@ class Conversation:
         if item_id not in self._spoken:
             self.floor.starts_to_speak()
             starts = max(self._clock(), self._playback.until)
-            self._spoken[item_id] = Spoken(event.get("response_id"), self._witness.assistant_starts(starts))
+            self._spoken[item_id] = Spoken(event.get("response_id"), self._witness.assistant_starts(starts, item_id))
         return self._spoken[item_id]
 
     def _audio(self, event: Mapping[str, Any]) -> None:

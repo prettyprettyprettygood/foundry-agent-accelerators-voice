@@ -45,6 +45,11 @@ class Page:
         self.samples = 0
 
     async def send(self, kind: str, **fields: Any) -> None:
+        """Typed text comes with the last line it can answer, which here is the last one that arrived."""
+        if kind == "text":
+            whole = {"type": "caption", "speaker": "assistant", "final": True, "cut": False}
+            shown = [message["id"] for message in self.seen if _matches(message, whole)]
+            fields = {"seen": shown[-1] if shown else None, **fields}
         await self.connection.send_json({"type": kind, **fields})
 
     async def _play(self, pcm: bytes) -> bytes:

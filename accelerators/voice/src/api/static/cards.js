@@ -65,12 +65,15 @@ export class Keypad {
   }
 }
 
-/** Nothing changes until the caller agrees, out loud or with this button. */
+/** Nothing changes until the caller agrees, out loud or with this button. It appears where they may be about to click on something else,
+ * so it doesn't work right away. It can have the focus, though, which a button that's `disabled` can't. */
 export function question(proposal, answer) {
+  const yes = button("Yes, go ahead", () => { if (!yes.hasAttribute("aria-disabled")) answer("confirm"); },
+    { look: "primary", shape: "check", "aria-disabled": "true" });
+  setTimeout(() => yes.removeAttribute("aria-disabled"), 500);
   return h("section", { class: "card ask", "aria-labelledby": "question-title" },
     h("h3", { id: "question-title" }, proposal.label), h("p", {}, readable(proposal.read_back)),
-    h("div", { class: "row" }, button("Yes, go ahead", () => answer("confirm"), { look: "primary", shape: "check" }),
-      button("No", () => answer("decline"))));
+    h("div", { class: "row" }, yes, button("No", () => answer("decline"))));
 }
 
 export function receipt({ label, record_id: record, reference }) {

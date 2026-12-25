@@ -50,7 +50,8 @@ also on a slow connection. When the caller interrupts, the page stops playing at
 far it got. Otherwise the model would think that it had said the rest.
 
 The page also gets the captions, the sentence that the caller has to agree to, and news about the line, such as "Kim
-Akers joined the call". Callers can type instead of talking, at any point.
+Akers joined the call". Callers can type instead of talking, at any point. The page then says which line was the last
+one on the screen when they began to type, so a typed "yes" can't count for a question that came after that.
 
 ## A call on the phone
 
