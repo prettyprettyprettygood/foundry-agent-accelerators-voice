@@ -25,8 +25,8 @@ BY_HOOKS = {"VOICE_MODEL", "TELEPHONY_CONNECTION"}  # used for the assistant onl
 REPOSITORY = ROOT.parents[1]  # what GitHub, coding agents and Codespaces look for is only found there
 DEPLOY = REPOSITORY / ".github/workflows/voice-deploy.yml"
 SKILLS = sorted(REPOSITORY.glob(".claude/skills/voice-*/SKILL.md"))
-PAGES = SKILLS + sorted(path for path in ROOT.rglob("*.md") if not {".azure", "node_modules"} & set(path.parts)
-                        and not any(part.startswith(("venv", ".venv")) for part in path.relative_to(ROOT).parts))
+PAGES = SKILLS + sorted(path for path in ROOT.rglob("*.md") if not any(
+    part.startswith((".", "venv", "node_modules")) for part in path.relative_to(ROOT).parts))
 
 
 def text(name: str) -> str:
