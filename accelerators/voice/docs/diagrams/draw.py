@@ -124,7 +124,7 @@ HERO = [
     ("Caller agrees", "check", "green", "Read-back,|then a yes",
      "Nothing changes|before a clear yes|to the exact words."),
     ("People step in", "headset", "amber", "Associate|desk",
-     "When policy or the|caller asks for it,|in the same call."),
+     "When policy or the|caller asks. They|see the whole case."),
 ]
 HERO_FACTS = ["Every change is audited", "Offline and live evals", "Deploy with Bicep or Terraform"]
 
@@ -168,7 +168,7 @@ STEPS = [
      "The audit trail names who agreed,|and to what. Azure Monitor gets|timings, tokens and failures."),
 ]
 SIDES = [
-    ("08 / ASSOCIATE DESK", "Join the same call", "headset", "amber",
+    ("08 / ASSOCIATE DESK", "Take over, or call back", "headset", "amber",
      "An associate sees who is calling, why, and what|is prepared. Then a person decides."),
     ("09 / SUPERVISOR", "Watch, limit, stop", "eye", "green",
      "A supervisor reads along, changes the limits, and|can switch the assistant off."),

@@ -58,8 +58,8 @@
 <text x="1006" y="178" font-size="19" font-weight="600" fill="#8a5a00" text-anchor="start">desk</text>
 <path d="M1006 200H1166" stroke="#cbd5e4"/>
 <text x="1006" y="232" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">When policy or the</text>
-<text x="1006" y="257" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">caller asks for it,</text>
-<text x="1006" y="282" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">in the same call.</text>
+<text x="1006" y="257" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">caller asks. They</text>
+<text x="1006" y="282" font-size="18" font-weight="400" fill="#4a5873" text-anchor="start">see the whole case.</text>
 <path d="M950 170 L980 170" fill="none" stroke="#6b7a94" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 6"/>
 <path d="M973 163 L980 170 L973 177" fill="none" stroke="#6b7a94" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="20" y="344" width="1160" height="56" rx="12" fill="#ffffff" stroke="#cbd5e4" stroke-width="1.0"/>

@@ -54,7 +54,7 @@ async def test_a_caller_verifies_agrees_and_hangs_up():
         assert await ended_because(center, call["id"]) == "caller hung up"
 
 
-async def test_a_wrong_code_keeps_the_keypad_open_and_never_shows_up_anywhere():
+async def test_a_wrong_code_can_be_corrected_and_never_shows_up():
     async with running(transcript_days=1) as center:
         caller = await center.call()
         call = await caller.until("call")

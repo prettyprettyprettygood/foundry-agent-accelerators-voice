@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import PACKS, ROOT
+from running import eventually, running
 
 from core import engine, pack, tools
 
@@ -84,6 +85,23 @@ def follow(command: str, folder: Path) -> str:
     done = subprocess.run([sys.executable, *start, *rest], cwd=folder, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stdout + done.stderr
     return done.stdout
+
+
+async def test_the_walkthrough_tells_what_happens():
+    page = " ".join((ROOT / "docs" / "call-walkthrough.md").read_text(encoding="utf-8").split())
+    async with running() as app:
+        casey = await app.call()
+        call = (await casey.until("call"))["id"]
+        await casey.hears()
+        await casey.says("Cancel my helmet order")
+        said = [*(await casey.verify()).partition("You're verified."), await casey.says("Yes, please.")]
+        await casey.says("No, that's all. Thanks, bye.")
+        await eventually(lambda: app.engine.calls.get(call)["status"] == "ended")
+        trail = app.engine.calls.audit(call)
+    assert f'"{said[0]}{said[1]}"' in page
+    assert f'"{said[2].strip()}"' in page
+    assert f'"{said[3].split(" The ")[0]} …"' in page
+    assert re.findall(r"\| `(\w+)` \| (\w+) \|", page) == [(entry["event"], entry["actor"]) for entry in trail]
 
 
 @pytest.mark.parametrize("name", PACKS)

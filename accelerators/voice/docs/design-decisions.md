@@ -1,0 +1,78 @@
+# Design decisions
+
+This page lists what the accelerator decided, and when you should decide differently. The first two sections are about
+your calls. Read those even if you keep everything else.
+
+## Which calls to start with
+
+Start with one kind of call, and pick it together with the people who take these calls today. Look at the last fifty of
+each kind. A good first one has most of these:
+
+| What to look for | Why |
+|---|---|
+| Many callers want the same thing | You soon have enough calls to judge the result. |
+| The written policy gives the answer in most of them | Whatever it leaves open goes to a person. If that happens in every second call, callers only wait longer. |
+| A mistake can be put right | An order can be placed again, and an account can be locked again. Money that was paid out is hard to get back. |
+| You know how these calls go today | Without today's waiting time, length and repeat calls, nobody can say later whether it got better. |
+| Somebody is there to take over | The assistant offers a person whenever it can't go on. Without one, there are only callbacks. |
+
+Of the four scenarios, unlocking an account in the [IT service desk](../scenarios/it-service-desk/README.md) and
+cancelling an order that isn't packed in [retail](../scenarios/retail-orders/README.md) are good first ones. Complaints,
+contract cancellations, fraud and callers in distress aren't. Leave those to people.
+
+## Give it more to do, one step at a time
+
+| Step | How | Go on when |
+|---|---|---|
+| **1. People approve every change.** The assistant answers, looks things up and prepares. | On the supervisor page, turn off **Ava makes changes**. | Associates approve nearly everything the way it was prepared. |
+| **2. It makes small changes itself**, in web calls. | Turn that back on, with low limits. | Nobody had to undo a change, and callers don't call again about the same thing. |
+| **3. It may do more.** | Raise the limits, one action at a time. | The same is true for the larger amounts. |
+| **4. It takes phone calls.** | [Connect a line](telephony.md), and have an associate approve what's risky. | |
+
+If your customers only call by phone, start there, with step 1. The first three steps don't need a deployment, and a
+supervisor can go back one at any moment. What the scenario always keeps for people, and the highest limits, are in its
+[`pack.json`](../scenarios/README.md#packjson).
+
+An associate who doesn't agree with a prepared change discards it and makes the right one. "Proposed changes" in the
+[workbook](operations.md#where-to-look) shows how often that happens: these are the ones that an associate declined.
+
+## The conversation
+
+| Decision | Here | When to choose differently |
+|---|---|---|
+| **1. Who leads the conversation** | A Foundry voice agent. Its model, voice, greeting, turn-taking and tools are in [one definition](../src/agent/voice-agent.yaml), and Foundry runs it. | If your code has to lead every turn, for example because the order of the questions is prescribed. Foundry can keep the speech and [get each answer from your code](https://learn.microsoft.com/azure/foundry/how-to/voice-first-with-hosted-agent). The checks in the API stay the same. |
+| **2. The model** | `gpt-realtime-2.1`. It hears the caller directly and answers the soonest. | A smaller model if your test calls still pass with it. A text model if you need a language or a voice that this one doesn't have. See [Use another model](customization.md#use-another-model). |
+| **3. One set of instructions** | The whole call uses the same instructions and eight tools, because these calls are short. | If the instructions grow until the model mixes up the steps, [split the call into stages](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-subagents) (in preview). A task that takes long can go to a separate text agent, while the voice agent keeps talking. Neither replaces the checks in the API. |
+| **4. How sound travels in web calls** | Through the API, for [four reasons](architecture.md#a-call-in-the-browser). | [WebRTC](https://learn.microsoft.com/azure/foundry/agents/how-to/connect-voice-agent-webrtc) copes better with bad connections. The sound then goes straight to Foundry. The API doesn't hear the caller's yes any more, and an associate can't join the call, so treat these calls like phone calls. |
+| **5. The phone line** | Foundry connects to Twilio or Teams Phone itself, which is [what Microsoft recommends for call centers](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live-telephony). | If your numbers are with another provider, or the API has to hear phone calls too. Then your application has to carry the sound. [Another accelerator](https://github.com/Azure-Samples/call-center-voice-agent-accelerator) shows how, with Azure Communication Services and Voice Live. |
+
+## Who decides
+
+| Decision | Here | When to choose differently |
+|---|---|---|
+| **6. Where the rules are** | In code, in the API. They decide when a change is proposed, and again right before it. | If your own system already knows what is allowed, let it say so in a field of the record, and have the rule read that field. Never move a rule into the instructions. |
+| **7. Who words the question** | The API. The assistant reads its sentence out, and that's what the caller agrees to. | Keep this one. If the model finds its own words, nobody knows later what the caller said yes to. |
+| **8. Proof that the caller agreed** | In web calls, the API compares the sentence that was read out with the answer. On the phone it has to believe the assistant, so risky changes wait for an associate. | If a change needs better proof, have the caller confirm it a second way, such as with a link in a text message or in your app. |
+| **9. Proof of who is calling** | An account number and a six-digit code, which is typed. The model never gets it. | People who are signed in on your website don't need a code. Pass on who they are when the call starts. Don't rely on the caller's number, which can be faked, or on the voice, which can be copied. |
+| **10. Who takes over** | An associate joins the web call. Teams Phone transfers the caller. In all other cases, somebody calls back. | If your associates already work with contact center software, create its tasks in [`handoff.py`](../src/api/core/handoff.py) in place of the tickets here. |
+| **11. Who can make an exception** | Associates decide what policy leaves to people. Against policy, only a supervisor can decide, and has to write down why. | If you have more levels, such as a second person for large amounts, add them in [`desk.py`](../src/api/core/desk.py). |
+
+## Data and releases
+
+| Decision | Here | When to choose differently |
+|---|---|---|
+| **12. Policy** | A few files in the scenario, searched inside the API. Each rule names its section, and allows nothing when that section isn't in force. | For hundreds of pages, [ask your own index](customization.md#change-the-policy), such as Azure AI Search. Keep the sections that rules refer to in the scenario. |
+| **13. What is kept** | The audit trail, for 30 days. There's no recording, and what was said isn't saved. | Transcripts for a few days help you find out why calls go wrong. [Tell callers first](privacy.md#transcripts-and-recordings). |
+| **14. Where live calls are kept** | In the memory of one replica. Everything that has to survive is in storage. | When you need [more than one replica](production-readiness.md#more-than-one-replica). |
+| **15. One scenario for each deployment** | Every scenario has its own agent, phone number, limits and desk. It can have several actions and kinds of records. | For another line of business, deploy a [second environment](deployment.md#more-than-one-environment). Passing a caller from one scenario to another isn't built. |
+| **16. What is released together** | Instructions, rules and pages, from one folder. So the assistant never promises what the API doesn't know. | You can try out wording in the Foundry portal, in a test environment. Copy what works into the scenario, because the next deployment replaces the agent. |
+
+## Further reading
+
+- [Best practices for voice
+  agents](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-best-practice), from latency and
+  turn-taking to handing over to a person
+- [Voice agents compared with your own app on Voice
+  Live](https://learn.microsoft.com/azure/foundry/agents/how-to/migrate-from-voice-live#compare-the-two-approaches)
+- [Writing instructions for voice
+  agents](https://learn.microsoft.com/azure/foundry/agents/how-to/optimize-voice-agent-instructions)

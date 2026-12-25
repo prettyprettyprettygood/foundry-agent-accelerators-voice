@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import sys
@@ -123,14 +124,14 @@ def test_every_alert_says_what_to_do():
 
 def anchors(page: Path) -> set[str]:
     """The names GitHub gives the headings of a page."""
-    prose = re.sub(r"^```.*?^```", "", page.read_text(encoding="utf-8"), flags=re.M | re.S)
+    prose = re.sub(r"^ *```.*?^ *```", "", page.read_text(encoding="utf-8"), flags=re.M | re.S)
     titles = [re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", title) for title in re.findall(r"^#{1,6} +(.+?) *$", prose, re.M)]
     return {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: str(page.relative_to(ROOT)))
 def test_links_lead_somewhere(page):
-    prose = re.sub(r"^```.*?^```", "", page.read_text(encoding="utf-8"), flags=re.M | re.S)
+    prose = re.sub(r"^ *```.*?^ *```", "", page.read_text(encoding="utf-8"), flags=re.M | re.S)
     found = re.findall(r"\]\(([^)\s]+)\)", prose) + re.findall(r'(?:src|href|srcset)="([^"]+)"', prose)
     for link in found:
         if re.match(r"[a-z]+:", link):
@@ -142,13 +143,32 @@ def test_links_lead_somewhere(page):
 
 
 QUOTES = [(page, *quote) for page in PAGES for quote in
-          re.findall(r"^<!-- from (\S+) -->\n```\w+\n(.*?)^```", page.read_text(encoding="utf-8"), re.M | re.S)]
+          re.findall(r"^ *<!-- from (\S+) -->\n *```\w+\n(.*?)^ *```", page.read_text(encoding="utf-8"), re.M | re.S)]
 
 
 @pytest.mark.parametrize(("page", "source", "code"), QUOTES,
                          ids=[f"{page.name}-{code.split()[0]}" for page, _, code in QUOTES])
 def test_quoted_code_is_still_in_its_file(page, source, code):
     assert "".join(code.split()) in "".join(text(source).split()), f"{page.name} shows something else than {source}"
+
+
+def names(file: Path) -> set[str]:
+    """What a module defines: {"classify", "Witness", "Witness.agreement", ...}"""
+    found, functions = set(), (ast.FunctionDef, ast.AsyncFunctionDef)
+    for node in ast.parse(file.read_text(encoding="utf-8")).body:
+        if isinstance(node, (*functions, ast.ClassDef)):
+            found.add(node.name)
+        if isinstance(node, ast.ClassDef):
+            found |= {f"{node.name}.{method.name}" for method in node.body if isinstance(method, functions)}
+    return found
+
+
+def test_a_linked_name_is_in_the_file_behind_the_link():
+    found = [(page, name, file) for page in PAGES for name, file in
+             re.findall(r"\[`([\w.]+)`\]\(([^)#\s]+\.py)\)", page.read_text(encoding="utf-8"))]
+    assert found
+    assert not [(page.name, name, file) for page, name, file in found
+                if name != Path(file).name and name not in names(page.parent / file)]
 
 
 @pytest.mark.parametrize("theme", draw.THEMES)

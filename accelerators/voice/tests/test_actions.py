@@ -157,7 +157,7 @@ def test_settings_make_the_assistant_more_cautious(center, change, reason):
     assert reason in caller.proposal()["decision"]["reason"]
 
 
-def test_a_supervisor_cannot_hand_the_assistant_what_the_pack_keeps_for_people(make_center):
+def test_a_supervisor_cannot_allow_what_the_pack_keeps_for_people(make_center):
     settings = make_center("it-service-desk").engine.settings
     with pytest.raises(DeskError, match="always needs an associate"):
         settings.change("Sam", {"modes": {"reset_second_factor": "autonomous"}})

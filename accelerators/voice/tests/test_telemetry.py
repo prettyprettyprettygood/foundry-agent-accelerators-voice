@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 
+from conftest import KIM
 from fastapi.testclient import TestClient
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
@@ -46,7 +47,11 @@ def test_metrics_say_what_happened_and_nothing_about_who(center):
     meters = Meters(lambda: 3, provider=MeterProvider([reader]))
     caller = center.verified_call()
     caller.agrees_to(caller.tool("propose_action", action="cancel_order", record_id="SO-48215"))
-    caller.tool("request_handoff", reason="caller_request", summary="Casey wants to talk about boots.")
+    boots = caller.tool("propose_action", action="start_return", record_id="SO-46002",
+                        details={"item": "boots", "reason": "changed_mind"})
+    ticket = caller.tool("request_handoff", reason="caller_request", summary="Casey wants to talk about boots.")
+    center.desk.claim(ticket["ticket"], KIM)
+    center.desk.discard(ticket["ticket"], KIM, boots["proposal_id"])
     center.engine.end_call(caller.id, "caller hung up", metrics={"first_audio_ms": [700, 900], "tokens": {"x": 5}})
     for event in center.events:
         meters.record(event)
@@ -56,11 +61,13 @@ def test_metrics_say_what_happened_and_nothing_about_who(center):
     assert found["voice.live_calls"][0].value == 3
     assert found["voice.first_audio"][0].count == 2 and found["voice.tokens"][0].value == 5
     done = {tuple(sorted(point.attributes.items())): point.value for point in found["voice.actions"]}
-    assert done[(("action", "cancel_order"), ("status", "executed"))] == 1
+    assert done[(("action", "cancel_order"), ("status", "executed"), ("who", "ai"))] == 1
+    assert done[(("action", "start_return"), ("status", "declined"), ("who", "associate"))] == 1
     asked, = found["voice.handoffs"]
-    assert asked.value == 1 and asked.attributes == {"reason": "caller_request", "queue": "care"}
+    assert asked.value == 1 and asked.attributes == {"reason": "caller_request", "queue": "returns"}
     everything = str([point.attributes for points in found.values() for point in points])
-    assert not any(private in everything for private in ("Casey", "AW-10427", "48215", "boots", caller.id, caller.ref))
+    private = ("Casey", "Kim", "AW-10427", "48215", "boots", caller.id, caller.ref)
+    assert not any(word in everything for word in private)
 
 
 def test_requests_are_traced_but_call_sockets_are_not():

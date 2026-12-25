@@ -1,29 +1,157 @@
-# Architecture and safeguards
+# Architecture
 
-## One inbound call
+A voice agent in Microsoft Foundry talks to the caller. The API in this repository decides what may happen, does it, and
+connects people to the call. The agent reaches the API only through eight tools, so what the API checks holds whatever
+the model says.
 
-1. The browser displays the disclosure, then starts either a local simulation or a Voice Live session.
-   The relay accepts mono, little-endian 24 kHz PCM. The Entra credential never reaches the browser.
-2. Voice Live handles turns and streams audio. Barge-in flushes pending browser playback. Only
-   completed, non-interrupted function calls are evaluated; duplicate tool call IDs are ignored.
-3. Each tool is narrowly scoped to a synthetic order or a predefined handoff reason. The browser shows
-   the policy code returned by the tool, independently of the assistant's wording.
-4. The caller confirms handoff from the UI. The policy layer creates one ticket per call and stores
-   a UUID, fixed reason, optional sample order ID, timestamp and status in SQLite. It does not store
-   audio, messages or full transcripts.
-5. The relay disconnects the AI session and stops sending audio upstream. A single associate claims
-   the ticket; the relay routes audio or text between that associate and the active caller. An abandoned
-   claim is returned to the queue. An offline caller is marked offline, not silently reconnected.
+This page shows what runs where, how calls move through it, what is stored, and what happens when something fails. The
+[call walkthrough](call-walkthrough.md) follows a single call through the code, and [design
+decisions](design-decisions.md) gives the reasons.
 
-## Controls and deployment boundaries
+## The parts
 
-- Browsers can access the local app only through `127.0.0.1`; WebSocket upgrades require a matching
-  Origin. The caller and associate are roles for a trusted local demonstration, **not authenticated
-  identities**. Other processes or people with access to the same machine are outside this boundary.
-- A model may misstate facts or claim a transfer. Trust the policy evidence and the queue state. No API
-  for payments, refunds, returns, or real orders exists in this accelerator.
-- A process restart preserves queue metadata and resets unowned claims. Calls themselves are ephemeral.
-  The demo caps socket count and message size and closes sockets after 15 minutes.
-- To move past the demo, measure first-response time, interruption recovery, completed transfers,
-  and human corrections separately. Add an authenticated ACD/CRM, audit ownership transitions,
-  select retention policies, and test lost-media and no-associate fallback before production.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/architecture-dark.svg">
+  <img alt="Callers use a browser and connect to the call relay in the API, which connects to the voice agent in the Foundry project. The agent calls the API's MCP tools. Associates and supervisors use the desk. Relay, desk and tools all go through the engine, which decides every change and writes to Table Storage. Entra ID signs people in, Azure Monitor gets metrics and traces, and a phone line connects straight to the voice agent." src="diagrams/architecture-light.svg" width="100%">
+</picture>
+
+| Part | Runs in | Code | What it does |
+|---|---|---|---|
+| Voice agent | A Foundry project | `src/agent/`, and `instructions.md` in the scenario | Listens, speaks, stops when it's interrupted, and calls tools. Foundry runs the realtime model, so there is no model deployment to manage. |
+| Tools | The API | `mcp.py`, `tools.py` | The agent's only way in, over the Model Context Protocol (MCP). Accepts the identity of your Foundry project and nobody else. |
+| Engine | The API | `engine.py`, with `identity.py`, `actions.py`, `consent.py` and `handoff.py` | Checks who is calling, decides about every change, and makes it. |
+| Scenario | The API | `scenarios/<name>/` | The company's policy as text and as code, its limits, and the kinds of changes. |
+| Call relay | The API | `relay.py`, `conversation.py` | Carries a browser call to the agent and back, and lets an associate join it. |
+| Desk | The API | `desk.py`, `switchboard.py`, and the pages in `static/` | The queue, what associates and supervisors may do, and the live view. |
+| Data | Azure Table Storage | `store.py`, `records.py`, `calls.py` | Customers, records, calls, requests and the audit trail. |
+| Sign-in | Microsoft Entra ID, with Container Apps in front of the API | `auth.py`, `routes.py` | Says who a person is. The API looks at their role for every request. |
+| Monitoring | Log Analytics and Application Insights | `telemetry.py`, `infra/shared/` | Metrics, traces, a workbook and six alerts. |
+
+Everything in the API is one Python process in one container. File names without a folder are in
+[`src/api/core/`](../src/api/core), except `routes.py`, which is next to it. There's no key or password in the code or
+in the API's settings. [Security](security.md#how-each-connection-signs-in) lists how each connection signs in instead.
+
+## A call in the browser
+
+The page opens a WebSocket to the API, and the API opens one to the voice agent. The sound goes through the API in both
+directions. That's a detour, and there are four reasons for it:
+
+- **The code stays away from the model.** The keypad on the page sends it to the API, which checks it. The agent only
+  gets to know whether it was right.
+- **The API knows what was said.** It accepts a yes only if the caller heard the whole sentence and then agreed. The
+  model can't claim a yes that nobody gave.
+- **An associate can join.** The API closes the connection to the agent and connects the two people. The caller stays in
+  the same call.
+- **Browsers need no access to Foundry.** The API signs in to it with its own identity.
+
+Sound is 24 kHz PCM, and the API doesn't save it. When the caller interrupts, the page stops playing at once and the API
+tells the agent how much the caller has heard. Otherwise the model would think that it had said the rest.
+
+The page also gets the captions, the sentence that the caller has to agree to, and news about the line, such as "Kim
+Akers joined the call". Callers can type instead of talking, at any point.
+
+## A call on the phone
+
+Twilio or Teams Phone connects the caller to the voice agent, and the API isn't part of that connection. It hears about
+the call when the agent uses `begin_call`, before any other tool. From then on, both kinds of calls use the same tools,
+the same rules and the same records. The differences come from the fact that the API can't hear a phone call:
+
+- The agent reports that the caller said yes, and the API has to believe it. So a scenario can say which changes always
+  need an associate on the phone.
+- The caller types the code on the phone's keypad. Foundry keeps it from the model and fills it in when it calls the
+  tool.
+- An associate can't join the call. With Teams Phone, the agent can transfer it. Otherwise the caller is called back.
+- Foundry doesn't tell the API when a phone call ends. The API closes it two minutes after the agent said that it was
+  done, or after 30 minutes without a tool call.
+
+[Telephony](telephony.md#what-is-different-on-the-phone) has the full comparison.
+
+## From the assistant to an associate
+
+A call goes to a person when the caller asks for one, when policy leaves the decision to people and the caller wants to
+be connected, or when the assistant is switched off, breaks, or runs out of time. A supervisor can also take a web call
+over at any moment. Each call has at most one open request, called a ticket:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting: the caller is on the line
+    [*] --> Callback: nobody can join this call
+    Waiting --> Callback: the caller hangs up,<br>or nobody is free
+    Waiting --> Active: an associate takes it
+    Callback --> Active: an associate takes it
+    Active --> Waiting: put back, or the<br>associate's page is gone
+    Active --> Resolved: finished
+    Resolved --> [*]
+```
+
+A request that is put back after the caller has hung up becomes a callback. If the account has no phone number, there's
+nobody to call back, so the request is closed.
+
+The desk shows who is calling and whether they were verified, the reason, the change that is ready to approve, their
+records, and the policy passages behind it. All of that comes from the API's own data. The one thing the model wrote is
+a short summary, and the desk says so.
+
+While a web caller waits, the assistant keeps talking to them and can still help. Once an associate takes the call, the
+assistant is out of it and doesn't come back, even if the associate has to leave.
+
+## What is stored
+
+Everything is in one table, `voicecalls`, as JSON documents:
+
+| What | Partition | Kept |
+|---|---|---|
+| Calls: when, who, what was decided, timings | `call:<date>` | For `RETENTION_DAYS`, 30 by default |
+| The key that the agent uses for a call, only as a hash | `reference` | As long as the call |
+| What was proposed, how the caller agreed, and the reference number | `proposal:<call>` | As long as the call |
+| The audit trail | `audit:<call>` | As long as the call |
+| What was said in a web call | `transcript:<call>` | Not at all, unless you set `TRANSCRIPT_RETENTION_DAYS` |
+| Open requests for a person | `ticket:<scenario>` | Until they are resolved. Then the call keeps a short version. |
+| Customers, and their codes as hashes | `account` | Until you delete them |
+| A customer's records, with a list of the changes already made | `record:<account>` | Until you delete them |
+| Wrong codes for each account | `attempts` | One day |
+| Limits and switches that supervisors set | `settings` | Until they change |
+
+A change and the note that it was made are written together or not at all, and only if nobody else has changed the
+customer's records in the meantime. That's why a second "yes", a retry after a timeout, or two calls at once can't
+cancel an order twice.
+
+Customers and records are where [your own system](customization.md#connect-your-own-system) goes. The rest stays here.
+The API sends timings and the names of tools to Application Insights, but nothing that was said. Foundry writes traces
+of its own there. [Privacy](privacy.md#what-is-kept) covers both.
+
+## From the scenario to the running app
+
+The active scenario ends up in two places, and `azd deploy` updates both:
+
+1. A [script](../scripts/hooks/voice_agent.py) combines the scenario's instructions, greeting and voice with
+   `src/agent/`, which is the same for all scenarios. azd creates the voice agent in Foundry from the result.
+2. The container image gets the API and the folder of the active scenario, without the others.
+
+When the API starts, it checks the scenario and stops with a list of what's wrong. In `DEMO_MODE` it also loads the
+sample customers.
+
+On your machine, a [simulator](../src/api/core/links/simulator.py) takes the place of the voice agent. It sends the same
+kinds of events as Foundry and calls the same tools, so only the model and the speech are missing.
+
+## When something fails
+
+| What fails | What the caller notices | What happens |
+|---|---|---|
+| The voice agent, in a web call | "We lost our assistant. Please stay on the line while we get an associate." | The call stays open and goes to the queue. |
+| A tool | A short wait | The agent tries once more, then gets a person. A change can't happen twice. |
+| Table Storage | New calls don't start, and the assistant can't look anything up or change anything | The API logs errors. More than five in half an hour set off an alert. `/readyz` shows whether storage answers. |
+| The API, during an update | Web calls end. In a phone call, a tool can fail for a moment. | Calls are closed properly. Callers who were waiting for a person get a callback. |
+| The associate's page | "Kim Akers had to leave the call. Another associate will be with you soon." | After 15 seconds without the page, the call goes back to the queue. |
+| Nobody picks up for 10 minutes | "Nobody is free right now. We'll call you back at the number on your account." | The request becomes a callback. If that happens to more than two callers in half an hour, there's an alert. |
+| The caller's connection | The call is over | Without a yes, nothing has changed. |
+
+[Operations](operations.md#alerts) says what to do about each alert.
+
+## Why there is one replica
+
+Who is on the line, what was said, and which desks are open is in the memory of the process. That keeps the design
+small, and one replica handled [100 web calls at once](../perf/README.md) in a load test. The price is that an update
+ends the web calls of that moment. Phone calls carry on, because their state is in storage.
+
+[More than one replica](production-readiness.md#more-than-one-replica) explains what has to change if you need a second
+one.

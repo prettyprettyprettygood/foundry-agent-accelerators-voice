@@ -127,8 +127,8 @@
       "customWidth": "50",
       "content": {
         "version": "KqlItem/1.0",
-        "title": "Proposed changes, by every status they reached",
-        "query": "customMetrics\n| where name == \"voice.actions\"\n| summarize changes = sum(valueSum) by action = tostring(customDimensions.action), status = tostring(customDimensions.status)\n| order by action asc, changes desc",
+        "title": "Proposed changes: every status they reached, and who decided",
+        "query": "customMetrics\n| where name == \"voice.actions\"\n| summarize changes = sum(valueSum) by action = tostring(customDimensions.action), status = tostring(customDimensions.status), who = tostring(customDimensions.who)\n| order by action asc, changes desc",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
         "resourceType": "microsoft.insights/components",

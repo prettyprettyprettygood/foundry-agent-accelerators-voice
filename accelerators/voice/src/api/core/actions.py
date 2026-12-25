@@ -283,7 +283,8 @@ class Actions:
         return proposal
 
     def _announce(self, call_id: str, proposal: dict) -> None:
-        self._calls.publish({"type": "proposal", "call_id": call_id, "proposal": self.public(proposal)})
+        who = (proposal.get("by") or "").partition(":")[0]
+        self._calls.publish({"type": "proposal", "call_id": call_id, "who": who, "proposal": self.public(proposal)})
 
     def public(self, proposal: dict) -> dict:
         return {"id": proposal["id"], "action": proposal["action"], "record_id": proposal["record_id"],

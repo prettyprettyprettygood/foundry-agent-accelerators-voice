@@ -1,49 +1,158 @@
-# Real-time Voice Call Center
+# Microsoft Foundry Voice Call Center Accelerator
 
-**Resolve routine calls. Give people the exceptions.** Northstar Outfitters is a fictional retailer.
-Its AI assistant can check a shipment or preliminary return eligibility. A caller can reach an
-associate without opening another call. The assistant can suggest a handoff; it cannot enqueue one,
-issue a refund, or make a final decision about a return.
+**Resolve routine calls. Give people the exceptions.** A voice agent answers the call, finds out what the caller needs
+and proposes a change. Your API checks who is calling and what policy allows, and makes the change only after the caller
+has said yes. When a call needs a person, an associate gets it with everything prepared.
 
-![Caller, Voice Live, policy tools and associate desk](docs/architecture.svg)
+[See it run](#see-it-run) · [Quickstart](#quickstart) · [Adapt it](#adapt-it-to-your-scenario) ·
+[Production path](docs/production-readiness.md)
 
-## Quickstart
+## Why this matters
 
-From `accelerators/voice`, with Node.js 24 or newer:
+Many calls are about something small that a written policy has already decided: cancel an order that isn't packed yet,
+lock a lost card, unlock an account. Callers still wait in a queue for that, and associates have less time for the calls
+where somebody has to think.
 
-```sh
-npm ci
-npm start
-```
+An assistant can take these calls right away and at any hour, as long as it can't do more than policy allows. That's
+what this accelerator is about. The model leads the conversation, but it can't change anything by itself.
 
-Open **http://127.0.0.1:8780** and start a simulated call. Open the **Associate desk** link in a second
-tab:
+Start with [one kind of call](docs/design-decisions.md#which-calls-to-start-with), and let associates approve every
+change. Compare that with how it goes today: **Do callers get help sooner? Do fewer of them call again? How often does
+an associate have to correct what the assistant prepared?** If the answers are good, let the assistant make routine
+changes on its own, up to a limit. Supervisors can lower that limit, or take the changes away from it again, while calls
+are going on.
 
-1. Select **Track NS-1042**. The caller sees a shipment estimate and the `SHIP-01` policy.
-2. Select **Check return eligibility**. The answer for `NS-1806` is preliminary; no return is started.
-3. Select **Report a missing package**. No ticket appears yet. Choose **Talk to an associate** to confirm.
-4. Claim the ticket on the desk, send a message to the caller, and resolve it. If the associate closes
-   their tab before resolving, the ticket becomes claimable again.
+## See it run
 
-This simulation needs no Azure account and does not invoke an AI model. To speak instead of typing,
-set up [Azure AI Voice Live](docs/deployment.md) and select **Start live voice**. After the associate
-claims a live call, both participants can enable their microphones and speak directly.
+Casey wants to cancel an order. Policy allows it, so Ava, the assistant, reads back what will happen and waits for a
+yes. The second request is for boots that are past the return window, and Ava can't do that one.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/call-dark.gif">
+  <img alt="The caller's page in six steps. Casey asks Ava to cancel the helmet order, gives the account number and types a code on a keypad. Ava reads back the order and the refund of $89, Casey agrees, and a reference number appears. Casey then asks to return hiking boots, and Ava explains that they are outside the thirty-day window and offers an associate. A panel next to the call lists each tool call and each policy decision." src="docs/media/call-light.gif" width="100%">
+</picture>
+
+Morgan's return costs more than Ava may approve. Kim, an associate, joins the same call and decides.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/handoff-dark.gif">
+  <img alt="The hand-off in five steps. Ava tells Morgan that an associate has to approve a refund of $640. At the associate desk, Kim sees who is calling, why, the prepared return and the policy passages behind it. Kim takes the call, talks to Morgan and approves the return. Morgan sees the reference number, and the audit trail names Kim." src="docs/media/handoff-light.gif" width="100%">
+</picture>
+
+Both were recorded with the simulator that you can [run on your machine](#run-it-locally). It types scripted answers and
+doesn't use an AI model. The rules, the desk and the audit trail are the real ones.
 
 ## How it works
 
-| Layer | Responsibility |
-| --- | --- |
-| Browser | Shows the AI disclosure, starts the call, captures and plays audio, and provides an explicit handoff control. |
-| Voice Live | Handles conversation, turn detection, and read-only tool calls. The browser stops playback when the caller interrupts. |
-| Policy and queue | Accepts only declared tools and sample order IDs. It creates one ticket per call on explicit caller confirmation, not on model output. |
-| Associate desk | Claims and resolves tickets. After handoff, the relay disconnects Voice Live and routes the active caller and associate directly. |
+<a href="docs/architecture.md">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/hero-dark.svg">
+    <img alt="How it works: a caller asks for something in the browser or on the phone, a Foundry voice agent proposes a change, the API enforces policy in code, the caller agrees to the exact words, and people step in when policy or the caller asks for it." src="docs/diagrams/hero-light.svg" width="100%">
+  </picture>
+</a>
 
-See [architecture and safeguards](docs/architecture.md), [deployment and live verification](docs/deployment.md),
-and the [transparency FAQ](TRANSPARENCY_FAQ.md).
+1. **The agent talks and proposes.** It's a Foundry voice agent, which listens, speaks and stops when it's interrupted.
+   It reaches your data through eight tools and nothing else. With them it can look up records and policy, propose a
+   change, and get a person.
+2. **The API decides.** It checks the caller's identity, the rules and the limits, and it words the sentence that the
+   caller has to agree to. Right before the change it checks the rules again. The model can't skip any of that, whatever
+   a caller talks it into.
+3. **People own the exceptions.** The desk shows an associate who is calling, why, and what is ready to approve. In the
+   browser they join the same call. On the phone, callers are transferred or called back, depending on the [phone
+   line](docs/telephony.md#choose-a-line).
 
-## Adapt and evaluate
+[Architecture](docs/architecture.md) shows what runs where, and what happens when something fails. The [call
+walkthrough](docs/call-walkthrough.md) follows one call through the code and links every rule to its test. [Design
+decisions](docs/design-decisions.md) compares the options, in case yours should be different.
 
-The [retail scenario](scenarios/retail.json) owns the fixtures, policies, and allowed handoff reasons.
-Read the [scenario guide](scenarios/README.md) before connecting a real system of record. Run
-`npm test` for policy, persistence, WebSocket, and audio-routing contracts, and `npm run eval` for
-the [offline scenario gate](evals/dataset.json). Offline results do not measure model quality or speech latency.
+## Quickstart
+
+All companies, customers and orders in here are made up, and no money moves. Read [Production
+readiness](docs/production-readiness.md) before real customers call.
+
+Clone the repository and run every command from `accelerators/voice`.
+
+### Run it locally
+
+You need Python 3.11 or later, and nothing in Azure.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate      # on Windows: .venv\Scripts\activate
+pip install -r src/api/requirements.txt
+python src/api/app.py
+```
+
+Open <http://localhost:8000>, pick Casey Jensen, start the call and choose "Cancel my helmet order". Then call as Morgan
+Lee and choose "I want to send back the touring wheelset". That one ends at the associate desk, so open
+<http://localhost:8000/desk> in a second window and take the call. <http://localhost:8000/supervisor> shows how the
+calls went, and has the switches and limits.
+
+You type instead of talking, because a simulator with scripted answers takes the place of the AI model. There is no
+sign-in, and everything is gone when you stop the app.
+
+### Deploy it to Azure
+
+You need a subscription where you can create resources and assign roles, permission to register an app in Microsoft
+Entra ID, [azd](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) 1.37.0 or later, and
+Python. You don't need Docker. [Before you start](docs/deployment.md#before-you-start) has the details.
+
+```bash
+azd auth login
+azd env new contoso-calls
+azd up
+```
+
+Open the first address that azd prints, sign in and talk to Ava. [Check that it
+works](docs/deployment.md#check-that-it-works) has a first call to try, and shows how to let colleagues in. To connect a
+phone number, see [telephony](docs/telephony.md). [Take it down](docs/deployment.md#take-it-down) shows how to remove it
+all again.
+
+This version hasn't been deployed to Azure yet, so expect to fix something the first time. [What has been
+tested](docs/deployment.md#what-has-been-tested) lists what was checked instead.
+
+**What it costs.** At list prices in East US 2, the deployment costs about **$37 a month when nobody calls**, mostly for
+the API, which has to run all the time. A **three-minute call costs about $0.13**, or about half of that with the
+smaller model. A day of trying it out with ten calls comes to about $4. Phone companies charge extra. See
+[Cost](docs/cost.md) for how this was calculated.
+
+## Adapt it to your scenario
+
+Everything about one kind of call is in one folder in [`scenarios/`](scenarios/README.md): the company, the assistant,
+the policy, the rules that enforce it, sample customers and test calls. Four are included: **retail orders**, **car
+insurance claims**, an **IT service desk** and **card services**. To switch to another one, run this and restart the
+app:
+
+```bash
+python scripts/select_scenario.py insurance-claims
+```
+
+In Azure, [`azd deploy`](docs/customization.md#switch-to-another-scenario) does the rest.
+
+To write your own, follow the [guide](docs/adapt-to-your-scenario.md), which builds a small scenario from the first file
+to the last test. Or open this folder in your coding assistant and use the **new-scenario** skill. The sample records
+stand in for your order system or CRM until you [connect it](docs/customization.md#connect-your-own-system). That takes
+one class, and the assistant, the rules and the pages stay the same.
+
+Each scenario comes with test calls that try to get around its rules, too. They run without Azure in less than a minute,
+or [against the real voice agent](docs/evaluation.md) before you release a change.
+
+## Documentation
+
+| I want to... | Start here |
+|---|---|
+| Decide if this fits my calls | [Is this a fit?](docs/adapt-to-your-scenario.md#is-this-a-fit) and [design decisions](docs/design-decisions.md) |
+| Understand what runs where | [Architecture](docs/architecture.md) and the [call walkthrough](docs/call-walkthrough.md) |
+| Deploy or change settings | [Deployment](docs/deployment.md), [options](docs/options.md) and [troubleshooting](docs/troubleshooting.md) |
+| Answer a phone number | [Telephony](docs/telephony.md) |
+| Change what the assistant may do | [Scenarios](scenarios/README.md), [customization](docs/customization.md) and [evaluation](docs/evaluation.md) |
+| Prepare for real customers | [Production readiness](docs/production-readiness.md), [security](docs/security.md), [privacy](docs/privacy.md), [operations](docs/operations.md) and [cost](docs/cost.md) |
+
+## Contributing and support
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). This sample is provided as-is under the [MIT
+License](LICENSE) and is not an officially supported Microsoft product.
+
+## Responsible AI
+
+See the [transparency FAQ](TRANSPARENCY_FAQ.md) for intended uses, limits, and how it was evaluated.
