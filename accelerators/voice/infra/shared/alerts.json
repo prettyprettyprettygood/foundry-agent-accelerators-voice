@@ -78,7 +78,7 @@
     "description": "The API logs errors (runbook: docs/operations.md#the-api-logs-errors).",
     "query": [
       "ContainerAppConsoleLogs",
-      "| where Log has \" ERROR \"",
+      "| where Log has_cs \" ERROR \"",
       "| summarize errors = count()",
       "| where errors > 5"
     ]
