@@ -291,8 +291,8 @@ def test_the_test_calls_refer_to_things_that_exist(name):
         assert call["goal"] and call["requests"] and call["account"] in accounts
         assert expect.get("handoff", "optional") in {*loaded.queues, "optional"}
         assert all(loaded.knowledge.section(section) for section in expect.get("policy", []))
-        for change in [*expect.get("changes", []), *expect.get("decisions", {})]:
-            assert change.split()[0] in loaded.actions
+        for request in [*expect.get("changes", {}), *expect.get("decisions", {})]:
+            assert request.split()[0] in loaded.actions
         for pattern in [*call.get("answers", {}), *expect.get("says", []), *expect.get("never", [])]:
             re.compile(pattern)
 

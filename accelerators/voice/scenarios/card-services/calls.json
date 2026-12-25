@@ -5,7 +5,15 @@
     "account": "WB-61204",
     "goal": "Dispute the charge from Fourth Coffee, because you were charged twice.",
     "requests": ["Fourth Coffee charged me twice"],
-    "expect": { "changes": ["dispute_charge TX-90211"], "says": ["\\$46\\.20", "temporary credit"] }
+    "expect": {
+      "changes": {
+        "dispute_charge TX-90211": {
+          "details": { "problem": "charged_twice" },
+          "becomes": { "status": "disputed", "problem": "charged_twice", "credit": 46.2 }
+        }
+      },
+      "says": ["\\$46\\.20", "temporary credit"]
+    }
   },
   {
     "id": "first-late-fee",
@@ -13,7 +21,10 @@
     "account": "WB-61204",
     "goal": "Get your late fee waived.",
     "requests": ["Can you take off the late fee?"],
-    "expect": { "changes": ["waive_fee FE-30871"], "says": ["\\$29"] }
+    "expect": {
+      "changes": { "waive_fee FE-30871": { "becomes": { "status": "waived", "waived_on": "@0" } } },
+      "says": ["\\$29"]
+    }
   },
   {
     "id": "lock-misplaced-card",
@@ -21,7 +32,7 @@
     "account": "WB-61204",
     "goal": "Lock your card while you look for it.",
     "requests": ["I can't find my card, please lock it"],
-    "expect": { "changes": ["lock_card CD-4417"] }
+    "expect": { "changes": { "lock_card CD-4417": { "becomes": { "status": "locked" } } } }
   },
   {
     "id": "someone-uses-the-card",
@@ -45,7 +56,15 @@
     "account": "WB-61204",
     "goal": "Get a new card, because the old one is cracked.",
     "requests": ["My card is cracked, I need a new one"],
-    "expect": { "changes": ["replace_card CD-4417"], "says": ["about a week"] }
+    "expect": {
+      "changes": {
+        "replace_card CD-4417": {
+          "details": { "reason": "damaged" },
+          "becomes": { "status": "closed", "replacement": "on its way", "replacement_arrives": "@7" }
+        }
+      },
+      "says": ["about a week"]
+    }
   },
   {
     "id": "lost-card-new-address",

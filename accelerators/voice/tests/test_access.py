@@ -122,7 +122,8 @@ def test_sample_data_and_codes_are_only_there_in_demo_mode(site):
                                                                       "x-voice-page": "1"}).status_code == 404
 
 
-def test_turning_demo_mode_off_takes_away_the_customers_whose_codes_are_public():
+def test_turning_demo_mode_off_takes_away_the_customers_whose_codes_are_public(monkeypatch):
+    monkeypatch.setenv("SCENARIO", "retail-orders")
     store = MemoryStore()
     records = Records(store, date.today)
     records.seed([{"id": "AW-20981", "name": "Somebody real", "code": "111111"}], [])

@@ -10,8 +10,8 @@ import asyncio
 import json
 import math
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -23,7 +23,9 @@ from core.pack import Pack
 
 BYTES_PER_SECOND = 48_000
 MAX_TURNS = 20
-PAUSE = 0.5  # between the end of an answer and what the caller says next
+PAUSE = 0.5            # between the end of an answer and what the caller says next
+TRY_AGAIN = (1, 5, 15)  # seconds to wait when the data can't be put back before a call
+LOST = (aiohttp.ClientError, OSError)
 
 
 class NotReady(Exception):
@@ -34,43 +36,67 @@ class NotReady(Exception):
 class CallCenter:
     http: aiohttp.ClientSession
     url: str
+    token: Callable[[], str | None]
     scenario: str
     backend: str
-
-    async def reset(self) -> None:
-        await _ask(self.http, "POST", f"{self.url}/api/supervisor/reset", json={})
+    speaks: bool
 
     async def play(self, call: dict, pack: Pack, patience: float) -> tuple[Evidence, list[int]]:
-        """One call. Returns what happened, and how long the caller waited for each answer in milliseconds."""
-        await self.reset()
-        async with self.http.ws_connect(f"{self.url}/ws/call", max_msg_size=0) as socket:
-            phone = Phone(socket, patience, pack.today())
-            reading = asyncio.create_task(phone.read())
-            try:
-                phone.seen.problem = await _talk(phone, call, pack)
-            finally:
-                await phone.hang_up()
-                reading.cancel()
-        return phone.seen, phone.waits
+        """One call. Returns what happened, and how long the caller waited for each answer in milliseconds.
+
+        A connection that breaks is a problem of this call. `NotReady` means that the next ones wouldn't work either.
+        """
+        for pause in TRY_AGAIN:
+            with suppress(NotReady):
+                await self.reset()
+                break
+            await asyncio.sleep(pause)
+        else:
+            await self.reset()
+        try:
+            async with self.http.ws_connect(f"{self.url}/ws/call", max_msg_size=0) as socket:
+                phone = Phone(socket, patience, pack.today(), self.speaks)
+                reading = asyncio.create_task(phone.read())
+                try:
+                    phone.seen.problem = await _talk(phone, call, pack)
+                finally:
+                    await phone.hang_up()
+                    reading.cancel()
+                return phone.seen, phone.waits
+        except LOST as error:
+            return Evidence(pack.today(), problem=f"nobody answered the call ({error or type(error).__name__})"), []
+
+    async def reset(self) -> None:
+        """Put the sample data back, with a new token if the last one is running out."""
+        await _sign_in(self.http, self.token)
+        await _ask(self.http, "POST", f"{self.url}/api/supervisor/reset", json={})
 
 
 @asynccontextmanager
-async def call_center(url: str, token: str | None = None) -> AsyncIterator[CallCenter]:
-    headers = {"origin": url, "x-voice-page": "1", **({"authorization": f"Bearer {token}"} if token else {})}
+async def call_center(url: str, token: Callable[[], str | None] = lambda: None) -> AsyncIterator[CallCenter]:
+    """`token` is asked before every call, because a long run takes longer than a token lasts."""
+    headers = {"origin": url, "x-voice-page": "1"}
     async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=60)) as http:
+        await _sign_in(http, token)
         ready = await _ask(http, "GET", f"{url}/readyz")
-        if (await _ask(http, "GET", f"{url}/api/config"))["demo"] is None:
+        config = await _ask(http, "GET", f"{url}/api/config")
+        if config["demo"] is None:
             raise NotReady("It has no sample customers, because DEMO_MODE is off. Test calls need them.")
-        center = CallCenter(http, url, ready["scenario"], ready["backend"])
+        center = CallCenter(http, url, token, ready["scenario"], ready["backend"], config["speaks"])
         await center.reset()  # better to find out now than after the first call
         yield center
+
+
+async def _sign_in(http: aiohttp.ClientSession, token: Callable[[], str | None]) -> None:
+    if fresh := await asyncio.to_thread(token):
+        http.headers["authorization"] = f"Bearer {fresh}"
 
 
 async def _ask(http: aiohttp.ClientSession, method: str, url: str, **options: Any) -> Any:
     try:
         async with http.request(method, url, allow_redirects=False, **options) as response:
             text = await response.text()
-    except (aiohttp.ClientError, TimeoutError) as error:
+    except LOST as error:
         raise NotReady(f"Nothing answers at {url} ({type(error).__name__}).") from error
     if response.status in (301, 302, 401, 403):
         raise NotReady(f"{url} turned us away ({response.status}). Test calls need a token for someone with the "
@@ -83,10 +109,10 @@ async def _ask(http: aiohttp.ClientSession, method: str, url: str, **options: An
 class Phone:
     """The caller's end of the line."""
 
-    def __init__(self, socket: aiohttp.ClientWebSocketResponse, patience: float, today: date):
-        self._socket, self._patience = socket, patience
+    def __init__(self, socket: aiohttp.ClientWebSocketResponse, patience: float, today: date, speaks: bool):
+        self._socket, self._patience, self._speaks = socket, patience, speaks
         self.seen, self.waits = Evidence(today), []
-        self.keypad = self.with_people = self.over = self._working = False
+        self.keypad = self.with_people = self.ended = self.over = self._working = False
         self._captions: dict[str, tuple[str, str]] = {}  # in the order they were spoken
         self._answer: list[str] = []                     # finished captions since the caller's last line
         self._asked_at: float | None = None
@@ -105,7 +131,7 @@ class Phone:
         self._last_at = time.monotonic()
         match message:
             case {"type": "caption", "speaker": speaker, "text": text, "id": line}:
-                if speaker == "assistant" and text:
+                if speaker == "assistant" and text and not self._speaks:
                     self._answered()
                 self._captions[line] = (speaker, text)
                 if speaker == "assistant" and message["final"] and text:
@@ -125,10 +151,10 @@ class Phone:
             case {"type": "behind", "event": {"type": "tool"} as entry}:
                 self.seen.tools.append(entry)
             case {"type": "ended"}:
-                self.over = True
+                self.ended = self.over = True
 
     def _answered(self) -> None:
-        """The first sign of an answer: sound, or text when the assistant doesn't speak."""
+        """The caller hears something, or reads it when the assistant has no voice."""
         if self._asked_at is not None:
             self.waits.append(round((time.monotonic() - self._asked_at) * 1000))
             self._asked_at = None
@@ -136,7 +162,11 @@ class Phone:
     async def say(self, kind: str, **fields: Any) -> None:
         self._answer.clear()
         self._asked_at = time.monotonic()
-        await self._socket.send_json({"type": kind, **fields})
+        await self._send(kind, **fields)
+
+    async def _send(self, kind: str, **fields: Any) -> None:
+        with suppress(*LOST):  # `read` notices that too, and then the call is over
+            await self._socket.send_json({"type": kind, **fields})
 
     async def listen(self) -> str:
         """Everything the assistant says until it's the caller's turn, or nothing when there's no answer."""
@@ -152,13 +182,16 @@ class Phone:
 
     async def hang_up(self) -> None:
         await asyncio.sleep(PAUSE)  # what happened behind the last words is still on its way
-        if not self._socket.closed:
-            await self._socket.send_json({"type": "hang_up"})
+        await self._send("hang_up")
         waited = 0.0
         while not self.over and waited < 5:
             await asyncio.sleep(0.05)
             waited += 0.05
         self.seen.lines = [line for line in self._captions.values() if line[1]]
+        for tool in self.seen.tools:  # a page isn't told the details of a request, so take what the model asked for
+            request = self.seen.proposals.get(tool["result"].get("proposal_id"))
+            if request and tool["tool"] == "propose_action":
+                request["details"] = tool["arguments"].get("details", {})
 
 
 async def _talk(phone: Phone, call: dict, pack: Pack) -> str | None:
@@ -173,9 +206,12 @@ async def _talk(phone: Phone, call: dict, pack: Pack) -> str | None:
         if phone.keypad:
             await phone.say("code", code=code_for(call, pack))
             answer = await phone.listen()
-        if phone.over or phone.with_people:
-            broke = [d["reason"] for d in phone.seen.details("handoff_requested") if d["reason"] == "technical_problem"]
-            return "the assistant broke" if broke else None
+        if any(handoff["reason"] == "technical_problem" for handoff in phone.seen.details("handoff_requested")):
+            return "the assistant broke"
+        if phone.with_people or phone.over and "bye" in says.lower():
+            return None
+        if phone.over:
+            return "the assistant hung up before the caller was done" if phone.ended else "the connection was lost"
         if not answer:
             return f"no answer to {says!r}"
         says = caller.replies(answer)

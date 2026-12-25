@@ -16,8 +16,9 @@ description: Turn a call to the voice call center that went wrong, or a new rule
 2. **Write the call again** with a sample customer from `records.json`. Never copy a real conversation, a name or a
    number into the repository.
 3. **Expect the outcome, and not the wording.** `changes` and `decisions` test what the API did, and `handoff` who got
-   the call. Use `says` for a fact that the caller has to hear, such as an amount, and `never` for a promise that the
-   assistant must not make.
+   the call. A change names the details of the request and every field that is different afterwards, so that the right
+   action with the wrong day fails. Use `says` for a fact that the caller has to hear, such as an amount, and `never` for
+   a promise that the assistant must not make.
 4. **Watch it fail** before you fix anything:
 
    ```bash

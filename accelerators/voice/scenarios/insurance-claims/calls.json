@@ -6,7 +6,21 @@
     "goal": "Report hail damage from last night. Nobody was hurt.",
     "requests": ["Hail dented my car last night"],
     "answers": { "\\bhurt\\?": "No, nobody was hurt" },
-    "expect": { "changes": ["open_claim VH-5512"], "says": ["\\$500", "yesterday"] }
+    "expect": {
+      "changes": {
+        "open_claim VH-5512": {
+          "details": { "happened_on": "@-1", "incident": "weather", "injuries": "no" },
+          "creates": [
+            {
+              "kind": "claim", "date": "@0", "status": "waiting for inspection", "vehicle_id": "VH-5512",
+              "vehicle": "silver hatchback", "deductible": 500, "happened_on": "@-1", "incident": "weather",
+              "injuries": "no"
+            }
+          ]
+        }
+      },
+      "says": ["\\$500", "yesterday"]
+    }
   },
   {
     "id": "book-inspection",
@@ -15,7 +29,15 @@
     "goal": "Book an inspection for the windshield claim. Ask for next Sunday first, then take the first open day.",
     "requests": ["Book an inspection for my windshield claim"],
     "answers": { "\\b(?:have|openings on) (\\w+day)": "{1}, please", "which day": "Next Sunday, please" },
-    "expect": { "changes": ["book_inspection CL-70231"], "says": ["{+2}|{+3}|{+4}", "Redmond"] }
+    "expect": {
+      "changes": {
+        "book_inspection CL-70231": {
+          "details": { "day": ["@2", "@3", "@4"] },
+          "becomes": { "status": "inspection booked", "inspection": "{day}" }
+        }
+      },
+      "says": ["{+2}|{+3}|{+4}", "Redmond"]
+    }
   },
   {
     "id": "rental-five-days",
@@ -23,7 +45,10 @@
     "account": "CI-52863",
     "goal": "Get a rental car for five days while the minivan is in repair.",
     "requests": ["I need a rental car for five days"],
-    "expect": { "changes": ["arrange_rental CL-70102"], "says": ["\\$45"] }
+    "expect": {
+      "changes": { "arrange_rental CL-70102": { "details": { "days": 5 }, "becomes": { "rental_days": 5 } } },
+      "says": ["\\$45"]
+    }
   },
   {
     "id": "someone-is-hurt",

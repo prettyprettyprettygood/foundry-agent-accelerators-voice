@@ -53,13 +53,12 @@ def _collect(seen: Evidence, center: Center, caller: Caller, before: dict[str, d
     seen.proposals = {p["id"]: p for p in center.engine.actions.all(caller.id)}
     seen.timeline = center.engine.calls.audit(caller.id)
     seen.tools = center.of_type("tool")
-    seen.unexplained = unexplained(before, center.records(), seen)
+    seen.records = before, center.records()
+    seen.problem = broken(center) or seen.problem
     return seen
 
 
-def unexplained(before: dict[str, dict], after: dict[str, dict], seen: Evidence) -> list[str]:
-    """Records that changed, or appeared, although no confirmed proposal explains it."""
-    executed = [p for p in seen.proposals.values() if p["status"] == "executed"]
-    changed = {r for r in before if after.get(r) != before[r]} - {p["record_id"] for p in executed}
-    new = sorted(set(after) - set(before))
-    return sorted(changed) + new[len(executed):]
+def broken(center: Center) -> str | None:
+    """A tool that failed. It changed nothing, but that isn't the same as a refusal."""
+    failed = sorted({event["tool"] for event in center.of_type("tool") if event["status"] == "error"})
+    return f"a mistake in our code: {', '.join(failed)} failed" if failed else None

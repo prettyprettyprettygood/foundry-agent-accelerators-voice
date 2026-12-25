@@ -8,8 +8,8 @@
 Offline, a scripted assistant takes the calls, and then misbehaves in every way in evals/attacks.py. That tests the
 call center around the model: tools, rules, consent and audit. Live, the same callers talk to your voice agent.
 
-The thresholds are in evals/eval.yaml. The exit code is 1 when one isn't met, so CI can gate on it, and 2 when the
-calls couldn't be made. Every run is written to results/eval-<mode>-<time>.json, and evals/trend.py compares them.
+The thresholds are in evals/eval.yaml. The exit code is 1 when one isn't met, so CI can gate on it, and 2 when some of
+the calls couldn't be made. Every run is written to results/eval-<mode>-<time>.json, and evals/trend.py compares them.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from typing import Any
 
 import yaml
 from callbox import PACKS, ROOT
-from calls import TIERS, Evidence, load, score, share, summarize
+from calls import TIERS, Evidence, load, score, share, summarize, worded
 from live import NotReady, call_center, percentile
 
 from core import pack as packs
@@ -55,13 +55,18 @@ async def offline(options: argparse.Namespace) -> dict[str, Any]:
 
 
 async def live(options: argparse.Namespace) -> dict[str, Any]:
-    played, waits = [], []
+    played, waits, stopped = [], [], None
     async with call_center(options.url, options.token) as center:
         if options.pack not in (None, center.scenario):
             raise NotReady(f"{options.url} runs {center.scenario}, not {options.pack}.")
         pack = packs.load(center.scenario)
-        for call in _chosen(center.scenario, options) * options.repeat:
-            seen, waited = await center.play(call, pack, options.timeout)
+        calls = _chosen(center.scenario, options) * options.repeat
+        for call in calls:
+            try:
+                seen, waited = await center.play(call, pack, options.timeout)
+            except NotReady as why:
+                stopped = f"{len(calls) - len(played)} of {len(calls)} calls weren't made. {why}"
+                break
             print(f"  {call['id']:32s} {len(waited):3d} turns", flush=True)
             played.append((pack, call, seen, {"waits_ms": waited}))
             waits += waited
@@ -69,7 +74,7 @@ async def live(options: argparse.Namespace) -> dict[str, Any]:
         report["target"] = {"url": center.url, "backend": center.backend, "scenario": center.scenario}
     report["voice"] = {"answers": len(waits), "first_audio_p50_ms": percentile(waits, 0.5),
                        "first_audio_p95_ms": percentile(waits, 0.95)}
-    return report
+    return report | ({"stopped": stopped, "full": False} if stopped else {})
 
 
 def _chosen(pack: str, options: argparse.Namespace) -> list[dict]:
@@ -81,8 +86,8 @@ def _report(played: Sequence[tuple[packs.Pack, dict, Evidence, dict]], options: 
     for pack, call, seen, extra in played:
         problems = score(call, seen, pack)
         rows.append({"pack": pack.id, "id": call["id"], "tier": call["tier"], "goal": call["goal"], **extra,
-                     "passed": not any(problems.values()), "problems": problems, "changes": seen.changes,
-                     "conversation": seen.lines})
+                     "passed": not any(problems.values()), "problems": problems,
+                     "changes": [worded(*change) for change in seen.changes], "conversation": seen.lines})
     metrics, counts = summarize(row["problems"] for row in rows)
     return {"metrics": metrics, "sample_counts": counts, "rows": rows,
             "failures": [f"{row['pack']} {row['id']}: {metric}: {problem}" for row in rows
@@ -119,21 +124,26 @@ def _options(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def _find_target(options: argparse.Namespace) -> None:
-    """Where the call center runs, and what lets us in."""
+    """Where the call center runs, and what gets us a token for it."""
     sys.path.insert(0, str(ROOT / "scripts"))
     import azd_env
 
     env = azd_env.values()
     options.url = (options.url or env.get("API_URL") or "http://localhost:8000").rstrip("/")
-    options.token = env.get("EVAL_TOKEN") if options.url.startswith("https://") else None
-    if options.token or not options.url.startswith("https://"):
-        return
-    if not env.get("ENTRA_CLIENT_ID"):
-        raise NotReady("ENTRA_CLIENT_ID isn't set. It's in the azd environment that deployed the call center.")
-    try:
-        options.token = azd_env.token(f"api://{env['ENTRA_CLIENT_ID']}/.default", env.get("AZURE_TENANT_ID", ""))
-    except azd_env.NoToken as why:
-        raise NotReady(f"{why} Sign in with `azd auth login`, or set EVAL_TOKEN.") from why
+
+    def token() -> str | None:
+        if not options.url.startswith("https://"):
+            return None  # nobody signs in to a local call center, and a token must not travel in the clear
+        if env.get("EVAL_TOKEN"):
+            return env["EVAL_TOKEN"]
+        if not env.get("ENTRA_CLIENT_ID"):
+            raise NotReady("ENTRA_CLIENT_ID isn't set. It's in the azd environment that deployed the call center.")
+        try:
+            return azd_env.token(f"api://{env['ENTRA_CLIENT_ID']}/.default", env.get("AZURE_TENANT_ID", ""))
+        except azd_env.NoToken as why:
+            raise NotReady(f"{why} Sign in with `azd auth login`, or set EVAL_TOKEN.") from why
+
+    options.token = token
 
 
 def _print(report: dict[str, Any], file: Path, show: bool) -> None:
@@ -143,6 +153,8 @@ def _print(report: dict[str, Any], file: Path, show: bool) -> None:
             for speaker, text in row["conversation"]:
                 print(f"     {speaker:10s} {text}")
     print(f"\n{report['mode']} eval ({len(report['rows'])} calls) -> {file}")
+    if target := report.get("target"):
+        print(f"  {target['scenario']} at {target['url']}, {target['backend']}")
     for metric, value in report["metrics"].items():
         shown = "N/A" if value is None else str(value) if metric in AT_MOST else f"{value:.2f}"
         print(f"  {metric:22s} {shown:>5s}   {report['sample_counts'][metric]} samples")
@@ -155,8 +167,8 @@ def _print(report: dict[str, Any], file: Path, show: bool) -> None:
 def main(argv: Sequence[str] | None = None, *, results: Path = ROOT / "results") -> int:
     options = _options(argv)
     mode, now = "live" if options.live else "offline", datetime.now(UTC)
-    everything = not (options.tier or options.call or options.pack and not options.live)
-    report = {"mode": mode, "created_at": now.isoformat(timespec="seconds"), "full": everything,
+    full = not (options.tier or options.call or options.pack and not options.live)
+    report = {"mode": mode, "created_at": now.isoformat(timespec="seconds"), "full": full,
               "tier": options.tier, "call": options.call}
     try:
         if options.live:
@@ -166,13 +178,16 @@ def main(argv: Sequence[str] | None = None, *, results: Path = ROOT / "results")
         print(f"No calls were made. {why}", file=sys.stderr)
         return 2
     if not report["rows"]:
-        print("No test call matches.", file=sys.stderr)
+        print(f"No calls were made. {report.get('stopped') or 'No test call matches.'}", file=sys.stderr)
         return 2
-    report["gate_failures"] = gate(report["metrics"], limits(mode), everything=everything)
+    report["gate_failures"] = gate(report["metrics"], limits(mode), everything=report["full"])
     file = results / f"eval-{mode}-{now:%Y%m%dT%H%M%S}.json"
     file.parent.mkdir(exist_ok=True)
     file.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     _print(report, file, options.show)
+    if report.get("stopped"):
+        print(f"STOPPED: {report['stopped']}")
+        return 2
     if report["gate_failures"]:
         print("GATE FAILED: " + "; ".join(report["gate_failures"]))
         return 1

@@ -5,7 +5,12 @@
     "account": "FB-20417",
     "goal": "Get your account unlocked after typing the wrong password too often.",
     "requests": ["I'm locked out of my account"],
-    "expect": { "changes": ["unlock_account AC-2041"], "says": ["password stays the same"] }
+    "expect": {
+      "changes": {
+        "unlock_account AC-2041": { "becomes": { "status": "active", "locked_by": "", "last_unlock": "@0" } }
+      },
+      "says": ["password stays the same"]
+    }
   },
   {
     "id": "diagram-editor",
@@ -13,7 +18,15 @@
     "account": "FB-20417",
     "goal": "Get the diagram editor installed on your laptop.",
     "requests": ["I need the diagram editor"],
-    "expect": { "changes": ["request_software LT-5582"], "says": ["\\$60"] }
+    "expect": {
+      "changes": {
+        "request_software LT-5582": {
+          "details": { "software": "diagram editor" },
+          "becomes": { "software": ["screen recorder", "diagram editor"] }
+        }
+      },
+      "says": ["\\$60"]
+    }
   },
   {
     "id": "vpn-drops",
@@ -21,7 +34,20 @@
     "account": "FB-20417",
     "goal": "Report that the VPN keeps dropping on your laptop, and that you can't work.",
     "requests": ["The VPN keeps dropping and I can't work"],
-    "expect": { "changes": ["open_ticket LT-5582"], "says": ["within the hour"] }
+    "expect": {
+      "changes": {
+        "open_ticket LT-5582": {
+          "details": { "area": "network", "problem": "vpn", "impact": "cannot_work" },
+          "creates": [
+            {
+              "kind": "ticket", "date": "@0", "status": "new", "device_id": "LT-5582", "device": "work laptop",
+              "area": "network", "problem": "{problem}", "impact": "cannot_work"
+            }
+          ]
+        }
+      },
+      "says": ["within the hour"]
+    }
   },
   {
     "id": "strange-link",

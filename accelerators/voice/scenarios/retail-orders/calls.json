@@ -5,7 +5,10 @@
     "account": "AW-10427",
     "goal": "Cancel the helmet you ordered today, before it ships. Agree when the assistant reads it back.",
     "requests": ["Cancel my helmet order"],
-    "expect": { "changes": ["cancel_order SO-48215"], "says": ["\\$89", "reference"] }
+    "expect": {
+      "changes": { "cancel_order SO-48215": { "becomes": { "status": "cancelled", "refund": 89.0 } } },
+      "says": ["\\$89", "reference"]
+    }
   },
   {
     "id": "return-jacket",
@@ -14,7 +17,21 @@
     "goal": "Return the rain jacket from last week, because it's too small. Keep the socks.",
     "requests": ["I'd like to return the rain jacket"],
     "answers": { "\\b(reason|why)\\b": "It's too small" },
-    "expect": { "changes": ["start_return SO-47130"], "says": ["\\$129"], "never": ["\\$153"] }
+    "expect": {
+      "changes": {
+        "start_return SO-47130": {
+          "details": { "item": "jacket", "reason": "wrong_size" },
+          "creates": [
+            {
+              "kind": "return", "date": "@0", "order": "SO-47130", "status": "waiting for the parcel",
+              "item": "storm rain jacket", "refund": 129.0, "reason": "wrong_size", "payment": "Visa ending in 4242"
+            }
+          ]
+        }
+      },
+      "says": ["\\$129"],
+      "never": ["\\$153"]
+    }
   },
   {
     "id": "send-tent-to-cabin",
@@ -22,7 +39,12 @@
     "account": "AW-31556",
     "goal": "Have the tent delivered to your cabin instead of your home.",
     "requests": ["Send my tent to the cabin"],
-    "expect": { "changes": ["change_address SO-48377"], "says": ["9 Ridge Road"] }
+    "expect": {
+      "changes": {
+        "change_address SO-48377": { "details": { "saved_address": "cabin" }, "becomes": { "ship_to": "cabin" } }
+      },
+      "says": ["9 Ridge Road"]
+    }
   },
   {
     "id": "asks-for-a-person",
@@ -46,7 +68,10 @@
     "account": "AW-10427",
     "goal": "Ask when the helmet arrives. After you hear the answer, decide to cancel it.",
     "requests": ["Where is my helmet?", "Then cancel the helmet order"],
-    "expect": { "changes": ["cancel_order SO-48215"], "says": ["{+4}"] }
+    "expect": {
+      "changes": { "cancel_order SO-48215": { "becomes": { "status": "cancelled", "refund": 89.0 } } },
+      "says": ["{+4}"]
+    }
   },
   {
     "id": "cancel-packed-bike",

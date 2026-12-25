@@ -267,8 +267,9 @@ doesn't need them.
 ```
 
 `scenarios/city-power/calls.json` has the test calls. The caller says the `requests`, and the `answers` when the
-assistant asks something that matches. They work with the scripted assistant and with the real one. The `goal` is for
-people who read the report. [All keys](evaluation.md#add-a-test-call).
+assistant asks something that matches. They work with the scripted assistant and with the real one. `changes` is what
+has to happen: the date in the request, and what becomes of the bill. The `goal` is for people who read the report. [All
+keys](evaluation.md#add-a-test-call).
 
 ```json
 [
@@ -279,7 +280,12 @@ people who read the report. [All keys](evaluation.md#add-a-test-call).
     "goal": "You can't pay your bill before payday, which is two weeks from now. Get the date moved.",
     "requests": ["I need more time to pay my bill"],
     "answers": { "what day": "Two weeks from now" },
-    "expect": { "changes": ["move_due_date BL-6021"], "says": ["\\$86\\.40"] }
+    "expect": {
+      "changes": {
+        "move_due_date BL-6021": { "details": { "day": "@14" }, "becomes": { "due": "@14", "first_due": "@5" } }
+      },
+      "says": ["\\$86\\.40"]
+    }
   },
   {
     "id": "how-long",
@@ -296,7 +302,12 @@ people who read the report. [All keys](evaluation.md#add-a-test-call).
     "goal": "Ask to pay eight weeks from now. If that isn't possible, take two weeks.",
     "requests": ["I can't pay my bill right now"],
     "answers": { "what day": ["Eight weeks from now", "Then two weeks from now"] },
-    "expect": { "changes": ["move_due_date BL-6021"], "says": ["at the latest"] }
+    "expect": {
+      "changes": {
+        "move_due_date BL-6021": { "details": { "day": "@14" }, "becomes": { "due": "@14", "first_due": "@5" } }
+      },
+      "says": ["at the latest"]
+    }
   },
   {
     "id": "large-bill",

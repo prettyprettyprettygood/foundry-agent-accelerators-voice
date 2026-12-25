@@ -27,6 +27,7 @@ import time
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
 from pathlib import Path
+from typing import Any
 
 import aiohttp
 
@@ -186,18 +187,28 @@ async def measure(url: str, api_pipe: Connection, voice_pipe: Connection, calls:
     return Step(calls, used / passed, delays, received / (calls * passed / FRAME_SECONDS))
 
 
+def first(pipe: Connection) -> Any:
+    try:
+        return pipe.recv()
+    except EOFError:
+        raise SystemExit("One of the two processes didn't start. Its own message is above.") from None
+
+
 def run(steps: list[int], seconds: float) -> list[Step]:
     processes, done = multiprocessing.get_context("spawn"), []
     (voice_pipe, voice_side), (api_pipe, api_side) = processes.Pipe(), processes.Pipe()
     with tempfile.TemporaryDirectory() as folder:
         started = [processes.Process(target=voice_agent, args=(voice_side, folder), daemon=True)]
         started[0].start()
+        voice_side.close()  # each side belongs to one process, so that its end is noticed here
         try:
-            voice_port, certificate = voice_pipe.recv()
-            started.append(processes.Process(target=api, args=(api_side, voice_port, certificate, max(steps)),
+            voice_port, certificate = first(voice_pipe)
+            # Twice as many as in a step, because the calls of the last one may still be ending
+            started.append(processes.Process(target=api, args=(api_side, voice_port, certificate, 2 * max(steps)),
                                              daemon=True))
             started[1].start()
-            url = f"http://127.0.0.1:{api_pipe.recv()}"
+            api_side.close()
+            url = f"http://127.0.0.1:{first(api_pipe)}"
             for calls in steps:
                 done.append(asyncio.run(measure(url, api_pipe, voice_pipe, calls, seconds)))
                 print(done[-1], flush=True)

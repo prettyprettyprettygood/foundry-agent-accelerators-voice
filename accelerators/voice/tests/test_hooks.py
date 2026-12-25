@@ -256,7 +256,8 @@ ENDPOINT = {"AZURE_AI_PROJECT_ENDPOINT": "https://ai-dev.services.ai.azure.com/a
 
 
 @pytest.mark.parametrize(("line", "holder"), [(TWILIO, "ava"), (TEAMS, "emma")])
-def test_a_new_assistant_does_not_leave_the_phone_line_with_the_old_one(foundry, line, holder):
+def test_a_new_assistant_does_not_leave_the_phone_line_with_the_old_one(monkeypatch, foundry, line, holder):
+    monkeypatch.setattr(voice_agent, "active_scenario", lambda: "retail-orders")
     with pytest.raises(SystemExit) as stopped:
         predeploy.keep_the_number({**ENDPOINT, **line})
     assert f"belongs to the agent {holder}, and azd can't give it to adventure-works-voice" in str(stopped.value)

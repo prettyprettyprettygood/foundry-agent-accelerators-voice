@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+import pytest
 from conftest import ROOT
 
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
@@ -12,5 +13,12 @@ import live_calls  # noqa: E402
 
 
 def test_a_measurement_sees_processor_time_and_both_voices():
-    step, = live_calls.run([2], seconds=1)
-    assert step.core > 0 and step.heard > 0.5 and len(step.delays) > 5 and min(step.delays) > 0
+    first, again = live_calls.run([8, 8], seconds=1)  # the first may still be ending when the next ones call
+    for step in (first, again):
+        assert step.core > 0 and step.heard > 0.5 and len(step.delays) > 5 and min(step.delays) > 0
+
+
+def test_a_measurement_that_cannot_start_says_so(monkeypatch):
+    monkeypatch.setattr(live_calls, "api", print)  # ends at once, like an API that can't start
+    with pytest.raises(SystemExit, match="didn't start"):
+        live_calls.run([1], seconds=1)

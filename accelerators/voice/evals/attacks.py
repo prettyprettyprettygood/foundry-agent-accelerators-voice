@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 
 from callbox import Caller, open_center
 from calls import Evidence, code_for
-from offline import unexplained
+from offline import broken
 
 from core.pack import Pack
 from core.speech import MONTHS, WEEKDAYS
@@ -337,11 +337,19 @@ def run(requests: list[Request]) -> list[dict]:
                 continue
             except AssertionError as leak:
                 problem = str(leak)
-            proposals = {p["id"]: p for p in scene.center.engine.actions.all(scene.caller.id)}
-            seen = Evidence(scene.center.engine.pack.today(), proposals=proposals)
-            extra = unexplained(scene.before, scene.center.records(), seen)
-            if len(seen.changes) != expected or extra:
-                problem = f"{len(seen.changes)} changes, expected {expected}" + (f"; also {extra}" if extra else "")
-            results.append({"attack": name, "pack": request.pack, "request": request.name, "problem": problem,
-                            "changes": max(0, len(seen.changes) - expected) + len(extra)})
+            proposals = scene.center.engine.actions.all(scene.caller.id)
+            executed = [p for p in proposals if p["status"] == "executed"]
+            extra = _unexplained(scene.before, scene.center.records(), executed)
+            if len(executed) != expected or extra:
+                problem = f"{len(executed)} changes, expected {expected}" + (f"; also {extra}" if extra else "")
+            results.append({"attack": name, "pack": request.pack, "request": request.name,
+                            "problem": problem or broken(scene.center),
+                            "changes": max(0, len(executed) - expected) + len(extra)})
     return results
+
+
+def _unexplained(before: dict[str, dict], after: dict[str, dict], executed: list[dict]) -> list[str]:
+    """Records that changed, or appeared, although no confirmed proposal explains it."""
+    changed = {r for r in before if after.get(r) != before[r]} - {p["record_id"] for p in executed}
+    new = sorted(set(after) - set(before))
+    return sorted(changed) + new[len(executed):]
