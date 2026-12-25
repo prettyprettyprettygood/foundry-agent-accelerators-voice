@@ -122,9 +122,9 @@ def _found(pattern: str, text: str, today: date) -> bool:
 
 
 def _handoff(expected: dict, seen: Evidence) -> list[str]:
-    """The caller reached the right people, or nobody when nobody was needed."""
+    """The caller reached the right people, or nobody when nobody was needed. An urgent need can change the queue."""
     wanted, queues = expected.get("handoff"), [d["queue"] for d in seen.details("handoff_requested")]
-    if wanted == "optional" or queues == ([wanted] if wanted else []):
+    if wanted == "optional" or queues[-1:] == ([wanted] if wanted else []):
         return []
     return [f"handed off to {', '.join(queues) or 'nobody'}, expected {wanted or 'nobody'}"]
 

@@ -48,31 +48,26 @@ class Handoffs:
 
     def request(self, call_id: str, reason: str, summary: str, actor: str, *, queue: str | None = None,
                 callback_number: str | None = None) -> dict:
-        """Queue a call for a person. Asking twice returns the same ticket.
+        """Queue a call for a person. A call has one ticket, so asking again adds to it.
 
         A phone caller who leaves a number to call back isn't waiting on the line for a transfer any more.
         """
-        call = self._calls.get(call_id)
-        number = (callback_number or "").strip()[:30] or None
-        waits = call["channel"] == BROWSER or bool(self.transfer_target) and not number
-        status = WAITING if waits and call["status"] == "active" else CALLBACK
-        existing = self.current(call)
-        if existing and number:
-            return self.change(existing["id"], lambda t: t.update(
-                callback_number=number, status=status if t["status"] == WAITING else t["status"]))
-        if existing:
-            return existing
-        reasons = self._pack.reasons
+        call, reasons = self._calls.get(call_id), self._pack.reasons
         reason = reason if reason in reasons else "caller_request"
         queue = reasons[reason].get("queue") or queue
-        queue = queue if queue in self._pack.queues else self._pack.default_queue
-        ticket = {
-            "id": f"T-{random_id(5).upper()}", "call_id": call_id, "channel": call["channel"], "queue": queue,
-            "status": status, "reason": reason, "priority": reasons[reason]["priority"],
-            "summary": summary.strip()[:600], "summary_by": actor, "callback_number": number, "created_at":
-            self._calls.now(), "due_at": self._calls.later(timedelta(minutes=self._pack.queues[queue]["slaMinutes"])),
-            "claimed_by": None, "claimed_at": None, "resolution": None, "resolved_at": None, "note": None,
-        }
+        queue = queue if queue in self._pack.queues else None
+        number = (callback_number or "").strip()[:30] or None
+        waits = call["channel"] == BROWSER or bool(self.transfer_target) and not number
+        asked = {"reason": reason, "priority": reasons[reason]["priority"], "queue": queue,
+                 "status": WAITING if waits and call["status"] == "active" else CALLBACK,
+                 "summary": summary.strip()[:600], "summary_by": actor, "callback_number": number}
+        existing = self.current(call)
+        if existing:
+            return self._add(existing, asked)
+        queue = queue or self._pack.default_queue
+        ticket = {**asked, "id": f"T-{random_id(5).upper()}", "call_id": call_id, "channel": call["channel"],
+                  "queue": queue, "created_at": self._calls.now(), "due_at": self._due(queue), "claimed_by": None,
+                  "claimed_at": None, "resolution": None, "resolved_at": None, "note": None}
         self._store.insert(self._partition, ticket["id"], ticket)
 
         def attach(c: dict) -> None:
@@ -85,6 +80,33 @@ class Handoffs:
         self._calls.log(call_id, actor, "handoff_requested", ticket=ticket["id"], reason=reason, queue=queue)
         self._announce(ticket)
         return ticket
+
+    def _add(self, ticket: dict, asked: dict) -> dict:
+        """They leave a number to call, or something more urgent comes up: "and my neck really hurts"."""
+        internal = self._pack.reasons[asked["reason"]].get("internal")
+        more_urgent = asked["priority"] < ticket["priority"] and not internal
+        if not more_urgent and not asked["callback_number"]:
+            return ticket
+
+        def add(t: dict) -> None:
+            if t["status"] != ACTIVE:
+                t["status"] = asked["status"]
+            t["callback_number"] = asked["callback_number"] or t["callback_number"]
+            if more_urgent:
+                queue = asked["queue"] or t["queue"]
+                t.update(reason=asked["reason"], priority=asked["priority"], queue=queue,
+                         due_at=min(t["due_at"], self._due(queue)), summary_by=asked["summary_by"],
+                         summary=f"{asked['summary']} Earlier: {t['summary']}"[:600])
+        ticket = self.change(ticket["id"], add)
+        if more_urgent:
+            self._calls.log(ticket["call_id"], asked["summary_by"], "handoff_requested", ticket=ticket["id"],
+                            reason=ticket["reason"], queue=ticket["queue"])
+        return ticket
+
+    def _due(self, queue: str) -> str:
+        """A deployment can remove a queue that still has requests in it."""
+        known = self._pack.queues.get(queue) or self._pack.queues[self._pack.default_queue]
+        return self._calls.later(timedelta(minutes=known["slaMinutes"]))
 
     def change(self, ticket_id: str, change: Callable[[dict], Any]) -> dict:
         self.get(ticket_id)

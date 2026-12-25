@@ -12,4 +12,4 @@ Kept to show that a draft is never quoted.
 
 ## FEE-1.1 Waiving a late fee
 
-During the pilot, every late fee is waived.
+During the pilot we waive a late fee as often as you need. In other words, every late fee is waived.

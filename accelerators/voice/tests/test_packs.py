@@ -383,7 +383,17 @@ def test_an_evening_call_is_about_the_callers_day(make_center):
     assert "silver hatchback today. Nobody" in caller.tool(
         "propose_action", **claim, details={**HAIL, "happened_on": "2026-06-15"})["read_back"]
     assert caller.tool("propose_action", **claim, details={**HAIL, "happened_on": "2026-06-16"})[
-        "say"] == "What day did it happen?"
+        "say"] == "It can't be in the future. What day did it happen?"
+
+
+@pytest.mark.parametrize("pack, question, draft", [
+    ("card-services", "Is every late fee waived during the pilot?", "pilot"),
+    ("insurance-claims", "Does a first accident raise the price after five years without a claim?", "five years"),
+])
+def test_a_draft_is_never_quoted(make_center, pack, question, draft):
+    loaded = make_center(pack).engine.pack
+    assert any(draft in path.read_text(encoding="utf-8") for path in (loaded.root / "knowledge").glob("*.md"))
+    assert draft not in repr([loaded.knowledge.passages(), loaded.knowledge.search(question)])
 
 
 @pytest.mark.parametrize("day, asked_again", [
@@ -391,4 +401,4 @@ def test_an_evening_call_is_about_the_callers_day(make_center):
 def test_a_day_that_cannot_be_right_is_asked_again(make_center, day, asked_again):
     loaded = make_center("insurance-claims").engine.pack
     question = loaded.check_details("open_claim", {**HAIL, "happened_on": day})
-    assert (question == "What day did it happen?") is asked_again
+    assert (question or "").endswith("What day did it happen?") is asked_again

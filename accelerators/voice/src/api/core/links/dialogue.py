@@ -61,7 +61,7 @@ class Dialogue:
         self._verified = self._waiting = False
         self._misses = 0
         self._request: Request | None = None
-        self._proposal, self._read_back, self._today = "", "", date.min
+        self._proposal, self._read_back, self._asked, self._today = "", "", "", date.min
         self._answer: Callable[[str], Awaitable[str]] | None = None  # who takes the caller's next answer
         self.over = False
 
@@ -82,6 +82,8 @@ class Dialogue:
             return f"{say} {await self._continue() if self._request else 'What can I do for you?'}"
         if event == "keypad" and note.get("attempts_left"):
             self._answer = self._take_account
+        elif event == "keypad" and status == "closed":
+            self._answer = self._take_offer
         elif event == "keypad":
             return await self._hand_off("verification_failed", "Couldn't be verified.")
         elif event == "proposal":
@@ -95,14 +97,15 @@ class Dialogue:
     def _intent(self, said: str) -> dict | None:
         return next((intent for pattern, intent in self._intents if pattern.search(said)), None)
 
-    def _detail(self, name: str, said: str) -> str | int | None:
+    def _detail(self, name: str, said: str, *, asked: bool = False) -> str | int | None:
         """One detail of an action, if the caller said it. demo.json maps values to patterns, or "said" to any words."""
         spec = self._pack.actions[self._request.intent["action"]]["params"][name]
         if spec.get("format") == "date":
             day = heard_date(said, self._today, past="latest" in spec)
             return day.isoformat() if day else None
         if spec["type"] == "integer":
-            return _count(said, spec.get("minimum", 0), spec.get("maximum", 10**6))
+            sensible = _count(said, spec.get("minimum", 0), spec.get("maximum", 10**6))
+            return _count(said, 0, 10**6) if asked and sensible is None else sensible
         values = (self._request.intent.get("details") or {}).get(name) or {}
         if values == "said":
             return said[-spec.get("maxLength", 200):]
@@ -189,6 +192,8 @@ class Dialogue:
         result = await self._tool("propose_action", action=request.intent["action"], record_id=request.record,
                                   details=request.details)
         if result["status"] == "details_needed":
+            params = self._pack.actions[request.intent["action"]]["params"]
+            self._asked = next(name for name, spec in params.items() if result["say"].endswith(spec["ask"]))
             self._answer = self._take_detail
         elif result["status"] == "needs_confirmation":
             self._proposal, self._read_back = result["proposal_id"], result["read_back"]
@@ -219,13 +224,14 @@ class Dialogue:
         return await self._continue()
 
     async def _take_detail(self, said: str) -> str:
-        request, params = self._request, self._pack.actions[self._request.intent["action"]]["params"]
-        missing = next(name for name in params if name not in request.details)
-        value, other = self._detail(missing, said), self._intent(said)
+        request, spec = self._request, self._pack.actions[self._request.intent["action"]]["params"][self._asked]
+        value, other = self._detail(self._asked, said, asked=True), self._intent(said)
         if value is None and other and other["id"] != request.intent["id"]:
             return await self._start(said)
-        if value is not None or _any_words(params[missing]):
-            request.details[missing] = said if value is None else value
+        if value is None and _any_words(spec):
+            value = said[:spec.get("maxLength", 200)]
+        if value is not None:
+            request.details[self._asked] = value
         return await self._propose()
 
     async def _take_decision(self, said: str) -> str:
@@ -248,7 +254,8 @@ class Dialogue:
     async def _take_offer(self, said: str) -> str:
         answer = classify(said, "connect me, get an associate")
         if answer == YES:
-            return await self._hand_off("policy_review", f"The caller said: \"{self._request.said}\""
+            return await self._hand_off("policy_review" if self._verified else "caller_request",
+                                        f"The caller said: \"{self._request.said}\""
                                         if self._request else "The assistant didn't understand the request.")
         return self._anything_else("No problem.") if answer == NO else await self._start(said)
 

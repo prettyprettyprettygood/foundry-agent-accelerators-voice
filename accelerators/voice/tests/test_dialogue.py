@@ -77,6 +77,27 @@ async def test_only_what_describes_the_record_is_passed_on():
     assert returned == {"item": "wool socks", "reason": "changed_mind"}
 
 
+async def test_an_answer_that_cannot_be_is_asked_again_with_the_reason():
+    chat = Chat("insurance-claims", "CI-52863")
+    question = "How many days will you need a car?"
+    assert (await chat.verified("I need a rental car for my claim.")).endswith(question)
+    assert await chat.say("45 days, please.") == f"It can be from 1 to 30. {question}"
+    assert "rental car for 5 days" in await chat.say("Five days, then.")
+
+
+async def test_a_day_taken_from_the_first_sentence_is_corrected():
+    chat = Chat("insurance-claims", "CI-30418")
+    answer = await chat.verified("Hail dented my car last night. Can someone look at it?")
+    assert answer.endswith("It can't be in the past. Which day would you like to come in?")
+    assert "Thursday, June 18" in await chat.say("Thursday.")
+
+
+async def test_a_long_story_is_cut_to_what_fits():
+    chat = Chat("it-service-desk", "FB-20417")
+    await chat.verified("I need new software.")
+    assert "not in our catalog" in await chat.say("Visio, " + "because I draw a lot of plans, " * 5)
+
+
 async def test_an_address_is_asked_for_not_made_up():
     chat = Chat("retail-orders", "AW-31556")
     assert "saved addresses" in await chat.verified("Change the address for my tent order.")
@@ -127,6 +148,15 @@ async def test_a_person_is_offered_not_forced():
     assert "request_handoff" not in chat.tools
     await chat.say("Yes, please.")
     assert chat.caller.doc["handoff"]["queue"] == "orders"
+
+
+async def test_a_caller_who_closes_the_keypad_can_still_ask_questions():
+    chat = Chat("retail-orders", "AW-10427")
+    await chat.say("Cancel my helmet order.", chat.account)
+    chat.center.engine.identity.cancel(chat.caller.id)
+    await chat.assistant.told({"event": "keypad", "status": "closed", "say": "No problem."})
+    assert "30 days" in await chat.say("How long can I return things?")
+    assert "request_handoff" not in chat.tools
 
 
 async def test_not_being_understood_twice_leads_to_a_person():

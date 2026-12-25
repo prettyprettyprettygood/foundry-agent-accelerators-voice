@@ -201,6 +201,17 @@ async def test_a_yes_counts_only_after_the_question_was_heard():
             assert on.witness.agreement("P1", question, timeout=0).verdict == verdict
 
 
+async def test_a_no_that_was_said_out_loud_is_a_no():
+    question = "Order 4 8 2 1 5, the helmet. I'll cancel it and refund 89 dollars. Should I go ahead?"
+    async with stage() as on:
+        on.witness.ask("P1")
+        await on.speaks("r1", "a1", question, seconds=6)
+        on.time.now += 7
+        await on.hears("c1", "No, leave it as it is.")
+        answer = on.witness.agreement("P1", question, timeout=0)
+        assert (answer.verdict, answer.caller_said) == ("no", "No, leave it as it is.")
+
+
 async def test_noise_leaves_no_line_and_is_not_a_turn():
     async with stage() as on:
         await on.hears("c1", "  ")

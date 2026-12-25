@@ -17,6 +17,8 @@ from core.links import LinkError
 from core.links.simulator import Simulator
 from core.relay import Patience
 
+DOT = "\u2022"
+
 
 async def waiting_ticket(center) -> dict:
     return next(t for t in await center.ask(KIM, "GET", "/api/desk/queue") if t["status"] == "waiting")
@@ -69,6 +71,20 @@ async def test_a_wrong_code_can_be_corrected_and_never_shows_up():
         await caller.hears()
         everything = json.dumps([caller.seen, await center.ask(SAM, "GET", f"/api/supervisor/calls/{call['id']}")])
         assert "593017" not in everything and "482915" not in everything
+
+
+async def test_long_numbers_are_hidden_from_everybody_unless_we_gave_them_out():
+    async with running() as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.send("text", text="My order is SO-7339124 and my card is 4111 1111 1111 1111.")
+        hidden = (await caller.until("caption", speaker="caller", final=True))["text"]
+        assert hidden == "My order is SO-" + DOT * 7 + " and my card is " + DOT * 16 + "."
+        center.engine.calls.log(call["id"], "ai", "records_read", records=["SO-7339124"])
+        await caller.until("behind", event__event="records_read")
+        await caller.send("text", text="My order is SO-7339124.")
+        assert (await caller.until("caption", speaker="caller", final=True))["text"] == "My order is SO-7339124."
 
 
 async def test_the_buttons_on_the_card_agree_and_decline():

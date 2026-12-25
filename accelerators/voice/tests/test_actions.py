@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from core.errors import DeskError
+from core.errors import DeskError, Refusal
 
 
 def cancel(caller, record="48215"):
@@ -199,6 +199,18 @@ def test_the_caller_can_confirm_on_screen(center):
     cancel(caller)
     assert center.engine.actions.confirm_on_screen(caller.id, "P1")["status"] == "done"
     assert caller.proposal()["evidence"] == {"method": "on-screen button"}
+
+
+def test_the_button_on_an_old_card_does_nothing(center):
+    caller = center.verified_call()
+    cancel(caller)
+    center.engine.actions.decline(caller.id, "P1", {"method": "on-screen button"})
+    cancel(caller)
+    center.clock.tick(minutes=6)
+    for old in ("P1", "P2"):
+        with pytest.raises(Refusal):
+            center.engine.actions.confirm_on_screen(caller.id, old)
+    assert caller.record("48215")["status"] == "processing"
 
 
 @pytest.mark.parametrize("change, reason", [

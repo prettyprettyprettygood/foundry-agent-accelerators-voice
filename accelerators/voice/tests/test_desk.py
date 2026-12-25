@@ -271,10 +271,42 @@ def test_live_callers_come_before_callbacks_and_urgent_before_routine(center):
     assert [t["call_id"] for t in center.desk.queue()] == [urgent.id, routine.id, first.id]
 
 
+def test_something_urgent_moves_a_caller_who_waits_already_to_the_front(make_center):
+    center = make_center("insurance-claims")
+    before, caller = center.browser_call(), center.browser_call()
+    before.tool("request_handoff", reason="caller_request", summary="A question.")
+    waiting = caller.tool("request_handoff", reason="policy_review", summary="Wants a person.")
+    center.clock.tick(minutes=1)
+    urgent = caller.tool("request_handoff", reason="injury", summary="Neck pain after the crash.")
+    assert urgent["ticket"] == waiting["ticket"] and "call 911 first" in urgent["say"]
+    first, _ = center.desk.queue()
+    assert (first["call_id"], first["queue"], first["reason"], first["due_at"]) == (
+        caller.id, "injury", "injury", "2026-06-15T12:02:00.000+00:00")
+    assert first["summary"] == "Neck pain after the crash. Earlier: Wants a person."
+    assert caller.doc["handoff"]["queue"] == "injury" and caller.audit().count("handoff_requested") == 2
+
+    caller.tool("request_handoff", reason="caller_request", summary="Is anyone there?")
+    assert center.desk.take_over(caller.id, SAM)["reason"] == "injury"
+
+
+def test_an_urgent_request_keeps_an_earlier_deadline_and_survives_a_removed_queue(center):
+    caller = center.browser_call()
+    caller.tool("request_handoff", reason="caller_request", summary="A question.")
+    [ticket] = center.desk.queue()
+    center.clock.tick(minutes=30)
+    center.engine.pack.meta["queues"] = {"other": {"label": "Everything", "slaMinutes": 1}}
+    center.engine.pack.meta["defaultQueue"] = "other"
+    caller.tool("request_handoff", reason="technical_problem", summary="Nothing works.")
+    [raised] = center.desk.queue()
+    assert (raised["priority"], raised["due_at"]) == (1, ticket["due_at"])
+
+
 def test_a_supervisor_can_step_into_a_live_call(center):
     caller = center.browser_call()
     ticket = center.desk.take_over(caller.id, SAM)
     assert ticket["status"] == "active" and ticket["reason"] == "supervisor"
+    waiting, _ = handed_off(center)
+    assert center.desk.take_over(waiting.id, SAM)["reason"] == "policy_review"
     fails(409, center.desk.take_over, center.phone_call().id, SAM)
 
 

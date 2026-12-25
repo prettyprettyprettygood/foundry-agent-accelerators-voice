@@ -24,6 +24,10 @@ asked for, what was decided, and who agreed.
 The API deletes what is past its date once an hour, for as long as it runs. Codes are stored only as salted hashes, and
 the call reference that the assistant uses only as a hash.
 
+Callers sometimes say a code or a card number out loud. The voice agent hears it, but the API doesn't write it down: in
+calls, tickets, captions and the audit trail, numbers with six digits or more are dots, unless they belong to the
+caller's account, like the number of an order. What associates type isn't changed.
+
 Everyone with data access to the storage account in Azure can read all of it, whatever their role in the app.
 
 ### Traces

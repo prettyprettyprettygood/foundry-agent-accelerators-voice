@@ -14,13 +14,14 @@ import jsonschema
 
 from .engine import OUTCOMES, Engine
 from .errors import Refusal
-from .pack import Pack
-from .speech import listed
+from .pack import Pack, bounds
+from .speech import listed, mask_numbers
 
 log = logging.getLogger("voice.tools")
 
 _REFERENCE = {"type": "string", "description": "The reference for this call."}
 _HIDDEN = ("call_ref", "code")  # never published, logged or shown
+_FORMATS = jsonschema.Draft202012Validator.FORMAT_CHECKER
 
 
 def _tool(name: str, description: str, properties: dict, required: tuple[str, ...] = (), *,
@@ -35,8 +36,8 @@ def _details(pack: Pack) -> dict[str, Any]:
     merged: dict[str, dict] = {}
     for action, spec in pack.actions.items():
         for param, rule in spec.get("params", {}).items():
-            shape = {k: v for k, v in rule.items() if k in ("type", "enum", "format")}
-            known = merged.setdefault(param, {**shape, "description": ""})
+            shape = {k: v for k, v in rule.items() if k in ("type", "enum", "format", "maxLength")}
+            known = merged.setdefault(param, {**shape, "description": bounds(rule)})
             known["description"] = f"{known['description']} For {action}: {rule['description']}".strip()
     return {"type": "object", "properties": merged, "additionalProperties": False,
             "description": "Only what this action needs."}
@@ -89,7 +90,8 @@ class Toolbox:
     def __init__(self, engine: Engine):
         self._engine = engine
         self.tools = catalog(engine.pack)
-        self._checks = {t["name"]: jsonschema.Draft202012Validator(t["input_schema"]) for t in self.tools}
+        self._checks = {t["name"]: jsonschema.Draft202012Validator(t["input_schema"], format_checker=_FORMATS)
+                        for t in self.tools}
 
     def call(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         """Run one tool. Being turned down is a normal result that the assistant can talk about, never an exception."""
@@ -108,12 +110,14 @@ class Toolbox:
         return result
 
     def _check(self, name: str, arguments: dict[str, Any]) -> None:
+        """What the model got wrong, it can put right by itself. What only the caller can change is a question."""
         if name not in self._checks:
             raise Refusal("unknown_tool", "Let me try that another way.", "Use one of the tools you were given.")
         problem = next(iter(self._checks[name].iter_errors(arguments)), None)
         if problem:
             where = ".".join(map(str, problem.path)) or name
-            raise Refusal("invalid_arguments", "One moment.", f"Fix {where} and call it again: {problem.message[:200]}")
+            why = mask_numbers(problem.message)[-200:]
+            raise Refusal("invalid_arguments", "One moment.", f"Fix {where} and call it again: {why}")
 
     def _report(self, name: str, arguments: dict[str, Any], result: dict[str, Any], milliseconds: float) -> None:
         calls = self._engine.calls
@@ -122,5 +126,11 @@ class Toolbox:
             calls.log(call["id"], "system", f"tool_{result['status']}", tool=name, code=result.get("code"))
         calls.publish({"type": "tool", "call_id": call["id"] if call else None, "tool": name,
                        "status": result["status"], "milliseconds": milliseconds,
-                       "arguments": {k: v for k, v in arguments.items() if k not in _HIDDEN},
+                       "arguments": self._masked(call, {k: v for k, v in arguments.items() if k not in _HIDDEN}),
                        "result": {k: v for k, v in result.items() if k not in _HIDDEN}})
+
+    def _masked(self, call: dict | None, given: Any) -> Any:
+        if isinstance(given, dict):
+            return {name: self._masked(call, value) for name, value in given.items()}
+        shown = self._engine.actions.masked(call, str(given))
+        return given if shown == str(given) else shown

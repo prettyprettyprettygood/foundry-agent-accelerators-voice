@@ -19,7 +19,7 @@ from .pack import AUTONOMOUS, Pack
 from .records import Records
 from .replies import NO, YES
 from .settings import Settings
-from .speech import spell
+from .speech import digits, mask_numbers, spell
 from .store import ConflictError, Store, update
 
 PROPOSAL_TTL = timedelta(minutes=5)
@@ -161,8 +161,8 @@ class Actions:
         witness = self._calls.witness(call["id"])
         answer = witness.agreement(proposal["id"], proposal["read_back"], TRANSCRIPT_WAIT_SECONDS) \
             if witness else Agreement("unclear")
-        evidence = {"method": "spoken", "assistant_said": _short(answer.assistant_said),
-                    "caller_said": _short(answer.caller_said)}
+        said, heard = (text and self.masked(call, text)[:400] for text in (answer.assistant_said, answer.caller_said))
+        evidence = {"method": "spoken", "assistant_said": said, "caller_said": heard}
         if answer.verdict == YES:
             return self.execute(call, proposal, ASSISTANT, evidence)
         if answer.verdict == NO:
@@ -282,6 +282,14 @@ class Actions:
                 "say": f"{sentence} Your reference is {spell(code[:4])}, {spell(code[4:])}.",
                 "next": "Tell the caller, then ask if there's anything else."}
 
+    def masked(self, call: dict | None, text: str) -> str:
+        """Callers say codes and card numbers out loud, and the model repeats them. Only numbers that we know stay."""
+        if call is None or mask_numbers(text) == text:
+            return mask_numbers(text)
+        records = self._records.all(call["account"]) if call["account"] else ()
+        ours = [call["account"], *(r["id"] for r in records), *(p.get("reference") for p in self.all(call["id"]))]
+        return mask_numbers(text, [digits(number) for number in ours if number])
+
     # ---- proposal documents ----------------------------------------------------------------------------------------
 
     def all(self, call_id: str) -> list[dict]:
@@ -335,7 +343,3 @@ def _closed(status: str) -> Refusal:
                        "Ask what they'd like to do instead. If they want this after all, call propose_action again.")
     return Refusal(f"proposal_{status}", "Let me check that again.",
                    "Call propose_action again if the caller still wants this.")
-
-
-def _short(text: str | None) -> str | None:
-    return text[:400] if text else None

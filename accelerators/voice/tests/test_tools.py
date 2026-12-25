@@ -3,6 +3,8 @@
 import jsonschema
 import pytest
 
+DOT = "\u2022"
+
 
 def test_every_tool_is_strict_and_describes_when_to_use_it(center):
     for tool in center.tools.tools:
@@ -24,6 +26,29 @@ def test_arguments_outside_the_schema_are_refused(center, name, arguments):
     assert (result["status"], result["code"]) == ("refused", "invalid_arguments")
 
 
+@pytest.mark.parametrize("pack, action, details, problem", [
+    ("insurance-claims", "open_claim", {"happened_on": "last Thursday"}, "Fix details.happened_on"),
+    ("insurance-claims", "open_claim", {"happened_on": "last Thursday"}, "is not a 'date'"),
+    ("it-service-desk", "request_software", {"software": "Visio, code 733912, " * 20}, "is too long"),
+])
+def test_the_model_hears_what_it_got_wrong_and_the_caller_does_not(make_center, pack, action, details, problem):
+    center = make_center(pack)
+    account = center.engine.pack.seed()[0][0]
+    result = center.verified_call(account["id"], account["code"]).tool(
+        "propose_action", action=action, record_id="1", details=details)
+    assert (result["code"], result["say"]) == ("invalid_arguments", "One moment.")
+    assert problem in result["next"] and "733912" not in result["next"]
+
+
+def test_a_limit_is_explained_to_the_caller_and_to_the_model(make_center):
+    center = make_center("insurance-claims")
+    asked = center.verified_call("CI-52863", "640172").tool(
+        "propose_action", action="arrange_rental", record_id="CL-70102", details={"days": 45})
+    assert asked["say"] == "It can be from 1 to 30. How many days will you need a car?"
+    published = next(tool for tool in center.tools.tools if tool["name"] == "propose_action")["input_schema"]
+    assert "It can be from 1 to 30." in published["properties"]["details"]["properties"]["days"]["description"]
+
+
 def test_unknown_tools_are_refused(center):
     assert center.tools.call("delete_account", {})["code"] == "unknown_tool"
 
@@ -41,6 +66,43 @@ def test_the_call_reference_is_never_published(center):
     caller = center.verified_call()
     caller.tool("lookup_records")
     assert center.of_type("tool") and caller.ref not in repr(center.events)
+
+
+def test_a_number_that_a_caller_should_not_have_said_is_kept_nowhere(center):
+    """The code never reaches the model from the keypad. When a caller says it out loud, it does."""
+    caller = center.verified_call()
+    cancel = caller.tool("propose_action", action="cancel_order", record_id="48215")
+    caller.agrees_to(cancel, "No, my code is 7 3 3 9 1 2.")
+    caller.tool("search_policy", question="Is 733912 a good code?")
+    caller.tool("lookup_records", record_id="733912")
+    caller.tool("propose_action", action="cancel_order", record_id="48215", details={"code": 733912})
+    caller.tool("request_handoff", reason="caller_request", summary="The code 733912 doesn't work.")
+    caller.tool("wrap_up", outcome="not_resolved", summary="The code 733912 doesn't work.")
+    assert center.desk.queue()[0]["summary"] == caller.doc["summary"] == f"The code {DOT * 6} doesn't work."
+    stored = repr([*center.store._rows.values(), center.events])
+    assert "733912" not in stored and "7 3 3 9 1 2" not in stored
+
+
+def test_the_numbers_of_the_caller_stay_readable(center, monkeypatch):
+    caller = center.verified_call()
+    done = caller.agrees_to(caller.tool("propose_action", action="cancel_order", record_id="48215"))
+    order = {**caller.record("47130"), "id": "SO-7339124"}
+    monkeypatch.setattr(center.engine.records, "all", lambda account: [order])
+    known = f"Order SO-7339124 for AW-10427, reference {done['reference']}."
+    caller.tool("request_handoff", reason="caller_request", summary=f"{known} Card 4111 1111 1111 1111.")
+    assert center.desk.queue()[0]["summary"] == f"{known} Card {DOT * 16}."
+
+
+def test_new_tickets_do_not_hide_the_laptop(make_center, monkeypatch):
+    center = make_center("it-service-desk")
+    caller = center.verified_call("FB-48125", "628493")
+    mine = center.engine.records.all("FB-48125")
+    ticket = next(record for record in mine if record["id"] == "TB-1190")
+    new = [{**ticket, "id": f"TB-900{n}", "date": "2026-06-15"} for n in range(5)]
+    monkeypatch.setattr(center.engine.records, "all", lambda account: [*mine, *new])
+    found = caller.tool("lookup_records")
+    assert len(found["records"]) == 5 and {r["kind"] for r in mine} == {r["kind"] for r in found["records"]}
+    assert "3 more aren't listed" in found["next"]
 
 
 def test_phone_calls_are_refused_where_there_is_no_phone(make_center):

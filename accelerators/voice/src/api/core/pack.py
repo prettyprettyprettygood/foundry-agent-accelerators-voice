@@ -121,7 +121,10 @@ class Pack:
         return {label: record[key] for key, label in fields.items() if record.get(key) not in (None, "")}
 
     def check_details(self, action: str, details: dict) -> str | None:
-        """Validate an action's details. Returns the question to ask the caller, or None when they are complete."""
+        """Validate an action's details. Returns the question to ask the caller, or None when they are complete.
+
+        A value that can't be comes back with the reason. Otherwise the caller would hear the same question forever.
+        """
         params = self.actions[action].get("params", {})
         unknown = set(details) - set(params)
         if unknown:
@@ -131,11 +134,8 @@ class Pack:
                 if spec.get("required", True):
                     return spec["ask"]
                 continue
-            schema, today = {k: v for k, v in spec.items() if k in _CHECKS}, self.today().isoformat()
-            if not jsonschema.Draft202012Validator(schema, format_checker=_FORMATS).is_valid(details[name]):
-                return spec["ask"]
-            if spec.get("latest") and details[name] > today or spec.get("earliest") and details[name] < today:
-                return spec["ask"]
+            if not _fits(spec, details[name], self.today().isoformat()):
+                return f"{bounds(spec)} {spec['ask']}".strip()
         return None
 
     def spoken_details(self, action: str, details: dict) -> dict[str, str]:
@@ -148,6 +148,28 @@ class Pack:
         """Synthetic accounts and records. Their dates are relative; see records.py."""
         data = json.loads((self.root / "records.json").read_text(encoding="utf-8"))
         return data["accounts"], data["records"]
+
+
+def _fits(spec: dict, value: Any, today: str) -> bool:
+    schema = {k: v for k, v in spec.items() if k in _CHECKS}
+    if not jsonschema.Draft202012Validator(schema, format_checker=_FORMATS).is_valid(value):
+        return False
+    return not (spec.get("latest") and value > today or spec.get("earliest") and value < today)
+
+
+def bounds(spec: dict) -> str:
+    """What a detail can be, in words for the assistant to say, and for the model to read in the tool's description."""
+    if "minimum" in spec and "maximum" in spec:
+        return f"It can be from {spec['minimum']} to {spec['maximum']}."
+    if "minimum" in spec:
+        return f"It can't be less than {spec['minimum']}."
+    if "maximum" in spec:
+        return f"It can't be more than {spec['maximum']}."
+    if "earliest" in spec:
+        return "It can't be in the past."
+    if "latest" in spec:
+        return "It can't be in the future."
+    return f"It can have up to {spec['maxLength']} characters." if "maxLength" in spec else ""
 
 
 def scenarios_root() -> Path:

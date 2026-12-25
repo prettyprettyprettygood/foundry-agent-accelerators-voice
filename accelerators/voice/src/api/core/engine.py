@@ -6,7 +6,7 @@ name a different caller, skip verification or change a record the rules don't al
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,10 +18,11 @@ from .identity import Identity
 from .pack import Pack
 from .records import Records
 from .settings import Settings
-from .speech import listed
+from .speech import listed, mask_numbers
 from .store import Store
 
 OUTCOMES = ("resolved", "partly_resolved", "not_resolved")
+MOST_RECORDS = 5  # in one answer to the model
 
 
 class Engine:
@@ -89,7 +90,8 @@ class Engine:
         found = self.pack.knowledge.search(question)
         sections = [p["section"] for p in found]
         self.calls.edit(call["id"], lambda c: c.update(policy=sorted({*c["policy"], *sections})))
-        self.calls.log(call["id"], "ai", "policy_searched", question=question[:200], sections=sections)
+        self.calls.log(call["id"], "ai", "policy_searched", question=self.actions.masked(call, question)[:200],
+                       sections=sections)
         if not found:
             return {"status": "nothing_found", "say": "I don't have a policy that covers that.",
                     "next": "Search once more with other words. If that finds nothing either, say so and offer an "
@@ -103,21 +105,24 @@ class Engine:
         if record_id:
             found = self.records.find(call["account"], record_id)
             if found is None:
-                self.calls.log(call["id"], "ai", "record_not_found", record=str(record_id)[:40])
+                self.calls.log(call["id"], "ai", "record_not_found", record=mask_numbers(str(record_id))[:40])
                 raise Refusal("not_found", "I can't find that number on your account.",
                               "Ask for it again, or call lookup_records without record_id to list what's there.")
             chosen = [found]
         else:
-            chosen = sorted(everything, key=lambda r: str(r.get("date", "")), reverse=True)[:5]
+            chosen = _overview(everything)
         context = self.actions.context(everything)
         ids = [r["id"] for r in chosen]
         if len(ids) == 1:  # a list of everything doesn't say what the call is about
             self.calls.edit(call["id"], lambda c: c.update(records=sorted({*c["records"], *ids})))
         self.calls.log(call["id"], "ai", "records_read", records=ids)
+        more = 0 if record_id else len(everything) - len(chosen)
         return {"status": "ok", "today": context.today.isoformat(), "weekday": f"{context.today:%A}",
                 "records": [{"record_id": r["id"], "kind": r["kind"], "facts": self.pack.facts(r),
                              "summary": self.pack.rules.summarize(r, context)} for r in chosen],
-                "next": "Tell the caller only what they asked about. Say identifiers one character at a time."}
+                "next": "Tell the caller only what they asked about. Say identifiers one character at a time."
+                        + (f" {more} more aren't listed. If the caller means another one, ask for its number."
+                           if more else "")}
 
     def propose_action(self, call_ref: str, action: str, record_id: str, details: dict | None = None) -> dict:
         return self.actions.propose(self.identity.verified(call_ref), action, record_id, details)
@@ -127,8 +132,8 @@ class Engine:
 
     def request_handoff(self, call_ref: str, reason: str, summary: str, callback_number: str | None = None) -> dict:
         call = self.calls.resolve(call_ref)
-        ticket = self.hand_off(call["id"], reason, summary, "ai", callback_number)
-        result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons[ticket["reason"]].get("say")
+        ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai", callback_number)
+        result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
         first = f"{first} " if first else ""
         if call["channel"] == BROWSER:
             return {**result, "say": f"{first}{ON_THE_WAY}",
@@ -171,7 +176,16 @@ class Engine:
     def wrap_up(self, call_ref: str, outcome: str, summary: str) -> dict:
         call = self.calls.resolve(call_ref)
         outcome = outcome if outcome in OUTCOMES else "not_resolved"
-        self.calls.edit(call["id"], lambda c: c.update(outcome=outcome, summary=summary.strip()[:600]))
+        summary = self.actions.masked(call, summary).strip()[:600]
+        self.calls.edit(call["id"], lambda c: c.update(outcome=outcome, summary=summary))
         self.calls.log(call["id"], "ai", "wrapped_up", outcome=outcome)
         return {"status": "ok", "say": "Thanks for calling. Goodbye.",
                 "next": "Say goodbye and call end_conversation in the same response."}
+
+
+def _overview(records: Sequence[dict]) -> list[dict]:
+    """The newest of each kind, then the newest of the rest, so that new tickets don't hide the caller's laptop."""
+    newest = sorted(records, key=lambda r: str(r.get("date", "")), reverse=True)
+    first = {r["kind"]: r["id"] for r in reversed(newest)}
+    ranked = sorted(newest, key=lambda r: first[r["kind"]] != r["id"])
+    return [r for r in newest if r in ranked[:MOST_RECORDS]]

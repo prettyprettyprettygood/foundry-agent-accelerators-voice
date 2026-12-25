@@ -33,6 +33,7 @@ from .events import Hub, Subscription
 from .handoff import ACTIVE, CALLBACK, KEEP_TALKING, ON_THE_WAY, RESOLVED, WAITING
 from .line import RESTARTING, Line
 from .links import Backend, LinkError
+from .speech import digits
 
 log = logging.getLogger("voice.relay")
 
@@ -306,6 +307,8 @@ class CallRelay:
                     await self._catch_up()
                 case "activity" if event["event"] == "wrapped_up":
                     self._wrapped_up_at = self.metrics.turns
+                case "activity" if event["event"] == "records_read":  # their numbers aren't a secret on this call
+                    self.captions.references.update(map(digits, event["detail"]["records"]))
             if self._services.demo and event["type"] in ("tool", "activity"):
                 self._line.send("behind", event=event)  # what happened behind the conversation
 
