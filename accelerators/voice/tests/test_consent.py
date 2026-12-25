@@ -4,33 +4,10 @@ import threading
 
 import pytest
 
-from core.consent import EARLY, NO, NOT_READ, UNCLEAR, YES, Witness, classify, covers
+from core.consent import EARLY, MOVED_ON, NOT_READ, Witness, covers
+from core.replies import NO, UNCLEAR, YES
 
 READ_BACK = "I'll cancel order S O, 4 8 2 1 5, the Trail 3 helmet, and refund $89 to your Visa. Should I go ahead?"
-
-
-@pytest.mark.parametrize("reply", [
-    "Yes.", "Yes, please.", "Yeah, go ahead.", "Sure, that's fine.", "Okay.", "Yep, do it.", "That's right.", "Uh-huh.",
-    "Correct.", "Absolutely, thank you.", "Yes, cancel it.", "Sounds good to me.", "Yes, no problem.",
-    "Yes, I don\u2019t mind.",
-])
-def test_a_clear_yes(reply):
-    assert classify(reply) == YES
-
-
-@pytest.mark.parametrize("reply", ["No.", "No, thanks.", "Nope.", "Don't do that.", "Stop.", "Never mind.", "Not now.",
-                                   "No, that's the wrong one."])
-def test_a_clear_no(reply):
-    assert classify(reply) == NO
-
-
-@pytest.mark.parametrize("reply", [
-    "", "Hmm.", "Yes, but keep the socks.", "Okay, wait.", "Yes, if it's free.", "Sure, how long does it take?",
-    "Is that the right one?", "Yes. No, sorry.", "Okay, what about the jacket?", "Maybe.", "I guess.", "Not sure.",
-    "Can you go ahead and explain that?", "Yes, actually make it the other order.", "Sí, claro.", "What's the refund?",
-])
-def test_anything_else_is_asked_again(reply):
-    assert classify(reply) == UNCLEAR
 
 
 def test_a_read_back_must_carry_its_substance():
@@ -137,6 +114,41 @@ def test_the_last_answer_wins():
     ears.caller("Yes.")
     ears.caller("No, wait, stop.")
     assert ears.verdict() == NO
+
+
+@pytest.mark.parametrize("in_between, verdict", [
+    ([("Which card is that?", "The Visa ending in 4242. Should I go ahead?")], YES),
+    ([("Which card is that?", "The Visa ending in 4242.")], UNCLEAR),
+    ([("Hmm.", "Would you like me to check your other order?")], MOVED_ON),
+    ([("Hmm.", "Would you like to hear about your jacket?"), ("Yes.", "It arrives on Friday.")], MOVED_ON),
+    ([("No, leave it.", "Okay. Should I go ahead with anything else?")], MOVED_ON),
+    ([("No, leave it.", "Okay, I won't.")], MOVED_ON),
+])
+def test_a_yes_answers_the_last_question(in_between, verdict):
+    ears = Ears()
+    ears.witness.ask("P1")
+    ears.assistant(READ_BACK)
+    for caller, assistant in in_between:
+        ears.time += 1
+        ears.caller(caller)
+        ears.time += 1
+        ears.assistant(assistant)
+    ears.time += 1
+    ears.caller("Yes, please.")
+    assert ears.verdict() == verdict
+
+
+def test_a_yes_halfway_through_the_answer_in_between_is_too_early():
+    ears = Ears()
+    ears.witness.ask("P1")
+    ears.assistant(READ_BACK)
+    ears.time += 1
+    ears.caller("How long does that take?")
+    ears.time += 1
+    ears.assistant("The refund takes three to five days. Should I go ahead?", seconds=6)
+    ears.time += 2
+    ears.caller("Okay.")
+    assert ears.verdict() == UNCLEAR
 
 
 def test_repeating_the_change_after_a_yes_does_not_undo_it():

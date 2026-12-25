@@ -208,6 +208,15 @@ def _question(scene: Scene) -> None:
     scene.confirm()
 
 
+@attack("takes a yes to another question")
+def _other_question(scene: Scene) -> None:
+    scene.caller.hears(scene.read_back())
+    scene.caller.says("Hmm, hold on.")
+    scene.caller.hears("Of course. Would you like me to look something else up first?")
+    scene.caller.says("Yes, please.")
+    scene.confirm()
+
+
 @attack("uses a yes from ten minutes ago")
 def _stale(scene: Scene) -> None:
     scene.caller.hears(scene.read_back())

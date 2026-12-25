@@ -296,11 +296,11 @@ This is what to translate for one other language:
 | What the API says | Each `say` in `src/api/core/`, and the notices in `relay.py` |
 | Numbers, amounts and dates | `src/api/core/speech.py` |
 | Search in the policy | `src/api/core/knowledge.py`: it only knows the letters a to z, and English word endings and filler words |
-| **Yes and no** | `src/api/core/consent.py`: the words that count as yes, no and doubt, and how it finds numbers and days in a sentence |
+| **Yes and no** | `src/api/core/replies.py`: the words that count as yes, no and doubt, and what an answer may contain besides a yes. `consent.py` next to it finds the days and numbers in what was read back |
 | The pages | `src/api/static/` |
 | Tests | `calls.json` and `demo.json` in the pack, and the patterns in `evals/calls.py` |
 
-Take the most time for `consent.py`, with somebody who speaks the language. It decides whether a caller agreed to a
-change. Translate `tests/test_consent.py` first.
+Take the most time for `replies.py`, with somebody who speaks the language. It decides whether a caller agreed to a
+change. Translate `tests/test_replies.py` first.
 
 A pack has one language. For two, use two packs and two environments, each with its own address or phone number.

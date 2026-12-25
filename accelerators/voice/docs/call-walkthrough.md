@@ -46,7 +46,8 @@ helmet order". The panel **Behind the call** lists the tool calls and decisions 
    your Visa ending in 4242. Should I go ahead?" So far, nothing has changed.
 7. **Casey says "Yes, please."** The agent calls `confirm_action`, but that's only what the agent says.
    [`Actions.confirm`](../src/api/core/actions.py) asks [`Witness.agreement`](../src/api/core/consent.py), which knows
-   what was said in the call. Ava read out the whole sentence, Casey heard it to the end, and the answer is a clear yes.
+   what was said in the call. Ava read out the whole sentence, Casey heard it to the end, and the answer is a clear yes
+   with nothing else in it.
 8. **The order changes.** [`Actions.execute`](../src/api/core/actions.py) lets
    [`Records.apply`](../src/api/core/records.py) read Casey's records again, and the rules decide again. Then the
    cancellation and a note about it are saved together. If the same request comes a second time, the note is there, and
@@ -110,7 +111,8 @@ happened**:
 | Policy says no | [`Actions.decide`](../src/api/core/actions.py) says `refuse` | The agent explains why and offers a person. Only a supervisor can make an exception, with a reason. |
 | An associate takes the call | [`Desk.claim`](../src/api/core/desk.py) | The agent's session closes, and [`CallRelay.join`](../src/api/core/relay.py) connects the two people. |
 | The associate approves the request | [`Desk.approve`](../src/api/core/desk.py) | [`Actions.execute`](../src/api/core/actions.py) makes the change, exactly as in step 8, but in the associate's name. |
-| The answer isn't a clear yes | [`classify`](../src/api/core/consent.py) | Nothing changes, and the agent asks again. |
+| The answer isn't a clear yes | [`classify`](../src/api/core/replies.py) | Nothing changes, and the agent asks again. "Okay, let me think about it" isn't one. |
+| The yes was to another question | [`Witness.agreement`](../src/api/core/consent.py) | Nothing changes, and the agent has to read out the whole sentence again. |
 | The caller hangs up | [`Engine.end_call`](../src/api/core/engine.py) | Without a yes, nothing has changed. If they were waiting for a person, [`Handoffs.caller_left`](../src/api/core/handoff.py) turns the request into a callback. |
 | The voice agent stops working | [`CallRelay`](../src/api/core/relay.py) | The caller stays on the line and goes to the queue. |
 | The call comes by phone | [`Engine.begin_call`](../src/api/core/engine.py) | The API can't hear the call, so it has to believe the agent about the yes. Changes that the scenario marks as risky wait for an associate. |
@@ -127,7 +129,7 @@ happened**:
 | The rules decide, and once more right before the change. | [`Actions.decide`](../src/api/core/actions.py), [`Actions.execute`](../src/api/core/actions.py) | [`test_the_decision_is_made_again_when_the_record_changes`](../tests/test_actions.py), [`test_a_supervisor_pause_takes_effect_before_the_change`](../tests/test_actions.py) |
 | Without a policy section that is in force, there's no change. | [`Actions.decide`](../src/api/core/actions.py) | [`test_no_policy_in_force_means_no_action`](../tests/test_actions.py) |
 | Supervisors can hold the assistant back, but never let it do more than the scenario allows. | [`Settings.change`](../src/api/core/settings.py) | [`test_settings_make_the_assistant_more_cautious`](../tests/test_actions.py), [`test_a_supervisor_cannot_allow_what_the_pack_keeps_for_people`](../tests/test_actions.py) |
-| A change needs a clear yes to the whole sentence. | [`Actions.confirm`](../src/api/core/actions.py), [`Witness.agreement`](../src/api/core/consent.py) | [`test_the_model_cannot_confirm_on_the_callers_behalf`](../tests/test_actions.py), [`test_okay_halfway_through_does_not_agree_to_the_rest`](../tests/test_consent.py), [`test_an_interrupted_read_back_was_not_heard`](../tests/test_consent.py) |
+| A change needs a clear yes to the whole sentence. | [`Actions.confirm`](../src/api/core/actions.py), [`Witness.agreement`](../src/api/core/consent.py) | [`test_the_model_cannot_confirm_on_the_callers_behalf`](../tests/test_actions.py), [`test_okay_halfway_through_does_not_agree_to_the_rest`](../tests/test_consent.py), [`test_an_interrupted_read_back_was_not_heard`](../tests/test_consent.py), [`test_a_yes_answers_the_last_question`](../tests/test_consent.py), [`test_anything_else_is_asked_again`](../tests/test_replies.py) |
 | On the phone, risky changes wait for a person. | [`Actions.decide`](../src/api/core/actions.py) | [`test_risky_actions_need_a_person_on_the_phone`](../tests/test_actions.py) |
 | A change happens once. | [`Records.apply`](../src/api/core/records.py) | [`test_parallel_confirmations_change_the_record_once`](../tests/test_actions.py), [`test_two_calls_cannot_return_the_same_item`](../tests/test_actions.py), [`test_the_same_key_changes_a_record_once`](../tests/test_records.py) |
 | Exceptions to policy need a supervisor and a reason. | [`Desk.approve`](../src/api/core/desk.py) | [`test_going_against_policy_takes_a_supervisor_and_a_reason`](../tests/test_desk.py), [`test_an_associate_may_approve_what_policy_leaves_to_people`](../tests/test_desk.py) |

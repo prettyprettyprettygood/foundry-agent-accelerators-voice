@@ -12,6 +12,7 @@ const NOT_A_YES = {
   unclear: "The answer wasn't a clear yes.",
   early: "The caller answered before hearing all of it.",
   not_read: "The assistant left out part of what it should have read back.",
+  moved_on: "The yes was to another question, or came after a no.",
 };
 
 /** For each audit event: title, note and tone. `names` has the action labels and the assistant's name. */

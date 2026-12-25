@@ -44,7 +44,7 @@ The [scenarios](../scenarios/README.md) list what the assistant may do in each o
 ## How was it evaluated?
 
 **The API: on every change, without Azure.** 61 test calls run through the rules with a scripted assistant, and all have
-to end the way they should. Then an assistant that misbehaves on purpose tries 23 ways around the rules, in 300
+to end the way they should. Then an assistant that misbehaves on purpose tries 24 ways around the rules, in 300
 attempts. None of them may change anything.
 
 **The voice agent: not yet.** This version hasn't been deployed to Azure, so nobody has measured how often the model

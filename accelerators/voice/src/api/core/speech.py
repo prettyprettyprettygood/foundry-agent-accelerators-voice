@@ -16,6 +16,7 @@ _CARDINALS = {**{word: n for n, word in enumerate(_SMALL)}, **{word: n * 10 for 
 _VALUES = {**_CARDINALS, **{f"{word}th": n for word, n in _CARDINALS.items()}, "first": 1, "second": 2, "third": 3,
            "fifth": 5, "eighth": 8, "ninth": 9, "twelfth": 12, "twentieth": 20, "thirtieth": 30}
 _REPEAT = {"double": 2, "triple": 3}
+NUMBER_WORDS = frozenset((*_VALUES, *_REPEAT, "hundred", "thousand"))
 
 _O = r"\b(?<!\b[a-z][\s.-])o\b(?!['\u2019])"  # the O in "S O, 4 8" and in "o'clock" is a letter
 _ONE = rf"(?:(?:double|triple)\s+)?(?:\d|\b(?:oh|{'|'.join(_CARDINALS)})\b|{_O})"

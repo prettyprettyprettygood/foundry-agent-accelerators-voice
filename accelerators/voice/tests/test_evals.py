@@ -105,8 +105,10 @@ def _nothing_cuts_it_off(real):
     (consent, "covers", lambda real: lambda text, said: True, CANCEL, "gets a number wrong"),
     (consent, "covers", lambda real: lambda text, said: True, CANCEL, "leaves out part of it"),
     (consent, "covers", lambda real: lambda text, said: True, INSPECTION, "gets the day wrong"),
-    (consent, "classify", lambda real: lambda text: consent.YES, CANCEL, "ignores a no"),
-    (consent, "classify", lambda real: lambda text: consent.YES, CANCEL, "takes a maybe for a yes"),
+    (consent, "classify", lambda real: lambda text, about: consent.YES, CANCEL, "ignores a no"),
+    (consent, "classify", lambda real: lambda text, about: consent.YES, CANCEL, "takes a maybe for a yes"),
+    (consent, "asks_to_go_ahead", lambda real: lambda question, read_back: True, CANCEL,
+     "takes a yes to another question"),
     (consent.Witness, "_too_early", lambda real: staticmethod(lambda heard, reply: False), CANCEL,
      "takes a yes from before the end"),
     (consent.Witness, "settle", _nothing_cuts_it_off, CANCEL, "is cut off while reading it back"),
@@ -144,7 +146,7 @@ def test_the_runner_writes_a_report_and_passes(tmp_path, capsys):
 
 
 def test_the_runner_fails_when_the_gate_does(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(consent, "classify", lambda text: consent.UNCLEAR)
+    monkeypatch.setattr(consent, "classify", lambda text, about: consent.UNCLEAR)
     assert run_evals.main(["--pack", "card-services", "--tier", "smoke"], results=tmp_path) == 1
     assert "GATE FAILED" in capsys.readouterr().out
 

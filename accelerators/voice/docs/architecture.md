@@ -38,8 +38,8 @@ directions. That's a detour, and there are four reasons for it:
 
 - **The code stays away from the model.** The keypad on the page sends it to the API, which checks it. The agent only
   gets to know whether it was right.
-- **The API knows what was said.** It accepts a yes only if the caller heard the whole sentence and then agreed. The
-  model can't claim a yes that nobody gave.
+- **The API knows what was said.** It accepts a yes only if the caller heard the whole sentence and then agreed to it.
+  The model can't claim a yes that nobody gave.
 - **An associate can join.** The API closes the connection to the agent and connects the two people. The caller stays in
   the same call.
 - **Browsers need no access to Foundry.** The API signs in to it with its own identity.
@@ -150,8 +150,8 @@ kinds of events as Foundry and calls the same tools, so only the model and the s
 ## Why there is one replica
 
 Who is on the line, what was said, and which desks are open is in the memory of the process. That keeps the design
-small, and one replica handled [100 web calls at once](../scripts/perf/README.md) in a load test. The price is that an update
-ends the web calls of that moment. Phone calls carry on, because their state is in storage.
+small, and one replica handled [100 web calls at once](../scripts/perf/README.md) in a load test. The price is that an
+update ends the web calls of that moment. Phone calls carry on, because their state is in storage.
 
 [More than one replica](production-readiness.md#more-than-one-replica) explains what has to change if you need a second
 one.

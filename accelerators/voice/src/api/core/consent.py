@@ -5,7 +5,8 @@ A spoken yes counts only when all of this is true:
 1. the assistant said every part of the read-back, close to word for word and with every number and day right, and
    nothing cut it off
 2. the caller answered after hearing it, so an "okay" halfway through doesn't agree to a fee they haven't heard yet
-3. the answer is a clear yes: anything hedged, mixed or questioning is asked again
+3. the answer is a clear yes and nothing else: anything hedged, mixed or questioning is asked again
+4. it answers this request. After a no, or once the assistant has asked about something else, the read-back is due again
 
 A typed yes counts once the whole read-back was on the screen, because people read faster than they listen.
 Transcription can finish after the model has already asked to confirm, so the check waits briefly for it.
@@ -18,31 +19,16 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from itertools import dropwhile
 
+from .replies import NO, UNCLEAR, YES, asks_to_go_ahead, classify, terms
 from .speech import MONTHS, WEEKDAYS, numbers
 
-YES, NO, UNCLEAR, EARLY, NOT_READ = "yes", "no", "unclear", "early", "not_read"
+EARLY, NOT_READ, MOVED_ON = "early", "not_read", "moved_on"
 QUESTION_SECONDS = 1.5  # callers often answer while "Should I go ahead?" is still playing
 COVERAGE = 0.6          # share of the words in each part of the read-back that the assistant must have said
 
-_AGREE = re.compile(r"\b(yes|yeah|yep|yup|sure|correct|absolutely|definitely|confirm(ed)?|agreed|i agree|ok|okay|"
-                    r"please do|go ahead|do it|that'?s (right|fine)|that is (right|fine)|sounds good|that works|"
-                    r"of course|uh[- ]?huh)\b", re.I)
-_OBJECT = re.compile(r"\b(no(?! problem| worries)|nope|nah|don'?t(?! mind| know)|do not|never|stop|forget it|wrong|"
-                     r"incorrect|not (now|really|any ?more|today|yet))\b", re.I)
-_HEDGE = re.compile(r"\b(not|don'?t(?! mind)|but|actually|instead|unless|except|if|before|wait|hold on|hang on|"
-                    r"maybe)\b|\?|(^|[,.;]\s*)((and|so|then) )?(what|how|why|when|which|who|where)\b", re.I)
-_QUESTION = re.compile(r"[^.?!]*\?\s*$")
 _DAY = re.compile(rf"\b(?:(?:{'|'.join(MONTHS)})(?= \d)|{'|'.join(WEEKDAYS)}|today|tomorrow|yesterday)\b")
-
-
-def classify(text: str) -> str:
-    """Read a reply to "Should I go ahead?". English only: other languages come out as unclear, which is safe."""
-    text = text.replace("\u2019", "'").strip()
-    agreed, objected = bool(_AGREE.search(text)), bool(_OBJECT.search(text))
-    if agreed and not objected and not _HEDGE.search(text):
-        return YES
-    return NO if objected and not agreed else UNCLEAR
 
 
 def covers(read_back: str, said: str) -> bool:
@@ -57,8 +43,7 @@ def covers(read_back: str, said: str) -> bool:
         return False
     if not words.issuperset(_DAY.findall(read_back.lower())):
         return False
-    terms = _QUESTION.sub("", read_back).strip() or read_back
-    parts = [set(re.findall(r"[a-z]{4,}", part)) for part in re.split(r"[.,;:!]\s", terms.lower())]
+    parts = [set(re.findall(r"[a-z]{4,}", part)) for part in re.split(r"[.,;:!]\s", terms(read_back).lower())]
     return any(parts) and all(len(part & words) >= COVERAGE * len(part) for part in parts)
 
 
@@ -151,23 +136,43 @@ class Witness:
                 if not read:
                     return Agreement(NOT_READ)
                 # Saying it all again after the yes ("Sure, I'll cancel order ...") doesn't take the yes back.
-                heard = next((t for t in read if self._reply_to(t)), read[0])
-                reply = self._reply_to(heard)
-                if reply is None:
+                heard = next((t for t in read if self._replies_to(t)), read[0])
+                replies = self._replies_to(heard)
+                if not replies:
                     return Agreement(UNCLEAR, heard.text)
+                reply = replies[-1]  # only the last answer counts
                 if self._too_early(heard, reply):
                     return Agreement(EARLY, heard.text, reply.text)
                 if reply.text is not None:
-                    return Agreement(classify(reply.text), heard.text, reply.text)
+                    return Agreement(self._verdict(heard, replies, read_back), heard.text, reply.text)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return Agreement(UNCLEAR, heard.text)
                 self._changed.wait(remaining)
 
-    def _reply_to(self, heard: Turn) -> Turn | None:
-        """The last thing the caller said since then. Only the last answer counts."""
-        return next((t for t in reversed(self._caller) if t.started >= heard.started or t.typed
-                     and t.started >= (heard.settled or 0)), None)
+    def _replies_to(self, heard: Turn) -> list[Turn]:
+        """What the caller has said since then."""
+        return [t for t in self._caller if t.started >= heard.started or t.typed and t.started >= (heard.settled or 0)]
+
+    def _verdict(self, heard: Turn, replies: list[Turn], read_back: str) -> str:
+        *earlier, reply = replies
+        verdict = classify(reply.text, read_back)
+        if verdict != YES:
+            return verdict
+        if any(classify(t.text or "", read_back) == NO for t in earlier):
+            return MOVED_ON
+        return self._still_about_it(heard, reply, read_back)
+
+    def _still_about_it(self, heard: Turn, reply: Turn, read_back: str) -> str:
+        """A yes answers the last question. Was that still about this request, and had the assistant finished it?"""
+        said = [t for t in dropwhile(lambda t: t is not heard, self._assistant) if t is heard or t.text
+                and (t.settled if reply.typed else t.started) <= reply.started]
+        asked = [([s for s in re.split(r"(?<=[.?!])\s+", t.text) if s.endswith("?")] or [""])[-1] for t in said]
+        if any(question and not asks_to_go_ahead(question, read_back) for question in asked):
+            return MOVED_ON
+        if said[-1] is heard:
+            return YES
+        return YES if asked[-1] and not self._too_early(said[-1], reply) else UNCLEAR
 
     @staticmethod
     def _too_early(heard: Turn, reply: Turn) -> bool:

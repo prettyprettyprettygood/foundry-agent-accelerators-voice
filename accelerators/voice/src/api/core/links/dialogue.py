@@ -11,9 +11,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date
 
-from ..consent import NO, YES, classify
 from ..handoff import KEEP_TALKING
 from ..pack import Pack
+from ..replies import NO, YES, classify
 from ..speech import digits, heard_date, identifier, numbers
 
 UseTool = Callable[..., Awaitable[dict]]
@@ -61,7 +61,7 @@ class Dialogue:
         self._verified = self._waiting = False
         self._misses = 0
         self._request: Request | None = None
-        self._proposal, self._today = "", date.min
+        self._proposal, self._read_back, self._today = "", "", date.min
         self._answer: Callable[[str], Awaitable[str]] | None = None  # who takes the caller's next answer
         self.over = False
 
@@ -191,8 +191,9 @@ class Dialogue:
         if result["status"] == "details_needed":
             self._answer = self._take_detail
         elif result["status"] == "needs_confirmation":
-            self._proposal, self._answer = result["proposal_id"], self._take_decision
-            return result["read_back"]
+            self._proposal, self._read_back = result["proposal_id"], result["read_back"]
+            self._answer = self._take_decision
+            return self._read_back
         elif result["say"].endswith("?"):
             self._answer = self._take_choice
         else:
@@ -228,7 +229,7 @@ class Dialogue:
         return await self._propose()
 
     async def _take_decision(self, said: str) -> str:
-        intent = self._intent(said) if classify(said) not in (YES, NO) else None
+        intent = self._intent(said) if classify(said, self._read_back) not in (YES, NO) else None
         if intent and intent.get("policy"):
             self._answer = self._take_decision
             return f"{await self._look_up(said)} So, should I go ahead?"
@@ -245,16 +246,18 @@ class Dialogue:
         return await (self._propose() if self._take_details(said) else self._take_offer(said))
 
     async def _take_offer(self, said: str) -> str:
-        if classify(said) == YES:
+        answer = classify(said, "connect me, get an associate")
+        if answer == YES:
             return await self._hand_off("policy_review", f"The caller said: \"{self._request.said}\""
                                         if self._request else "The assistant didn't understand the request.")
-        return self._anything_else("No problem.") if classify(said) == NO else await self._start(said)
+        return self._anything_else("No problem.") if answer == NO else await self._start(said)
 
     async def _take_anything_else(self, said: str) -> str:
         if self._intent(said) is None:
-            if classify(said) == NO:
+            answer = classify(said, "there is something else, one more thing")
+            if answer == NO:
                 return await self._goodbye()
-            if classify(said) == YES:
+            if answer == YES:
                 return "Sure. What else can I do for you?"
         return await self._start(said)
 

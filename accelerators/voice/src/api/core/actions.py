@@ -12,11 +12,12 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .calls import BROWSER, Calls
-from .consent import EARLY, NO, NOT_READ, YES, Agreement
+from .consent import EARLY, MOVED_ON, NOT_READ, Agreement
 from .decisions import ALLOW, HUMAN, REFUSE, Change, Context, Decision
 from .errors import Refusal
 from .pack import AUTONOMOUS, Pack
 from .records import Records
+from .replies import NO, YES
 from .settings import Settings
 from .speech import spell
 from .store import ConflictError, Store, update
@@ -166,9 +167,11 @@ class Actions:
             return self.decline(call["id"], proposal["id"], evidence)
         self._calls.log(call["id"], "system", "confirmation_rejected", proposal=proposal["id"], why=answer.verdict,
                         **evidence)
-        if answer.verdict in (NOT_READ, EARLY):
+        if answer.verdict in (NOT_READ, EARLY, MOVED_ON):
+            why = "That yes wasn't about this change." if answer.verdict == MOVED_ON else \
+                "The caller hasn't heard all of this."
             raise Refusal("read_back_first", proposal["read_back"],
-                          "The caller hasn't heard all of this. Say it word for word, then wait for their answer.")
+                          f"{why} Say it word for word, then wait for their answer.")
         raise Refusal("not_confirmed", "Just to be sure, should I go ahead?",
                       "Ask that and wait. The caller can also answer with the button on their screen.")
 
