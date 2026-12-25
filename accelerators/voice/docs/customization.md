@@ -85,11 +85,13 @@ passage has a heading such as `## ORD-2.1 Cancelling an order`. The block at the
 
 | Field | Effect |
 |---|---|
-| `status` | `draft`, `superseded`, `retired` and `withdrawn` files are ignored |
-| `effective`, `expires` | The file counts from the first date, and no longer on the second |
+| `status` | Only a file that is `published` counts. `draft`, `superseded`, `retired` and `withdrawn` ones are ignored. |
+| `effective`, `expires` | The file counts from the first day, and no longer on the second. Write a day as `2026-06-30`. |
 | `supersedes` | IDs of files or sections that this one replaces as soon as it's in force |
 
-So you can deploy next month's policy today. Keep the section numbers, or change them in `rules.py` too.
+So you can deploy next month's policy today. Keep the section numbers, or change them in `rules.py` too. A typo here
+could put a policy out of force without anybody noticing, so the API doesn't start with a status, a date or a field that
+it doesn't know.
 
 Search compares words and runs inside the API, which is quick and enough for a few dozen pages. Write passages with the
 words that callers use: "extension" and "more time to pay", if that's what they ask for. For more pages, let `search` in
@@ -123,11 +125,15 @@ if action == "cancel_order":
             f"{record['payment']}. Should I go ahead?")
 ```
 
-Put in everything they agree to: what, for how much, until when. In calls from the web page, the API makes sure that the
-assistant said all of it, word for word except for little words such as "the". Right before the change it asks for the
-sentence again. If the amount is a different one by then, for example, nothing happens, and the caller hears the new
-sentence first. So leave out what changes by itself, such as the time. Stay below 50 words, because people have to
-remember it. `apply` returns what changes:
+Put in everything they agree to: what, for how much, until when. That includes every detail that the assistant asked
+for, because it may have understood one wrong, and only the caller can notice. A test fails if two different requests
+sound the same. A detail that's only information for an associate, such as a description of the problem, doesn't have to
+be read out. Give it `"note": true` in `pack.json`, and `evaluate` doesn't get to see it, so nothing is decided by it.
+
+In calls from the web page, the API makes sure that the assistant said all of it, word for word except for little words
+such as "the". Right before the change it asks for the sentence again. If the amount is a different one by then, for
+example, nothing happens, and the caller hears the new sentence first. So leave out what changes by itself, such as the
+time. Stay below 50 words, because people have to remember it. `apply` returns what changes:
 
 <!-- from scenarios/retail-orders/rules.py -->
 ```python
@@ -335,7 +341,7 @@ This is what to translate for one other language:
 | What the API says | Each `say` in `src/api/core/`, and the notices in `relay.py` |
 | Numbers, amounts and dates | `src/api/core/speech.py` |
 | Search in the policy | `src/api/core/knowledge.py`: it only knows the letters a to z, and English word endings and filler words |
-| **Yes and no** | `src/api/core/replies.py`: the words that count as yes, no and doubt, and what an answer may contain besides a yes. `consent.py` next to it finds the days and numbers in what was read back |
+| **Yes and no** | `src/api/core/replies.py`: the words that count as yes, no and doubt, and what an answer may contain besides a yes. `readback.py` next to it knows which words may stand before and after a read-back, and how the assistant may ask again |
 | The pages | `src/api/static/` |
 | Tests | `calls.json` and `demo.json` in the pack, and the patterns in `evals/calls.py` |
 

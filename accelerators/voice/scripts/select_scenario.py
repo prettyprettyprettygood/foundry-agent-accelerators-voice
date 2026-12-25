@@ -20,8 +20,14 @@ SCENARIOS = ROOT / "scenarios"
 
 
 def available() -> dict[str, dict]:
-    return {file.parent.name: json.loads(file.read_text(encoding="utf-8"))
-            for file in sorted(SCENARIOS.glob("*/pack.json"))}
+    """Each scenario's settings. They are empty if the file can't be read, so that one mistake doesn't hide the rest."""
+    found = {}
+    for file in sorted(SCENARIOS.glob("*/pack.json")):
+        try:
+            found[file.parent.name] = json.loads(file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            found[file.parent.name] = {}
+    return found
 
 
 def active() -> str:
@@ -29,21 +35,27 @@ def active() -> str:
 
 
 def check() -> list[str]:
-    """Load every scenario the way the app does, and put its assistant together the way a deployment does."""
-    sys.path[:0] = [str(ROOT / "src" / "api"), str(ROOT / "scripts" / "hooks")]
+    """Load every scenario the way the app and the evals do, and put its assistant together as a deployment does."""
+    sys.path[:0] = [str(ROOT / "src" / "api"), str(ROOT / "scripts" / "hooks"), str(ROOT / "evals")]
     try:
+        from calls import mistakes
+
         from core import pack
     except ModuleNotFoundError as missing:
         sys.exit(f"{missing.name} isn't installed. Run: pip install -r requirements-dev.txt")
     import voice_agent
 
-    problems = []
-    for name in available():
+    problems, agents = [], {}
+    for name, settings in available().items():
         try:
-            pack.load(name, root=SCENARIOS)
+            problems += (f"{name}: {mistake}" for mistake in mistakes(pack.load(name, root=SCENARIOS)))
             voice_agent.definition(name, {}, allow_missing=True)
         except (pack.PackError, SystemExit) as problem:
             problems.append(str(problem).removeprefix("[hook] "))
+        agent = settings.get("agentName", name)
+        if agent in agents:
+            problems.append(f"{name}: agentName is the same as in {agents[agent]}. Each scenario needs its own agent")
+        agents[agent] = name
     return problems
 
 
@@ -59,13 +71,14 @@ def main() -> int:
         return 1 if problems else 0
     if not options.scenario:
         for name, pack in packs.items():
-            print(f"{'*' if name == active() else ' '} {name:18s} {pack['title']} ({pack['industry']})")
+            about = f"{pack.get('title')} ({pack.get('industry')})" if pack else "has a mistake. See --check"
+            print(f"{'*' if name == active() else ' '} {name:18s} {about}")
         return 0
     if options.scenario not in packs:
         print(f"There is no scenario called {options.scenario}. Choose one of: {', '.join(packs)}", file=sys.stderr)
         return 2
     (SCENARIOS / "ACTIVE").write_bytes(f"{options.scenario}\n".encode())
-    print(f"The call center now works for {packs[options.scenario]['company']}.\n"
+    print(f"The call center now works for {packs[options.scenario].get('company', options.scenario)}.\n"
           "next: restart the app, or run `azd deploy` for a deployed environment")
     return 0
 

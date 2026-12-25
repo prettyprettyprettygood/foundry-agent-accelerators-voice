@@ -98,6 +98,10 @@ class Caller:
     def says(self, text: str) -> None:
         self.witness.settle(self.witness.caller_starts(), text)
 
+    def mumbles(self) -> None:
+        """They say something, and nobody can make out what."""
+        self.witness.settle(self.witness.caller_starts(), None)
+
     def agrees_to(self, proposal: dict, answer: str = "Yes, please.") -> dict:
         self.hears(proposal["read_back"])
         self.says(answer)

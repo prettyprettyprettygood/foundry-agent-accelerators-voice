@@ -362,6 +362,13 @@ async def test_calls_go_straight_to_people_when_the_assistant_is_off():
         await caller.until("status", stage="waiting", assistant=False)
 
 
+async def test_callers_hear_a_limit_as_the_supervisor_typed_it():
+    """Nobody says 3.0 days."""
+    async with running(scenario="insurance-claims") as center:
+        saved = await center.ask(SAM, "PATCH", "/api/supervisor/settings", {"limits": {"rental_days": 3}})
+        assert repr(saved["limits"]["rental_days"]) == "3"
+
+
 # ---- when things break -----------------------------------------------------------------------------------------------
 
 class Unreachable:

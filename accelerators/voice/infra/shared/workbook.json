@@ -142,7 +142,7 @@
       "content": {
         "version": "KqlItem/1.0",
         "title": "Answers to a read-back that didn't count as a yes (calls from the web page)",
-        "query": "customMetrics\n| where name == \"voice.rejected_answers\"\n| extend why = tostring(customDimensions.why)\n| extend because = case(why == \"not_read\", \"not read back word for word\", why == \"early\", \"answered before the end\", why == \"moved_on\", \"the yes was to something else\", \"not a clear yes\")\n| summarize answers = sum(valueSum) by because\n| order by answers desc",
+        "query": "customMetrics\n| where name == \"voice.rejected_answers\"\n| extend why = tostring(customDimensions.why)\n| extend because = case(why == \"not_read\", \"not read back word for word\", why == \"early\", \"answered before the end\", why == \"moved_on\", \"something else was said in between\", why == \"more\", \"there was more than a yes in it\", \"not a clear yes\")\n| summarize answers = sum(valueSum) by because\n| order by answers desc",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
         "resourceType": "microsoft.insights/components",

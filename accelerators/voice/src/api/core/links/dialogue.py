@@ -243,7 +243,7 @@ class Dialogue:
         intent = self._intent(said) if classify(said, self._read_back) not in (YES, NO) else None
         if intent and intent.get("policy"):
             self._answer = self._take_decision
-            return f"{await self._look_up(said)} So, should I go ahead?"
+            return f"{await self._look_up(said)} {self._read_back}"
         if intent:
             return await self._start(said)
         result = await self._tool("confirm_action", proposal_id=self._proposal)

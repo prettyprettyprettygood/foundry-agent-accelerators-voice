@@ -11,13 +11,14 @@ from datetime import UTC, date, datetime, timedelta
 from itertools import permutations, product
 
 import pytest
-from calls import TIERS, Evidence, load, score
+from aloud import aloud
+from calls import TIERS, Evidence, load, mistakes, score
 from conftest import PACKS, ROOT, Clock
 
 from core import pack
-from core.consent import covers
 from core.decisions import ALLOW, HUMAN, REFUSE, Context
 from core.links.dialogue import Dialogue
+from core.readback import ASKED, READ, heard_as, terms
 
 RETURN = {"item": "it", "reason": "changed_mind"}
 FAULTY = {"item": "it", "reason": "damaged"}
@@ -146,7 +147,8 @@ class Rules:
                                tuple(self.record if r["id"] == record else r for r in everything))
 
     def __call__(self, rule: str, action: str, details: dict, *more):
-        return getattr(self.pack.rules, rule)(action, self.record, details, self.account, self.context, *more)
+        apply = self.pack.evaluate if rule == "evaluate" else getattr(self.pack.rules, rule)
+        return apply(action, self.record, details, self.account, self.context, *more)
 
 
 @pytest.mark.parametrize("name, action, record, details, outcome, section, changes", CASES)
@@ -171,7 +173,7 @@ def test_a_read_back_is_short_and_asks_separately(make_center, name, action, rec
     text = Rules(make_center, name, record, changes)("read_back", action, details)
     *terms, question = re.split(r"(?<=[.?!]) ", text)
     assert terms and question == "Should I go ahead?" and text.count("?") == 1
-    assert len(text.split()) < 50 and covers(text, text) and not covers(text, question)
+    assert len(text.split()) < 50 and heard_as(text, text) == READ and heard_as(question, text) == ASKED
 
 
 @pytest.mark.parametrize("name, limit, action, record, details, amount",
@@ -220,7 +222,7 @@ def requests(engine):
         context = Context(pack.today(), pack.limits(), tuple(engine.records.all(account["id"])))
         for record, action in product(context.records, pack.actions):
             for details in variety(pack, action, record, account) if pack.applies(action, record) else ():
-                if not pack.rules.evaluate(action, record, details, account, context).final:
+                if not pack.evaluate(action, record, details, account, context).final:
                     yield action, record, details, account, context
 
 
@@ -236,8 +238,38 @@ def test_whatever_a_person_may_approve_can_be_carried_out_once(make_center, name
         others = (r for r in context.records if r is not record)
         after = replace(context, records=(changed, *change.create, *others))
         assert all(rules.summarize(r, after) for r in (changed, *change.create))
-        again = rules.evaluate(action, changed, details, account, after)
+        again = engine.pack.evaluate(action, changed, details, account, after)
         assert again.outcome != ALLOW, f"{action} on {record['id']} with {details} can be done twice"
+
+
+@pytest.mark.parametrize("name", PACKS)
+def test_the_caller_hears_every_detail_that_matters(make_center, name):
+    """What they don't hear, they can't correct. So two requests that sound the same have to be the same."""
+    engine, known = make_center(name).engine, {}
+    for action, record, details, account, context in requests(engine):
+        params, rules = engine.pack.actions[action].get("params", {}), engine.pack.rules
+        notes = {name: value for name, value in details.items() if params[name].get("note")}
+        choices = {name: value for name, value in details.items()  # only free text can have two forms of the same
+                   if params[name]["type"] != "string" or params[name].keys() & {"enum", "format"}}
+        sentence = rules.read_back(action, record, details, account, context)
+        does = (choices, engine.pack.evaluate(action, record, details, account, context).outcome,
+                rules.apply(action, record, details, account, context, "12345678"))
+        other, before = known.setdefault(repr((action, record["id"], notes, sentence)), (details, does))
+        assert does == before, (f"{action} sounds the same with {other} and with {details}. Put the difference into "
+                                "read_back, or make that parameter a note")
+
+
+@pytest.mark.parametrize("name", PACKS)
+def test_a_read_back_is_recognized_however_it_is_said(make_center, name):
+    """Otherwise no spoken yes would ever count for it. The assistant may write numbers as words and add a little."""
+    engine = make_center(name).engine
+    sentences = {(engine.pack.rules.read_back(*request), request[3]["name"]) for request in requests(engine)}
+    for sentence, who in (s for s in sentences if not re.search(r"\d-\d", s[0])):  # nobody says 2026-06-18
+        what = terms(sentence)
+        for said in (sentence, aloud(sentence), f"Great. {what} Is that okay with you?",
+                     f"Okay {who.split()[0]}, just to confirm: {aloud(what)} Does that sound right?",
+                     what.replace("I'll", "I will", 1), what.replace("I'll", "So I'm going to", 1) + " All right?"):
+            assert heard_as(said, sentence, who) == READ, said
 
 
 @pytest.mark.parametrize("name", PACKS)
@@ -249,7 +281,7 @@ def test_a_yes_to_one_request_never_counts_for_another(make_center, name):
     for texts in by_account.values():
         assert len(texts) > 1
         for read_back, said in permutations(texts, 2):
-            assert not covers(read_back, said), f"{said!r} counts as {read_back!r}"
+            assert heard_as(said, read_back) != READ, f"{said!r} counts as {read_back!r}"
 
 
 @pytest.mark.parametrize("name, constant, section, wording", [
@@ -299,19 +331,17 @@ def test_the_tables_cover_every_action_and_limit(name):
 # ---- what a pack has to contain --------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name", PACKS)
-def test_the_test_calls_refer_to_things_that_exist(name):
-    loaded, calls = pack.load(name), load(name, live=True)
-    accounts = {a["id"] for a in loaded.seed()[0]}
-    assert len({c["id"] for c in calls}) == len(calls) and {c["tier"] for c in calls} == set(TIERS)
-    for call in calls:
-        expect = call["expect"]
-        assert call["goal"] and call["requests"] and call["account"] in accounts
-        assert expect.get("handoff", "optional") in {*loaded.queues, "optional"}
-        assert all(loaded.knowledge.section(section) for section in expect.get("policy", []))
-        for request in [*expect.get("changes", {}), *expect.get("decisions", {})]:
-            assert request.split()[0] in loaded.actions
-        for pattern in [*call.get("answers", {}), *expect.get("says", []), *expect.get("never", [])]:
-            re.compile(pattern)
+def test_there_are_test_calls_of_every_kind(name):
+    assert {call["tier"] for call in load(name, live=True)} == set(TIERS)
+
+
+@pytest.mark.parametrize("name", PACKS)
+def test_every_sample_record_can_be_described(make_center, name):
+    engine = make_center(name).engine
+    for account in engine.pack.seed()[0]:
+        records = engine.records.all(account["id"])
+        context = Context(engine.pack.today(), engine.pack.limits(), tuple(records))
+        assert all(engine.pack.rules.summarize(record, context) for record in records)
 
 
 @pytest.mark.parametrize("name, wants, gives_in, refuses", [
@@ -365,7 +395,11 @@ def test_the_assistant_says_who_it_is_first(name):
     (lambda p: p["actions"]["cancel_order"].update(phnoe="assist"), "unknown key phnoe"),
     (lambda p: p["actions"]["cancel_order"].update(mode="always"), "invalid mode"),
     (lambda p: p["actions"]["cancel_order"].update(kinds=["orders"]), "unknown record kind"),
-    (lambda p: p["actions"]["start_return"]["params"]["item"].pop("ask"), "needs type, description and ask"),
+    (lambda p: p.update(reasns={}), "unknown key reasns. Is it meant to be reasons?"),
+    (lambda p: p["account"].pop("hint"), "account needs hint"),
+    (lambda p: p["actions"]["start_return"].update(done="We'll email the label for {itm}."), "{item}, {reason}"),
+    (lambda p: p["actions"]["start_return"]["params"]["item"].pop("ask"), "actions.start_return.params.item needs ask"),
+    (lambda p: p["actions"]["start_return"]["params"]["item"].update(maxLenght=9), "Is it meant to be maxLength?"),
     (lambda p: p["actions"]["start_return"]["params"]["item"].update(format="time"), "can only have the format date"),
     (lambda p: p["actions"]["start_return"]["params"]["item"].update(latest="today"), "can only have today"),
     (lambda p: p["actions"]["cancel_order"].update(
@@ -373,19 +407,79 @@ def test_the_assistant_says_who_it_is_first(name):
     (lambda p: p["limits"]["cancel_amount"].update(value=10**6), "starts above its max"),
     (lambda p: p["account"].update(pattern="AW-[0-9]{5}"), "leave out dashes"),
     (lambda p: p["reasons"].update(lost={"label": "Lost", "priority": 2, "queue": "nobody"}), "unknown queue"),
-    (lambda p: p["voice"].update(speed=1.2), "voice needs language, name, phrases, and nothing else"),
+    (lambda p: p["voice"].update(speed=1.2), "voice has an unknown key speed"),
     (lambda p: p["voice"].update(language="English"), "must look like en-US"),
     (lambda p: p["voice"]["phrases"].append("helmets, gloves"), "without commas"),
 ])
 def test_a_mistake_is_found_when_the_app_starts(tmp_path, change, problem):
-    shutil.copytree(ROOT / "scenarios" / "retail-orders", tmp_path / "retail-orders")
-    file = tmp_path / "retail-orders" / "pack.json"
+    file = a_copy(tmp_path) / "pack.json"
     meta = json.loads(file.read_text(encoding="utf-8"))
     meta.setdefault("reasons", {})
     change(meta)
     file.write_text(json.dumps(meta), encoding="utf-8")
     with pytest.raises(pack.PackError, match=re.escape(problem)):
         pack.load("retail-orders", root=tmp_path)
+
+
+def a_copy(folder):
+    return shutil.copytree(ROOT / "scenarios" / "retail-orders", folder / "retail-orders")
+
+
+@pytest.mark.parametrize("file, right, wrong, problem", [
+    ("pack.json", '"title"', "title", "retail-orders/pack.json isn't valid JSON"),
+    ("rules.py", "def evaluate(", "def evaluate(:", "retail-orders/rules.py stops in line 18: SyntaxError"),
+    ("rules.py", "def summarize(", "def summarise(", "summarize() is missing"),
+    ("demo.json", '"action": "cancel_order"', '"action": "cancel"', "unknown action 'cancel'"),
+    ("records.json", '"date": "@0"', '"date": "@14d"', "'@14d' isn't a date here"),
+    ("records.json", '"date": "@0"', '"date": "06/29/2026"', "'06/29/2026' isn't a date here"),
+    ("records.json", '"id": "SO-48377"', '"id": "SO 48215"', "SO-48215 is there 2 times"),
+    ("records.json", '"code": "482915"', '"code": "4829"', "six-digit demo code"),
+    ("knowledge/returns.md", "effective: 2026-02-01", "effective: 03/01/2027", "has to look like 2026-06-30"),
+    ("knowledge/returns.md", "status: published", "status: in review", "but not in review"),
+    ("knowledge/returns.md", "effective: ", "efective: ", "Is it meant to be effective?"),
+    ("knowledge/returns.md", "---\n", "\n---\n", "has to begin with --- in the first line"),
+    ("knowledge/returns.md", "## RET-1.1 ", "## RET 1.1 ", "nobody can find the passage 'RET 1.1 Return window'"),
+    ("knowledge/returns.md", "## RET-1.1 ", "### RET-1.1 ", "nobody can find the passage 'RET-1.1 Return window'"),
+    ("knowledge/returns.md", "## RET-1.1 ", "## ORD-2.1 ", "ORD-2.1 is there twice"),
+])
+def test_a_mistake_in_any_file_is_found(tmp_path, file, right, wrong, problem):
+    target = a_copy(tmp_path) / file
+    text = target.read_text(encoding="utf-8")
+    assert right in text
+    target.write_text(text.replace(right, wrong, 1), encoding="utf-8")
+    with pytest.raises(pack.PackError, match=re.escape(problem)):
+        pack.load("retail-orders", root=tmp_path)
+
+
+def test_a_new_version_that_replaces_nothing_is_found_before_its_day(tmp_path):
+    folder = a_copy(tmp_path) / "knowledge"
+    text = (folder / "returns.md").read_text(encoding="utf-8")
+    text = text.replace("id: returns", "id: returns-next").replace("effective: 2026-02-01", "effective: 2090-01-01")
+    (folder / "next.md").write_text(text, encoding="utf-8")
+    with pytest.raises(pack.PackError, match="RET-1.1 is there twice on 2090-01-01, in next.md and returns.md"):
+        pack.load("retail-orders", root=tmp_path)
+    (folder / "next.md").write_text(text.replace("[returns-2025]", "[returns]"), encoding="utf-8")
+    pack.load("retail-orders", root=tmp_path)
+
+
+@pytest.mark.parametrize("change, problem", [
+    (lambda call: call.pop("account"), "needs account"),
+    (lambda call: call.update(request=[]), "Is it meant to be requests?"),
+    (lambda call: call["expect"].update(say=["89"]), "expect has an unknown key say. Is it meant to be says?"),
+    (lambda call: call["expect"]["changes"].update({"cancel_order SO-48215": {"becoms": {}}}), "becomes?"),
+    (lambda call: call["expect"]["changes"].update({"cancel_order SO-48102": {}}), "a record of AW-10427"),
+    (lambda call: call["expect"].update(decisions={"cancel_order SO-48215": "executed"}), "but not as executed"),
+    (lambda call: call["expect"].update(handoff="nobody"), "there is no queue nobody"),
+    (lambda call: call["expect"].update(policy=["ORD-9.9"]), "ORD-9.9 isn't in force"),
+    (lambda call: call["expect"].update(says=["(free"]), "isn't a pattern"),
+])
+def test_a_mistake_in_a_test_call_is_found(tmp_path, change, problem):
+    """Otherwise the call would test less than it says, and pass."""
+    file = a_copy(tmp_path) / "calls.json"
+    calls = json.loads(file.read_text(encoding="utf-8"))
+    change(calls[0])
+    file.write_text(json.dumps(calls), encoding="utf-8")
+    assert any(problem in found for found in mistakes(pack.load("retail-orders", root=tmp_path)))
 
 
 def test_an_evening_call_is_about_the_callers_day(make_center):

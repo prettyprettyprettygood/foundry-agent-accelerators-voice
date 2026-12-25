@@ -226,7 +226,7 @@ class Conversation:
             case "conversation.item.input_audio_transcription.completed":
                 self._transcribed(event["item_id"], event["transcript"])
             case "conversation.item.input_audio_transcription.failed":
-                self._transcribed(event["item_id"], "")
+                self._transcribed(event["item_id"], None)
             case "conversation.item.added" | "conversation.item.created" | "conversation.item.done":
                 self.floor.confirmed(event["item"].get("id") or "")
                 if event["type"].endswith("done") and event["item"]["type"] == "mcp_list_tools":
@@ -325,14 +325,15 @@ class Conversation:
             self.metrics.interruptions += 1
         self._captions.write(item_id, CALLER, "")
 
-    def _transcribed(self, item_id: str, text: str) -> None:
+    def _transcribed(self, item_id: str, text: str | None) -> None:
+        """Without words it was only noise. None means nobody knows what they said, and it may have been a no."""
         turn = self._caller.pop(item_id, None)
-        if turn and text.strip():
+        if turn and (text is None or text.strip()):
             self._witness.settle(turn, text)
             self.metrics.turns += 1
         elif turn:
             self._witness.discard(turn)
-        self._captions.write(item_id, CALLER, text, final=True)
+        self._captions.write(item_id, CALLER, text or "", final=True)
 
     def _interrupt(self) -> bool:
         """Silence the page, and tell the model how much of its answer was heard. False when it wasn't speaking."""

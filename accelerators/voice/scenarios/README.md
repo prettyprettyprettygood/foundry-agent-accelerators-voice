@@ -39,8 +39,10 @@ last test.
 | `demo.json` | The customers and sentences that the caller page suggests. The simulator also finds here which words mean what, and a voice agent in Foundry doesn't need that. |
 | `calls.json` | [Test calls](../docs/evaluation.md#add-a-test-call) for the evaluations. |
 
-The API checks all of this when it starts, and stops with a list of what's wrong. You can have the same check without
-starting it, for every scenario at once: `python scripts/select_scenario.py --check`.
+The API checks these files when it starts, all but `calls.json`, and stops with a list of what's wrong.
+`python scripts/select_scenario.py --check` does the same for every scenario without starting anything, and includes the
+test calls. It finds typos, dates that aren't dates and names that don't match. Whether the rules say what the policy
+says is up to [your tests](../docs/customization.md#add-an-action).
 
 ## pack.json
 
@@ -69,15 +71,17 @@ Keys in *italics* are optional.
 | `label` | What the pages call it |
 | `description` | Tells the model when to use it |
 | `kinds` | The kinds of records it changes |
-| `done` | What callers hear afterwards. `{record}` stands for the number of the record, and the name of a parameter for its value. |
+| `done` | What callers hear afterwards. `{record}` stands for the number of the record, and the name of a required parameter for its value, such as `{day}`. |
 | *`mode`*, *`phone`* | With `"assist"`, an associate approves it every time, on all calls or only on the phone |
 | *`params`* | What the assistant has to find out first |
 
 Each parameter has a `type` (`string` or `integer`), a `description` for the model, and `ask`, the question to the
 caller when it's missing or doesn't fit. What fits is up to *`enum`*, *`pattern`*, *`maxLength`*, *`minimum`* and
 *`maximum`*. For a day, use the type `string` with *`format`* `"date"`. *`earliest`* and *`latest`* can then be
-`"today"`. *`required`* is `false` if the assistant can go on without an answer. If two actions have a parameter with
-the same name, it has to mean the same in both.
+`"today"`. *`required`* is `false` if the assistant can go on without an answer. *`note`* is `true` for text that is
+only information for associates, such as a description of the problem. Callers hear every other detail [before they
+agree](../docs/customization.md#add-an-action). If two actions have a parameter with the same name, it has to mean the
+same in both.
 
 ### Reasons
 

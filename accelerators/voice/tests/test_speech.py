@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from core.speech import digits, heard_date, mask_numbers, numbers, on_date, spell, which
+from core.speech import as_said, counted, digits, heard_date, mask_numbers, numbers, on_date, spell, which
 
 MONDAY = date(2026, 6, 15)
 
@@ -50,6 +50,30 @@ def test_a_reference_the_assistant_gave_can_be_kept():
 ])
 def test_numbers_written_or_spelled_out(said, found):
     assert numbers(said) == found
+
+
+@pytest.mark.parametrize("one, other", [
+    ("June 3", "3rd of June"), ("June 3", "June third"), ("June 3", "3 June"), ("June 21", "June twenty-first"),
+    ("9:00 a.m.", "9am"), ("9 o'clock", "nine o'clock"), ("10:05 a.m.", "ten oh five AM"), ("5%", "five percent"),
+    ("$1,249.50", "1249 dollars 50 cents"), ("$10.05", "ten dollars five cents"), ("a $29 fee", "a 29-dollar fee"),
+    ("$1,000", "one thousand dollars"), ("S O, 4 8 2 1 5", "SO-48215"), ("I can't", "I cannot"),
+    ("It won't", "it will not"),
+])
+def test_the_same_thing_written_in_another_way(one, other):
+    assert as_said(one) == as_said(other)
+
+
+@pytest.mark.parametrize("one, other", [
+    ("10 a.m.", "10 p.m."), ("10 a.m.", "10:30 a.m."), ("June 3", "July 3"), ("June 3", "June 13"),
+    ("$10", "$100"), ("$1,249", "$12.49"), ("$10", "10 euros"), ("$10.50", "$10.05"), ("I can", "I can't"),
+    ("SO-48215", "SO-48251"), ("SO-48215", "FO-48215"),
+])
+def test_different_things_stay_different(one, other):
+    assert as_said(one) != as_said(other)
+
+
+def test_one_of_something_is_not_several():
+    assert [counted(1, "day"), counted(2, "day"), counted(7.0, "day")] == ["1 day", "2 days", "7 days"]
 
 
 @pytest.mark.parametrize("said, past, day", [

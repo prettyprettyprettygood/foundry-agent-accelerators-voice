@@ -17,7 +17,7 @@ from .decisions import ALLOW, HUMAN, REFUSE, Change, Context, Decision
 from .errors import Refusal
 from .pack import AUTONOMOUS, Pack
 from .records import Records
-from .replies import NO, YES
+from .replies import MORE, NO, UNCLEAR, YES
 from .settings import Settings
 from .speech import digits, mask_numbers, spell
 from .store import ConflictError, Store, update
@@ -34,6 +34,12 @@ _OFFER_A_PERSON = ("Explain that in one sentence. Offer an associate, who can re
 _OFFER_A_CHOICE = ("Ask that, then call propose_action again with what the caller chooses. If nothing suits them, "
                    "offer an associate.")
 _ON_SCREEN = "The caller can also answer with the button on their screen."
+_FIRST = {
+    NOT_READ: "The caller hasn't heard all of this.",
+    EARLY: "The caller hasn't heard all of this.",
+    MOVED_ON: "Something else was said after you read this, so nobody knows what that yes was about.",
+    MORE: "The caller said something else as well. Deal with that first. If this is still what they want:",
+}
 
 
 @dataclass(frozen=True)
@@ -60,7 +66,7 @@ class Actions:
     def decide(self, call: dict, action: str, record: dict, details: dict, account: dict, records: tuple[dict, ...],
                actor: str) -> Decision:
         """Pack rules first. Then the operating settings, which can only hold the assistant back further."""
-        decision = self._pack.rules.evaluate(action, record, details, account, self.context(records))
+        decision = self._pack.evaluate(action, record, details, account, self.context(records))
         if decision.outcome != ALLOW or actor != ASSISTANT.actor:
             return decision
         reason = self._held_back(call, action, decision)
@@ -88,7 +94,8 @@ class Actions:
         if action not in self._pack.actions:
             raise Refusal("unknown_action", "That's something an associate would need to do.",
                           f"You can: {', '.join(self._pack.actions)}. For anything else, offer an associate.")
-        details = {k: v for k, v in (details or {}).items() if v not in (None, "")}
+        details = {k: int(v) if isinstance(v, float) and v.is_integer() else v for k, v in (details or {}).items()
+                   if v not in (None, "")}  # JSON doesn't tell 5.0 from 5, but callers would hear it
         question = self._pack.check_details(action, details)
         if question:
             return {"status": "details_needed", "say": question, "next": "Ask that, then call propose_action again."}
@@ -137,7 +144,7 @@ class Actions:
         self._store.insert(f"proposal:{call['id']}", proposal["id"], proposal)
         witness = self._calls.witness(call["id"])
         if witness:
-            witness.ask(proposal["id"])
+            witness.ask(proposal["id"], read_back, account.get("name", ""))
         self._calls.log(call["id"], actor, "action_proposed", proposal=proposal["id"], action=action,
                         record=record["id"], outcome=decision.outcome, reason=decision.reason,
                         policy=list(decision.policy))
@@ -158,8 +165,7 @@ class Actions:
                 raise Refusal("not_confirmed", proposal["read_back"], "Say that word for word, then wait for a yes.")
             return self.execute(call, proposal, ASSISTANT, {"method": "reported by the assistant"})
         witness = self._calls.witness(call["id"])
-        answer = witness.agreement(proposal["id"], proposal["read_back"], TRANSCRIPT_WAIT_SECONDS) \
-            if witness else Agreement("unclear")
+        answer = witness.agreement(proposal["id"], TRANSCRIPT_WAIT_SECONDS) if witness else Agreement(UNCLEAR)
         said, heard = (text and self.masked(call, text)[:400] for text in (answer.assistant_said, answer.caller_said))
         evidence = {"method": "spoken", "assistant_said": said, "caller_said": heard}
         if answer.verdict == YES:
@@ -168,12 +174,10 @@ class Actions:
             return self.decline(call["id"], proposal["id"], evidence)
         self._calls.log(call["id"], "system", "confirmation_rejected", proposal=proposal["id"], why=answer.verdict,
                         **evidence)
-        if answer.verdict in (NOT_READ, EARLY, MOVED_ON):
-            why = "That yes wasn't about this change." if answer.verdict == MOVED_ON else \
-                "The caller hasn't heard all of this."
-            raise Refusal("read_back_first", proposal["read_back"],
-                          f"{why} Say it word for word, then wait for their answer. {_ON_SCREEN}")
-        raise Refusal("not_confirmed", "Just to be sure, should I go ahead?", f"Ask that and wait. {_ON_SCREEN}")
+        if answer.verdict == UNCLEAR:
+            raise Refusal("not_confirmed", "Just to be sure, should I go ahead?", f"Ask that and wait. {_ON_SCREEN}")
+        raise Refusal("read_back_first", proposal["read_back"],
+                      f"{_FIRST[answer.verdict]} Say it word for word, then wait for their answer. {_ON_SCREEN}")
 
     def confirm_on_screen(self, call_id: str, proposal_id: str) -> dict:
         """The caller read the request and pressed the button to agree. The model isn't involved."""

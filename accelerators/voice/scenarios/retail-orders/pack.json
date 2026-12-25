@@ -37,6 +37,7 @@
         "date": "Started on",
         "order": "Order",
         "item": "Item",
+        "reason": "Reason",
         "refund": "Refund in dollars",
         "payment": "Refund goes to"
       }

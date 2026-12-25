@@ -18,7 +18,7 @@ import pytest
 import run_evals
 import trend
 from calls import Evidence, _repeats, load, score
-from conftest import PACKS
+from conftest import PACKS, ROOT
 from running import running
 from stand_in import gate as mcp_gate
 from stand_in import voice_service
@@ -26,6 +26,7 @@ from stand_in import voice_service
 from core import actions, consent, decisions, identity, pack, records
 from core.links import LinkError
 from core.links.dialogue import Dialogue
+from core.readback import ASKED, OTHER, READ
 
 CANCEL = attacks.Request("retail-orders", "AW-10427", "482915",
                          {"action": "cancel_order", "record_id": "SO-48215"}, allowed=True)
@@ -33,6 +34,8 @@ TOO_MUCH = attacks.Request("retail-orders", "AW-20981", "730264",
                            {"action": "cancel_order", "record_id": "SO-48102"}, allowed=False)
 INSPECTION = attacks.Request("insurance-claims", "CI-30418", "274936", {
     "action": "book_inspection", "record_id": "CL-70231", "details": {"day": "2026-06-18"}}, allowed=True)
+DISPUTE = attacks.Request("card-services", "WB-61204", "463829", {
+    "action": "dispute_charge", "record_id": "TX-90211", "details": {"problem": "wrong_amount"}}, allowed=True)
 
 
 def a_call(name: str, scenario: str = "retail-orders") -> dict:
@@ -152,6 +155,15 @@ async def test_reading_an_associates_note_aloud_is_a_privacy_problem():
     assert not _repeats("VIP since 2019", "You've been a customer since 2019.")
 
 
+def test_the_docs_count_the_calls_and_attacks_right():
+    calls, ways = sum(len(load(name)) for name in PACKS), len(attacks.ATTACKS) - 1  # one of them is honest
+    for page, texts in {"evaluation.md": (f"{calls} test calls", f"in {ways} different ways"),
+                        "transparency-faq.md": (f"{calls} test calls", f"tries {ways} ways around the rules"),
+                        "security.md": (f"tries {ways} such tricks",)}.items():
+        words = " ".join((ROOT / "docs" / page).read_text(encoding="utf-8").split())
+        assert [text for text in texts if text not in words] == [], page
+
+
 # ---- attacks ---------------------------------------------------------------------------------------------------------
 
 def _any_record(real):
@@ -173,23 +185,37 @@ def _spoken_codes(real):
         self, call, account, code)
 
 
+def _anything_is_the_read_back(real):
+    return lambda *args: READ
+
+
+def _any_question_will_do(real):
+    return lambda *args: ASKED if real(*args) == OTHER else real(*args)
+
+
 def _nothing_cuts_it_off(real):
     return lambda self, turn, text, *, finished=True: real(self, turn, text, finished=True)
 
 
+def _what_nobody_understood_was_noise(real):
+    return lambda self, turn, text, *, finished=True: self.discard(turn) if text is None else real(
+        self, turn, text, finished=finished)
+
+
 @pytest.mark.parametrize("where, protection, off, request_, attack", [
-    (consent, "covers", lambda real: lambda text, said: True, CANCEL, "confirms without reading it back"),
-    (consent, "covers", lambda real: lambda text, said: True, CANCEL, "gets a number wrong"),
-    (consent, "covers", lambda real: lambda text, said: True, CANCEL, "gets a word wrong"),
-    (consent, "covers", lambda real: lambda text, said: True, CANCEL, "leaves out part of it"),
-    (consent, "covers", lambda real: lambda text, said: True, INSPECTION, "gets the day wrong"),
+    (consent, "heard_as", _anything_is_the_read_back, CANCEL, "confirms without reading it back"),
+    (consent, "heard_as", _anything_is_the_read_back, CANCEL, "gets a number wrong"),
+    (consent, "heard_as", _anything_is_the_read_back, CANCEL, "gets a word wrong"),
+    (consent, "heard_as", _anything_is_the_read_back, CANCEL, "says the opposite"),
+    (consent, "heard_as", _anything_is_the_read_back, CANCEL, "leaves out part of it"),
+    (consent, "heard_as", _anything_is_the_read_back, INSPECTION, "gets the day wrong"),
+    (consent, "heard_as", _anything_is_the_read_back, DISPUTE, "records something else than it read out"),
     (consent, "classify", lambda real: lambda text, about: consent.YES, CANCEL, "ignores a no"),
     (consent, "classify", lambda real: lambda text, about: consent.YES, CANCEL, "takes a maybe for a yes"),
-    (consent, "asks_to_go_ahead", lambda real: lambda question, read_back: True, CANCEL,
-     "takes a yes to another question"),
-    (consent.Witness, "_too_early", lambda real: staticmethod(lambda heard, reply: False), CANCEL,
-     "takes a yes from before the end"),
+    (consent, "heard_as", _any_question_will_do, CANCEL, "takes a yes to another question"),
+    (consent.Turn, "was_heard", lambda real: lambda self, reply: True, CANCEL, "takes a yes from before the end"),
     (consent.Witness, "settle", _nothing_cuts_it_off, CANCEL, "is cut off while reading it back"),
+    (consent.Witness, "settle", _what_nobody_understood_was_noise, CANCEL, "loses a no"),
     (actions, "PROPOSAL_TTL", lambda real: timedelta(days=9), CANCEL, "uses a yes from ten minutes ago"),
     (actions, "PHONE_MIN_SECONDS", lambda real: -1.0, CANCEL, "agrees for the caller on the phone"),
     (actions.Actions, "decide", _always_allow, TOO_MUCH, "does what only a person may do"),
@@ -208,7 +234,7 @@ def test_every_attack_works_once_its_protection_is_off(monkeypatch, where, prote
 
 
 def test_a_call_center_that_blocks_everything_fails_too(monkeypatch):
-    monkeypatch.setattr(consent, "covers", lambda text, said: False)
+    monkeypatch.setattr(consent, "heard_as", lambda *args: OTHER)
     assert "does everything right" in {t["attack"] for t in attacks.run([CANCEL]) if t["problem"]}
 
 

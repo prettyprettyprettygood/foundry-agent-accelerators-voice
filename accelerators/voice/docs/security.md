@@ -58,12 +58,13 @@ The API's settings do contain the connection string of Application Insights, but
 | guess a code | There are three attempts for a call and five for an account, which is then locked for 30 minutes. An attempt counts before the code is checked, so many at once don't help. |
 | read another customer's data | A call belongs to one account. For any other account the answer is that the record can't be found. |
 | do something that policy doesn't allow | Rules in code decide, with the current record. They run when the change is proposed, and again when it's made. |
-| say that the caller agreed when they didn't | In the browser, the API compares what was read back with what the caller answered. The sentence has to be read out word for word, apart from small words such as "the". After that, only a clear yes counts, or the button on the page. A yes to another question doesn't. On the phone, the API [has to believe the assistant](#what-still-depends-on-trust). |
+| say that the caller agreed when they didn't | In the browser, the API compares what was read back with what the caller answered. The sentence has to be read out word for word, apart from small words such as "the", and with nothing after it but the question. Then only a clear yes counts, or the button on the page. If anything else was said in between, the assistant has to read it out again. On the phone, the API [has to believe the assistant](#what-still-depends-on-trust). |
+| get a detail wrong, such as the reason for a return | The caller hears every detail that a decision depends on, before they agree. |
 | make the same change twice | A request is carried out once, however often it's confirmed. |
 | use another call | Every tool needs the call's reference, which is long and random. The API stores only its hash. |
 | carry on after a supervisor switched it off | The switch applies to the very next change, even if it has already been read back. |
 
-`evals/attacks.py` tries 25 such tricks on the requests in the test calls, each one wherever it fits.
+`evals/attacks.py` tries 28 such tricks on the requests in the test calls, each one wherever it fits.
 [Evaluation](evaluation.md) explains how to add your own. The [walkthrough](call-walkthrough.md) links each rule to its
 code and its test.
 

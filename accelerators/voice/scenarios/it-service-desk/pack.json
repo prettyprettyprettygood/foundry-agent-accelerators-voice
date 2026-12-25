@@ -87,6 +87,7 @@
         "problem": {
           "type": "string",
           "maxLength": 200,
+          "note": true,
           "description": "One sentence for the technician about what goes wrong. Never include a password.",
           "ask": "What happens when it goes wrong?"
         },

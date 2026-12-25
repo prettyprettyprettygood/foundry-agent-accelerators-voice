@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-INACTIVE = {"draft", "superseded", "retired", "withdrawn"}
+PUBLISHED, INACTIVE = "published", {"draft", "superseded", "retired", "withdrawn"}
 SECTION_ID = re.compile(r"[A-Z]{2,6}-\d+(?:\.\d+)?")
 _WORD = re.compile(r"[a-z0-9]{2,}")
 _STOP = frozenset("""a an and any are as at be been but by can did do does for from get got had has have how i if in
@@ -47,14 +47,14 @@ def front_matter(text: str) -> tuple[dict, str]:
 def in_force(folder: Path, as_of: date) -> list[dict]:
     """Every passage in force on `as_of`. Front matter controls the lifecycle, and every field is optional.
 
-    status      draft | superseded | retired | withdrawn: excluded
+    status      draft | superseded | retired | withdrawn: excluded. Anything else is a mistake, except published
     effective   excluded before this ISO date, so a new version can ship ahead of time
     expires     excluded from this ISO date
     supersedes  document or section ids this document replaces while it is in force
     """
     today, documents = as_of.isoformat(), []
     for path in sorted(folder.glob("*.md")):
-        meta, body = front_matter(path.read_text(encoding="utf-8"))
+        meta, body = front_matter(path.read_text(encoding="utf-8-sig"))
         effective, expires = str(meta.get("effective", "")), str(meta.get("expires", ""))
         if str(meta.get("status", "")).lower() in INACTIVE:
             continue

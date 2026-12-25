@@ -87,10 +87,13 @@ class Stage:
         if done:
             await self.does("response.done", response={"id": response, "status": "completed"})
 
-    async def hears(self, item: str, text: str) -> None:
+    async def hears(self, item: str, text: str | None) -> None:
+        """What the caller says. None if the service can't make it out."""
         await self.does("input_audio_buffer.speech_started", item_id=item)
         await self.does("input_audio_buffer.speech_stopped", item_id=item)
-        await self.does("conversation.item.input_audio_transcription.completed", item_id=item, transcript=text)
+        result = {"error": {"code": "audio_unintelligible"}} if text is None else {"transcript": text}
+        await self.does(f"conversation.item.input_audio_transcription.{'failed' if text is None else 'completed'}",
+                        item_id=item, **result)
 
     def told(self, kind: str) -> list[dict[str, Any]]:
         return [event for event in self.agent.sent if event["type"] == kind]
@@ -140,14 +143,14 @@ async def test_a_caller_without_sound_has_heard_what_is_on_the_screen():
     async with stage() as on:
         on.conversation.audible = False
         read_back = "I'll cancel order S O, 4 8 2 1 5. Should I go ahead?"
-        on.witness.ask("P1")
+        on.witness.ask("P1", read_back)
         await on.speaks("r1", "a1", read_back, seconds=8)
         on.time.now += 3
         on.conversation.read("Yes, please.")
         await on.settles()
         assert not on.told("conversation.item.truncate") and not on.screen.sound
         assert not any(m.get("cut") for m in on.screen.received)
-        assert on.witness.agreement("P1", read_back, 0).verdict == "yes"
+        assert on.witness.agreement("P1", 0).verdict == "yes"
         on.conversation.audible = True
         await on.speaks("r2", "a2", "Done.", seconds=1)
         assert on.screen.sound == 48_000
@@ -194,22 +197,36 @@ async def test_a_yes_counts_only_after_the_question_was_heard():
     question = "Order 4 8 2 1 5, the helmet. I'll cancel it and refund 89 dollars. Should I go ahead?"
     for wait, verdict in ((1.0, "early"), (6.0, "yes")):
         async with stage() as on:
-            on.witness.ask("P1")
+            on.witness.ask("P1", question)
             await on.speaks("r1", "a1", question, seconds=6)
             on.time.now += wait
             await on.hears("c1", "Yes")
-            assert on.witness.agreement("P1", question, timeout=0).verdict == verdict
+            assert on.witness.agreement("P1", timeout=0).verdict == verdict
 
 
 async def test_a_no_that_was_said_out_loud_is_a_no():
     question = "Order 4 8 2 1 5, the helmet. I'll cancel it and refund 89 dollars. Should I go ahead?"
     async with stage() as on:
-        on.witness.ask("P1")
+        on.witness.ask("P1", question)
         await on.speaks("r1", "a1", question, seconds=6)
         on.time.now += 7
         await on.hears("c1", "No, leave it as it is.")
-        answer = on.witness.agreement("P1", question, timeout=0)
+        answer = on.witness.agreement("P1", timeout=0)
         assert (answer.verdict, answer.caller_said) == ("no", "No, leave it as it is.")
+
+
+async def test_what_nobody_could_make_out_may_have_been_a_no():
+    question = "Order 4 8 2 1 5, the helmet. I'll cancel it and refund 89 dollars. Should I go ahead?"
+    for sound, verdict in ((" ", "yes"), (None, "unclear")):  # a cough, or words that the service couldn't transcribe
+        async with stage() as on:
+            on.witness.ask("P1", question)
+            await on.speaks("r1", "a1", question, seconds=6)
+            on.time.now += 7
+            await on.hears("c1", "Yes")
+            on.time.now += 1
+            await on.hears("c2", sound)
+            assert on.witness.agreement("P1", timeout=0).verdict == verdict
+            assert on.screen.received[-1]["final"] and on.screen.received[-1]["text"] == ""
 
 
 async def test_noise_leaves_no_line_and_is_not_a_turn():

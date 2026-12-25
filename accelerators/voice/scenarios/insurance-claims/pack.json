@@ -92,7 +92,7 @@
       "description": "Reserve a rental car while the caller's own car is in repair.",
       "kinds": ["claim"],
       "phone": "assist",
-      "done": "Your rental car is reserved for {days} days. We'll text you the pickup address.",
+      "done": "Your rental car is reserved. We'll text you the pickup address.",
       "params": {
         "days": {
           "type": "integer",

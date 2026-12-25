@@ -229,8 +229,9 @@ the words in question.
 |---|---|---|
 | not read back word for word | The model used its own words, or the caller or a noise interrupted it | See what the assistant said instead. If the model changes the sentence, make step 5 of the goal in `src/agent/base_instructions.md` stricter or try another model, and run the [live calls](evaluation.md#live) before and after. If the sentence just stops, see "The assistant stops in the middle of a sentence" in [Troubleshooting](troubleshooting.md#calls-from-the-web-page). |
 | answered before the end | The caller said yes while the assistant was still reading | Shorten that read-back in the scenario's `rules.py`. |
-| the yes was to something else | The assistant had asked another question in between, or the caller had said no first | Read a few of these calls. The assistant may be asking two things at once. |
-| not a clear yes | "I guess so", a yes with a condition, or another language | These callers only hear "Just to be sure, should I go ahead?". If yours say yes in words that the API doesn't know, add them to `src/api/core/replies.py`, with a case in `tests/test_replies.py`. |
+| something else was said in between | The assistant answered a question or added something after the request, or the caller had said no first | Read a few of these calls. The assistant may be asking two things at once. |
+| there was more than a yes in it | "Yes, but keep the socks", or a yes with a question or another request | This is how it should be: the assistant deals with that first. If your callers agree in words that the API doesn't know, add them to `src/api/core/replies.py`, with a case in `tests/test_replies.py`. |
+| not a clear yes | "I guess so", or nobody could make out the answer | These callers only hear "Just to be sure, should I go ahead?". |
 
 The button on the caller's screen works whatever the assistant said, because the page shows the whole request next to
 it.

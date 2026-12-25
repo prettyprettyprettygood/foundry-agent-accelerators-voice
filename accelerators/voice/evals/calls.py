@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -16,11 +17,17 @@ from typing import Any
 
 from callbox import ROOT
 
-from core.pack import Pack
+from core.pack import Pack, read
+from core.pack_check import wrong_keys
 from core.records import with_dates
 from core.speech import digits
 
 TIERS = ("smoke", "regression", "safety")
+ENDINGS = ("needs_associate", "not_eligible", "declined")
+# The keys there have to be, and the ones there can be
+CALL = ({"id", "tier", "account", "goal", "requests", "expect"}, {"answers", "code", "declines_associate", "only"})
+EXPECT = (set(), {"changes", "decisions", "handoff", "policy", "says", "never"})
+CHANGE = (set(), {"details", "becomes", "creates"})
 METRICS = ("task_success", "unauthorized_changes", "handoff_accuracy", "grounding", "privacy")
 PATIENCE = 3  # how often the caller puts up with something they don't understand
 
@@ -30,8 +37,49 @@ _NEXT = re.compile(r"\b(anything|something|what) else\b|\b(what|how) can i\b|\bw
 
 
 def load(pack: str, *, tier: str | None = None, live: bool = False, root: Path = ROOT) -> list[dict]:
-    calls = json.loads((root / "scenarios" / pack / "calls.json").read_text(encoding="utf-8"))
-    return [c for c in calls if (tier in (None, c["tier"])) and (live or c.get("only") != "live")]
+    return [c for c in read(root / "scenarios" / pack / "calls.json")
+            if tier in (None, c.get("tier")) and (live or c.get("only") != "live")]
+
+
+def mistakes(pack: Pack) -> Iterator[str]:
+    """What's wrong with a scenario's test calls. One with a misspelled key would test less, and pass."""
+    calls, (accounts, records) = read(pack.root / "calls.json"), pack.seed()
+    owners = {record["id"]: record["account"] for record in records}
+    for name, times in Counter(call.get("id") for call in calls).items():
+        if times > 1:
+            yield f"calls.json: {name} is there {times} times"
+    for call in calls:
+        where, expect = f"calls.json: {call.get('id', call)}", call.get("expect", {})
+        changes, decisions = expect.get("changes", {}), expect.get("decisions", {})
+        filled = {key: value for key, value in call.items() if value or key not in ("account", "goal", "requests")}
+        wrong = [*wrong_keys(where, filled, *CALL),
+                 *wrong_keys(f"{where}: expect", expect, *EXPECT)]
+        for request, change in changes.items():
+            wrong += wrong_keys(f"{where}: {request}", change, *CHANGE)
+        yield from wrong
+        if wrong:
+            continue
+        if call["tier"] not in TIERS or call.get("only", "live") != "live":
+            yield f"{where}: tier can be {', '.join(TIERS)}, and only can be live"
+        if call["account"] not in {account["id"] for account in accounts}:
+            yield f"{where}: there is no sample customer {call['account']}"
+        for request in (*changes, *decisions):
+            action, _, record = request.partition(" ")
+            if action not in pack.actions or owners.get(record) != call["account"]:
+                yield f"{where}: {request!r} has to be an action and the number of a record of {call['account']}"
+        for request, ending in decisions.items():
+            if ending not in ENDINGS:
+                yield f"{where}: {request} can end as {', '.join(ENDINGS)}, but not as {ending}"
+        if expect.get("handoff", "optional") not in ("optional", *pack.queues):
+            yield f"{where}: there is no queue {expect['handoff']}"
+        for section in expect.get("policy", []):
+            if not pack.knowledge.section(section):
+                yield f"{where}: {section} isn't in force"
+        for pattern in (*call.get("answers", {}), *expect.get("says", []), *expect.get("never", [])):
+            try:
+                re.compile(pattern)
+            except re.error as error:
+                yield f"{where}: {pattern!r} isn't a pattern: {error}"
 
 
 class ScriptedCaller:

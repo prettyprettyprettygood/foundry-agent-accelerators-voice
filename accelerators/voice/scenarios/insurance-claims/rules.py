@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from core.decisions import Change, Context, Decision, allow, human, refuse
-from core.speech import listed, money, on_date, spell, spoken_date
+from core.speech import counted, listed, money, on_date, spell, spoken_date
 
 RENTAL_PER_DAY = 45
 INCIDENTS = {"collision": "a collision", "glass": "glass damage", "weather": "weather damage", "theft": "theft",
@@ -40,8 +40,9 @@ def _open(vehicle: dict, details: dict, context: Context) -> Decision:
                      say="I'm sorry about your car. An associate will take the details and the police report.")
     days = (context.today - date.fromisoformat(day)).days
     if days > limit:
-        return human(f"It happened {days} days ago, and the assistant's limit is {limit} days.", "CLM-1.2",
-                     queue="claims", say="That was a while ago, so an associate has to review it.", days_ago=days)
+        return human(f"It happened {counted(days, 'day')} ago, and the assistant's limit is {counted(limit, 'day')}.",
+                     "CLM-1.2", queue="claims", say="That was a while ago, so an associate has to review it.",
+                     days_ago=days)
     return allow(f"Covered by {needed} coverage, reported in time, and nobody was hurt.", "CLM-1.1", "CLM-1.2",
                  deductible=vehicle["deductible"], days_ago=days)
 
@@ -65,7 +66,8 @@ def _rent(claim: dict, details: dict, context: Context) -> Decision:
     vehicle = next((r for r in context.records if r["id"] == claim["vehicle_id"]), {})
     limit = context.limits["rental_days"]
     if claim.get("rental_days"):
-        return human(f"A rental car is already arranged for {claim['rental_days']} days.", "RNT-1.2", queue="claims",
+        return human(f"A rental car is already arranged for {counted(claim['rental_days'], 'day')}.", "RNT-1.2",
+                     queue="claims",
                      say="You already have a rental car for this claim, but an associate can extend it.")
     if vehicle.get("rental_coverage") != "yes":
         return refuse("The policy has no rental coverage.", "RNT-1.1", queue="policy",
@@ -74,8 +76,8 @@ def _rent(claim: dict, details: dict, context: Context) -> Decision:
         return refuse(f"The car isn't in repair. The claim is {claim['status']}.", "RNT-1.1", queue="claims",
                       say="Rental coverage starts when your car goes in for repair.")
     if details["days"] > limit:
-        return human(f"{details['days']} days is above the assistant's limit of {limit}.", "RNT-1.2", queue="claims",
-                     say=f"I can arrange up to {limit} days. An associate can approve more.")
+        return human(f"{counted(details['days'], 'day')} is above the assistant's limit of {limit}.", "RNT-1.2",
+                     queue="claims", say=f"I can arrange up to {counted(limit, 'day')}. An associate can approve more.")
     return allow("The policy includes rental cars, and the car is in repair.", "RNT-1.1", "RNT-1.2",
                  most=details["days"] * RENTAL_PER_DAY)
 
@@ -96,8 +98,8 @@ def read_back(action: str, record: dict, details: dict, account: dict, context: 
         day = spoken_date(details["day"], context.today)
         return (f"I'll book the inspection of your {record['vehicle']} for {day}, at our {account['center']} center. "
                 "Should I go ahead?")
-    return (f"I'll reserve a rental car for {details['days']} days. Your policy pays up to {money(RENTAL_PER_DAY)} a "
-            "day, and fuel is up to you. Should I go ahead?")
+    return (f"I'll reserve a rental car for {counted(details['days'], 'day')}. Your policy pays up to "
+            f"{money(RENTAL_PER_DAY)} a day, and fuel is up to you. Should I go ahead?")
 
 
 def apply(action: str, record: dict, details: dict, account: dict, context: Context, reference: str) -> Change:
@@ -124,5 +126,5 @@ def summarize(record: dict, context: Context) -> str:
     if record["status"] == "inspection booked":
         return f"{about} has an inspection {on_date(record['inspection'], context.today)}."
     ready = f" and should be ready {on_date(record['ready'], context.today)}" if record.get("ready") else ""
-    rental = f" You have a rental car for {record['rental_days']} days." if record.get("rental_days") else ""
+    rental = f" You have a rental car for {counted(record['rental_days'], 'day')}." if record.get("rental_days") else ""
     return f"{about} is {record['status']}{ready}.{rental}"

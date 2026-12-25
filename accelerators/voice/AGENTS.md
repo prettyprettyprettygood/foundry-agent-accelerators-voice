@@ -26,7 +26,8 @@ voice agent, so everything but the model runs without Azure.
 | [`src/agent/`](src/agent) | The assistant, for every scenario: its definition (`voice-agent.yaml`), its common instructions (`base_instructions.md`) and the tools it may call (`tools.json`) |
 | [`app.py`](src/api/app.py), [`routes.py`](src/api/routes.py), [`guards.py`](src/api/guards.py), [`config.py`](src/api/config.py) | How the API is put together, its routes and who may use them, checks for every request, and settings from the environment |
 | [`tools.py`](src/api/core/tools.py), [`engine.py`](src/api/core/engine.py) | The assistant's tools: how the model sees them, and what they do |
-| [`identity.py`](src/api/core/identity.py), [`actions.py`](src/api/core/actions.py), [`consent.py`](src/api/core/consent.py) with [`replies.py`](src/api/core/replies.py), [`settings.py`](src/api/core/settings.py) | What the API enforces: who is calling, whether a change is allowed, whether the caller agreed, and what a supervisor has restricted |
+| [`identity.py`](src/api/core/identity.py), [`actions.py`](src/api/core/actions.py), [`consent.py`](src/api/core/consent.py) with [`readback.py`](src/api/core/readback.py) and [`replies.py`](src/api/core/replies.py), [`settings.py`](src/api/core/settings.py) | What the API enforces: who is calling, whether a change is allowed, whether the caller agreed, and what a supervisor has restricted |
+| [`pack.py`](src/api/core/pack.py) with [`pack_check.py`](src/api/core/pack_check.py), [`knowledge.py`](src/api/core/knowledge.py) | Loads a scenario, and finds the mistakes in its files. The policy, with only what is in force today |
 | [`records.py`](src/api/core/records.py) | Customers and their records. Another class can take its place, to connect another system. |
 | [`store.py`](src/api/core/store.py), [`calls.py`](src/api/core/calls.py), [`handoff.py`](src/api/core/handoff.py), [`housekeeping.py`](src/api/core/housekeeping.py) | Storage, calls with their audit trail, requests for associates, and what gets deleted when |
 | [`relay.py`](src/api/core/relay.py), [`conversation.py`](src/api/core/conversation.py), [`turns.py`](src/api/core/turns.py), [`links/`](src/api/core/links) | A live call in the browser, and the other end of it: Foundry or the simulator |
@@ -50,7 +51,7 @@ pip install -r requirements-dev.txt
 python -m playwright install chromium                 # the browser tests are skipped without it
 
 python -m pytest -q                                   # all tests, about two minutes
-python evals/run_evals.py                             # the test calls and over 300 attacks, about 20 seconds
+python evals/run_evals.py                             # the test calls and over 350 attacks, about 20 seconds
 ruff check .
 python src/api/app.py                                 # the call center, at http://localhost:8000
 python scripts/hooks/voice_agent.py --show            # the assistant exactly as azd deploys it
@@ -73,7 +74,8 @@ Run the small test first, and everything before you finish.
    belongs in the scenario's `rules.py` or in `core/`, with a test.
 2. **Nothing changes without a yes**: from the caller, to the sentence that the API worded, or from a person at the
    desk. On browser calls, `consent.py` works it out from what was said, and never takes the assistant's word for it. On
-   the phone the API can't hear the caller, so risky actions go to a person there.
+   the phone the API can't hear the caller, so risky actions go to a person there. The sentence contains every detail
+   that a decision depends on, because the assistant may have understood one wrong.
 3. **A code from the keypad never reaches the model**, a log, an event or a trace. The model does hear a code that a
    caller says out loud, so whatever is saved of a conversation goes through `mask_numbers` first.
 4. **A call belongs to one account.** A tool that says anything about an account starts with

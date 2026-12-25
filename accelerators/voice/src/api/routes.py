@@ -272,7 +272,7 @@ class Settings(Body):
     ai_calls: bool | None = None
     ai_actions: bool | None = None
     modes: dict[str, str] | None = None
-    limits: dict[str, float] | None = None
+    limits: dict[str, int | float] | None = None  # callers hear them, and "7.0 days" isn't what people say
 
 
 @api.get("/supervisor")

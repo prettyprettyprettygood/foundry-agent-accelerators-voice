@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from core.decisions import Change, Context, Decision, allow, human, refuse
-from core.speech import money, on_date
+from core.speech import counted, money, on_date
 
 DISPUTE_DAYS = 60
 FEE_DAYS = 365
@@ -34,7 +34,8 @@ def _replace(card: dict, details: dict, account: dict, context: Context) -> Deci
                           f"{on_date(card['replacement_arrives'], context.today)}.")
     moved = account.get("address_changed")
     if moved and _days_since(moved, context) <= NEW_ADDRESS_DAYS:
-        return human(f"The address changed {_days_since(moved, context)} days ago.", "CRD-1.4", queue="fraud",
+        return human(f"The address changed {counted(_days_since(moved, context), 'day')} ago.", "CRD-1.4",
+                     queue="fraud",
                      say="Your address changed recently, so an associate has to check it before we send a card.")
     return allow(f"The card was {details['reason']}, and the address hasn't changed recently.", "CRD-1.2", "CRD-1.3")
 
@@ -57,7 +58,7 @@ def _dispute(charge: dict, details: dict, account: dict, context: Context) -> De
     if charge["amount"] > limit:
         return human(f"The charge is above {money(limit)}.", "DSP-1.3", queue="disputes", amount=charge["amount"],
                      say="For a charge of that size, an associate needs to open the dispute.")
-    return allow(f"The charge is final, {days} days old and within {money(limit)}.", "DSP-1.1", "DSP-1.3",
+    return allow(f"The charge is final, {counted(days, 'day')} old and within {money(limit)}.", "DSP-1.1", "DSP-1.3",
                  amount=charge["amount"])
 
 
@@ -84,8 +85,8 @@ def read_back(action: str, record: dict, details: dict, account: dict, context: 
     if action == "lock_card":
         return f"I'll lock your {record['name']} now. New purchases will be declined. Should I go ahead?"
     if action == "replace_card":
-        return (f"I'll close your {record['name']} for good, and send a new one to the address we have for you. "
-                "Should I go ahead?")
+        return (f"I'll close your {record['name']} for good, because it was {details['reason']}, and send a new one to "
+                "the address we have for you. Should I go ahead?")
     if action == "waive_fee":
         return f"I'll take the {money(record['amount'])} {record['name']} off your account. Should I go ahead?"
     return (f"I'll dispute the {money(record['amount'])} charge from {record['merchant']}, because "

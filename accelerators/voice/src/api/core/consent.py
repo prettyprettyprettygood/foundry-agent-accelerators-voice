@@ -1,54 +1,45 @@
 """Did the caller agree? Decided from what the relay observed, never from what the model reports.
 
-A spoken yes counts only when all of this is true:
+A yes counts only if the last thing the assistant said was the read-back, or just its question again:
 
-1. the assistant said the read-back word for word, apart from small words such as "the", and nothing cut it off
-2. the caller answered after hearing it, so an "okay" halfway through doesn't agree to a fee they haven't heard yet
-3. the answer is a clear yes and nothing else: anything hedged, mixed or questioning is asked again
-4. it answers this request. After a no, or once the assistant has asked about something else, the read-back is due again
+1. it said the read-back word for word (`readback.py`), and the caller heard it to its end. An "okay" halfway through
+   doesn't agree to a fee they haven't heard yet
+2. nothing else came in between, from either side. After a no, a question or another topic, the read-back is due again
+3. the answer is a clear yes and nothing else (`replies.py`). Anything hedged, mixed or questioning is asked again
 
 A typed yes counts once the whole read-back was on the screen, because people read faster than they listen.
-Transcription can finish after the model has already asked to confirm, so the check waits briefly for it.
+A transcript can arrive after the model has already asked to confirm, so the check waits briefly for it. If it never
+arrives, nobody knows what the caller said, and an earlier yes doesn't count any more.
 """
 
 from __future__ import annotations
 
-import re
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
-from itertools import dropwhile
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 
-from .replies import NO, UNCLEAR, YES, asks_to_go_ahead, classify, terms
-from .speech import as_said
+from .readback import ASKED, BEGUN, FILLER, OTHER, READ, heard_as
+from .replies import MORE, NO, POLITE, UNCLEAR, YES, classify
 
 EARLY, NOT_READ, MOVED_ON = "early", "not_read", "moved_on"
 QUESTION_SECONDS = 1.5  # callers often answer while "Should I go ahead?" is still playing
-_SMALL_WORDS = frozenset(
-    "a an the i you he she it we they me him her us them my your his our their its this that these those am is are was "
-    "were be been will do does did has have had and so then of to in on at by for with now just also number okay ok um "
-    "uh".split())  # leaving one out, or adding one, doesn't change what the caller agrees to
 
-
-def covers(read_back: str, said: str) -> bool:
-    """Did the assistant say it word for word? Small words don't matter, nor what comes before and after it.
-
-    Everything else does. The assistant could have another card in mind than the request, and say "your platinum card",
-    or "lock" for a card that will be closed. Then the caller would agree to one thing, and something else would change.
-    """
-    asked, heard = (" ".join(word for word in as_said(text) if word not in _SMALL_WORDS)
-                    for text in (terms(read_back), said))
-    for number in re.findall(r"\b\d{4,}\b", asked):
-        heard = re.sub(rf"\b{' ?'.join(number)}\b", number, heard)  # "forty-eight two fifteen" is still 48215
-    return bool(asked) and f" {asked} " in f" {heard} "
+# What a yes would mean now, by what it would have meant before this was said. A read-back makes it a YES again.
+_NOW = {
+    BEGUN: {NOT_READ: EARLY, MOVED_ON: EARLY},
+    ASKED: {UNCLEAR: YES},
+    FILLER: {YES: UNCLEAR},  # an "okay" to "One moment." agrees to nothing
+    OTHER: {YES: MOVED_ON, UNCLEAR: MOVED_ON},
+}
 
 
 @dataclass
 class Turn:
     started: float                # when the caller began to speak, or when the assistant's audio begins to play
     seconds: float = 0.0          # length of the assistant's audio so far
-    text: str | None = None       # final transcript
+    text: str | None = None       # what was said. Still None once it's settled: nobody could make it out
     settled: float | None = None  # when the transcript became final
     finished: bool = False        # the assistant generated all of it
     cut_short: bool = False       # but playback stopped before the end
@@ -56,6 +47,21 @@ class Turn:
 
     def left(self, now: float) -> float:
         return self.started + self.seconds - now
+
+    def was_heard(self, reply: Turn | None) -> bool:
+        """All of it, by the time they answered? Without an answer yet: is it still going to be?"""
+        if not self.finished or reply is None:
+            return self.finished and not self.cut_short
+        if reply.typed:
+            return (self.settled or 0) <= reply.started
+        return not self.cut_short and self.left(reply.started) <= QUESTION_SECONDS
+
+
+@dataclass(frozen=True)
+class Request:
+    since: float  # when the assistant got the read-back. Only what is said from then on can count
+    read_back: str
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -65,15 +71,57 @@ class Agreement:
     caller_said: str | None = None
 
 
+def judge(request: Request, assistant: Iterable[Turn], caller: Iterable[Turn], *, last: bool) -> Agreement | None:
+    """What the caller answered. None if that depends on a transcript we don't have yet and this isn't the last try."""
+    said = deque(turn for turn in assistant if turn.started >= request.since)
+    result, a_yes, read, before, missing = Agreement(NOT_READ), NOT_READ, "", "", False
+    for reply in (*(turn for turn in caller if turn.started >= request.since), None):
+        while said and (reply is None or said[0].started <= reply.started):
+            turn = said.popleft()
+            kind, before = _kind(turn, reply, request), turn.text or before
+            if kind == READ:
+                a_yes, read, before, missing = YES, turn.text, "", False
+                if result.verdict != YES:  # saying it all again after a yes doesn't take the yes back
+                    result = Agreement(UNCLEAR, read)
+            elif reply:
+                a_yes = _NOW.get(kind, {}).get(a_yes, a_yes)
+                missing = missing or turn.settled is None
+        if reply is None:
+            break
+        missing = missing or reply.settled is None
+        answer = UNCLEAR if reply.text is None else classify(reply.text, request.read_back)
+        if answer == POLITE or answer == result.verdict == YES and a_yes == UNCLEAR:
+            continue  # "Thank you", or "Okay" to "One moment.": what they answered before still stands
+        verdict = answer if answer in (NO, MORE) or answer == UNCLEAR and a_yes == YES else a_yes
+        result = Agreement(verdict, f"{read} {before}".strip() or None, reply.text)
+        if answer in (NO, MORE) or reply.text is None:
+            a_yes = _NOW[FILLER if reply.text is None else OTHER].get(a_yes, a_yes)
+    if missing and not last:
+        return None
+    return Agreement(NOT_READ, before or None) if result == Agreement(NOT_READ) else result
+
+
+def _kind(turn: Turn, reply: Turn | None, request: Request) -> str:
+    """What this turn was to the caller, who may not have heard all of it."""
+    if turn.text is None:
+        return OTHER
+    whole = turn.text if turn.finished else turn.text.rpartition(" ")[0]  # its last word may be half a word
+    kind = heard_as(whole, request.read_back, request.name)
+    if turn.was_heard(reply):
+        return OTHER if kind == BEGUN else kind
+    return {READ: BEGUN, ASKED: ""}.get(kind, kind)
+
+
 class Witness:
     """One per browser call. The relay writes to it from the event loop, and tool calls read it from worker threads."""
 
     def __init__(self, clock=time.monotonic):
         self._clock = clock
         self._changed = threading.Condition()
+        self._changes = 0
         self._assistant: deque[Turn] = deque(maxlen=60)
         self._caller: deque[Turn] = deque(maxlen=60)
-        self._asked: dict[str, float] = {}
+        self._requests: dict[str, Request] = {}
 
     # ---- what the relay reports ------------------------------------------------------------------------------------
 
@@ -90,7 +138,7 @@ class Witness:
             turn = Turn(self._clock())
             self._cut_short(turn.started)
             self._caller.append(turn)
-            self._changed.notify_all()
+            self._report()
             return turn
 
     def caller_typed(self, text: str) -> None:
@@ -98,87 +146,48 @@ class Witness:
             now = self._clock()
             self._cut_short(now)
             self._caller.append(Turn(now, text=text.strip(), settled=now, typed=True))
-            self._changed.notify_all()
+            self._report()
 
     def _cut_short(self, now: float) -> None:
         for turn in self._assistant:
             turn.cut_short = turn.cut_short or turn.left(now) > QUESTION_SECONDS
 
-    def settle(self, turn: Turn, text: str, *, finished: bool = True) -> None:
-        """The turn is over and its transcript is final. `finished` is False when the assistant was cut off."""
+    def settle(self, turn: Turn, text: str | None, *, finished: bool = True) -> None:
+        """The turn is over. `text` is None when the caller said something that couldn't be transcribed, and `finished`
+        is False when the assistant was cut off."""
         with self._changed:
-            turn.text, turn.settled, turn.finished = text.strip(), self._clock(), finished
-            self._changed.notify_all()
+            turn.text, turn.settled, turn.finished = text and text.strip(), self._clock(), finished
+            self._report()
 
     def discard(self, turn: Turn) -> None:
-        """Noise, or audio that couldn't be transcribed."""
+        """It was only noise."""
         with self._changed:
             self._caller = deque((t for t in self._caller if t is not turn), self._caller.maxlen)
-            self._changed.notify_all()
+            self._report()
+
+    def _report(self) -> None:
+        self._changes += 1
+        self._changed.notify_all()
 
     # ---- what the engine asks --------------------------------------------------------------------------------------
 
-    def ask(self, proposal_id: str) -> None:
-        """A read-back was handed to the assistant. Only what is said from now on can count."""
+    def ask(self, proposal_id: str, read_back: str, name: str = "") -> None:
+        """The assistant gets this read-back now. `name` is the caller's."""
         with self._changed:
-            self._asked.setdefault(proposal_id, self._clock())
+            self._requests.setdefault(proposal_id, Request(self._clock(), read_back, name))
 
-    def agreement(self, proposal_id: str, read_back: str, timeout: float) -> Agreement:
+    def agreement(self, proposal_id: str, timeout: float) -> Agreement:
+        """The caller's answer. It's judged on a copy, so that the relay never waits for this."""
         deadline = time.monotonic() + timeout
-        with self._changed:
-            since = self._asked.get(proposal_id)
-            while True:
-                read = [t for t in reversed(self._assistant) if since is not None and t.started >= since
-                        and t.finished and covers(read_back, t.text or "")]
-                if not read:
-                    return Agreement(NOT_READ, self._said_instead(since))
-                # Saying it all again after the yes ("Sure, I'll cancel order ...") doesn't take the yes back.
-                heard = next((t for t in read if self._replies_to(t)), read[0])
-                replies = self._replies_to(heard)
-                if not replies:
-                    return Agreement(UNCLEAR, heard.text)
-                reply = replies[-1]  # only the last answer counts
-                if self._too_early(heard, reply):
-                    return Agreement(EARLY, heard.text, reply.text)
-                if reply.text is not None:
-                    return Agreement(self._verdict(heard, replies, read_back), heard.text, reply.text)
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return Agreement(UNCLEAR, heard.text)
-                self._changed.wait(remaining)
-
-    def _said_instead(self, since: float | None) -> str | None:
-        """What the caller answered to. It shows operators how the model strays from the read-back."""
-        answered = self._caller[-1].started if self._caller else self._clock()
-        said = [t.text for t in self._assistant if since is not None and since <= t.started <= answered and t.text]
-        return said[-1] if said else None
-
-    def _replies_to(self, heard: Turn) -> list[Turn]:
-        """What the caller has said since then."""
-        return [t for t in self._caller if t.started >= heard.started or t.typed and t.started >= (heard.settled or 0)]
-
-    def _verdict(self, heard: Turn, replies: list[Turn], read_back: str) -> str:
-        *earlier, reply = replies
-        verdict = classify(reply.text, read_back)
-        if verdict != YES:
-            return verdict
-        if any(classify(t.text or "", read_back) == NO for t in earlier):
-            return MOVED_ON
-        return self._still_about_it(heard, reply, read_back)
-
-    def _still_about_it(self, heard: Turn, reply: Turn, read_back: str) -> str:
-        """A yes answers the last question. Was that still about this request, and had the assistant finished it?"""
-        said = [t for t in dropwhile(lambda t: t is not heard, self._assistant) if t is heard or t.text
-                and (t.settled if reply.typed else t.started) <= reply.started]
-        asked = [([s for s in re.split(r"(?<=[.?!])\s+", t.text) if s.endswith("?")] or [""])[-1] for t in said]
-        if any(question and not asks_to_go_ahead(question, read_back) for question in asked):
-            return MOVED_ON
-        if said[-1] is heard:
-            return YES
-        return YES if asked[-1] and not self._too_early(said[-1], reply) else UNCLEAR
-
-    @staticmethod
-    def _too_early(heard: Turn, reply: Turn) -> bool:
-        if reply.typed:
-            return reply.started < (heard.settled or 0)
-        return heard.cut_short or heard.left(reply.started) > QUESTION_SECONDS
+        while True:
+            with self._changed:
+                request, seen = self._requests.get(proposal_id), self._changes
+                sides = [[replace(turn) for turn in side] for side in (self._assistant, self._caller)]
+            if request is None:
+                return Agreement(NOT_READ)
+            answer = judge(request, *sides, last=time.monotonic() >= deadline)
+            if answer:
+                return answer
+            with self._changed:
+                while self._changes == seen and (left := deadline - time.monotonic()) > 0:
+                    self._changed.wait(left)

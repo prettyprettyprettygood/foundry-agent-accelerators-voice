@@ -16,8 +16,10 @@ it happens in `scenarios/<pack>/` and in `tests/test_packs.py`.
    "assist"`, and an associate approves it every time.
 2. **Describe it** in `pack.json`: `label`, `description`, `kinds`, `done`, and `params` for what the assistant has to
    ask. An amount or a number of days that supervisors should be able to change belongs in `limits`.
-3. **Decide** in `rules.py`, in `evaluate`, `read_back` and `apply`. After the change, `evaluate` must no longer allow
-   it, or the caller could have it twice. If the record looks different afterwards, `summarize` has to say so.
+3. **Decide** in `rules.py`, in `evaluate`, `read_back` and `apply`. `read_back` says every detail that the assistant
+   asked for, so that the caller can correct it. If one is only information for associates, give it `"note": true`.
+   After the change, `evaluate` must no longer allow it, or the caller could have it twice. If the record looks
+   different afterwards, `summarize` has to say so.
 4. **Test it.** Add a row to `RULES` in `tests/test_packs.py` for each decision, on both sides of every limit, and a row
    to `LIMITS` for a new limit. Add a [test call](../../../accelerators/voice/docs/evaluation.md#add-a-test-call) for
    each way it can end.

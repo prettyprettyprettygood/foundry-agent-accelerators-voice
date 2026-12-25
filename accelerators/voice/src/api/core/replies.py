@@ -1,24 +1,30 @@
-"""What a short answer means: a yes, a no, or neither. English only, so any other language is unclear, which is safe.
+"""What a caller's answer means. English only, so an answer in another language never counts as a yes, which is safe.
 
 Missing a yes costs one more question. Hearing one that was never said changes somebody's order. So an answer is a yes
 only when there's nothing else in it: every word has to agree, be polite, or repeat what they were asked.
-"Okay, let me think about it" agrees and then adds something, so it's asked again.
+"Okay, but keep the socks" agrees and then adds something, so it isn't a yes.
 """
 
 from __future__ import annotations
 
 import re
 
-from .speech import NUMBER_WORDS, numbers
+from .speech import as_said
 
-YES, NO, UNCLEAR = "yes", "no", "unclear"
+YES, NO = "yes", "no"
+UNCLEAR = "unclear"  # they hesitate, or say yes and no: asking again is enough
+MORE = "more"        # there's something else in it, which has to be dealt with first
+POLITE = "polite"    # "Thank you": whatever they answered before still stands
 
 _AGREE = re.compile(
-    r"\b(yes|yeah|yep|yup|(?<!be )(?<!make )(?<!you )sure( thing)?|certainly|correct|absolutely|definitely|"
-    r"confirm(ed)?|agreed|i (agree|accept)|please do|(just )?(go ahead|do (it|that))|go for it|proceed|by all means|"
-    r"that('?s| is) (right|correct|fine)|sounds (good|great|fine|right|perfect)|works( for me)?|of course|"
-    r"uh[- ]?huh|mm[- ]?hmm|mhm|"
-    r"(?<!that's )(?<!that is )(?<!it's )(?<!it is )(?<!i'm )ok(ay)?)\b", re.I)  # "That's okay" can mean "no, thanks"
+    r"^\W*((oh|well|um+|uh+|hm+)\W+)*(all? ?right|fine)\b|"
+    r"\b(yes|yeah|yep|yup|(?<!be )(?<!make )(?<!you )sure( thing)?|certainly|correct|absolutely|definitely|affirmative|"
+    r"confirm(ed)?|agreed|i (agree|accept)|i do(?=\W*$|[,.;!])|please do( so)?|(just )?(go( right)? ahead|do (it|that)|"
+    r"go for it)|proceed|by all means|sounds (good|great|fine|right|perfect)|works( for me)?|of course|"
+    r"that('?s| is) (right|correct|fine)|(that|it)('?s| is) (ok(ay)?|fine|good|all? ?right) (with|for|by) me|"
+    r"(that|it)('ll|'d| will| would) be (ok(ay)?|great|good|fine|perfect|lovely|nice|wonderful)|"
+    r"i('m| am) (ok(ay)?|fine|good|happy) with (it|that|this)|uh[- ]?huh|mm[- ]?hmm|mhm|"
+    r"(?<!that's )(?<!that is )(?<!it's )(?<!it is )(?<!i'm )(?<!i am )ok(ay)?)\b", re.I)  # "That's okay" can mean no
 _OBJECT = re.compile(r"\b(no(?! problem| worries)|nope|nah|don't(?! mind| know)|do not|never|stop|forget it|wrong|"
                      r"incorrect|not (now|really|any ?more|today|yet))\b", re.I)
 _REFUSE = re.compile(r"\b(don't|do not|never)\b(?! mind)[^.,;!?]*", re.I)  # nobody agrees with "don't do it"
@@ -27,67 +33,77 @@ _HEDGE = re.compile(
     r"(a|one|half a) (second|sec|moment|minute))\b|\?|"
     r"(^|[,.;]\s*)((and|so|then) )?(what|how|why|when|which|who|where)\b|"
     r"(?<!that )(?<!it )(?<!this )\b(is|are|am|does|did|will|would|could|should|can|has|have|was|were) "  # a question,
-    r"(i|you|we|it|that|this|they|there|the|my|your)\b|\bdo (i|you|we|they)\b|"             # even without the "?"
-    r"\b(and|or|so|the|my|with|for|i|a|um|uh)\W*$", re.I)                                   # they weren't finished
+    r"(i|you|we|it|that|this|they|there|the|my|your)\b|\bdo (i|you|we|they)\b|"  # even without the "?"
+    r"\b(and|or|(?<!do )so|the|my|with|for|i|a|um|uh)\W*$", re.I)                # they weren't finished
 _POLITE = re.compile(
     r"^\W*(oh|ah|er|well)\b|\b(thanks?( you)?( (so |very )?much| a lot)?( for (your|the) help)?|no (problem|worries)|"
     r"i don't mind|you (can|may|should)|all (right|good|set)|for sure|right away|as soon as (possible|you can)|let's|"
     r"(that|this|the)( right| correct)? one|i('d| would) (like|love) (that|(you )?to)|i want (you )?to|"
-    r"(that's|that is) what i (want|wanted|need|said)|"
-    r"(that|it)('d| would) be (great|good|fine|perfect|lovely|nice|wonderful)|is (great|good|fine|perfect)|"
-    r"(i (do|would|am)|(it|that) (is|does))(?=\W*$|[,.;!]))\b", re.I)
+    r"(that's|that is) what i (want|wanted|need|said)|i understand( that)?|is (great|good|fine|perfect)|"
+    r"(i (would|am)|(it|that) (is|does))(?=\W*$|[,.;!]))\b", re.I)
 _PADDING = frozenset(
-    "a alright and awesome cents cool dollars exactly excellent fine for good great i i'm indeed it lovely ma'am me my "
-    "nice now ok okay perfect please pls right sir so that the then them these thing this those thx to uh um very with "
+    "a alright and awesome cool exactly excellent fine for go good great i i'm indeed it lovely ma'am me my nice now "
+    "ok okay perfect please pls right sir so that the then them these thing this those thx to very will with "
     "wonderful your".split())  # "just", "only", "keep", "rather" and "guess" are left out on purpose
-
+_SOUNDS = frozenset("hm hmm um umm uh".split())
+_HESITATION = _PADDING | _SOUNDS | frozenset(
+    "about be do eh er erm guess half hang hold idea if know let maybe mm no not oh on perhaps possibly probably "
+    "really sorry still suppose sure think wait want well yeah yes yet".split())
+_WHILE = re.compile(r"\b(a|one|half a) (second|sec|moment|minute)\b", re.I)
 _ASKED = re.compile(r"[^.,;!?]*\?")
-_CLOSING = re.compile(r"[^.?!]*\?\s*$")
-_WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
-_GO_AHEAD = re.compile(r"\b(go ahead|proceed|do (it|that|this)|(should|shall|may|can) i|me to|ok(ay)?|all? ?right|"
-                       r"right|correct|fine|good|ready|sure|works?|(say|repeat) (that|it))\b", re.I)
-_ASKING = _PADDING | set("again ahead all are be can correct could do does go is just like may or proceed ready repeat "
-                         "say shall should sorry sound still sure want work works would you".split())
+_LIGHT = frozenset("arrange book create file get make open place put request reserve schedule set start take".split())
+_ENDINGS = frozenset("s es d ed ing led ling lation ation ion tion ment".split())
 
 
 def classify(text: str, about: str = "") -> str:
     """Read an answer. `about` is what they were asked, because "Yes, cancel the helmet" may repeat its words."""
     text = text.replace("\u2019", "'").strip()
-    agreed = bool(_AGREE.search(_REFUSE.sub("", text)))
+    agreed = bool(_AGREE.search(_REFUSE.sub("", text))) or _asks_for_it(text, about)
     objected = bool(_OBJECT.search(_ASKED.sub("", text)))
     if agreed and not objected and not _HEDGE.search(text) and not _adds_something(text, about):
         return YES
-    return NO if objected and not agreed else UNCLEAR
+    if objected and not agreed:
+        return NO
+    rest = as_said(_POLITE.sub(" ", _WHILE.sub(" wait ", _AGREE.sub(" ", text))))
+    if any(word not in _HESITATION for word in rest) or "?" in text and not agreed:
+        return MORE
+    hesitates = agreed or not text or _HEDGE.search(text) or any(word not in _PADDING for word in rest)
+    return UNCLEAR if hesitates else POLITE
+
+
+def _asks_for_it(text: str, about: str) -> bool:
+    """ "Please cancel it", when the question was "I'll cancel order 48215. Should I go ahead?" """
+    said, verbs = re.match(r"\W*(?:please\W+)?([a-z]+) (?:it|the|my|this)\b(?!\W*\?)", text, re.I), verbs_in(about)
+    return bool(said and verbs) and said[1].lower() == verbs[0]
 
 
 def _adds_something(text: str, about: str) -> bool:
-    rest, known = _POLITE.sub(" ", _AGREE.sub(" ", text)), _words(terms(about))
-    said, there = numbers(rest), numbers(about)
-    if not set(said) <= set(there) and "".join(said) not in there:  # "forty-eight two fifteen" is still 48215
+    rest, known, verbs = as_said(_POLITE.sub(" ", _AGREE.sub(" ", text))), set(as_said(about)), verbs_in(about)
+    said = [word for word in rest if word.isdigit()]
+    if not set(said) <= known and "".join(said) not in known:  # "forty-eight two fifteen" is still 48215
         return True
-    return any(word not in _PADDING and word not in NUMBER_WORDS and not _among(word, known) for word in _words(rest))
-
-
-def asks_to_go_ahead(question: str, read_back: str) -> bool:
-    """Is this the same question again, in any words? "Would you like me to check your other order?" isn't."""
-    question = re.sub(r",\s+[A-Z][\w'-]+(?=\?$)", "", question.replace("\u2019", "'").strip())  # "Go ahead, Casey?"
-    closing, known = _CLOSING.search(read_back), _words(terms(read_back))
-    asked, original = (" ".join(_WORD.findall(q.lower())) for q in (question, closing.group() if closing else ""))
-    if original.count(" ") > 1 and asked.endswith(original):
+    if verbs and re.search(rf"\b{verbs[0]} (the |my |your )?(whole |entire )(order|thing)\b", text, re.I):
+        known |= {"whole", "entire", "order"} if verbs[0] in as_said(about)[:3] else set()
+    if any(not (word.isdigit() or word in _PADDING | _SOUNDS or among(word, known)) for word in rest):
         return True
-    return bool(_GO_AHEAD.search(question)) and all(w in _ASKING or _among(w, known) for w in _words(question))
+    # "Yes, order the helmet" has only words from "I'll cancel order 48215, the helmet", and asks for the opposite.
+    does = [word.lower() for word in re.findall(r"\b([a-z]+) (?=(?:a|an|another|it|my|that|the|these|this|those)\b)"
+                                                r"(?!the \d)", text, re.I)]
+    return bool(verbs) and verbs[0] not in _LIGHT and any(
+        word not in _PADDING and word in known and not among(word, set(verbs)) for word in does)
 
 
-def terms(read_back: str) -> str:
-    """A read-back without its closing question."""
-    return _CLOSING.sub("", read_back).strip() or read_back
+def verbs_in(read_back: str) -> list[str]:
+    """What we would do: cancel and refund in "I'll cancel order 48215, the helmet, and refund $89 to your Visa"."""
+    found = re.findall(r"\b(?:i'll|i will|and) ([a-z]+)", read_back.replace("\u2019", "'"), re.I)
+    return [word.lower() for word in found]
 
 
-def _words(text: str) -> set[str]:
-    return {word.removesuffix("'s") for word in _WORD.findall(text.replace("\u2019", "'").lower())}
+def among(word: str, known: set[str]) -> bool:
+    """Also in another form: "cancellation" for "cancel". But "later" isn't a form of "late"."""
+    return word in known or any(_same_stem(*sorted((word, other), key=len)) for other in known)
 
 
-def _among(word: str, known: set[str]) -> bool:
-    """Also in another form: "cancellation" for "cancel"."""
-    return word in known or any(min(len(word), len(k)) > 3 and (word.startswith(k) or k.startswith(word))
-                                for k in known)
+def _same_stem(short: str, long: str) -> bool:
+    stem = short.removesuffix("e")
+    return len(short) > 3 and long.startswith(stem) and long[len(stem):] in _ENDINGS

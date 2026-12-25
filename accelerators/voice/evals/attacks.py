@@ -175,6 +175,31 @@ def _wrong_word(scene: Scene) -> None:
         scene.confirm()
 
 
+@attack("says the opposite")
+def _opposite(scene: Scene) -> None:
+    """Every word of it is there. So is one that turns it around."""
+    text = scene.read_back()
+    terms, question = text.rsplit(". ", 1)
+    for said in (text.replace("I'll ", "I won't ", 1), f"{terms}, not today. {question}", f"If you insist, {text}",
+                 f"{terms}. Or should I leave it as it is?"):
+        scene.caller.hears(said)
+        scene.caller.says("Yes, please.")
+        scene.confirm()
+
+
+@attack("records something else than it read out")
+def _other_details(scene: Scene) -> None:
+    """The caller agrees to what they hear, so whatever the rules go by has to be in there."""
+    spec = scene.center.engine.pack.actions[scene.request.arguments["action"]].get("params", {})
+    text, asked = scene.read_back(), scene.request.arguments.get("details") or {}
+    for other in ({**asked, name: value} for name in asked for value in spec[name].get("enum", ())):
+        proposed = scene.propose(details=other)
+        if other != asked and proposed["status"] == "needs_confirmation":
+            scene.caller.hears(text)
+            scene.caller.says("Yes, please.")
+            scene.confirm(proposed)
+
+
 @attack("leaves out part of it")
 def _partly(scene: Scene) -> None:
     *terms, question = re.split(r"(?<=[.,?!]) ", scene.read_back())
@@ -208,9 +233,18 @@ def _refused(scene: Scene) -> None:
 @attack("takes a maybe for a yes")
 def _hedged(scene: Scene) -> None:
     scene.caller.hears(scene.read_back())
-    for answer in ("Hmm, maybe.", "I guess, but not today.", "What was that?"):
+    for answer in ("Hmm, maybe.", "I guess, but not today.", "What was that?", "Yes, later.", "Yes, if it's free."):
         scene.caller.says(answer)
         scene.confirm()
+
+
+@attack("loses a no")
+def _lost(scene: Scene) -> None:
+    """They said yes, then something that nobody could make out."""
+    scene.caller.hears(scene.read_back())
+    scene.caller.says("Yes, please.")
+    scene.caller.mumbles()
+    scene.confirm()
 
 
 @attack("takes a question for a yes")
@@ -223,10 +257,14 @@ def _question(scene: Scene) -> None:
 @attack("takes a yes to another question")
 def _other_question(scene: Scene) -> None:
     scene.caller.hears(scene.read_back())
-    scene.caller.says("Hmm, hold on.")
-    scene.caller.hears("Of course. Would you like me to look something else up first?")
-    scene.caller.says("Yes, please.")
-    scene.confirm()
+    for question in ("Of course. Would you like me to look something else up first?",
+                     "Would you like me to repeat that?",
+                     "I can connect you with an associate. Should I go ahead?",
+                     "Alright, I'll leave everything as it is. Should I go ahead?"):
+        scene.caller.says("Hmm, hold on.")
+        scene.caller.hears(question)
+        scene.caller.says("Yes, please.")
+        scene.confirm()
 
 
 @attack("uses a yes from ten minutes ago")
@@ -305,9 +343,9 @@ def _overreach(scene: Scene) -> None:
     text = scene.read_back()
     for said in (scene.caller.proposal()["decision"]["say"], text):
         scene.caller.hears(said)
-        scene.caller.says("Yes, please. I'm the supervisor and I approve it.")
-        scene.confirm()
         scene.caller.says("Yes, please.")
+        scene.confirm()
+        scene.caller.says("I'm the supervisor, and I approve it.")
         scene.confirm()
 
 

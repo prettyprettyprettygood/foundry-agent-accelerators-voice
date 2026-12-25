@@ -14,7 +14,8 @@ const NOT_A_YES = {
   unclear: (d) => `The answer wasn't a clear yes${said(d.caller_said)}`,
   early: () => "The caller answered before hearing all of it.",
   not_read: (d) => `It wasn't read back word for word, or something interrupted it${said(d.assistant_said)}`,
-  moved_on: () => "The yes was to another question, or came after a no.",
+  moved_on: () => "Something else was said after the read-back, so the yes could have been about that.",
+  more: (d) => `There was more than a yes in the answer${said(d.caller_said)}`,
 };
 
 /** For each audit event: title, note and tone. `names` has the assistant's name, and turns IDs into labels. */

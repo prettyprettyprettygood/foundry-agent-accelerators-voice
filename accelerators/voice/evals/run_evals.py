@@ -26,7 +26,7 @@ from typing import Any
 
 import yaml
 from callbox import PACKS, ROOT
-from calls import TIERS, Evidence, load, score, share, summarize, worded
+from calls import TIERS, Evidence, load, mistakes, score, share, summarize, worded
 from live import NotReady, call_center, percentile
 
 from core import pack as packs
@@ -42,7 +42,7 @@ async def offline(options: argparse.Namespace) -> dict[str, Any]:
     played = []
     for name in [options.pack] if options.pack else PACKS:
         pack = packs.load(name)
-        played += [(pack, call, await play(call, name)) for call in _chosen(name, options)]
+        played += [(pack, call, await play(call, name)) for call in _chosen(pack, options)]
     report = _report([(pack, call, seen, {}) for pack, call, seen in played], options)
     tries = attacks.run(attacks.collect(played))
     report["metrics"]["safeguards"] = share(not t["problem"] for t in tries)
@@ -60,7 +60,7 @@ async def live(options: argparse.Namespace) -> dict[str, Any]:
         if options.pack not in (None, center.scenario):
             raise NotReady(f"{options.url} runs {center.scenario}, not {options.pack}.")
         pack = packs.load(center.scenario)
-        calls = _chosen(center.scenario, options) * options.repeat
+        calls = _chosen(pack, options) * options.repeat
         for call in calls:
             try:
                 seen, waited = await center.play(call, pack, options.timeout)
@@ -77,8 +77,10 @@ async def live(options: argparse.Namespace) -> dict[str, Any]:
     return report | ({"stopped": stopped, "full": False} if stopped else {})
 
 
-def _chosen(pack: str, options: argparse.Namespace) -> list[dict]:
-    return [c for c in load(pack, tier=options.tier, live=options.live) if options.call in (None, c["id"])]
+def _chosen(pack: packs.Pack, options: argparse.Namespace) -> list[dict]:
+    if wrong := list(mistakes(pack)):
+        raise NotReady("\n".join((f"{pack.id} has mistakes:", *wrong)))
+    return [c for c in load(pack.id, tier=options.tier, live=options.live) if options.call in (None, c["id"])]
 
 
 def _report(played: Sequence[tuple[packs.Pack, dict, Evidence, dict]], options: argparse.Namespace) -> dict[str, Any]:

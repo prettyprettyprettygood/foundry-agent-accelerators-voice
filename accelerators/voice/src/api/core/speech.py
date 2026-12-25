@@ -28,8 +28,10 @@ _CURRENCIES = {"$": "dollars", "€": "euros", "£": "pounds"}
 _AMOUNT = re.compile(r"([$€£])\s?(\d[\d,]*)(?:\.(\d\d))?\b")
 _SAME = [(re.compile(pattern), instead) for pattern, instead in (
     ("\u2019", "'"), (r"\bcan(?:'t|not)\b", "can not"), (r"\bwon't\b", "will not"), (r"n't\b", " not"),
+    (r"(?::00)?(?=\s?[ap]\.?\s?m\b)|:00\b|\bo'clock\b", " "),  # "9:00 am", "9 o'clock" and "9am" are the same time
     (r"'(?:ll|re|ve|s|d|m)\b", ""), ("%", " percent"),
     (r"(?<=\b[a-z])[ .-]+(?=[a-z]\b)", ""),  # "S O" and "SO"
+    (r"\b(\d{1,2})(?:st|nd|rd|th)\b", r"\1"), (r"\b(dollar|euro|pound|cent)\b", r"\1s"),  # "a 29-dollar fee"
     (rf"\boh\b|{_O}", "zero"))]
 
 
@@ -37,6 +39,7 @@ def as_said(text: str) -> list[str]:
     """The words of a text in lower case and its numbers as digits: the same list, whichever way it was written.
 
     `It can't be $89.50 for S O, 4 8 two` -> it, can, not, be, 89, dollars, 50, cents, for, so, 482
+    `the 3rd of June, 9 a.m.` -> the, june, 3, 9, a.m.
     """
     text = text.lower()
     for pattern, instead in _SAME:
@@ -50,14 +53,29 @@ def as_said(text: str) -> list[str]:
         single = end == at + 1 and (parts[at] in _SMALL[:10] or len(parts[at]) == 1 and parts[at].isdigit())
         if single and one_by_one:
             found[-1] += number
+        elif end > at:
+            found.append(number)
+        elif parts[at] in ("am", "pm") and found and found[-1].isdigit():
+            found.append(f"{parts[at][0]}.m.")  # "ten a.m." isn't the "am" of "I am"
+        elif parts[at] in MONTHS and (day := _day_before(found, parts[at + 1:])):
+            found[-day:] = [parts[at], found[-day]]  # "the 3rd of June" is June 3
         else:
-            found.append(number if end > at else parts[at])
+            found.append(parts[at])
         at, one_by_one = max(end, at + 1), single
     return found
 
 
+def _day_before(found: list[str], after: list[str]) -> int:
+    """How many words back the day of a month is: 2 in "3 of June", 1 in "3 June", 0 in "May 3 June 4"."""
+    back = 2 if found[-1:] == ["of"] else 1
+    day, earlier = found[-back:][:1], found[:-back][-1:]
+    if not day or not day[0].isdigit() or not 0 < int(day[0]) < 32 or earlier and earlier[0] in MONTHS:
+        return 0
+    return 0 if back == 1 and after and _number(after, 0)[1] else back
+
+
 def _amount(match: re.Match) -> str:
-    cents = f" {match[3]} cents" if match[3] not in (None, "00") else ""
+    cents = f" {int(match[3])} cents" if match[3] not in (None, "00") else ""
     return f"{match[2]} {_CURRENCIES[match[1]]}{cents}"
 
 
@@ -115,6 +133,11 @@ def identifier(text: str) -> str:
 def spell(text: str) -> str:
     """`NS-48215` -> `N S, 4 8 2 1 5`, so synthesized speech reads characters rather than a number."""
     return ", ".join(" ".join(part) for part in re.findall(r"[A-Za-z]+|\d+", str(text)))
+
+
+def counted(number: float, thing: str) -> str:
+    """`1 day`, `2 days`."""
+    return f"{number:g} {thing}" + ("" if number == 1 else "s")
 
 
 def money(amount: float) -> str:

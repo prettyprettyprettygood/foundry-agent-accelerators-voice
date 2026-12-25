@@ -16,7 +16,7 @@ from running import eventually, running
 
 from app import create_app
 from config import Config, ConfigError
-from core import engine, pack, tools
+from core import engine, pack, pack_check, tools
 from core.records import Records, with_dates
 
 ADAPT = "adapt-to-your-scenario.md"
@@ -91,7 +91,7 @@ def test_the_scenario_in_the_guide_works(tmp_path):
 
     checks, demo = code(ADAPT, "Check it", "bash")
     said = {command: follow(command, here) for command in [*lines(checks), lines(demo)[0]]}
-    assert "5 scenarios are fine" in said["python scripts/select_scenario.py --check"]
+    assert re.search(r"scenarios are fine: .*city-power", said["python scripts/select_scenario.py --check"])
     conversation = same_reference(code(ADAPT, "Check it", "text")[0]).split("\n")
     printed = same_reference(said["python evals/run_evals.py --pack city-power --show"]).split("\n")
     assert {line for line in conversation if line} <= {line.strip() for line in printed}
@@ -145,13 +145,7 @@ def test_the_page_of_a_scenario_has_its_limits(name):
 
 def test_every_key_of_a_scenario_is_explained():
     page = (ROOT / "scenarios" / "README.md").read_text(encoding="utf-8")
-    needed, optional = ({key for section in pack._KEYS.values() for key in section[i]} for i in (0, 1))
-    optional |= {*pack._CHECKS, "earliest", "latest", "required"} - {"type"}
-    keys = needed | optional | pack._VOICE
-    for name in PACKS:
-        meta = pack.load(name).meta
-        params = [spec for action in meta["actions"].values() for spec in action.get("params", {}).values()]
-        keys |= {key for entry in (meta, meta["account"], *params) for key in entry}
-    assert not [key for key in keys if f"`{key}`" not in page]
-    assert not [key for key in optional if f"*`{key}`*" not in page]
+    parts = (pack_check.PACK, pack_check.ACCOUNT, pack_check.VOICE, pack_check.PARAMETER, *pack_check.SECTIONS.values())
+    assert not [key for needed, _ in parts for key in needed if f"`{key}`" not in page]
+    assert not [key for _, optional in parts for key in optional if f"*`{key}`*" not in page]
     assert not [reason for reason in pack.BASE_REASONS if f"`{reason}`" not in page]

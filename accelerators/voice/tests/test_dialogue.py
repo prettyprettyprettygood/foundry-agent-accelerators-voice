@@ -112,7 +112,7 @@ async def test_a_question_is_answered_before_the_answer_counts():
     chat = Chat("retail-orders", "AW-10427")
     await chat.verified("Cancel order SO-48215, please.")
     answer = await chat.say("How long does the refund take?")
-    assert "five business days" in answer and answer.endswith("So, should I go ahead?")
+    assert "five business days" in answer and "I'll cancel order S O, 4 8 2 1 5" in answer  # so a yes means this again
     assert chat.caller.record("SO-48215")["status"] == "processing"
     assert "That's cancelled" in await chat.say("Okay, yes.")
     assert chat.caller.record("SO-48215")["status"] == "cancelled"

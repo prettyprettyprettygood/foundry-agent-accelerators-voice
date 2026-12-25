@@ -11,6 +11,8 @@ from core.speech import listed, money, on_date, spell, which
 RETURN_DAYS = 30
 FAULT_DAYS = 60
 OUR_FAULT = ("damaged", "wrong_item", "not_as_described")
+REASONS = {"changed_mind": "you changed your mind", "wrong_size": "the size is wrong", "damaged": "of damage",
+           "wrong_item": "we sent the wrong item", "not_as_described": "the description was wrong"}
 
 
 def evaluate(action: str, record: dict, details: dict, account: dict, context: Context) -> Decision:
@@ -103,8 +105,9 @@ def read_back(action: str, record: dict, details: dict, account: dict, context: 
         where = f"your {name} address, {account['addresses'][name]}" if name else f"{spoken}, a new address"
         return f"I'll send order {number} to {where}. Should I go ahead?"
     item = _item(record, details["item"]) or {"name": details["item"], "price": 0}
-    return (f"I'll set up a return for the {item['name']} from order {number}. You'll get a free label by email, and "
-            f"{money(item['price'])} goes back to your {record['payment']} once we have it. Should I go ahead?")
+    return (f"I'll set up a return for the {item['name']} from order {number}, because {REASONS[details['reason']]}. "
+            f"You'll get a free label by email, and {money(item['price'])} goes back to your {record['payment']} once "
+            "we have it. Should I go ahead?")
 
 
 def apply(action: str, record: dict, details: dict, account: dict, context: Context, reference: str) -> Change:

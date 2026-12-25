@@ -285,6 +285,31 @@ def test_missing_and_invalid_details_become_a_question(center):
                      "next": "Ask that, then call propose_action again."}
 
 
+def test_a_whole_number_is_one_in_the_rules_too(make_center):
+    """JSON doesn't tell 5.0 from 5, and models write both. A rule that puts it into a sentence would say "5.0 days"."""
+    caller = make_center("insurance-claims").verified_call("CI-52863", "640172")
+    asked = caller.tool("propose_action", action="arrange_rental", record_id="CL-70102", details={"days": 5.0})
+    assert "for 5 days." in asked["read_back"] and repr(caller.proposal()["details"]["days"]) == "5"
+
+
+def test_nothing_is_decided_by_a_note(make_center, monkeypatch):
+    """The caller doesn't hear it, and so can't say that the assistant understood it wrong."""
+    center, heard = make_center("it-service-desk"), []
+    evaluate = center.engine.pack.rules.evaluate
+
+    def rules(action, record, details, *others):
+        heard.append(details)
+        return evaluate(action, record, details, *others)
+    monkeypatch.setattr(center.engine.pack.rules, "evaluate", rules)
+    caller = center.verified_call("FB-20417", "351846")
+    details = {"area": "hardware", "impact": "can_work"}
+    asked = caller.tool("propose_action", action="open_ticket", record_id="LT-5582",
+                        details={**details, "problem": "The screen flickers."})
+    assert caller.agrees_to(asked)["status"] == "done"
+    assert heard and all(seen == details for seen in heard)
+    assert caller.proposal()["details"]["problem"] == "The screen flickers."
+
+
 def test_a_saved_address_is_stored_by_name_however_the_caller_put_it(center):
     caller = center.verified_call("AW-31556", "615839")
     asked = caller.tool("propose_action", action="change_address", record_id="SO-48377",

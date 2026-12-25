@@ -39,7 +39,7 @@ directions. That's a detour, and there are four reasons for it:
 - **The code stays away from the model.** The caller types it on a keypad on the page, which sends it to the API. The
   agent only gets to know whether it was right.
 - **The API knows what was said.** It accepts a yes only if the agent said the sentence word for word, the caller heard
-  all of it, and then agreed. The model can't claim a yes that nobody gave.
+  all of it, and then agreed before anything else was said. The model can't claim a yes that nobody gave.
 - **An associate can join.** The API closes the connection to the agent and connects the two people. The caller stays in
   the same call.
 - **Browsers need no access to Foundry.** The API signs in to it with its own identity.

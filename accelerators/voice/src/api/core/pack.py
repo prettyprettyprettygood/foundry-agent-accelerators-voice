@@ -15,17 +15,18 @@ import importlib.util
 import json
 import os
 import re
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from functools import cache
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-from zoneinfo import ZoneInfo, available_timezones
+from zoneinfo import ZoneInfo
 
 import jsonschema
 
+from .decisions import Context, Decision
 from .knowledge import Knowledge
 from .speech import identifier, spoken_date
 
@@ -46,18 +47,8 @@ BASE_REASONS: dict[str, dict[str, Any]] = {
                           "say": "I'm sorry, something isn't working on my side."},
     "supervisor": {"label": "Supervisor stepped in", "priority": 1, "internal": True},
 }
-_RULES = ("evaluate", "read_back", "apply", "summarize")
-_KEYS = {  # what an entry must have, and what it may have
-    "records": ({"label", "plural", "fields"}, set()),
-    "limits": ({"label", "value", "max"}, {"unit"}),
-    "queues": ({"label", "slaMinutes"}, set()),
-    "reasons": ({"label", "priority"}, {"queue", "say"}),
-    "actions": ({"label", "description", "done", "kinds"}, {"mode", "phone", "params"}),
-}
-_VOICE = {"name", "language", "phrases"}
-_CHECKS = ("type", "enum", "format", "pattern", "maxLength", "minimum", "maximum")
+CHECKS = ("type", "enum", "format", "pattern", "maxLength", "minimum", "maximum")
 _FORMATS = jsonschema.Draft202012Validator.FORMAT_CHECKER
-_time_zones = cache(available_timezones)  # finding them means opening hundreds of files
 
 
 class PackError(ValueError):
@@ -112,6 +103,12 @@ class Pack:
             number = re.match(r"[A-Z]*", example).group() + number
         return number if re.fullmatch(self.meta["account"]["pattern"], number) else None
 
+    def evaluate(self, action: str, record: dict, details: dict, account: dict, context: Context) -> Decision:
+        """What the rules say. They don't get the notes, because a caller has no chance to correct those."""
+        params = self.actions[action].get("params", {})
+        heard = {name: value for name, value in details.items() if not params[name].get("note")}
+        return self.rules.evaluate(action, record, heard, account, context)
+
     def applies(self, action: str, record: dict) -> bool:
         return record["kind"] in self.actions[action]["kinds"]
 
@@ -146,12 +143,12 @@ class Pack:
 
     def seed(self) -> tuple[list[dict], list[dict]]:
         """Synthetic accounts and records. Their dates are relative; see records.py."""
-        data = json.loads((self.root / "records.json").read_text(encoding="utf-8"))
+        data = read(self.root / "records.json")
         return data["accounts"], data["records"]
 
 
 def _fits(spec: dict, value: Any, today: str) -> bool:
-    schema = {k: v for k, v in spec.items() if k in _CHECKS}
+    schema = {k: v for k, v in spec.items() if k in CHECKS}
     if not jsonschema.Draft202012Validator(schema, format_checker=_FORMATS).is_valid(value):
         return False
     return not (spec.get("latest") and value > today or spec.get("earliest") and value < today)
@@ -172,6 +169,29 @@ def bounds(spec: dict) -> str:
     return f"It can have up to {spec['maxLength']} characters." if "maxLength" in spec else ""
 
 
+def read(file: Path) -> Any:
+    try:
+        text = file.read_text(encoding="utf-8")
+        return json.loads(text) if file.suffix == ".json" else text
+    except FileNotFoundError:
+        raise PackError(f"{file.parent.name}/{file.name} is missing") from None
+    except json.JSONDecodeError as error:
+        raise PackError(f"{file.parent.name}/{file.name} isn't valid JSON: {error}") from None
+
+
+def _rules(file: Path) -> ModuleType:
+    read(file)
+    spec = importlib.util.spec_from_file_location(f"pack_rules_{file.parent.name.replace('-', '_')}", file)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as error:
+        lines = [frame.lineno for frame in traceback.extract_tb(error.__traceback__) if frame.filename == str(file)]
+        line = lines[-1] if lines else getattr(error, "lineno", "?")
+        raise PackError(f"{file.parent.name}/rules.py stops in line {line}: {type(error).__name__}: {error}") from error
+    return module
+
+
 def scenarios_root() -> Path:
     configured = os.getenv("SCENARIOS_DIR")
     if configured:
@@ -186,114 +206,22 @@ def active_name(root: Path) -> str:
 
 def load(name: str | None = None, *, root: Path | None = None,
          clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> Pack:
+    from .pack_check import problems_with  # late, because the checks need the class above
+
     root = root or scenarios_root()
     folder = root / (name or active_name(root))
     if not (folder / "pack.json").is_file():
         known = ", ".join(sorted(p.parent.name for p in root.glob("*/pack.json")))
         raise PackError(f"No scenario pack at {folder}. Available: {known}")
-    spec = importlib.util.spec_from_file_location(f"pack_rules_{folder.name.replace('-', '_')}", folder / "rules.py")
-    if spec is None or spec.loader is None:
-        raise PackError(f"{folder.name}/rules.py can't be loaded")
-    rules = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(rules)
-    meta = json.loads((folder / "pack.json").read_text(encoding="utf-8"))
+    meta = read(folder / "pack.json")
 
     def today() -> date:
         return clock().astimezone(ZoneInfo(meta["timeZone"])).date()
 
-    pack = Pack(root=folder, meta=meta, instructions=(folder / "instructions.md").read_text(encoding="utf-8"),
-                rules=rules, knowledge=Knowledge(folder / "knowledge", today),
-                demo=json.loads((folder / "demo.json").read_text(encoding="utf-8")), today=today)
-    problems = validate(pack)
+    pack = Pack(root=folder, meta=meta, instructions=read(folder / "instructions.md"),
+                rules=_rules(folder / "rules.py"), knowledge=Knowledge(folder / "knowledge", today),
+                demo=read(folder / "demo.json"), today=today)
+    problems = problems_with(pack)
     if problems:
         raise PackError(f"Scenario pack {folder.name} is invalid:\n- " + "\n- ".join(problems))
     return pack
-
-
-def validate(pack: Pack) -> list[str]:
-    """Everything that would otherwise surface as a confusing failure in the middle of a call."""
-    meta, problems = pack.meta, []
-    for key in ("id", "title", "industry", "company", "timeZone", "assistant", "agentName", "greeting", "summary",
-                "account", "records", "actions", "queues", "defaultQueue", "voice"):
-        if not meta.get(key):
-            problems.append(f"pack.json: {key} is required")
-    if problems:
-        return problems
-    if meta["id"] != pack.root.name:
-        problems.append(f"pack.json: id {meta['id']!r} must match the folder name {pack.root.name!r}")
-    if "virtual assistant" not in meta["greeting"].lower():
-        problems.append("pack.json: the greeting must tell callers they are talking to a virtual assistant")
-    if meta["timeZone"] not in _time_zones():
-        problems.append("pack.json: timeZone must be a name like America/New_York")
-    if meta["defaultQueue"] not in pack.queues:
-        problems.append("pack.json: defaultQueue must be one of queues")
-    for section, (needed, optional) in _KEYS.items():
-        for name, entry in meta.get(section, {}).items():
-            problems += [f"pack.json: {section}.{name} needs {key}" for key in sorted(needed - set(entry))]
-            problems += [f"pack.json: {section}.{name} has an unknown key {key}"
-                         for key in sorted(set(entry) - needed - optional)]
-    if problems:
-        return problems
-    for name, reason in pack.reasons.items():
-        if reason.get("queue") and reason["queue"] not in pack.queues:
-            problems.append(f"pack.json: reason {name} routes to unknown queue {reason['queue']!r}")
-    problems += [f"pack.json: account needs {key}" for key in ("label", "hint", "example", "pattern")
-                 if not meta["account"].get(key)]
-    problems += [f"pack.json: limit {name} starts above its max" for name, spec in meta.get("limits", {}).items()
-                 if spec["value"] > spec["max"]]
-    problems += _validate_actions(meta) + _validate_voice(meta["voice"])
-    if problems:
-        return problems
-    problems += [f"rules.py: {name}() is missing" for name in _RULES if not callable(getattr(pack.rules, name, None))]
-    if not pack.knowledge.passages():
-        problems.append("knowledge/: no in-force `## <SECTION-ID> Title` passage was found")
-    accounts, records = pack.seed()
-    known = {a["id"] for a in accounts}
-    if pack.account_number(meta["account"]["example"]) is None:
-        problems.append("pack.json: account.example doesn't match account.pattern (leave out dashes in the pattern)")
-    for account in accounts:
-        if pack.account_number(account["id"]) != identifier(account["id"]):
-            problems.append(f"records.json: account {account['id']} doesn't match account.pattern")
-        if not re.fullmatch(r"\d{6}", str(account.get("code", ""))):
-            problems.append(f"records.json: account {account['id']} needs a six-digit demo code")
-    for record in records:
-        if record.get("account") not in known:
-            problems.append(f"records.json: record {record.get('id')} belongs to an unknown account")
-        if record.get("kind") not in meta["records"]:
-            problems.append(f"records.json: record {record.get('id')} has unknown kind {record.get('kind')!r}")
-    for intent in pack.demo.get("intents", []):
-        if intent.get("action") and intent["action"] not in pack.actions:
-            problems.append(f"demo.json: intent {intent['id']} uses unknown action {intent['action']!r}")
-    return problems
-
-
-def _validate_voice(voice: dict) -> list[str]:
-    """The limits of the strictest transcription model, so a pack works with any of them."""
-    if set(voice) != _VOICE:
-        return [f"pack.json: voice needs {', '.join(sorted(_VOICE))}, and nothing else"]
-    problems = []
-    if not re.fullmatch(r"[a-z]{2,3}-[A-Z]{2}", voice["language"]):
-        problems.append("pack.json: voice.language must look like en-US")
-    if len(voice["phrases"]) > 200 or any("," in p or not 0 < len(p.strip()) <= 50 for p in voice["phrases"]):
-        problems.append("pack.json: voice.phrases can have 200 phrases of up to 50 characters, without commas")
-    return problems
-
-
-def _validate_actions(meta: dict) -> list[str]:
-    problems, shared = [], {}
-    for name, action in meta["actions"].items():
-        problems += [f"pack.json: action {name} has an invalid {setting}" for setting in ("mode", "phone")
-                     if action.get(setting, AUTONOMOUS) not in MODES]
-        problems += [f"pack.json: action {name} applies to unknown record kind {kind!r}"
-                     for kind in action["kinds"] if kind not in meta["records"]]
-        for param, spec in action.get("params", {}).items():
-            if not {"type", "description", "ask"} <= set(spec):
-                problems.append(f"pack.json: action {name} parameter {param} needs type, description and ask")
-            limits = [spec[k] for k in ("earliest", "latest") if k in spec]
-            if spec.get("format", "date") != "date" or limits and (limits != ["today"] or "format" not in spec):
-                problems.append(f"pack.json: action {name} parameter {param} can only have the format date, and a date "
-                                "can only have today as its earliest or latest")
-            shape = {k: spec.get(k) for k in (*_CHECKS, "earliest", "latest")}
-            if shared.setdefault(param, shape) != shape:
-                problems.append(f"pack.json: parameter {param} means different things in different actions; rename one")
-    return problems
