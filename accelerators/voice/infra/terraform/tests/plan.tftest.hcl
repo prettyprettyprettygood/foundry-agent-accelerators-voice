@@ -106,6 +106,14 @@ run "a_new_environment" {
     error_message = "Live calls share the memory of one replica."
   }
   assert {
+    condition     = local.settings.APPLICATIONINSIGHTS_RESOURCE_ID == azurerm_application_insights.appi.id && endswith(azurerm_role_assignment.api["traces"].role_definition_id, local.role.log_reader)
+    error_message = "The admin page can read the traces."
+  }
+  assert {
+    condition     = length(azapi_resource.judge) == 0 && length(azurerm_role_assignment.judge) == 0 && output.SCORING_MODEL_DEPLOYMENT == ""
+    error_message = "Nobody pays for scores that they didn't ask for."
+  }
+  assert {
     condition     = alltrue([for alert in azurerm_monitor_scheduled_query_rules_alert_v2.alerts : alert.auto_mitigation_enabled])
     error_message = "An alert sends one email when it starts and one when it's over."
   }
@@ -144,6 +152,34 @@ run "a_shared_resource_group_and_difficult_values" {
   assert {
     condition     = local.settings.TRANSCRIPT_RETENTION_DAYS == "10" && local.settings.DEMO_MODE == "false"
     error_message = "A transcript never outlives its call."
+  }
+}
+
+run "calls_get_scores" {
+  command   = apply
+  state_key = "scores"
+  variables {
+    environment_name       = "callcenter"
+    location               = "eastus2"
+    score_calls            = true
+    scoring_model_sku      = "DataZoneStandard"
+    scoring_model_capacity = 80
+  }
+
+  assert {
+    condition     = output.SCORING_MODEL_DEPLOYMENT == var.scoring_model && azapi_resource.judge[0].body.sku == { name = "DataZoneStandard", capacity = 80 }
+    error_message = "scripts/hooks/score_calls.py needs a model, with the quota and in the zone that were asked for."
+  }
+  assert {
+    condition = { for name, grant in azurerm_role_assignment.judge : name => [grant.scope, grant.principal_id, basename(grant.role_definition_id)] } == {
+      use_model   = [azapi_resource.account.id, "77777777-7777-7777-7777-777777777777", local.role.foundry_user]
+      read_traces = [azurerm_application_insights.appi.id, "77777777-7777-7777-7777-777777777777", local.role.reader]
+    }
+    error_message = "Foundry scores calls as the project, which needs the model and the traces, and nothing else."
+  }
+  assert {
+    condition     = local.settings.SCORE_CALLS == "true"
+    error_message = "The caller's page has to say that a model reads the calls."
   }
 }
 

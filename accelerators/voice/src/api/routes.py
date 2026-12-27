@@ -23,6 +23,7 @@ from core.engine import Engine
 from core.errors import DeskError
 from core.line import Line
 from core.pack import ASSIST, Pack
+from core.report import Report
 from core.switchboard import Headset, Switchboard
 
 STATIC = Path(__file__).parent / "static"
@@ -37,6 +38,7 @@ class Center:
     engine: Engine
     desk: Desk
     board: Switchboard
+    report: Report
 
 
 # ---- who is asking ---------------------------------------------------------------------------------------------------
@@ -103,6 +105,11 @@ def supervisor_page(request: Request) -> Response:
     return _staff_page(request, "/supervisor", "supervisor.html", {SUPERVISOR})
 
 
+@pages.get("/admin")
+def admin_page(request: Request) -> Response:
+    return _staff_page(request, "/admin", "admin.html", {SUPERVISOR})
+
+
 def _staff_page(request: Request, path: str, name: str, roles: set[str]) -> Response:
     user = visitor(request)
     if user is None:
@@ -128,13 +135,15 @@ def ready(here: Here) -> dict[str, str]:
 @api.get("/config")
 def config(request: Request, here: Here, who: CallerId) -> dict[str, Any]:
     pack, user = here.engine.pack, visitor(request)
-    meta = pack.meta
+    meta, foundry = pack.meta, here.config.backend == FOUNDRY
     return {
         **{k: meta[k] for k in ("company", "assistant", "title", "industry", "summary", "greeting")},
         "account": {k: meta["account"][k] for k in ("label", "example")},
         "actions": _labels(pack.actions),
-        "speaks": here.config.backend == FOUNDRY, "phone_number": here.config.phone_number,
-        "keeps_transcripts": here.config.transcript_days > 0,
+        "speaks": foundry, "phone_number": here.config.phone_number,
+        # Foundry's traces contain what was said, whatever the settings say (docs/privacy.md).
+        "keeps_words": foundry or here.config.transcript_days > 0,
+        "scores_calls": foundry and here.config.scores_calls,
         "roles": sorted(user.roles) if user else [],
         "demo": _demo(pack) if here.config.demo else None,
     }
@@ -325,3 +334,40 @@ def reset(here: Here, user: Supervisor) -> None:
     if not here.config.demo:
         raise HTTPException(404, "There's no sample data to put back.")
     here.engine.reset_demo()
+
+
+# ---- every call, in numbers ------------------------------------------------------------------------------------------
+
+@api.get("/admin")
+def admin_setup(here: Here, user: Supervisor) -> dict[str, Any]:
+    pack = here.engine.pack
+    return {"user": _person(user), "company": pack.meta["company"], "assistant": pack.meta["assistant"],
+            "time_zone": pack.meta["timeZone"], "actions": _labels(pack.actions), "reasons": _labels(pack.reasons),
+            "resolutions": RESOLUTIONS, **here.report.offers()}
+
+
+@api.get("/admin/report")
+def report(here: Here, user: Supervisor, days: int, samples: bool = False, fresh: bool = False) -> dict[str, Any]:
+    return here.report.numbers(days, samples, fresh=fresh)
+
+
+class CallList(Body):
+    days: int
+    samples: bool = False
+    show: str = Field("", max_length=60)
+    sentiment: str = Field("", max_length=60)
+    channel: str = Field("", max_length=60)
+    search: str = Field("", max_length=60)
+    sort: str = Field("", max_length=60)
+    page: int = Field(0, ge=0)
+
+
+@api.post("/admin/calls")
+def every_call(body: CallList, here: Here, user: Supervisor) -> dict[str, Any]:
+    """This only reads. But people search for account numbers, and logs keep the address of a request."""
+    return here.report.calls(**body.model_dump())
+
+
+@api.get("/admin/traces/{trace_id}")
+def trace(trace_id: str, here: Here, user: Supervisor) -> dict[str, Any]:
+    return here.report.trace(trace_id)

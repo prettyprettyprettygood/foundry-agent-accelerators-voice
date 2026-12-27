@@ -16,7 +16,7 @@ what to decide and to add.
 | A verified caller | Hear about their own account, and agree to changes in it | With an account number and a six-digit code that they type on a keypad |
 | The assistant | Use eight tools, only for calls that are going on | With a Microsoft Entra token of your Foundry project |
 | An associate | See the tickets of all callers who need a person, with their records. For a ticket they took: talk to the caller, approve what the assistant prepared, and make changes that policy allows | With a Microsoft Entra account that has the app role **Associate** |
-| A supervisor | Everything an associate can. Also: see all calls, read along in web calls and take them over, make exceptions, put back a ticket that somebody else has, change limits, and switch the assistant off | With the app role **Supervisor** |
+| A supervisor | Everything an associate can. Also: see all calls and [how they went](operations.md#the-admin-page), read along in web calls and take them over, make exceptions, put back a ticket that somebody else has, change limits, and switch the assistant off | With the app role **Supervisor** |
 
 The API checks the role on every request. `tests/test_access.py` goes through the list of all routes, so a new route
 without a check fails the tests.
@@ -42,7 +42,9 @@ There's no password, key or client secret in the code, in the API's settings or 
 | Voice agent → the API's tools | The managed identity of the Foundry project | Call `/mcp`. The API checks signature, tenant and audience of the token, and accepts no other identity, not even from your own tenant |
 | API → Table Storage | The API's managed identity | **Storage Table Data Contributor** |
 | API → Container Registry | The API's managed identity | **AcrPull** |
-| API and Foundry → Application Insights | Their managed identities | **Monitoring Metrics Publisher** |
+| API and Foundry → Application Insights | Their managed identities | **Monitoring Metrics Publisher**, to write |
+| Application Insights → API, for the admin page | The API's managed identity | **Log Analytics Reader**, only on this Application Insights and not on the whole workspace. The role covers [everything in there](privacy.md#traces), also what callers said. The API doesn't ask for that and doesn't show it |
+| Application Insights → the model that scores calls, with `SCORE_CALLS` | The managed identity of the Foundry project | **Reader** on Application Insights, and **Foundry User** on the Foundry account, to use the model |
 | azd → Foundry | You, or your pipeline | **Foundry User**, to create the voice agent |
 | Twilio or Teams Phone → Foundry | A connection in your Foundry project | Twilio's auth token is stored there. The API never gets it. |
 
@@ -139,8 +141,7 @@ you choose.
 ## Sign-in
 
 The deployment creates one app registration, **Call center (contoso-calls)**, with the name of your environment.
-Everyone in your tenant can sign in and make calls. [The desk and the supervisor page need a
-role](deployment.md#let-colleagues-in).
+Everyone in your tenant can sign in and make calls. [The other pages need a role](deployment.md#let-colleagues-in).
 
 To let only a pilot group call, or to ask staff for multifactor authentication, use a [Conditional
 Access](https://learn.microsoft.com/entra/identity/conditional-access/overview) policy for this application, which needs
@@ -163,7 +164,7 @@ Use your own if you can't register applications, or if your organization manages
    |---|---|---|
    | **Expose an API** | Application ID URI `api://<client ID>` | The assistant's tokens are issued for this address. |
    | **Expose an API** | A scope `access_as_user`, and the client application `04b07795-8ddb-461a-bbee-02f9e1bf7b46` authorized for it | The client is azd and the Azure CLI. It lets the [live evaluations](evaluation.md) sign in as you. |
-   | **App roles** | `Associate` and `Supervisor`, for users, groups and applications | They open the desk and the supervisor page. |
+   | **App roles** | `Associate` and `Supervisor`, for users, groups and applications | They open the desk, the supervisor page and the admin page. |
    | **Authentication** | **ID tokens** switched on | Container Apps signs people in with them. |
    | **Manifest** | `requestedAccessTokenVersion` set to `2` | Container Apps checks this version. |
 
@@ -253,7 +254,7 @@ start without sign-in.
 | Somebody pretends to be a customer | Account number and code, few attempts, and the same answer whatever was wrong | Whether a six-digit code is enough for what callers can do, how customers get and change it, and what happens to those who don't have one |
 | A caller manipulates the assistant | Rules and limits in code, and in web calls a check of the caller's yes | Which attacks fit your business. Add them to the test calls and [run them against the real model](evaluation.md) after every change |
 | "I never agreed to that" | The audit trail says how the caller agreed. For an answer in a web call, it also has the sentence that was read back and the answer itself | How long to keep it, and whether it has to be unchangeable |
-| Personal data turns up where it shouldn't | No codes and no conversations in the API's logs, and no stored transcripts by default | Who can open [traces and logs](privacy.md), in which region, and for how long |
+| Personal data turns up where it shouldn't | No codes and no conversations in the API's logs, and by default no transcripts in its storage | Who can open [Foundry's traces](privacy.md#traces), which contain what was said, in which region, and for how long |
 | Bots, a rush of calls, or an outage | Limits, people who take over, callbacks and six alerts | Your Foundry quota, your opening hours, and how many associates are there |
 | Somebody has more rights than they need | Two roles, and a narrow role for each identity | Who gives out roles, and how you notice when somebody changes jobs |
 

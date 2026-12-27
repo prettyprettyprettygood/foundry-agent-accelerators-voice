@@ -3,7 +3,7 @@
 import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
 import { $, ask, attempt, button, clock, h, icon, open, pageLinks, show, toast, words } from "./dom.js";
-import { ago, dollars, newest, requests, soon, stayConnected } from "./staff.js";
+import { ago, bars, counted, dollars, known, moment, newest, percent, requests, seconds, soon, stayConnected, tiles } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
@@ -19,10 +19,6 @@ let stale = false;     // something happened since the numbers were loaded
 let opened = null;     // the call in the dialog: {id, reading, over, detail}
 const settingShown = [];  // functions that put the current settings on the screen. With `true`, also over what somebody is typing.
 
-const average = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : "–");
-const counted = (number, thing) => `${number} ${thing}${number === 1 ? "" : "s"}`;
-const seconds = (milliseconds) => `${(milliseconds / 1000).toFixed(1)} s`;
-const moment = (iso) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const lasted = (call) => (new Date(call.ended_at ?? Date.now()) - new Date(call.started_at)) / 1000;
 const actionLabel = (id) => setup.actions[id]?.label ?? words(id);
 
@@ -120,37 +116,29 @@ function takeOver(id, trigger) {
 
 // ---- how it's going --------------------------------------------------------------------------------------------------
 
-function tiles({ calls: all, verification, actions, handoffs, voice }) {
+function figures({ calls: all, verification, actions, handoffs, voice }) {
   const { assistant } = setup, { phone = 0 } = all.by_channel, sound = voice.first_audio_ms;
   const changes = actions.by_assistant + actions.by_people;
   return [
     ["Calls", all.total, [phone && `${phone} by phone`, all.average_seconds !== null && `${clock(all.average_seconds)} on average`]],
-    [`Resolved by ${assistant} alone`, average(all.resolved_alone, all.ended),
+    [`Resolved by ${assistant} alone`, percent(all.resolved_alone, all.ended),
       [all.ended && `${all.resolved_alone} of ${all.ended} finished calls, as ${assistant} sees it`]],
-    ["Handed to people", average(all.handed_off, all.ended),
+    ["Handed to people", percent(all.handed_off, all.ended),
       [all.ended && `${all.handed_off} of ${all.ended} finished calls`, handoffs.open && `${handoffs.open} still open`]],
     ["Wait for an associate", handoffs.typical_wait_seconds === null ? "–" : clock(handoffs.typical_wait_seconds),
       [handoffs.typical_wait_seconds !== null && "Median, until someone took the call"]],
-    ["Verified", average(verification.verified, verification.asked),
+    ["Verified", percent(verification.verified, verification.asked),
       [verification.asked && `${verification.verified} of ${verification.asked} callers who were asked`]],
     ["Changes made", changes, [changes && `${actions.by_assistant} by ${assistant}, ${actions.by_people} by people`]],
     ["Time to answer", sound ? seconds(sound.p50) : "–", [sound ? `95% within ${seconds(sound.p95)}` : "Measured on calls with sound"]],
-    ["Interrupted", average(voice.interruptions, voice.turns), [voice.turns && `${counted(voice.interruptions, "time")} in ${counted(voice.turns, "turn")}`]],
+    ["Interrupted", percent(voice.interruptions, voice.turns), [voice.turns && `${counted(voice.interruptions, "time")} in ${counted(voice.turns, "turn")}`]],
   ];
 }
 
-function bar([label, count], most) {
-  const fill = h("i");
-  fill.style.width = `${(100 * count) / most}%`;
-  return h("li", {}, h("span", {}, label), h("b", {}, count), h("span", { class: "bar", "aria-hidden": "true" }, fill));
-}
-
 function renderNumbers() {
-  show($("#tiles"), [numbers.calls, numbers.verification, numbers.actions, numbers.handoffs, numbers.voice], () => tiles(numbers).map(([label, value, notes]) =>
-    h("div", {}, h("dt", {}, label), h("dd", {}, value), h("dd", { class: "mute small" }, notes.filter(Boolean).join(", ")))));
+  show($("#tiles"), [numbers.calls, numbers.verification, numbers.actions, numbers.handoffs, numbers.voice], () => tiles(figures(numbers)));
   const reasons = Object.entries(numbers.handoffs.by_reason).sort(([, a], [, b]) => b - a);
-  show($("#reasons"), reasons, () => reasons.length > 0 && [h("h3", {}, "Why callers needed a person"),
-    h("ul", { class: "bars" }, reasons.map((reason) => bar(reason, reasons[0][1])))]);
+  show($("#reasons"), reasons, () => reasons.length > 0 && [h("h3", {}, "Why callers needed a person"), bars(reasons)]);
 }
 
 // ---- calls -----------------------------------------------------------------------------------------------------------
@@ -242,7 +230,7 @@ function renderCall() {
       h("span", { class: "tag" }, `Call ${call.id}`)),
       call.summary && h("p", {}, readable(call.summary)),
       call.summary && call.backend === "foundry" && h("p", { class: "mute small" }, `Written by ${setup.assistant}, an AI model.`),
-      h("dl", { class: "facts" }, Object.entries(facts).filter(([, value]) => value).map(([label, value]) => [h("dt", {}, label), h("dd", {}, value)]))];
+      known(facts)];
   });
   renderSaid(reading, watchable, transcript);
   show($("#asked"), [proposals, call.status], () => requests(proposals, call, setup.assistant));
@@ -388,7 +376,7 @@ async function start() {
   captions = new Captions({ assistant, caller: "Caller" });
   captions.announce = true;  // nothing on this page makes a sound
   steps = new Steps(setup);
-  pageLinks(["/", "/desk", "/supervisor"]);
+  pageLinks(true);
   buildControls();
   page = stayConnected("/desk?at_desk=false", FROM_CALLS);
   every(2000, loadLive);

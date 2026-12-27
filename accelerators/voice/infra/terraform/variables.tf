@@ -127,7 +127,7 @@ variable "retention_days" {
 variable "transcript_retention_days" {
   type        = number
   default     = 0
-  description = "Days to keep transcripts. 0 = never store them. Never longer than retention_days."
+  description = "Days to keep the app's own transcripts. 0 = it keeps none. Never longer than retention_days."
   validation {
     condition     = var.transcript_retention_days >= 0 && var.transcript_retention_days <= 365
     error_message = "transcript_retention_days must be 0-365."
@@ -174,4 +174,42 @@ variable "transfer_to" {
   type        = string
   default     = ""
   description = "Teams Phone only: where the assistant transfers callers who need a person, +<number> or a Teams user id."
+}
+
+variable "score_calls" {
+  type        = bool
+  default     = false
+  description = "Let a model in Foundry score calls every hour: how callers felt, and whether they got what they called for (docs/evaluation.md)."
+}
+
+variable "scoring_model" {
+  type        = string
+  default     = "gpt-5.4-mini"
+  description = "The model that scores calls. The assistant never uses it."
+}
+
+variable "scoring_model_version" {
+  type        = string
+  default     = "2026-03-17"
+  description = "Version of the model that scores calls."
+}
+
+variable "scoring_model_sku" {
+  type        = string
+  default     = "GlobalStandard"
+  description = "Where that model may run: in any Azure region, in the data zone of this one, or only here."
+  validation {
+    condition     = contains(["GlobalStandard", "DataZoneStandard", "Standard"], var.scoring_model_sku)
+    error_message = "scoring_model_sku must be GlobalStandard, DataZoneStandard or Standard."
+  }
+}
+
+variable "scoring_model_capacity" {
+  type        = number
+  default     = 50
+  description = "Quota for that model, in thousands of tokens per minute."
+  validation {
+    condition     = var.scoring_model_capacity >= 1
+    error_message = "scoring_model_capacity must be at least 1."
+  }
 }

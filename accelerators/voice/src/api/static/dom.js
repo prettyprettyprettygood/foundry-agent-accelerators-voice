@@ -31,16 +31,16 @@ const SHAPES = {
   close: "M6 6l12 12M18 6L6 18",
 };
 
-export function icon(name) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("class", "icon");
-  svg.setAttribute("aria-hidden", "true");
-  path.setAttribute("d", SHAPES[name]);
-  svg.append(path);
-  return svg;
+/** Like `h`, for pictures. Drawings are only for the eyes, so whoever draws one says the same thing in text. */
+export function svg(tag, attributes, ...children) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  if (tag === "svg") element.setAttribute("aria-hidden", "true");
+  element.append(...children.flat(2));
+  return element;
 }
+
+export const icon = (name) => svg("svg", { viewBox: "0 0 24 24", class: "icon" }, svg("path", { d: SHAPES[name] }));
 
 export function button(label, onclick, { look = "", shape, ...props } = {}) {
   return h("button", { type: "button", class: `btn ${look}`, onclick, ...props }, shape && icon(shape), label);
@@ -142,13 +142,14 @@ export function ask({ title, text, fields = [], submit, run }) {
   dialog.addEventListener("close", () => dialog.remove());
 }
 
-const PAGES = { "/": "Caller", "/desk": "Desk", "/supervisor": "Supervisor" };
+const FOR_STAFF = { "/": "Caller", "/desk": "Desk" };
+const FOR_SUPERVISORS = { ...FOR_STAFF, "/supervisor": "Supervisor", "/admin": "Admin" };
 
 /** Links to the pages this person may open. Each one opens in its own tab, because leaving a page ends its call. */
-export function pageLinks(paths) {
-  $("#links").replaceChildren(...paths.map((path) => (path === location.pathname
-    ? h("a", { class: "pill", href: path, "aria-current": "page" }, PAGES[path])
-    : h("a", { class: "pill", href: path, target: `voice${path}` }, PAGES[path]))));
+export function pageLinks(supervisor) {
+  $("#links").replaceChildren(...Object.entries(supervisor ? FOR_SUPERVISORS : FOR_STAFF).map(([path, name]) => (path === location.pathname
+    ? h("a", { class: "pill", href: path, "aria-current": "page" }, name)
+    : h("a", { class: "pill", href: path, target: `voice${path}` }, name))));
 }
 
 /** `cannot_work` becomes "Cannot work". */

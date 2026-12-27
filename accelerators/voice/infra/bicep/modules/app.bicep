@@ -24,6 +24,7 @@ param callerAccess string
 param demoMode bool
 param retentionDays int
 param transcriptRetentionDays int
+param scoreCalls bool
 param maxLiveCalls int
 param maxAiMinutes int
 param telephonyProvider string
@@ -38,6 +39,7 @@ var roles = {
   tableContributor: '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
   agentConsumer: 'eed3b665-ab3a-47b6-8f48-c9382fb1dad6'
   metricsPublisher: '3913510d-42f4-4e42-8a64-420c390055eb'
+  logReader: '73c42c96-874c-492b-b04d-ab87d138a893'
 }
 
 resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' existing = { name: storageName }
@@ -86,6 +88,13 @@ resource metricsRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(appi.id, identity.id, roles.metricsPublisher)
   scope: appi
   properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.metricsPublisher) }
+}
+
+// The admin page takes its numbers from the traces that Foundry keeps of every call.
+resource traceRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(appi.id, identity.id, roles.logReader)
+  scope: appi
+  properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.logReader) }
 }
 
 resource env 'Microsoft.App/managedEnvironments@2025-07-01' = {
@@ -162,12 +171,15 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
             { name: 'DEMO_MODE', value: string(demoMode) }
             { name: 'RETENTION_DAYS', value: string(retentionDays) }
             { name: 'TRANSCRIPT_RETENTION_DAYS', value: string(transcriptRetentionDays) }
+            { name: 'SCORE_CALLS', value: string(scoreCalls) }
             { name: 'MAX_LIVE_CALLS', value: string(maxLiveCalls) }
             { name: 'MAX_AI_MINUTES', value: string(maxAiMinutes) }
             { name: 'TELEPHONY_PROVIDER', value: telephonyProvider }
             { name: 'TELEPHONY_IDENTIFIER', value: telephonyIdentifier }
             { name: 'TRANSFER_TO', value: transferTo }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
+            { name: 'APPLICATIONINSIGHTS_RESOURCE_ID', value: appi.id }
+            { name: 'AZURE_AI_PROJECT_ID', value: project.id }
             { name: 'OTEL_SERVICE_NAME', value: 'call-center-api' }
           ]
           probes: [

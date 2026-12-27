@@ -76,7 +76,7 @@ param retentionDays int = 30
 
 @minValue(0)
 @maxValue(365)
-@description('Days to keep transcripts. 0 = never store them. Never longer than retentionDays.')
+@description('Days to keep the app\'s own transcripts. 0 = it keeps none. Never longer than retentionDays.')
 param transcriptRetentionDays int = 0
 
 @minValue(1)
@@ -98,6 +98,23 @@ param telephonyIdentifier string = ''
 
 @description('Teams Phone only: where the assistant transfers callers who need a person, +<number> or a Teams user id.')
 param transferTo string = ''
+
+@description('Let a model in Foundry score calls every hour: how callers felt, and whether they got what they called for (docs/evaluation.md).')
+param scoreCalls bool = false
+
+@description('The model that scores calls. The assistant never uses it.')
+param scoringModel string = 'gpt-5.4-mini'
+
+@description('Version of the model that scores calls.')
+param scoringModelVersion string = '2026-03-17'
+
+@allowed([ 'GlobalStandard', 'DataZoneStandard', 'Standard' ])
+@description('Where that model may run: in any Azure region, in the data zone of this one, or only here.')
+param scoringModelSku string = 'GlobalStandard'
+
+@minValue(1)
+@description('Quota for that model, in thousands of tokens per minute.')
+param scoringModelCapacity int = 50
 
 var token = take(uniqueString(subscription().id, environmentName, location), 6)
 var words = filter(split(toLower(environmentName), [ '-', '_', '.', '(', ')' ]), word => !empty(word))
@@ -140,6 +157,11 @@ module foundry 'modules/foundry.bicep' = {
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
     principalId: principalId
     principalType: principalType
+    scoreCalls: scoreCalls
+    scoringModel: scoringModel
+    scoringModelVersion: scoringModelVersion
+    scoringModelSku: scoringModelSku
+    scoringModelCapacity: scoringModelCapacity
   }
 }
 
@@ -169,6 +191,7 @@ module api 'modules/app.bicep' = {
     demoMode: demoMode
     retentionDays: retentionDays
     transcriptRetentionDays: min(transcriptRetentionDays, retentionDays)
+    scoreCalls: scoreCalls
     maxLiveCalls: maxLiveCalls
     maxAiMinutes: maxAiMinutes
     telephonyProvider: telephonyProvider
@@ -211,6 +234,7 @@ output AZURE_AI_PROJECT_NAME string = foundry.outputs.projectName
 output AZURE_AI_PROJECT_ENDPOINT string = foundry.outputs.projectEndpoint
 output FOUNDRY_PROJECT_ENDPOINT string = foundry.outputs.projectEndpoint // read by the azd agents extension
 output AZURE_AI_PROJECT_ID string = foundry.outputs.projectId
+output SCORING_MODEL_DEPLOYMENT string = foundry.outputs.scoringModelDeployment // empty unless calls get scores
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = api.outputs.registryLoginServer
 output AZURE_CONTAINER_REGISTRY_NAME string = api.outputs.registryName
 output AZURE_APPLICATION_INSIGHTS_RESOURCE_ID string = monitoring.outputs.appInsightsId

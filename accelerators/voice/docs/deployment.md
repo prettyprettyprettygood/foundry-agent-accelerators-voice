@@ -71,10 +71,12 @@ Open the first address that azd printed and sign in. The sample customers of the
 5. Open `/desk` in a second window. In the call, ask for a person, then choose **Take this call** at the desk. You're
    now talking to yourself.
 6. Open `/supervisor` to see the call, what was decided and why.
+7. Wait five minutes and open `/admin`. Your call is in the list, with the time that each step took and what it cost. To
+   see the page with more in it, turn on **Sample calls**.
 
 `azd env get-value API_URL` prints the address again.
 
-You can use all three pages because the deployment made you a supervisor, and supervisors can do everything that
+You can use all of these pages because the deployment made you a supervisor, and supervisors can do everything that
 associates can. To check the model as well, let a script make a few calls:
 
 ```bash
@@ -87,7 +89,8 @@ what you changed by hand. [Evaluation](evaluation.md) explains the results.
 
 ### Let colleagues in
 
-Everyone in your tenant can make calls. The desk and the supervisor page need a role:
+Everyone in your tenant can make calls. The other pages need a role. **Associate** opens the desk, and **Supervisor**
+opens the supervisor and admin pages too:
 
 1. In the [Microsoft Entra admin center](https://entra.microsoft.com), open **Enterprise applications** and find **Call
    center (contoso-calls)**.
@@ -115,6 +118,8 @@ Nobody has deployed this version to Azure yet. This is what was checked, and how
 | Instructions and tools | The five smoke test calls of the retail scenario, and a call with sound, with `gpt-realtime-2.1` over the Voice Live API. The API ran on a laptop |
 | Storage | The tests also run against Azurite, Microsoft's storage emulator |
 | Alerts and workbook | Every query ran in the Kusto emulator, with made-up telemetry |
+| Admin page | Tested in a browser with made-up calls. Its queries, and the page on a laptop, also ran on the real traces of three other voice agents in Foundry, the largest with 153 calls |
+| Scores for real calls | Only against a stand-in for Foundry |
 | Pipeline | Checked with a linter, and its steps tried one by one without Azure |
 | Hooks | Each one started by azd 1.40.1, without Azure. What they send to Foundry was only tested against a stand-in |
 | Dev container | Built on a Mac, and every check in the [contribution guide](contributing.md) run in it. Not tried in a codespace |

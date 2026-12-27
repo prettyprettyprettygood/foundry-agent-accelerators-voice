@@ -48,6 +48,7 @@ def test_calls_are_transferred_only_where_there_is_a_phone():
     ({"DEMO_MODE": "maybe"}, "true or false"),
     ({"MAX_AI_MINUTES": "90"}, "from 1 to 55"),
     ({"RETENTION_DAYS": "7", "TRANSCRIPT_RETENTION_DAYS": "30"}, "can't be longer than RETENTION_DAYS"),
+    ({"APPLICATIONINSIGHTS_RESOURCE_ID": "InstrumentationKey=0"}, "providers/microsoft.insights/components"),
 ])
 def test_a_wrong_value_is_explained(changes, says):
     with pytest.raises(ConfigError, match=says):

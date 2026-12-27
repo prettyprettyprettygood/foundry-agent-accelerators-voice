@@ -7,6 +7,7 @@ call that fails halfway.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -16,6 +17,8 @@ AUTHENTICATED, PUBLIC, OFF = "authenticated", "public", "off"
 TEAMS_PHONE, TWILIO = "acs", "twilio"  # azd's names
 TRANSFER_TARGET = "associates"  # what scripts/hooks/voice_agent.py calls the place in TRANSFER_TO
 _TRUE, _FALSE = {"1", "true", "yes", "on"}, {"", "0", "false", "no", "off"}
+_INSIGHTS = re.compile(r"/subscriptions/[\w-]+/resourceGroups/[^/?#]+/providers/microsoft\.insights/components/[^/?#]+",
+                       re.IGNORECASE)
 
 
 class ConfigError(ValueError):
@@ -42,9 +45,12 @@ class Config:
     demo: bool = True                 # sample callers, and the panel that shows tools and decisions
     retention_days: int = 30
     transcript_days: int = 0
+    scores_calls: bool = False        # a model reads calls afterwards, so callers have to know
     max_live_calls: int = 20
     max_ai_minutes: int = 20
     telemetry: str = field(default="", repr=False)
+    insights: str = ""                # the Application Insights resource that has the voice agent's traces
+    project_id: str = ""              # and the project that wrote them, because several can share the resource
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> Config:
@@ -71,9 +77,12 @@ class Config:
             demo=_flag(env, "DEMO_MODE", True),
             retention_days=_number(env, "RETENTION_DAYS", 30, 1, 365),
             transcript_days=_number(env, "TRANSCRIPT_RETENTION_DAYS", 0, 0, 365),
+            scores_calls=_flag(env, "SCORE_CALLS", False),
             max_live_calls=_number(env, "MAX_LIVE_CALLS", 20, 1, 200),
             max_ai_minutes=_number(env, "MAX_AI_MINUTES", 20, 1, 55),
             telemetry=env.get("APPLICATIONINSIGHTS_CONNECTION_STRING", ""),
+            insights=env.get("APPLICATIONINSIGHTS_RESOURCE_ID", "").strip(),
+            project_id=env.get("AZURE_AI_PROJECT_ID", "").strip(),
         )
         config.check()
         return config
@@ -83,6 +92,9 @@ class Config:
             raise ConfigError("VOICE_BACKEND=foundry needs FOUNDRY_PROJECT_ENDPOINT, your Foundry project's endpoint.")
         if self.backend == FOUNDRY and not self.project_endpoint.startswith("https://"):
             raise ConfigError("FOUNDRY_PROJECT_ENDPOINT must start with https://.")
+        if self.insights and not _INSIGHTS.fullmatch(self.insights):
+            raise ConfigError("APPLICATIONINSIGHTS_RESOURCE_ID must be the resource ID of your Application Insights: "
+                              "/subscriptions/.../resourceGroups/.../providers/microsoft.insights/components/...")
         if self.transcript_days > self.retention_days:
             raise ConfigError("TRANSCRIPT_RETENTION_DAYS can't be longer than RETENTION_DAYS, because a transcript is "
                               "deleted with its call.")

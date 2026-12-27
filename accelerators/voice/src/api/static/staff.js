@@ -1,4 +1,4 @@
-/** What the desk and the supervisor's page share: live updates, times that keep counting, and readable records. */
+/** What the pages for staff share: live updates, times that keep counting, numbers in words, and readable records. */
 
 import { api, connect } from "./api.js";
 import { readable } from "./captions.js";
@@ -79,6 +79,27 @@ function count(time) {
   time.classList.toggle("late", due !== undefined && now > new Date(due));
 }
 setInterval(() => document.querySelectorAll("[data-since]").forEach(count), 1000);
+
+export const percent = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : "–");
+export const counted = (number, thing) => `${number.toLocaleString("en-US")} ${thing}${number === 1 ? "" : "s"}`;
+export const seconds = (milliseconds) => `${(milliseconds / 1000).toFixed(1)} s`;
+export const moment = (iso, timeZone) => new Date(iso).toLocaleString("en-US",
+  { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone });
+
+/** Numbers at a glance: `[label, value, notes]`. Notes that don't apply are false. */
+export const tiles = (all) => all.map(([label, value, notes]) => h("div", {}, h("dt", {}, label), h("dd", {}, value),
+  h("dd", { class: "mute small" }, notes.filter(Boolean).join(", "))));
+
+/** `[label, count]` pairs as bars, the first one being the longest. */
+export const bars = (all) => h("ul", { class: "bars" }, all.map(([label, count]) => {
+  const fill = h("i");
+  fill.style.width = `${(100 * count) / all[0][1]}%`;
+  return h("li", {}, h("span", {}, label), h("b", {}, count), h("span", { class: "bar", "aria-hidden": "true" }, fill));
+}));
+
+/** What's known about one call. Facts that don't apply are false. */
+export const known = (all) => h("dl", { class: "facts" }, Object.entries(all).filter(([, value]) => value)
+  .map(([label, value]) => [h("dt", {}, label), h("dd", {}, value)]));
 
 const MONEY = " in dollars";
 export const dollars = (amount) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);

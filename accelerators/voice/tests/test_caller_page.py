@@ -58,6 +58,18 @@ async def test_a_caller_cancels_an_order(browser, scheme):
         await accessible(page)
 
 
+@pytest.mark.parametrize(("speaks", "settings", "says"), [
+    (False, {}, "The call isn't recorded."),
+    (False, {"transcript_days": 7}, "what is said is kept in writing."),
+    (True, {}, "what is said is kept in writing."),  # Foundry's traces contain it, whatever the settings say
+    (True, {"scores_calls": True}, "in writing. Later, an AI model can read it to judge how well we helped you."),
+])
+async def test_the_page_says_what_stays_of_a_call(browser, speaks, settings, says):
+    async with running(sign_in="none", speaks=speaks, gate=gate(), **settings) as center, someone(browser) as page:
+        await page.goto(center.base)
+        await expect(page.locator("#disclosure")).to_have_text(re.compile(rf"{re.escape(says)}$"))
+
+
 async def test_sound_goes_both_ways_and_stops_when_the_caller_talks(browser, tmp_path):
     """Measured at the speaker and at the voice service, not by what the page says about itself."""
     async with (voice_service(tmp_path, TONE) as (service, backend),

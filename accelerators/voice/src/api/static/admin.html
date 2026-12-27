@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/staff.css">
+  <script src="/static/theme.js"></script>
+  <script type="module" src="/static/admin.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><h1>Admin</h1><p class="sub" id="who"></p></div>
+    <div class="group"><nav id="links" aria-label="Pages"></nav></div>
+  </header>
+  <main id="report">
+    <div id="options" role="group" aria-label="What to count">
+      <select id="days" aria-label="Period"></select>
+      <div id="made-up" class="switch" hidden><label><input type="checkbox" role="switch" id="samples"><span>Sample calls</span></label></div>
+      <span id="counted" class="mute small"></span>
+      <button type="button" id="refresh" class="btn small">Refresh</button>
+    </div>
+    <div id="notes" role="status"></div>
+
+    <section id="figures" class="panel" aria-labelledby="figures-title">
+      <h2 id="figures-title">How it's going</h2>
+      <dl id="tiles"></dl>
+    </section>
+    <div id="trends"></div>
+
+    <section id="every" class="panel" tabindex="-1" aria-labelledby="every-title">
+      <div class="head"><h2 id="every-title">Every call</h2><span id="shown" class="mute small" role="status"></span></div>
+      <form id="filters" role="search">
+        <input type="search" name="search" maxlength="60" aria-label="Search" placeholder="Call, account, conversation or trace">
+        <select name="show" aria-label="Result"></select>
+        <select name="sentiment" aria-label="Sentiment"></select>
+        <select name="channel" aria-label="Channel"></select>
+        <select name="sort" aria-label="Order"></select>
+      </form>
+      <div class="wide" tabindex="0" role="region" aria-label="Table of calls">
+        <table>
+          <thead><tr>
+            <th scope="col">Started</th><th scope="col">Caller</th><th scope="col">Result</th><th scope="col">Sentiment</th>
+            <th scope="col" class="extra">Task</th><th scope="col" class="extra">Channel</th><th scope="col" class="number extra">Lasted</th>
+            <th scope="col" class="number extra">Answered in</th><th scope="col" class="number extra">Cost</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div id="pages" class="row">
+        <button type="button" id="back" class="btn small">Back</button>
+        <button type="button" id="more" class="btn small">More calls</button>
+      </div>
+    </section>
+
+    <div id="side">
+      <section id="reasons" class="panel" aria-label="Why callers needed a person"></section>
+      <section id="steps" class="panel" aria-label="How long each step takes"></section>
+      <section id="meaning" class="panel" aria-labelledby="meaning-title">
+        <h2 id="meaning-title">What these numbers mean</h2>
+        <dl>
+          <dt>Resolution rate</dt>
+          <dd>Calls where the caller got what they needed, from the assistant or from an associate. A call that waits for an associate counts
+            once somebody has closed it. A caller who hung up before the end counts as not resolved.</dd>
+          <dt>Task completed</dt>
+          <dd>A model reads the conversation and decides whether the assistant did what the caller asked for. It's a second opinion on the
+            note that the assistant leaves itself.</dd>
+          <dt>Sentiment</dt>
+          <dd>A model reads what the caller said to the assistant and gives it 1 to 5. 4 and 5 are positive, 1 and 2 are negative. It goes by the
+            words and never hears the voice. It can be wrong, so look at the call before you act on it.</dd>
+          <dt>Time to answer</dt>
+          <dd>From the moment the assistant notices that the caller has finished to the first sound of the answer, with everything it looks up
+            in between. The short silence that it waits for first isn't counted.</dd>
+          <dt>Cost</dt>
+          <dd>Foundry's own estimate for what the voice agent used. The phone line and the hosting of this app aren't in it.</dd>
+          <dt>Errors</dt>
+          <dd>The call itself or one of its tools failed.</dd>
+        </dl>
+        <h2>Where they come from</h2>
+        <p>Foundry writes a trace for every conversation with the voice agent, by phone and in the browser. This page reads the traces from
+          Application Insights and stores nothing. They get there a few minutes after a call.</p>
+        <p>What associates did with a call comes from this app's own call records.</p>
+        <p>A call without a record has only a trace: the caller hung up before the assistant used a tool, or somebody tried the agent in the
+          Foundry portal.</p>
+        <p>Days and times are the company's, wherever you are.</p>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="call" aria-labelledby="call-title">
+    <div id="about" tabindex="-1">
+      <div class="top">
+        <h2 id="call-title" tabindex="-1" autofocus></h2>
+        <div id="call-buttons" class="row"></div>
+        <button type="button" id="close" class="btn quiet" aria-label="Close"></button>
+      </div>
+      <div id="call-facts"></div>
+    </div>
+    <div id="turns" tabindex="0" role="region" aria-label="Turn by turn"></div>
+    <div id="done" tabindex="0" role="region" aria-label="Scores, requests and events">
+      <section id="judged"></section>
+      <section id="asked"></section>
+      <section id="happened"></section>
+    </div>
+  </dialog>
+  <div id="toasts" role="status"></div>
+</body>
+</html>

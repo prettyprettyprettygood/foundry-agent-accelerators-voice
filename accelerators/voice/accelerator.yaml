@@ -38,7 +38,7 @@ demoClips:
 highlights:
   - "Four scenario packs: retail orders, car insurance claims, IT service desk, card services"
   - Identity, rules and limits are enforced in code, not in the prompt
-  - A desk for associates, a page for supervisors, and an audit trail of every decision
+  - A desk for associates, an audit trail, and an admin page with every call, resolution rate, sentiment and cost
   - Runs on your machine without Azure, with a scripted assistant and 61 offline test calls
 useCases: [customer-service, voice-assistant, human-in-the-loop]
 industries: [retail, insurance, financial-services, it-operations]
@@ -49,7 +49,7 @@ languages: [python]
 iac: [bicep, terraform]
 maturity: experimental
 owners: [prettyprettyprettygood]
-updated: 2026-12-25
+updated: 2026-12-27
 estimatedCost: About $37/month idle; about $0.13 for a three-minute call
 deployTime: TBD
 related: [event-driven]

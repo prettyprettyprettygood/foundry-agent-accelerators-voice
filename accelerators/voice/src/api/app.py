@@ -40,9 +40,12 @@ from core.mcp import McpEndpoint
 from core.pack import Pack, PackError, load
 from core.records import Records
 from core.relay import Patience, Services
+from core.report import Report
+from core.samples import Samples
 from core.store import ConflictError, MemoryStore, Store, TableStore
 from core.switchboard import Switchboard
 from core.tools import Toolbox
+from core.traces import AppInsights, Traces
 from guards import RESPONSE_HEADERS, Guard
 
 log = logging.getLogger("voice")
@@ -57,7 +60,7 @@ MakeBackend = Callable[[Pack, Toolbox, RunInThread], Backend]
 
 
 def create_app(config: Config, *, records: Records | None = None, store: Store | None = None, pack: Pack | None = None,
-               backend: MakeBackend | None = None, gate: AgentGate | None = None,
+               backend: MakeBackend | None = None, gate: AgentGate | None = None, traces: Traces | None = None,
                patience: Patience | None = None) -> FastAPI:
     """`records` connects your own system. Without it, the customers are those of the scenario, in our own table."""
     if records and config.demo:
@@ -71,6 +74,8 @@ def create_app(config: Config, *, records: Records | None = None, store: Store |
     services = Services(engine, Desk(engine), link, hub, in_thread, keep_transcripts=config.transcript_days > 0,
                         demo=config.demo, patience=patience or Patience(assistant=config.max_ai_minutes * 60))
     board = Switchboard(services, config.max_live_calls)
+    report = Report(engine, traces or _traces(config, pack),
+                    Samples(pack, engine.calls.clock) if config.demo else None, longest=config.retention_days)
     mcp = McpEndpoint(tools, in_thread, gate or _gate(config))
 
     @asynccontextmanager
@@ -89,7 +94,7 @@ def create_app(config: Config, *, records: Records | None = None, store: Store |
         await link.close()
 
     app = FastAPI(title="Voice call center", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.center = routes.Center(config, engine, services.desk, board)
+    app.state.center = routes.Center(config, engine, services.desk, board, report)
     if config.telemetry:
         telemetry.configure(app, config.telemetry, _credential(config))
     for router in (routes.pages, routes.api, routes.sockets):
@@ -131,6 +136,13 @@ def _backend(config: Config) -> MakeBackend:
     credential = ManagedIdentityCredential(client_id=config.client_id) if config.hosted else DefaultAzureCredential()
     return lambda pack, tools, in_thread: Foundry(
         config.project_endpoint, config.agent_name or pack.meta["agentName"], credential)
+
+
+def _traces(config: Config, pack: Pack) -> Traces | None:
+    if not config.insights:
+        return None
+    agent = config.agent_name or pack.meta["agentName"]
+    return AppInsights(config.insights, agent, _credential(config), config.project_id)
 
 
 def _gate(config: Config) -> AgentGate | None:

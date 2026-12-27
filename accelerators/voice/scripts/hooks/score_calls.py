@@ -1,0 +1,218 @@
+"""Has Foundry score the calls: how the caller felt, and whether they got what they called for.
+
+    python scripts/hooks/score_calls.py             set the scoring up or take it away, as every deployment does
+    python scripts/hooks/score_calls.py --days 7    and score the calls of the last seven days now
+
+Foundry keeps a trace of every call. With SCORE_CALLS=true, a rule in the project has a model read the new ones every
+hour, and Foundry saves the scores next to the traces, where the admin page finds them (src/api/core/traces.py).
+Everything runs in Foundry, so this only says what to score, and changes nothing if that's already in place.
+
+The model reads what was said, and never hears the caller. Microsoft's code of conduct for AI services doesn't allow
+anyone to work out feelings from the way somebody speaks.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import time
+from collections.abc import Mapping
+from typing import Any
+from urllib.error import HTTPError
+
+import voice_agent
+from _common import FOUNDRY, NoToken, call, env, log, sign_in, stop
+
+AT_MOST = 100  # calls in one run. If there are more, Foundry picks some at random.
+CHANGING, SCORING = 120, 1800  # seconds to wait for a change to the rule, and for a run
+RULE, EVALUATIONS = "evaluationrules/score-calls?api-version=v1", "openai/v1/evals"
+
+SENTIMENT = {
+    "name": "caller_sentiment",
+    "display_name": "Caller sentiment",
+    "description": "How the caller feels about the call, judged by their words alone.",
+    "evaluator_type": "custom",
+    "categories": ["quality"],
+    "supported_evaluation_levels": ["conversation"],  # Foundry would skip it for whole calls without this
+    "definition": {
+        "type": "rubric",
+        "scoring": {"mode": "likert"},
+        "pass_threshold": 0.5,
+        "dimensions": [{"id": "caller_sentiment", "always_applicable": True, "description": """\
+How the caller feels about this call, judged only by what they say, in whatever language they say it.
+5: delighted. They praise the help, or thank the assistant more warmly than politeness asks for.
+4: content. They say that it helped or that they're happy with the outcome, or they're friendly throughout.
+3: neutral. They're businesslike, or say too little to tell. An ordinary "thanks, bye" isn't a sign of either.
+2: annoyed or disappointed. They complain, say that they have to repeat themselves, or doubt what they're told.
+1: angry or in distress. They insult, threaten to leave, or give up in protest.
+What they say at the end counts more than how they began. The problem that they call about isn't a mood in itself.
+Don't judge the assistant, and don't guess from pauses, spelling or anything else about how they may have sounded."""}],
+    },
+}
+
+
+class Project:
+    """The Foundry project, as whoever is signed in to azd may use it."""
+
+    def __init__(self, values: Mapping[str, str]):
+        self.url, self.bearer = values["AZURE_AI_PROJECT_ENDPOINT"].rstrip("/"), sign_in(FOUNDRY, values)
+
+    def get(self, path: str) -> dict[str, Any] | None:
+        try:
+            return json.loads(call(f"{self.url}/{path}", self.bearer)[1])
+        except HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+
+    def send(self, path: str, body: Any, method: str = "POST") -> dict[str, Any]:
+        return json.loads(call(f"{self.url}/{path}", self.bearer, method, body)[1])
+
+    def delete(self, path: str) -> None:
+        call(f"{self.url}/{path}", self.bearer, "DELETE")
+
+
+def wanted(values: Mapping[str, str]) -> bool:
+    return values.get("SCORE_CALLS", "").strip().lower() in ("true", "1")
+
+
+def set_up(values: Mapping[str, str], agent: str) -> str:
+    """Has this agent's calls scored every hour, or no longer. Returns the ID of the evaluation that gets the scores."""
+    judge = values.get("SCORING_MODEL_DEPLOYMENT")
+    if not wanted(values):
+        if values.get("AZURE_AI_PROJECT_ENDPOINT"):
+            turn_off(Project(values))
+        return ""
+    if not (judge and values.get("AZURE_AI_PROJECT_ENDPOINT")):
+        raise ValueError("there's no model to do it yet. Run azd provision")
+    project = Project(values)
+    evaluation = evaluation_of(project, criteria(sentiment(project), judge))
+    rule, now = every_hour(evaluation, agent), settled(project)
+    if now and now.get("provisioningStatus") != "Failed" and covers(now, rule):
+        return evaluation
+    if now and now.get("error"):
+        log(f"Foundry had stopped scoring the calls, because: {now['error'].get('message')}")
+    project.send(RULE, rule, "PUT")
+    now = settled(project) or {}
+    if now.get("provisioningStatus") == "Failed":
+        raise ValueError((now.get("error") or {}).get("message") or "Foundry couldn't schedule it")
+    log("from now on, Foundry scores the new calls every hour")
+    return evaluation
+
+
+def turn_off(project: Project) -> None:
+    if settled(project):
+        project.delete(RULE)
+        log("Foundry no longer scores the calls. The scores that it gave stay.")
+
+
+def settled(project: Project) -> dict[str, Any] | None:
+    """The rule, if there is one. Foundry refuses a change while it's still working on the last one."""
+    give_up = time.monotonic() + CHANGING
+    while (rule := project.get(RULE)) and rule.get("provisioningStatus") in ("Creating", "Updating", "Deleting"):
+        if time.monotonic() >= give_up:
+            raise TimeoutError("Foundry is still busy with the last change")
+        time.sleep(5)
+    return rule
+
+
+def sentiment(project: Project) -> dict[str, Any]:
+    """Our own evaluator, in the version with exactly this rubric. Another wording makes another version."""
+    path = f"evaluators/{SENTIMENT['name']}/versions?api-version=v1"
+    ours = {key: SENTIMENT[key] for key in ("supported_evaluation_levels", "definition")}
+    for version in (project.get(f"{path}&limit=100") or {}).get("value", ()):
+        if covers(version, ours):
+            return version
+    made = project.send(path, SENTIMENT)
+    if len(made["definition"]["dimensions"]) > 1:
+        log("Foundry added something to the rubric for sentiment, so its scores aren't only about sentiment")
+    return made
+
+
+def criteria(own: Mapping[str, Any], judge: str) -> list[dict[str, Any]]:
+    """What gets a score, under the names that src/api/core/traces.py looks for."""
+    takes = (own["definition"].get("init_parameters") or {}).get("properties") or {}
+    model = "model" if "model" in takes and "deployment_name" not in takes else "deployment_name"  # both are in use
+    common = {"type": "azure_ai_evaluator", "data_mapping": {"messages": "{{item.messages}}"}}
+    return [{**common, "name": "caller_sentiment", "evaluator_name": own["name"],
+             "evaluator_version": str(own["version"]), "initialization_parameters": {model: judge}},
+            {**common, "name": "task_completion", "evaluator_name": "builtin.task_completion",
+             "initialization_parameters": {"deployment_name": judge}}]
+
+
+def evaluation_of(project: Project, criteria: list[dict[str, Any]]) -> str:
+    """The evaluation with these criteria. They can't change later, so others need an evaluation of their own."""
+    mark = hashlib.sha256(json.dumps(criteria, sort_keys=True).encode()).hexdigest()
+    for found in (project.get(f"{EVALUATIONS}?limit=100&order=desc") or {}).get("data", ()):
+        if (found.get("metadata") or {}).get("criteria") == mark:
+            return found["id"]
+    return project.send(EVALUATIONS, {
+        "name": "Real calls", "data_source_config": {"type": "azure_ai_source", "scenario": "traces"},
+        "testing_criteria": criteria, "metadata": {"criteria": mark}})["id"]
+
+
+def every_hour(evaluation: str, agent: str) -> dict[str, Any]:
+    return {"displayName": "Score the calls",
+            "description": "How callers felt, and whether they got what they called for. For the admin page.",
+            "action": {"type": "traceEvaluation", "evalId": evaluation, "evaluation_level": "conversation",
+                       "source": {"type": "azure_ai_traces", "agent_name": agent, "max_traces": AT_MOST}},
+            "eventType": "timerTrigger",
+            "schedule": {"type": "Recurrence", "interval": 1, "schedule": {"type": "Hourly"}},
+            "enabled": True}
+
+
+def covers(found: Any, asked: Any) -> bool:
+    """Whether everything we ask for is there. Foundry adds fields of its own, which don't matter."""
+    if isinstance(asked, dict):
+        return isinstance(found, dict) and all(covers(found.get(key), value) for key, value in asked.items())
+    if isinstance(asked, list):
+        return isinstance(found, list) and all(any(covers(one, value) for one in found) for value in asked)
+    return found == asked
+
+
+def score_now(values: Mapping[str, str], agent: str, evaluation: str, days: int) -> None:
+    """Scores calls from before the rule, or without waiting for it."""
+    project, now = Project(values), int(time.time())
+    runs = f"{EVALUATIONS}/{evaluation}/runs"
+    run = project.send(runs, {
+        "name": f"Calls of the last {days} days", "evaluation_level": "conversation",
+        "data_source": {"type": "azure_ai_trace_data_source", "trace_source": {
+            "type": "agent_filter", "agent_name": agent, "max_traces": AT_MOST,
+            "start_time": now - days * 86400, "end_time": now + 600}}})
+    log(f"scoring up to {AT_MOST} calls of the last {days} days: {run.get('report_url') or run['id']}")
+    give_up = time.monotonic() + SCORING
+    while run["status"] not in ("completed", "failed", "canceled"):
+        if time.monotonic() >= give_up:
+            stop("Foundry is still at it. The scores appear on the admin page when it's done.")
+        time.sleep(10)
+        run = project.get(f"{runs}/{run['id']}") or {"status": "canceled"}
+    counts = run.get("result_counts") or {}
+    if run["status"] != "completed" or not counts.get("total"):
+        why = (run.get("error") or {}).get("message") or "Foundry found no calls that have been over for a few minutes"
+        stop(f"Nothing was scored: {why}. See docs/troubleshooting.md.")
+    log(f"done: {counts['total']} calls, {counts.get('errored', 0)} of them with an error. "
+        "The scores appear on the admin page in a few minutes.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--days", type=int, choices=range(1, 91), metavar="1-90",
+                        help="also score the calls of the last days now")
+    days, values = parser.parse_args().days, env()
+    agent = voice_agent.agent_name(voice_agent.active_scenario(), values)
+    try:
+        evaluation = set_up(values, agent)
+        if not evaluation:
+            (stop if days else log)("SCORE_CALLS isn't true, so no model scores the calls. To turn it on:\n"
+                                    "  azd env set SCORE_CALLS true\n  azd up")
+        elif days:
+            score_now(values, agent, evaluation, days)
+        else:
+            log(f"Foundry scores the calls of {agent} every hour")
+    except (NoToken, OSError, ValueError, KeyError) as why:
+        stop(f"Foundry can't score the calls: {why}.")
+
+
+if __name__ == "__main__":
+    main()

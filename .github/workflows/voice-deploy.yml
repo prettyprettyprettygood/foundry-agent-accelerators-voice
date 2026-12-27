@@ -57,6 +57,11 @@ jobs:
       RS_CONTAINER_NAME: ${{ vars.RS_CONTAINER_NAME }}  # RS_*: where Terraform keeps its state. Bicep has none.
       RS_RESOURCE_GROUP: ${{ vars.RS_RESOURCE_GROUP }}
       RS_STORAGE_ACCOUNT: ${{ vars.RS_STORAGE_ACCOUNT }}
+      SCORE_CALLS: ${{ vars.SCORE_CALLS }}
+      SCORING_MODEL: ${{ vars.SCORING_MODEL }}
+      SCORING_MODEL_CAPACITY: ${{ vars.SCORING_MODEL_CAPACITY }}
+      SCORING_MODEL_SKU: ${{ vars.SCORING_MODEL_SKU }}
+      SCORING_MODEL_VERSION: ${{ vars.SCORING_MODEL_VERSION }}
       SERVICE_MANAGEMENT_REFERENCE: ${{ vars.SERVICE_MANAGEMENT_REFERENCE }}
       STORAGE_SKU: ${{ vars.STORAGE_SKU }}
       TELEPHONY_CONNECTION: ${{ vars.TELEPHONY_CONNECTION }}
@@ -85,7 +90,7 @@ jobs:
       - name: Tests and offline evaluation
         run: |
           python -m pytest -q --ignore tests/test_caller_page.py --ignore tests/test_staff_pages.py \
-            --ignore tests/test_store.py
+            --ignore tests/test_admin_page.py --ignore tests/test_store.py
           python evals/run_evals.py
 
       - uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08  # v2

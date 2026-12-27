@@ -61,9 +61,11 @@ def _endpoints():
                 yield method, route.path
 
 
-FOR_STAFF = ("/api/desk", "/api/supervisor", "/ws/desk")
+FOR_SUPERVISORS = ("/api/supervisor", "/api/admin")
+FOR_STAFF = ("/api/desk", "/ws/desk", *FOR_SUPERVISORS)
 STAFF = [(method, path) for method, path in _endpoints() if path.startswith(FOR_STAFF)]
-OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/healthz", "/readyz", "/api/config")}
+OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/healthz", "/readyz",
+                                        "/api/config")}
 
 
 def test_every_route_is_either_known_to_be_open_or_checked_below():
@@ -73,8 +75,8 @@ def test_every_route_is_either_known_to_be_open_or_checked_below():
 @pytest.mark.parametrize(("method", "path"), STAFF)
 def test_staff_routes_need_a_role(site, method, path):
     with site() as client:
-        path = path.replace("{ticket_id}", "T-00000").replace("{call_id}", "none")
-        for user in (None, PAT, KIM) if path.startswith("/api/supervisor") else (None, PAT):
+        path = path.replace("{ticket_id}", "T-00000").replace("{call_id}", "none").replace("{trace_id}", "0" * 32)
+        for user in (None, PAT, KIM) if path.startswith(FOR_SUPERVISORS) else (None, PAT):
             headers = {**OURS, **signed_in_as(user)}
             headers.pop("content-length")
             if method == "WEBSOCKET":
@@ -102,10 +104,12 @@ async def test_paths_that_need_no_sign_in_lead_nowhere_else():
 
 def test_pages_send_people_to_sign_in_or_tell_them_they_lack_a_role(site):
     with site() as client:
-        for path in ("/", "/desk", "/supervisor"):
+        for path in ("/", "/desk", "/supervisor", "/admin"):
             assert client.get(path).headers["location"] == f"/.auth/login/aad?post_login_redirect_uri={path}"
         assert client.get("/desk", headers=signed_in_as(KIM)).status_code == 200
-        assert client.get("/supervisor", headers=signed_in_as(KIM)).status_code == 403
+        for path in ("/supervisor", "/admin"):
+            assert client.get(path, headers=signed_in_as(KIM)).status_code == 403
+            assert client.get(path, headers=signed_in_as(SAM)).status_code == 200
 
 
 @pytest.mark.parametrize(("access", "signed_in_user", "status"), [

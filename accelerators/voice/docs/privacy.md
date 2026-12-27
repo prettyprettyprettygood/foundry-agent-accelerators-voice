@@ -3,8 +3,11 @@
 A call center handles names, addresses, orders, health details and voices. This page says what the accelerator keeps,
 where, for how long and who can see it. The sample customers are made up, so you can try everything without real data.
 
-By default no audio and no transcript is kept. What stays is a record of each call: when it was, who called, what they
-asked for, what was decided, and who agreed.
+The app keeps no audio, and by default no transcript. What stays is a record of each call: when it was, who called, what
+they asked for, what was decided, and who agreed.
+
+**What was said stays too, in the traces that Foundry writes to your Application Insights**, for 90 days. That's how the
+[admin page](operations.md#the-admin-page) gets its numbers. [Traces](#traces) says what's in them and how to limit it.
 
 ## What is kept
 
@@ -14,12 +17,14 @@ asked for, what was decided, and who agreed.
 | Each call: time, account, how the caller was verified, the assistant's one-sentence summary, response times | Table Storage | `RETENTION_DAYS`, 30 by default | Supervisors. Associates see it on tickets |
 | The audit trail of the call: every lookup, decision, change and person. It includes the first 200 characters of questions about policy, and up to 400 characters each of what the assistant read back and what the caller answered | Table Storage | Same as the call | Supervisors. Associates see it on tickets |
 | Requests for a person, with the notes of associates, and the number that a caller leaves for a callback | Table Storage | Same as the call | Associates and supervisors |
-| Transcripts | Nowhere by default. With `TRANSCRIPT_RETENTION_DAYS`, in Table Storage, for calls from the browser | That many days | Supervisors |
+| Transcripts that the app keeps | Nowhere by default. With `TRANSCRIPT_RETENTION_DAYS`, in Table Storage, for calls from the browser | That many days | Supervisors |
 | Audio | Nowhere | | |
 | Changes to the supervisor's settings, with names | Table Storage | `RETENTION_DAYS` | Supervisors |
 | How often a wrong code was entered for an account | Table Storage | One day | Nobody, on the pages |
 | Log messages of the API: call IDs, errors and technical details. No names, no conversations, no codes | Log Analytics and Application Insights | 30 days in the first, 90 days in the second | People with access to the workspace or to Application Insights |
-| Traces and numbers from the API and from Foundry | Application Insights | 90 days | People with access to Application Insights or the workspace |
+| Foundry's trace of each call: **what was said**, what the tools were asked and answered, how long each step took, errors and cost | Application Insights | 90 days | People with access to Application Insights or the workspace. Supervisors see the times, errors and costs on the admin page, but not the words |
+| Traces and numbers from the API | Application Insights | 90 days | The same people |
+| With `SCORE_CALLS`: how content the caller was and whether the task was completed, each with the model's reason, which can quote the caller | Application Insights. Foundry also keeps the results, with the text that the model read | 90 days. In Foundry, until you delete the evaluation | Supervisors, on the admin page. People with access to Application Insights, the workspace or the Foundry project |
 
 The API deletes what is past its date once an hour, for as long as it runs. If you shorten a period, that also applies
 to what is already there. Codes are stored only as salted hashes, and the call reference that the assistant uses only as
@@ -35,14 +40,35 @@ Everyone with data access to the storage account in Azure can read all of it, wh
 
 ### Traces
 
-Foundry writes a trace for every call. **For phone calls, it contains the caller's number and the number they dialed.**
-Microsoft says that transcripts and audio aren't part of traces by default, but also that messages and tool arguments
-can be in spans that Foundry writes itself. On the phone, one of these arguments is the code that the caller typed. The
-model doesn't get it, but Microsoft doesn't say whether a trace does. So make a test call, look at its trace, and decide
-who may see that.
-Microsoft describes how to [keep such content in a separate, protected
-table](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-sensitive-content), a feature that is in
-preview.
+Foundry writes a trace for every call. It contains the words of the caller and the assistant, and what the tools were
+asked and answered, such as a customer's name and orders. There's no audio in it. **For phone calls, it also has the
+caller's number and the number they dialed.**
+
+The agent's setting `store: false` doesn't prevent that, and we found no other setting that does. Microsoft's
+documentation says in [one place](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-observability)
+that transcripts aren't captured by default, and in
+[another](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-sensitive-content) that traces can
+contain what was said. So we looked. On December 27, 2026, all 13 conversations of a voice agent that doesn't store them
+were in its traces, with the words of both sides.
+
+The filter for long numbers only works for what the API saves. A code or a card number that somebody says out loud is in
+the trace. On the phone, one of the tool arguments is the code that the caller typed. The model doesn't get it, but
+Microsoft doesn't say whether a trace does. So make a test call, look at its trace, and decide who may see that.
+
+You can do four things about it:
+
+- **Let few people in.** Whoever has a role such as Reader on the resource group can read all of it.
+- **Keep it for a shorter time.** The command is below. For older calls, the admin page then has no costs, errors or
+  scores.
+- **Protect the words.** Microsoft can keep them only in [a table of their
+  own](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-sensitive-content), `AppGenAIContent`, that
+  takes a special role to read. That's in preview, and is meant to become the default. If you protect the table, the
+  admin page still works, but it has no reasons for scores, and it goes by [the moment when a phone call
+  began](architecture.md#how-calls-get-onto-the-admin-page) to find its trace. If you give the app's identity the role,
+  nothing changes on the page. If you score calls, the project's identity needs the role.
+- **Write no traces.** Before the first `azd up`, delete `appiConn` from `infra/bicep/modules/foundry.bicep`, or
+  `appinsights_connection` from `infra/terraform/main.tf`. The admin page then has only what the app itself knows: no
+  costs, no errors and no scores.
 
 The API's traces contain the addresses of its own pages, with the IDs of calls and tickets, how long each request took,
 and the name and version of the browser. Application Insights looks up the country and city for an IP address, and [then
@@ -50,22 +76,26 @@ drops the address](https://learn.microsoft.com/azure/azure-monitor/app/ip-collec
 traced, because their addresses contain account numbers.
 
 Application Insights keeps its tables for 90 days, even though the workspace is set to 30. You can shorten that for each
-table. This is the one with the voice agent's steps:
+table. This is the one with the voice agent's steps and, for now, the words:
 
 ```bash
 az monitor log-analytics workspace table update --resource-group <group> --workspace-name <workspace> \
   --name AppDependencies --retention-time 30 --total-retention-time 30
 ```
 
-Do the same for `AppGenAIContent`, which gets the messages and tool arguments if there are any, and for `AppRequests`,
-`AppTraces`, `AppEvents` and `AppExceptions`.
+Do the same for `AppGenAIContent`, which has the words too, and for `AppRequests`, `AppTraces`, `AppEvents` and
+`AppExceptions`.
 
 ### What Microsoft keeps
 
-The voice agent's definition says `store: false`, so Foundry doesn't keep conversations. Microsoft doesn't use them to
-train models. To detect abuse, the service may review samples; [Data, privacy, and security for Foundry
-models](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/data-privacy) explains how that works and who
-can ask to be excluded.
+The voice agent's definition says `store: false`, so Foundry keeps no conversations outside your Application Insights.
+Microsoft doesn't use them to train models. To detect abuse, the service may review samples; [Data, privacy, and
+security for Foundry models](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/data-privacy) explains how
+that works and who can ask to be excluded.
+
+If you [score calls](evaluation.md#score-real-calls), Foundry keeps each result with the text that the model read.
+Microsoft names no period after which they're deleted. They go when you delete the evaluation **Real calls** in the
+Foundry portal, and the next `azd up` creates a new one.
 
 Twilio or your phone company keeps its own records of phone calls. Their settings apply, not the ones here.
 
@@ -93,27 +123,41 @@ against Microsoft's [list of regions](https://learn.microsoft.com/azure/ai-servi
 24, 2026. Check it again before you rely on it, and also when you change the voice: HD voices work in every region, but
 in some of them they are produced somewhere else.
 
+With `SCORE_CALLS`, a second model reads the words of the calls, and `VOICE_MODEL` says nothing about that one. By
+default it may also run in any region of the world. This keeps it in Microsoft's data zone for your region, which is the
+United States, the EU or Asia Pacific:
+
+```bash
+azd env set SCORING_MODEL_SKU DataZoneStandard
+azd up
+```
+
+[The options](options.md#scores-for-real-calls) say which regions don't have that, and how to keep the model in yours.
+
 ## What callers are told
 
 Before a call starts, the web page says that the assistant is virtual, that an associate can join, that a supervisor can
-read along, and either "The call isn't recorded." or "We keep a written transcript." The greeting says "virtual
-assistant" again.
+read along, and that what is said is kept in writing. With `SCORE_CALLS`, it adds that an AI model can read it later. On
+your machine a script answers and nothing is kept, so there it says "The call isn't recorded." The greeting says
+"virtual assistant" again.
 
-**On the phone, callers only hear the greeting.** If you have to tell them more, for example that a transcript is kept
-or where to find the privacy notice, put it into `greeting` in the scenario's `pack.json`, or let your phone system say
-it before it connects the call.
+**On the phone, callers only hear the greeting.** If you have to tell them more, for example that what they say is kept
+in writing or where to find the privacy notice, put it into `greeting` in the scenario's `pack.json`, or let your phone
+system say it before it connects the call.
+
+When somebody asks the assistant what you keep, it answers with CAL-1.2 from `knowledge/calls.md` in the scenario. It
+says 30 days for the record of the call and 90 days for the words. Change it when you change one of these, or when you
+turn on `SCORE_CALLS`.
 
 ## Transcripts and recordings
 
-To keep a transcript of browser calls, for example to improve the assistant:
+A trace is made for looking into a single call in Azure. If supervisors should read what was said next to what was
+decided, have the app keep a transcript of browser calls:
 
 ```bash
 azd env set TRANSCRIPT_RETENTION_DAYS 14
 azd up
 ```
-
-The caller page then says so by itself. The assistant doesn't: when somebody asks what you keep, it answers with CAL-1.2
-from `knowledge/calls.md` in the scenario, so mention the transcript there too.
 
 Transcripts can't be kept longer than the calls. Supervisors read them in a call's details. Digits that a caller types
 on the keypad never appear in them. Everything that a caller says to the assistant does, but long numbers are dots there
@@ -126,17 +170,20 @@ states only allow recordings that everybody on the call knows about, or has agre
 
 ## Find or delete a customer's data
 
-There is no page for it. All calls of an account are in the table `voicecalls` of the storage account, under
-`call:<date>`. The column `data` of each call has its account number, as `account` in the JSON. The table can't be
-filtered by it, so go through all calls.
+The [admin page](operations.md#the-admin-page) finds the calls of an account from the last 30 days: search for the
+account number. No page deletes them, or shows older ones.
+
+All calls of an account are in the table `voicecalls` of the storage account, under `call:<date>`. The column `data` of
+each call has its account number, as `account` in the JSON. The table can't be filtered by it, so go through all calls.
 
 - **To delete a customer**, delete the account and the records in your system. The calls disappear after
   `RETENTION_DAYS`. If you need it sooner, delete the entries of each call. `purge` in `src/api/core/calls.py` shows
   which ones belong to a call.
 - **To answer a request for access**, collect the same entries. The supervisor page shows a call as people can read it.
   For a call that's older than a week, [open it by its ID](operations.md#find-one-call).
-- **For traces**, Azure Monitor has [its own ways to find and delete personal
-  data](https://learn.microsoft.com/azure/azure-monitor/logs/personal-data-mgmt).
+- **For traces**, which contain what the customer said, Azure Monitor has [its own ways to find and delete personal
+  data](https://learn.microsoft.com/azure/azure-monitor/logs/personal-data-mgmt). The admin page shows the trace ID of
+  each call.
 
 If you expect such requests often, build this into the system that has your customer records.
 
@@ -144,8 +191,8 @@ If you expect such requests often, build this into the system that has your cust
 
 - [ ] You know the legal basis for each kind of data in the table above, and your records of processing include it.
 - [ ] Callers get your privacy notice, on the web page and on the phone.
-- [ ] The retention periods fit your rules, including the ones for traces.
-- [ ] Speech is processed where you're allowed to process it.
+- [ ] The retention periods fit your rules, including the ones for traces, which contain what was said.
+- [ ] Speech is processed where you're allowed to process it, and so are the words if a model scores your calls.
 - [ ] You know who has access to the storage account, Application Insights and the workspace.
 - [ ] Your contract with the phone provider covers calls that an AI answers.
 - [ ] Someone answers requests from customers about their data, and knows where it is.

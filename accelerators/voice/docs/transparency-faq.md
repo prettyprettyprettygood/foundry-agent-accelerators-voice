@@ -35,7 +35,10 @@ The [scenarios](../scenarios/README.md) list what the assistant may do in each o
   callers who are in danger to call their emergency number, but it can't be relied on to notice.
 - Decisions about somebody's legal status, or their access to credit, insurance, housing, work, health care or benefits.
   The insurance scenario opens claims and books appointments. Whether a claim is paid is up to an adjuster.
-- Recognizing people by their voice, or judging their mood, age or origin. The accelerator does neither.
+- Recognizing people by their voice, or judging their mood, age or origin from it. The accelerator does neither. If you
+  [have a model score calls](evaluation.md#score-real-calls), it judges how content the caller was from the words alone.
+- Rating associates, or deciding anything about a caller, with those scores. They show where the call center should get
+  better.
 - Calling people, for example to sell something or to collect a debt. It only answers calls.
 - Legal, medical or financial advice.
 - Real customer data, before you've gone through the checklists for [security](security.md#before-you-use-real-data) and
@@ -58,6 +61,9 @@ assistant.
 **Speech and fairness: not at all.** The test callers type, so they say nothing about accents, dialects, speech
 impairments or background noise. Whether all groups of callers are served equally well is unknown.
 
+**The scores for real calls: not at all.** They're off by default. Nobody has compared what the model says about a
+caller's mood with what people think of the same call.
+
 [Evaluation](evaluation.md) explains the measures, and how to test speech.
 
 ## Limitations
@@ -73,6 +79,8 @@ impairments or background noise. Whether all groups of callers are served equall
 - **On the phone, the API can't hear the caller agree** and has to believe the assistant. So risky changes go to an
   associate there.
 - **It speaks English only.** Another language needs [more than a translation](customization.md#other-languages).
+- **How callers felt is an estimate.** The model that scores calls reads what was said. It can't hear a sigh, and it can
+  take irony or politeness at face value.
 - **It's only as good as your policy.** If a text is out of date or contradicts another one, callers get wrong answers.
 - **Not everybody can use a voice line.** On the web page, callers can read along and type instead of talking. On the
   phone they can't, so offer another way.
@@ -89,8 +97,8 @@ impairments or background noise. Whether all groups of callers are served equall
 - Supervisors can lower the limits, have a person approve every change, and switch the assistant off for new calls. In
   web calls they can also read along and take over.
 - The web page says that the assistant is virtual before a call starts. The greeting says it again, on the phone too.
-- Every lookup, proposal, decision and change is in an audit trail, with who agreed. By default there's no recording and
-  no transcript.
+- Every lookup, proposal, decision and change is in an audit trail, with who agreed. The audio isn't kept. What was said
+  is, in [Foundry's traces](privacy.md#traces), for 90 days.
 - Foundry's default safety policy filters what the model hears and says.
 
 [Security](security.md#what-still-depends-on-trust) also says what these don't cover.
@@ -105,8 +113,8 @@ You decide which calls the assistant takes, and you answer for what it does.
    helps you ask the right questions, and there are more [resources for responsible
    AI](https://www.microsoft.com/ai/responsible-ai).
 2. Test with your own calls, and with people who sound like your callers. Compare how well different groups fare.
-3. Tell callers that they're talking to an AI, and what you keep. Find out what the law says about recordings and
-   automated decisions where your callers live.
+3. Tell callers that they're talking to an AI, what you keep, and whether a model scores their calls. Find out what the
+   law says about recordings and automated decisions where your callers live.
 4. Have enough people to take over. Don't set a target for how few calls they get, or callers who need a person won't
    reach one.
 5. Choose content filters that fit your callers.

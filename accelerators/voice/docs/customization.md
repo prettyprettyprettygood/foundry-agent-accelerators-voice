@@ -451,8 +451,8 @@ azd deploy
 ```
 
 The assistant has the name that's in the pack, so this creates a second agent in your Foundry project. The first one
-stays there, without calls, until you delete it. The desk and the supervisor page show the new scenario only. Calls and
-tickets from before are deleted when their time is up.
+stays there, without calls, until you delete it. The desk, the supervisor page and the admin page show the new scenario
+only. Calls and tickets from before are deleted when their time is up.
 
 If the first agent answers a phone number, the deployment stops before it changes anything, because azd can't give the
 number to another agent. There are two ways to go on:
@@ -463,6 +463,9 @@ number to another agent. There are two ways to go on:
   azd env set VOICE_AGENT_NAME adventure-works-voice
   azd up
   ```
+
+  The admin page finds calls by the agent's name. So for up to 30 days it also counts the calls of the old scenario,
+  without the caller, and those that went to a person stay "Still open".
 
 - [Disconnect the number](telephony.md#disconnect-a-line), run `azd deploy`, and connect it to the new agent the way you
   did the first time.

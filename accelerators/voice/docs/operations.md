@@ -14,38 +14,83 @@ group=$(azd env get-value AZURE_RESOURCE_GROUP)
 |---|---|
 | Is it up? | `/readyz` on the address of the call center. It says `ready` when the API runs and can read its storage. `/healthz` only says that the process is alive. |
 | Who is on the line now, and what happened in a call? | The supervisor page, `/supervisor`. |
-| Do calls go well? | "How it's going" on the supervisor page, for the last hour, day or week. |
+| Do calls go well? | The [admin page](#the-admin-page), `/admin`. It has every call of the last 30 days, the resolution rate, how callers felt, times and cost. |
 | Is something slow or failing? | The workbook **Call center operations**: open Application Insights in the Azure portal, then **Workbooks**. |
-| What did the model do, and how long did each step take? | The agent's traces in the Foundry portal. Its **Monitor** tab, in preview, has charts for latency, tokens and connections. |
+| What did the model do, and how long did each step take? | Select a call on the admin page. The agent's traces in the Foundry portal have the same steps, and its **Monitor** tab, in preview, has charts for latency, tokens and connections. |
 | What did the API log? | `az containerapp logs show --name $app --resource-group $group --tail 100`. Older lines are in Log Analytics, in the table `ContainerAppConsoleLogs`. |
+
+### The admin page
+
+`/admin` counts the calls of the last 24 hours, 7 days or 30 days, from the phone and from the web page. It needs the
+role **Supervisor**. It has the resolution rate, how many calls the assistant resolved alone, how callers felt, how long
+they waited for an answer, what the calls cost, and a list with every call. Select one to see it turn by turn.
+
+| On the page | Where it comes from |
+|---|---|
+| The calls, the time that each step took, errors, cost | [The traces that Foundry writes](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-observability) for every conversation with a voice agent. The API reads them from Application Insights and stores nothing. |
+| Who called, why a person was needed, and what that person did | The API's own call records. |
+| Sentiment, and whether the task was completed | A model in Foundry that reads the calls. It's off until you [turn it on](evaluation.md#score-real-calls), and these two stay empty. |
+
+The page explains each number under "What these numbers mean". These are easy to get wrong:
+
+- **Resolution rate**: the calls where the caller got what they needed, from the assistant or from an associate, out of
+  all calls that are over. A call that waits for an associate counts once somebody has closed its ticket. A caller who
+  hung up early counts as not resolved.
+- **Cost**: Foundry's estimate for what the voice agent used. The phone line and the hosting aren't in it.
+- Traces arrive a few minutes after a call. Until then the page only shows what the API knows about it.
+- Some calls have a trace but no caller. They ended before the assistant used a tool, or somebody tried the agent in the
+  Foundry portal.
+- With more than 10,000 calls, it counts the newest 10,000 and says so.
+
+While you look at the page, it counts again every two minutes. The supervisor page is the one for calls that are going
+on right now.
+
+In `DEMO_MODE` the switch "Sample calls" adds a month of made-up calls, so that you can see the page before anyone has
+called. They say nothing about how good the assistant is.
+
+### Traces on your machine
+
+The admin page on your machine can show the traces of a call center in Azure. Sign in with `az login`, as somebody who
+may read its Application Insights. The role **Log Analytics Reader** is enough.
+
+```bash
+export APPLICATIONINSIGHTS_RESOURCE_ID=$(azd env get-value AZURE_APPLICATION_INSIGHTS_RESOURCE_ID)
+python src/api/app.py
+```
+
+Then open <http://localhost:8000/admin>. The app only reads. It can't see the call records of the deployed API, so it
+doesn't know what associates did, and calls that went to one stay "Still open".
+
+It also works with a voice agent that has nothing to do with this accelerator. Put the agent's name into
+`VOICE_AGENT_NAME` and use the resource ID of the Application Insights that its project is connected to. You get times,
+cost and errors, and scores if its conversations have any. Only our assistant notes how a call ended, so the calls of
+another agent all count as "Caller left". If several projects write to the same Application Insights and have agents of
+the same name, set `AZURE_AI_PROJECT_ID` to the resource ID of the project you mean.
 
 ### Find one call
 
-Every call has an ID such as `261224-7KQ2MD`, which begins with the date. The supervisor page lists the calls. Select
-one, and **What happened** shows each step: who was verified, what was proposed, who agreed, and why something went to a
-person. The API writes the same ID into its log when a call fails.
+Every call has an ID such as `261224-7KQ2MD`, which begins with the date. Search for it on the [admin
+page](#the-admin-page), which also finds an account, a conversation ID or a trace ID. Select the call to see each turn
+and how long it took. **What happened** has each step: who was verified, what was proposed, who agreed, and why
+something went to a person. The API writes the same ID into its log when a call fails.
 
-The list goes back a week at most, and ends after 200 calls. If you have the ID of an older call, open
-`/api/supervisor/calls/<call ID>` on the address of the call center while you're signed in as a supervisor. It has the
-same details, as JSON.
+The admin page goes back 30 days at most, and the list on the supervisor page a week or 200 calls. If you keep calls for
+longer and have the ID of an older one, open `/api/supervisor/calls/<call ID>` on the address of the call center while
+you're signed in as a supervisor. It has the same details, as JSON.
 
-A call from the web page also has a **Conversation ID** there. That's Foundry's name for the call. To see what the model
-did, run this in Application Insights, under **Logs**:
+To see everything that the model did, select **Open in Azure** in the call. It runs a query for this trace in
+Application Insights, so you need the role **Log Analytics Reader** there. You can also run one yourself under **Logs**,
+with the **Trace ID** from the page:
 
 ```kusto
-let session = toscalar(
-    union dependencies, requests
-    | where customDimensions["gen_ai.conversation.id"] == "<conversation ID>"
-    | take 1
-    | project operation_Id);
 union dependencies, requests
-| where operation_Id == session
+| where operation_Id == "<trace ID>"
 | project timestamp, name, duration, success, resultCode
 | order by timestamp asc
 ```
 
-Phone calls connect straight to Foundry, so the API doesn't know their conversation ID. Look for them by time. Foundry
-also [keeps a record of each phone
+Phone calls connect straight to Foundry, so the API doesn't know their conversation ID. The admin page finds their
+traces by the reference that the assistant sends with each tool call. Foundry also [keeps a record of each phone
 call](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#inspect-call-records-and-conversations).
 
 ## Switch the assistant off, or hold it back
@@ -197,13 +242,14 @@ let the assistant say so: write them into the scenario's instructions.
 The alert looks at two times:
 
 - How long each tool takes, in web calls and on the phone. The caller has to wait for it.
-- How long it takes from the end of the caller's sentence to the first sound of the answer, in web calls. "Let me
-  check." is already a sound, so a slow tool doesn't show up in this one.
+- How long it takes from the moment the assistant notices that the caller has finished to the first sound of the answer,
+  in web calls. "Let me check." is already a sound, so a slow tool doesn't show up in this one.
 
 1. Look at "The assistant's tools" in the workbook. Storage in another region makes them slow, and so does a slow system
    behind `records.py`.
-2. If the tools are quick, open the agent's **Monitor** tab in Foundry. It shows separately how long speech recognition,
-   the model and the voice take.
+2. If the tools are quick, look at "How long each step takes" on the [admin page](#the-admin-page). It shows separately
+   how long the model, the voice and the transcript take. The agent's **Monitor** tab in Foundry has charts of them over
+   time.
 3. If it's the model, try `gpt-realtime-2.1-mini` in a second environment and [compare the
    runs](evaluation.md#compare-runs). Four regions don't have it, and Microsoft may process its speech anywhere in the
    world: see [`VOICE_MODEL`](options.md). A region closer to your callers may help too.
@@ -330,8 +376,8 @@ scenario says**, so a supervisor should check them before anyone calls.
 
 | When | What |
 |---|---|
-| Every day | Empty the group "To call back" at the desk. If somebody claimed a callback and went home, a supervisor can put it back. On the supervisor page, set the list of calls to "Not resolved" and read a few. |
-| Every week | Look at the workbook, and at "Why callers needed a person". Turn a call that went wrong into a [test call](evaluation.md#add-a-test-call). |
+| Every day | Empty the group "To call back" at the desk. If somebody claimed a callback and went home, a supervisor can put it back. On the [admin page](#the-admin-page), set the list of calls to "Not resolved" and read a few. |
+| Every week | Look at the workbook. On the admin page, see which way the resolution rate and the sentiment went over the last 30 days, and look at "Why callers needed a person". Turn a call that went wrong into a [test call](evaluation.md#add-a-test-call). |
 | Every month | Check [who has a role](security.md#who-can-do-what), what the call center [cost](cost.md#measure-your-own-calls), and whether the policy documents are still in force. |
 | With each update of a package or the model | Run the offline and the live test calls, and compare them with the last run. |
 

@@ -47,8 +47,22 @@ Leave these empty for browser calls only. [telephony.md](telephony.md) has the s
 | Setting | Default | Values | What it changes |
 |---|---|---|---|
 | `RETENTION_DAYS` | `30` | 1 to 365 | Days to keep a call with its audit trail, requests and ticket. When callers ask, the assistant tells them the number in passage CAL-1.2 of the scenario's `knowledge/calls.md`, so change it there too. |
-| `TRANSCRIPT_RETENTION_DAYS` | `0` | 0 to 365 | Days to keep what was said in browser calls. `0` means it's never stored. A transcript is deleted with its call, so a deployment uses `RETENTION_DAYS` if this is more. The app on your machine doesn't start then. |
+| `TRANSCRIPT_RETENTION_DAYS` | `0` | 0 to 365 | Days that the app keeps what was said in browser calls, for supervisors to read. `0` means that the app keeps nothing. Foundry's traces contain the words anyway, [for 90 days](privacy.md#traces). A transcript is deleted with its call, so a deployment uses `RETENTION_DAYS` if this is more. The app on your machine doesn't start then. |
 | `STORAGE_SKU` | `Standard_LRS` | `Standard_LRS`, `Standard_ZRS` | Copies of your data in one datacenter, or in three availability zones. Set it before the first `azd up`. An existing account needs a [conversion](https://learn.microsoft.com/azure/storage/common/redundancy-migration#perform-a-conversion), which Azure does separately. |
+
+## Scores for real calls
+
+A model in Foundry can read your calls and say how each caller felt, and whether they got what they called for. The
+[admin page](operations.md#the-admin-page) shows it. [What it does, what it costs and how to turn it
+off](evaluation.md#score-real-calls).
+
+| Setting | Default | Values | What it changes |
+|---|---|---|---|
+| `SCORE_CALLS` | `false` | `true`, `false` | `true` deploys the model below, and has Foundry score the new calls every hour. The model reads what callers said. The web page tells them so. On the phone, [you have to](privacy.md#what-callers-are-told). |
+| `SCORING_MODEL` | `gpt-5.4-mini` | one of the [models that Learn lists for this](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/quality-rubric-evaluators#choose-a-judge-model) | The model that gives the scores. The assistant doesn't use it. Azure has none of them in `westcentralus`, so calls can't be scored there. |
+| `SCORING_MODEL_VERSION` | `2026-03-17` | the model's version | Belongs to the model, so change both together. |
+| `SCORING_MODEL_SKU` | `GlobalStandard` | `GlobalStandard`, `DataZoneStandard`, `Standard` | [Where the model may read calls](privacy.md#where-speech-is-processed): in any Azure region, in the data zone of yours, or only in yours. The default model isn't available as `Standard` anywhere, nor as `DataZoneStandard` in `canadacentral`, `canadaeast` and `uksouth`. For `Standard`, `gpt-5.1` in version `2025-11-13` is a choice in eight of the regions, such as `eastus2` and `swedencentral`. |
+| `SCORING_MODEL_CAPACITY` | `50` | thousands of tokens per minute | How much of your quota the model gets. The default is enough for 100 calls an hour, and Foundry doesn't score more than that. |
 
 ## Azure
 
@@ -97,6 +111,8 @@ everything in memory and needs no sign-in.
 | `PORT` | `8000` | The port to listen on. |
 | `HOST` | `127.0.0.1` | The address to listen on. Keep it: there's no sign-in on your machine, so anybody who can reach another address could use every page. |
 | `VOICE_BACKEND` | `simulator` | Who answers: the scripted simulator, or the voice agent in Foundry (`foundry`, the default once `FOUNDRY_PROJECT_ENDPOINT` is set). |
+| `APPLICATIONINSIGHTS_RESOURCE_ID` | none | Shows the [traces of a deployed call center](operations.md#traces-on-your-machine) on the admin page of your machine. |
+| `AZURE_AI_PROJECT_ID` | none | The resource ID of a Foundry project. The admin page then leaves out the calls of other projects that write to the same Application Insights. |
 
 `DEMO_MODE`, `CALLER_ACCESS`, `RETENTION_DAYS` and the other settings above that belong to the API work here too.
 

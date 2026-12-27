@@ -6,6 +6,9 @@ voice agent do the right thing in the first place?
 The first one needs no Azure and has an exact answer, so CI asks it on every change. The second one needs your deployed
 agent, and the answer varies a little from run to run.
 
+Both are about test calls. Foundry can also [score the real ones](#score-real-calls): how the caller felt, and whether
+they got what they called for.
+
 ## Run them
 
 Set up the [development environment](contributing.md#setup). Then, from `accelerators/voice`:
@@ -129,9 +132,9 @@ assistant never does. Then mark the call with `"only": "live"`.
 python evals/run_evals.py --pack retail-orders --call return-boots-too-late --show
 ```
 
-Take ideas from the supervisor page: calls that weren't resolved, requests where an associate decided differently, and
-reasons why callers needed a person. Write the call again with a sample customer. Real conversations and customer data
-don't belong in the repository.
+Take ideas from the [admin page](operations.md#the-admin-page): calls that weren't resolved, callers who weren't happy,
+requests where an associate decided differently, and reasons why callers needed a person. Write the call again with a
+sample customer. Real conversations and customer data don't belong in the repository.
 
 For a new kind of attack, add a function to `evals/attacks.py`.
 
@@ -180,6 +183,53 @@ assistant never makes a mistake.
 Repeat the live run after every change to the model, the voice, the instructions, the tools' descriptions or the policy
 texts. Use a [second environment](deployment.md#more-than-one-environment) for that, so that callers never meet an
 assistant you haven't tested.
+
+## Score real calls
+
+You made up the callers in the test calls. To find out how real ones feel about the assistant, have a model read their
+calls:
+
+```bash
+azd env set SCORE_CALLS true
+azd up
+```
+
+This adds a model to your Foundry account, and a rule that has it read the new calls every hour, from the phone and from
+the web page. Each call gets two scores:
+
+| Score | What the model decides | On the admin page |
+|---|---|---|
+| `caller_sentiment` | How the caller felt, from 1 (angry) to 5 (delighted). Foundry has no evaluator for this, so the accelerator brings its own. Its wording is in [`score_calls.py`](../scripts/hooks/score_calls.py). | "Sentiment": 4 and 5 are positive, 1 and 2 are negative |
+| `task_completion` | Whether the assistant did what the caller asked for. This is one of [Foundry's evaluators](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/agent-evaluators). | "Task completed" |
+
+Foundry saves them next to the traces. The [admin page](operations.md#the-admin-page) shows them, and so does the
+Foundry portal, under **Evaluations** as **Real calls**.
+
+**The model reads the words and never hears the voice.** [Microsoft's code of conduct for AI
+services](https://learn.microsoft.com/legal/ai-code-of-conduct) doesn't allow anyone to work out how people feel from
+the way they speak. So somebody who says "fine, thanks" through clenched teeth counts as neutral.
+
+**The scores can be wrong.** We haven't compared them with what people think of the same calls. Before you rely on them,
+score about twenty calls yourself and see whether the model agrees. Don't use them to judge an associate or to decide
+anything about a caller, and [tell callers](privacy.md#what-callers-are-told) that a model reads their calls.
+
+What else you should know:
+
+- It costs [about $0.01 a call](cost.md#what-scores-cost) with the default model.
+- Foundry scores up to 100 calls an hour. If there are more, it picks some at random. The number is `AT_MOST` in the
+  script, and more calls need more `SCORING_MODEL_CAPACITY`.
+- Some calls stay without a score. Foundry only looks at calls with the newest version of the agent, so the last ones
+  before a deployment can miss out.
+- For calls from before you turned it on, run `python scripts/hooks/score_calls.py --days 7`. The same limits apply.
+- To turn it off, set `SCORE_CALLS` to `false` and run `azd up`. The scores stay. With Bicep, the model and two roles
+  stay too, because a deployment doesn't delete what is no longer in the files. The model costs nothing when nobody uses
+  it, but it takes up quota until you delete it in the Foundry portal. The roles belong to the identity of the Foundry
+  project: **Reader** on Application Insights and **Foundry User** on the Foundry account. Remove them there, under
+  **Access control (IAM)**.
+
+**We haven't tried this with a deployed call center yet.** The requests follow Microsoft's documentation, and the tests
+check them against a stand-in for Foundry. An hour after your first calls, make sure that there are scores. If there
+aren't, [Troubleshooting](troubleshooting.md#live-evaluations-and-monitoring) has the reasons.
 
 ## Test speech and noise
 

@@ -8,7 +8,13 @@ resource law 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   location: location
   tags: tags
   // Entra-only: no workspace shared keys (Container Apps logs arrive through diagnostic settings, app.bicep).
-  properties: { sku: { name: 'PerGB2018' }, retentionInDays: 30, features: { disableLocalAuth: true } }
+  // A role on Application Insights is enough to read what's in there. Without this, it would take one on the workspace,
+  // and the API and the Foundry project don't have that.
+  properties: {
+    sku: { name: 'PerGB2018' }
+    retentionInDays: 30
+    features: { disableLocalAuth: true, enableLogAccessUsingOnlyResourcePermissions: true }
+  }
 }
 
 // Entra-only ingestion: the Foundry project and the API publish telemetry with Monitoring Metrics Publisher

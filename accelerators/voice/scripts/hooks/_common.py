@@ -8,6 +8,7 @@ import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NoReturn
+from urllib.error import HTTPError
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,10 +32,25 @@ def stop(message: str) -> NoReturn:
     sys.exit(f"[hook] {message}")
 
 
-def call(url: str, headers: Mapping[str, str] | None = None, method: str = "GET") -> tuple[Mapping[str, str], bytes]:
-    request = urllib.request.Request(url, headers=dict(headers or {}), method=method)
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.headers, response.read()
+def call(url: str, headers: Mapping[str, str] | None = None, method: str = "GET",
+         body: Any = None) -> tuple[Mapping[str, str], bytes]:
+    """Sends a request, with the body as JSON. If it's refused, the error also says why."""
+    more = {} if body is None else {"Content-Type": "application/json"}
+    request = urllib.request.Request(url, None if body is None else json.dumps(body).encode(),
+                                     {**(headers or {}), **more}, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.headers, response.read()
+    except HTTPError as error:
+        error.msg += _reason(error.read())
+        raise
+
+
+def _reason(answer: bytes) -> str:
+    try:
+        return f" ({json.loads(answer)['error']['message']})"
+    except (ValueError, KeyError, TypeError):
+        return ""
 
 
 def fetch(url: str, headers: Mapping[str, str] | None = None) -> Any:

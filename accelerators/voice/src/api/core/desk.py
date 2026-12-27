@@ -313,7 +313,7 @@ class Desk:
             "hours": hours,
             "calls": {"total": len(calls), "active": len(calls) - len(ended),
                       "by_channel": Counter(c["channel"] for c in calls),
-                      "average_seconds": _mean(map(call_seconds, ended)),
+                      "average_seconds": mean(map(call_seconds, ended)),
                       "resolved_alone": sum(c["outcome"] == "resolved" for c in alone),
                       "handed_off": len(ended) - len(alone),
                       "no_outcome": sum(c["outcome"] is None for c in alone), "ended": len(ended)},
@@ -327,12 +327,12 @@ class Desk:
                                                          for h in handoffs if h["claimed_at"])},
             "voice": {"turns": sum(c["metrics"].get("turns", 0) for c in calls),
                       "interruptions": sum(c["metrics"].get("interruptions", 0) for c in calls),
-                      "first_audio_ms": _spread([ms for c in calls for ms in c["metrics"].get("first_audio_ms", [])])},
+                      "first_audio_ms": spread([ms for c in calls for ms in c["metrics"].get("first_audio_ms", [])])},
             "settings": self._engine.settings.current(), "setting_changes": self._calls.audit("settings")[-20:],
         }
 
 
-def _mean(values: Iterable[float]) -> int | None:
+def mean(values: Iterable[float]) -> int | None:
     found = list(values)
     return round(statistics.fmean(found)) if found else None
 
@@ -342,7 +342,7 @@ def _median(values: Iterable[float]) -> int | None:
     return round(statistics.median(found)) if found else None
 
 
-def _spread(values: list[float]) -> dict[str, float] | None:
+def spread(values: list[float]) -> dict[str, float] | None:
     if not values:
         return None
     ordered = sorted(values)

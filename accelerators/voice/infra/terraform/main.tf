@@ -24,6 +24,8 @@ locals {
     agent_consumer    = "eed3b665-ab3a-47b6-8f48-c9382fb1dad6"
     foundry_user      = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
     metrics_publisher = "3913510d-42f4-4e42-8a64-420c390055eb"
+    log_reader        = "73c42c96-874c-492b-b04d-ab87d138a893"
+    reader            = "acdd72a7-3385-48ef-bd42-f606fba81ae7"
   }
 }
 
@@ -48,7 +50,10 @@ resource "azurerm_log_analytics_workspace" "law" {
   retention_in_days   = 30
   # Entra-only: no workspace shared keys (Container Apps logs arrive through a diagnostic setting, app.tf).
   local_authentication_enabled = false
-  tags                         = local.tags
+  # A role on Application Insights is enough to read what's in there. Without this, it would take one on the workspace,
+  # and the API and the Foundry project don't have that.
+  allow_resource_only_permissions = true
+  tags                            = local.tags
 }
 
 resource "azurerm_application_insights" "appi" {
@@ -75,7 +80,7 @@ resource "azurerm_application_insights_workbook" "ops" {
 }
 
 # ---------------------------------------------------------------- Foundry (azapi: newest resource shapes)
-# No model deployment: the voice agent uses a model that Foundry runs and bills by use (src/agent/voice-agent.yaml).
+# The voice agent needs no model deployment. Foundry runs its model and bills it by use (src/agent/voice-agent.yaml).
 resource "azapi_resource" "account" {
   type                      = "Microsoft.CognitiveServices/accounts@2026-09-01"
   name                      = local.account_name
@@ -179,6 +184,33 @@ resource "azurerm_role_assignment" "deployer" {
   role_definition_id = "${local.role_def}/${local.role.foundry_user}"
   principal_id       = var.principal_id
   principal_type     = var.principal_type == "" ? null : var.principal_type
+}
+
+# Only with SCORE_CALLS: the model that scores calls, and the roles that let Foundry read their traces and use it.
+# scripts/hooks/score_calls.py sets up the rest.
+# https://learn.microsoft.com/azure/foundry/observability/how-to/evaluation-permissions
+resource "azapi_resource" "judge" {
+  count                     = var.score_calls ? 1 : 0
+  type                      = "Microsoft.CognitiveServices/accounts/deployments@2026-09-01"
+  name                      = var.scoring_model
+  parent_id                 = azapi_resource.account.id
+  schema_validation_enabled = false
+  body = {
+    sku        = { name = var.scoring_model_sku, capacity = var.scoring_model_capacity }
+    properties = { model = { format = "OpenAI", name = var.scoring_model, version = var.scoring_model_version } }
+  }
+  depends_on = [azapi_resource.project]
+}
+
+resource "azurerm_role_assignment" "judge" {
+  for_each = var.score_calls ? {
+    use_model   = { scope = azapi_resource.account.id, role = local.role.foundry_user }
+    read_traces = { scope = azurerm_application_insights.appi.id, role = local.role.reader }
+  } : {}
+  scope              = each.value.scope
+  role_definition_id = "${local.role_def}/${each.value.role}"
+  principal_id       = azapi_resource.project.identity[0].principal_id
+  principal_type     = "ServicePrincipal"
 }
 
 # ---------------------------------------------------------------- calls, tickets, settings and the audit trail

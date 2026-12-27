@@ -23,9 +23,11 @@ decisions](design-decisions.md) gives the reasons.
 | Scenario | The API | `scenarios/<name>/` | The company's policy as text and as code, its limits, and the kinds of changes. |
 | Call relay | The API | `relay.py`, `conversation.py` | Carries a browser call to the agent and back, and lets an associate join it. |
 | Desk | The API | `desk.py`, `switchboard.py`, and the pages in `static/` | The queue, what associates and supervisors may do, and the live view. |
+| Admin page | The API | `report.py`, with `traces.py` and `samples.py` | [Counts all calls](#how-calls-get-onto-the-admin-page): how many were resolved, how callers felt, how long things took, and what they cost. |
 | Data | Azure Table Storage | `store.py`, `records.py`, `calls.py` | Customers, records, calls, requests and the audit trail. |
 | Sign-in | Microsoft Entra ID, with Container Apps in front of the API | `auth.py`, `routes.py` | Says who a person is. The API looks at their role for every request. |
 | Monitoring | Log Analytics and Application Insights | `telemetry.py`, `infra/shared/` | Metrics, traces, a workbook and six alerts. |
+| Scores, if you [turn them on](evaluation.md#score-real-calls) | The Foundry project | `scripts/hooks/score_calls.py` | Every hour, a second model reads the new calls. It says how the callers felt and whether they got what they called for. |
 
 Everything in the API is one Python process in one container. File names without a folder are in
 [`src/api/core/`](../src/api/core), except `routes.py`, which is next to it. There's no key or password in the code or
@@ -111,7 +113,7 @@ Everything is in one table, `voicecalls`, as JSON documents:
 | The key that the agent uses for a call, only as a hash | `reference` | Until the call ends |
 | What was proposed, how the caller agreed, and the reference number | `proposal:<call>` | As long as the call |
 | The audit trail | `audit:<call>` | As long as the call |
-| What was said in a web call | `transcript:<call>` | Not at all, unless you set `TRANSCRIPT_RETENTION_DAYS` |
+| What was said in a web call | `transcript:<call>` | Not here, unless you set `TRANSCRIPT_RETENTION_DAYS` |
 | Open requests for a person | `ticket:<scenario>` | Until they are resolved. Then the call keeps a short version. |
 | Customers, and their codes as hashes | `account` | Until you delete them |
 | A customer's records, with a list of the changes already made | `record:<account>` | Until you delete them |
@@ -124,7 +126,27 @@ cancel an order twice.
 
 Customers and records are where [your own system](customization.md#connect-your-own-system) goes. The rest stays here.
 The API sends timings and the names of tools to Application Insights, but nothing that was said. Foundry writes traces
-of its own there. [Privacy](privacy.md#what-is-kept) covers both.
+of its own there, and those do contain what was said. [Privacy](privacy.md#traces) covers both.
+
+## How calls get onto the admin page
+
+Foundry writes a trace for each conversation with a voice agent, from the browser and from the phone. The API keeps no
+statistics of its own. When a supervisor opens the page, it asks Application Insights for one row per trace, puts its
+own call records next to them, and counts. It remembers the result for a minute, so ten open pages don't mean ten times
+as many queries.
+
+A trace and a record are the same call if one of these is true:
+
+1. Both have the same conversation ID. The API only knows it for calls from the web page.
+2. The assistant's tools were given this call's reference. The API has only a hash of it, so the query makes hashes too.
+3. The API made the record while the assistant was using `begin_call`. This is for phone calls when [the words are
+   protected](privacy.md#traces) and the API can't see what the tools were given. If two calls begin at the same moment,
+   it can't tell which trace is whose. Both are on the page, but without costs, errors and scores, and a note says so.
+
+A call can also have only one of the two. If somebody hangs up during the greeting on the phone, there's a trace and no
+record. If the assistant is switched off and a web call goes straight to an associate, there's a record and no trace.
+
+The queries are in `traces.py`. All the counting is Python code in `report.py`, so its tests run without Azure.
 
 ## From the scenario to the running app
 

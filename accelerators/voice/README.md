@@ -39,8 +39,19 @@ Morgan's return costs more than Ava may approve. Kim, an associate, joins the sa
   <img alt="The hand-off in five steps. Ava tells Morgan that an associate has to approve a refund of $640. At the associate desk, Kim sees who is calling, why, the prepared return and the policy passages behind it. Kim takes the call, talks to Morgan and approves the return. Morgan sees the reference number, and the audit trail names Kim." src="docs/media/handoff-light.gif" width="100%">
 </picture>
 
-Both were recorded with the simulator that you can [run on your machine](#run-it-locally). It types scripted answers and
-doesn't use an AI model. The rules, the desk and the audit trail are the real ones.
+Supervisors see how it's going: every call, how many were resolved, how callers felt, how long they waited for an answer
+and what the calls cost. The numbers come from [the traces that Foundry writes](docs/operations.md#the-admin-page) for
+every conversation. How callers felt is judged by a second model, which you
+[turn on](docs/evaluation.md#score-real-calls) for about $0.01 a call.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/admin-dark.png">
+  <img alt="The admin page. Eight tiles show the number of calls, the resolution rate, how many calls Ava resolved alone, completed tasks, positive sentiment, the time to answer, the cost of a call and the calls with errors. Below them are three charts with calls, resolution rate and sentiment for each day, a list of every call with a search field and filters, and the reasons why callers needed a person." src="docs/media/admin-light.png" width="100%">
+</picture>
+
+These were recorded with the simulator that you can [run on your machine](#run-it-locally). It types scripted answers
+and doesn't use an AI model. The rules, the desk and the audit trail are the real ones. The calls on the admin page are
+made up, so its numbers say nothing about how good Ava is.
 
 ## How it works
 
@@ -86,8 +97,9 @@ python src/api/app.py
 
 Open <http://localhost:8000>, pick Casey Jensen, start the call and choose "Cancel my helmet order". Then call as Morgan
 Lee and choose "I want to send back the touring wheelset". That one ends at the associate desk, so open
-<http://localhost:8000/desk> in a second window and take the call. <http://localhost:8000/supervisor> shows how the
-calls went, and has the switches and limits.
+<http://localhost:8000/desk> in a second window and take the call. <http://localhost:8000/supervisor> shows what was
+decided in each call, and has the switches and limits. <http://localhost:8000/admin> counts the calls, and starts with a
+month of made-up ones.
 
 You type instead of talking, because a simulator with scripted answers takes the place of the AI model. There is no
 sign-in, and everything is gone when you stop the app.
@@ -147,6 +159,7 @@ or [against the real voice agent](docs/evaluation.md) before you release a chang
 | Understand what runs where | [Architecture](docs/architecture.md) and the [call walkthrough](docs/call-walkthrough.md) |
 | Deploy or change settings | [Deployment](docs/deployment.md), [options](docs/options.md) and [troubleshooting](docs/troubleshooting.md) |
 | Answer a phone number | [Telephony](docs/telephony.md) |
+| See how calls go | [The admin page](docs/operations.md#the-admin-page) and [scores for real calls](docs/evaluation.md#score-real-calls) |
 | Change what the assistant may do | [Scenarios](scenarios/README.md), [customization](docs/customization.md) and [evaluation](docs/evaluation.md) |
 | Prepare for real customers | [Production readiness](docs/production-readiness.md), [security](docs/security.md), [privacy](docs/privacy.md), [operations](docs/operations.md) and [cost](docs/cost.md) |
 

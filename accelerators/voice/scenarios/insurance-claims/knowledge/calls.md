@@ -16,4 +16,5 @@ claim is paid.
 
 ## CAL-1.2 What we keep from a call
 
-We keep a record of what was requested and done for 30 days. We don't record the audio.
+We keep a record of what was requested and done for 30 days. The words of the call are kept in writing for 90 days. We
+don't record the audio.

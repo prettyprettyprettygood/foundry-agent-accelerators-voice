@@ -1,7 +1,7 @@
 """Make the pictures in docs/media again, from the real pages with the simulator behind them. Needs no Azure.
 
     python scripts/record_media.py              # everything, light and dark
-    python scripts/record_media.py call desk    # only some of: call, handoff, caller, desk, supervisor
+    python scripts/record_media.py call desk    # only some of: call, handoff, caller, desk, supervisor, admin
 
 Run it after a change to the pages. Besides the development requirements it needs Pillow (`pip install pillow`) and
 Chromium (`playwright install chromium`). The two GIFs show one picture per step, so they say nothing about speed.
@@ -19,9 +19,11 @@ import sys
 from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from PIL import Image
 from playwright.async_api import Browser, Page, async_playwright, expect
@@ -33,6 +35,8 @@ from running import Running, running, signed_in_as  # noqa: E402
 
 from core.desk import ASSOCIATE, SUPERVISOR, User  # noqa: E402
 from core.links.simulator import Simulator  # noqa: E402
+from core.report import Report  # noqa: E402
+from core.samples import Samples  # noqa: E402
 
 MEDIA = ROOT / "docs" / "media"
 KIM = User("a1", "Kim Akers", frozenset({ASSOCIATE}))
@@ -298,6 +302,21 @@ async def supervisor_page(browser: Browser, center: Running, theme: str) -> None
             await still(page, "supervisor", theme)
 
 
+async def admin_page(browser: Browser, center: Running, theme: str) -> None:
+    """At five on the last Friday, so that the newest day has calls whenever this runs."""
+    pack = center.engine.pack
+    now = datetime.now(ZoneInfo(pack.meta["timeZone"]))
+    friday = (now - timedelta(days=(now.weekday() - 4) % 7)).replace(hour=17, minute=0)
+    five = (friday if friday <= now else friday - timedelta(days=7)).astimezone(UTC)
+    center.engine.calls.clock = lambda: five
+    report = Report(center.engine, None, Samples(pack, center.engine.calls.clock))
+    center.app.state.center = replace(center.center, report=report)
+    async with window(browser, theme, (1440, 900), SAM) as page:
+        await page.goto(center.base + "/admin")
+        await expect(page.locator("#rows tr").first).to_be_visible()
+        await still(page, "admin", theme)
+
+
 async def play(page: Page, center: Running, time: Afternoon, request: str, account: str, code: str,
                lines: list[str]) -> None:
     await page.goto(center.base)
@@ -316,6 +335,7 @@ async def play(page: Page, center: Running, time: Afternoon, request: str, accou
 
 PICTURES = {
     "call": call, "handoff": handoff, "caller": caller_page, "desk": desk_page, "supervisor": supervisor_page,
+    "admin": admin_page,
 }
 
 

@@ -32,9 +32,10 @@ voice agent, so everything but the model runs without Azure.
 | [`store.py`](src/api/core/store.py), [`calls.py`](src/api/core/calls.py), [`handoff.py`](src/api/core/handoff.py), [`housekeeping.py`](src/api/core/housekeeping.py) | Storage, calls with their audit trail, requests for associates, and what gets deleted when. What is saved first also says what has to follow, so every step can be repeated after an error. |
 | [`relay.py`](src/api/core/relay.py), [`conversation.py`](src/api/core/conversation.py) with [`turns.py`](src/api/core/turns.py) and [`playback.py`](src/api/core/playback.py), [`links/`](src/api/core/links) | A live call in the browser, whose turn it is and how much the caller has heard, and the other end of it: Foundry or the simulator |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
+| [`report.py`](src/api/core/report.py), with [`traces.py`](src/api/core/traces.py) and [`samples.py`](src/api/core/samples.py) | What the admin page counts. It gets the calls from Foundry's traces, or makes up sample calls. |
 | [`src/api/static/`](src/api/static) | The pages, in plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`. |
 | [`infra/`](infra) | The same Azure resources twice, in `bicep/` and `terraform/`. Alerts and the workbook are in `shared/`. |
-| [`scripts/hooks/`](scripts/hooks) | What azd runs before and after a deployment |
+| [`scripts/hooks/`](scripts/hooks) | What azd runs before and after a deployment. `score_calls.py` has Foundry score the calls, if `SCORE_CALLS` is on. |
 | [`evals/`](evals), [`scripts/perf/`](scripts/perf) | Test calls, offline and live, attacks on the API, and a measurement of how many calls one replica can carry |
 | [`tests/`](tests) | One file for each subject. `running.py` starts the real app, and `stand_in.py` plays Microsoft's half of a call. |
 | [`docs/`](docs) | [architecture.md](docs/architecture.md) explains how it all works together, [options.md](docs/options.md) lists every setting. The pictures are made by scripts, `docs/diagrams/draw.py` and `scripts/record_media.py`. |
@@ -62,9 +63,9 @@ Run the small test first, and everything before you finish.
 | After a change to | Run |
 |---|---|
 | a scenario | `pytest -q tests/test_packs.py tests/test_agent_definition.py` and `python evals/run_evals.py --pack <pack> --show` |
-| `src/agent/`, `scripts/hooks/` | `pytest -q tests/test_agent_definition.py tests/test_hooks.py` |
+| `src/agent/`, `scripts/hooks/` | `pytest -q tests/test_agent_definition.py tests/test_hooks.py tests/test_score_calls.py` |
 | `src/api/` | the test file of the same name, if there is one, then `pytest -q tests/test_live_calls.py tests/test_access.py` and `python evals/run_evals.py` |
-| `src/api/static/` | `pytest -q tests/test_caller_page.py tests/test_staff_pages.py` |
+| `src/api/static/` | `pytest -q tests/test_caller_page.py tests/test_staff_pages.py tests/test_admin_page.py` |
 | `infra/`, `azure.yaml`, or a setting | `pytest -q tests/test_repo.py`, then [Bicep and Terraform](docs/contributing.md#before-you-open-a-pull-request) |
 | `docs/`, or code that the docs quote | `pytest -q tests/test_repo.py tests/test_guides.py` |
 
@@ -77,7 +78,9 @@ Run the small test first, and everything before you finish.
    the phone the API can't hear the caller, so risky actions go to a person there. The sentence contains every detail
    that a decision depends on, because the assistant may have understood one wrong.
 3. **A code from the keypad never reaches the model**, and never our own logs, events or traces. The model does hear a
-   code that a caller says out loud, so whatever is saved of a conversation goes through `mask_numbers` first.
+   code that a caller says out loud, so whatever is saved of a conversation goes through `mask_numbers` first. Foundry's
+   traces contain what was said, unmasked, and we can't change that. The admin page only takes names, times and numbers
+   from them, and the reasons for scores. Those can quote a caller, so they go through `mask_numbers` too.
 4. **A call belongs to one account.** A tool that says anything about an account starts with
    `self.identity.verified(call_ref)`, and looks only at `call["account"]`.
 5. **A change happens once**, however often it's confirmed. Decide again when you make it, because the record may be
@@ -109,7 +112,8 @@ them by themselves when you open the repository.
 ## Ask first
 
 - `azd up`, `azd provision`, `azd deploy` and `azd down` create, replace or delete things in somebody's subscription.
-  Live evaluations cost money and reset the sample data. Run them only when you were asked to.
+  Live evaluations cost money and reset the sample data. `score_calls.py --days` costs money too, and has a model read
+  real calls. Run them only when you were asked to.
 - Never put real customer data, tenant or subscription IDs, or anything from `.azure/` into a file that gets committed.
 - More than one replica breaks live calls, which are in memory. [What would have to
   change](docs/production-readiness.md#more-than-one-replica).

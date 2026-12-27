@@ -25,11 +25,11 @@ log = logging.getLogger("voice.calls")
 NEW_CALLS_PER_MINUTE = 60
 TURNS = 64  # as many as there are worker threads
 BROWSER, PHONE = "browser", "phone"
-_ALPHABET = "23456789abcdefghjkmnpqrstvwxyz"  # nothing that is easy to misread
+ALPHABET = "23456789abcdefghjkmnpqrstvwxyz"  # nothing that is easy to misread
 
 
 def random_id(length: int) -> str:
-    return "".join(secrets.choice(_ALPHABET) for _ in range(length))
+    return "".join(secrets.choice(ALPHABET) for _ in range(length))
 
 
 def ticket_number(call_id: str) -> str:

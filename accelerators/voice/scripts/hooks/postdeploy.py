@@ -2,7 +2,8 @@
 
 A deployment succeeds as soon as Container Apps has accepted it. If the new version can't start, the old one keeps
 answering, so without this check a broken deployment would look like a good one. The same goes for sign-in: the API
-trusts the ingress to say who someone is, so this also makes sure that nobody else can.
+trusts the ingress to say who someone is, so this also makes sure that nobody else can. Last, it turns the scoring of
+calls on or off, because that needs the assistant to be there.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import urllib.error
 from collections.abc import Mapping
 from typing import Any
 
+import score_calls
 import voice_agent
 from _common import ARM, NoToken, env, fetch, log, sign_in, stop
 
@@ -72,6 +74,16 @@ def refuse_forged_sign_in(values: Mapping[str, str], url: str) -> None:
         stop(f"Couldn't check that {url} turns strangers away: {problem}.")
 
 
+def score_the_calls(values: Mapping[str, str], scenario: str) -> None:
+    """Callers don't need it, so a problem with it doesn't fail the deployment."""
+    try:
+        score_calls.set_up(values, voice_agent.agent_name(scenario, values))
+    except (NoToken, OSError, ValueError, KeyError) as why:
+        problem = "Foundry can't score the calls" if score_calls.wanted(values) else (
+            "couldn't check that Foundry has stopped scoring calls")
+        log(f"{problem}: {why}.\n       To try again: python scripts/hooks/score_calls.py")
+
+
 def wait(check: Any, seconds: float, pause: float = 10) -> str:
     """Repeats a check until it finds no problem. Returns the last problem when the time is up."""
     give_up, told = time.monotonic() + seconds, ""
@@ -98,6 +110,7 @@ The call center is running: {scenario}
   Call it         {url}/
   Associate desk  {url}/desk
   Supervisor      {url}/supervisor
+  Admin           {url}/admin
   Phone number    {phone[line and line["provider"]]}
 
 Check it with a few real calls: python evals/run_evals.py --live --tier smoke
@@ -112,6 +125,7 @@ def main() -> None:
     wait_until_started(values)
     wait_until_answering(url, scenario)
     refuse_forged_sign_in(values, url)
+    score_the_calls(values, scenario)
     print(next_steps(values, url, scenario), flush=True)
 
 

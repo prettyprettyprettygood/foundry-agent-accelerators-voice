@@ -27,6 +27,8 @@ locals {
     # The API talks to the project's voice agents. This role can't read, change or create any.
     agent   = { scope = azapi_resource.project.id, role = local.role.agent_consumer }
     metrics = { scope = azurerm_application_insights.appi.id, role = local.role.metrics_publisher }
+    # The admin page takes its numbers from the traces that Foundry keeps of every call.
+    traces = { scope = azurerm_application_insights.appi.id, role = local.role.log_reader }
   }
 }
 
@@ -66,24 +68,27 @@ resource "azurerm_monitor_diagnostic_setting" "env_logs" {
 
 locals {
   settings = {
-    AUTH_MODE                 = "container-apps"
-    AZURE_CLIENT_ID           = azurerm_user_assigned_identity.api.client_id
-    AZURE_TENANT_ID           = data.azurerm_client_config.current.tenant_id
-    MCP_AUDIENCE              = "${local.client_id},api://${local.client_id}"
-    MCP_CALLER_OBJECT_IDS     = azapi_resource.project.identity[0].principal_id
-    FOUNDRY_PROJECT_ENDPOINT  = local.project_endpoint
-    VOICE_AGENT_NAME          = var.voice_agent_name
-    STORAGE_TABLE_ENDPOINT    = azurerm_storage_account.st.primary_table_endpoint
-    CALLER_ACCESS             = var.caller_access
-    DEMO_MODE                 = tostring(var.demo_mode)
-    RETENTION_DAYS            = tostring(var.retention_days)
-    TRANSCRIPT_RETENTION_DAYS = tostring(min(var.transcript_retention_days, var.retention_days))
-    MAX_LIVE_CALLS            = tostring(var.max_live_calls)
-    MAX_AI_MINUTES            = tostring(var.max_ai_minutes)
-    TELEPHONY_PROVIDER        = var.telephony_provider
-    TELEPHONY_IDENTIFIER      = var.telephony_identifier
-    TRANSFER_TO               = var.transfer_to
-    OTEL_SERVICE_NAME         = "call-center-api"
+    AUTH_MODE                       = "container-apps"
+    AZURE_CLIENT_ID                 = azurerm_user_assigned_identity.api.client_id
+    AZURE_TENANT_ID                 = data.azurerm_client_config.current.tenant_id
+    MCP_AUDIENCE                    = "${local.client_id},api://${local.client_id}"
+    MCP_CALLER_OBJECT_IDS           = azapi_resource.project.identity[0].principal_id
+    FOUNDRY_PROJECT_ENDPOINT        = local.project_endpoint
+    VOICE_AGENT_NAME                = var.voice_agent_name
+    STORAGE_TABLE_ENDPOINT          = azurerm_storage_account.st.primary_table_endpoint
+    CALLER_ACCESS                   = var.caller_access
+    DEMO_MODE                       = tostring(var.demo_mode)
+    RETENTION_DAYS                  = tostring(var.retention_days)
+    TRANSCRIPT_RETENTION_DAYS       = tostring(min(var.transcript_retention_days, var.retention_days))
+    SCORE_CALLS                     = tostring(var.score_calls)
+    MAX_LIVE_CALLS                  = tostring(var.max_live_calls)
+    MAX_AI_MINUTES                  = tostring(var.max_ai_minutes)
+    TELEPHONY_PROVIDER              = var.telephony_provider
+    TELEPHONY_IDENTIFIER            = var.telephony_identifier
+    TRANSFER_TO                     = var.transfer_to
+    APPLICATIONINSIGHTS_RESOURCE_ID = azurerm_application_insights.appi.id
+    AZURE_AI_PROJECT_ID             = azapi_resource.project.id
+    OTEL_SERVICE_NAME               = "call-center-api"
   }
 }
 

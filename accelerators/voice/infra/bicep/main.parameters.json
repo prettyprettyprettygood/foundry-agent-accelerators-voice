@@ -22,6 +22,11 @@
     "maxAiMinutes": { "value": "${MAX_AI_MINUTES=20}" },
     "telephonyProvider": { "value": "${TELEPHONY_PROVIDER=}" },
     "telephonyIdentifier": { "value": "${TELEPHONY_IDENTIFIER=}" },
-    "transferTo": { "value": "${TRANSFER_TO=}" }
+    "transferTo": { "value": "${TRANSFER_TO=}" },
+    "scoreCalls": { "value": "${SCORE_CALLS=false}" },
+    "scoringModel": { "value": "${SCORING_MODEL=gpt-5.4-mini}" },
+    "scoringModelVersion": { "value": "${SCORING_MODEL_VERSION=2026-03-17}" },
+    "scoringModelSku": { "value": "${SCORING_MODEL_SKU=GlobalStandard}" },
+    "scoringModelCapacity": { "value": "${SCORING_MODEL_CAPACITY=50}" }
   }
 }

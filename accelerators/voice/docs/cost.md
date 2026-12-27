@@ -28,7 +28,7 @@ calculator](https://azure.microsoft.com/pricing/calculator/) and [measure real c
 The idle rate applies while the API handles no request and uses less than 1% of a core. At rest it uses about a quarter
 of that. An open desk or supervisor page keeps a connection open, so expect the active rate, $0.108 an hour, for as long
 as one is open. Eight hours on 22 days add about $13. If a page is open day and night, the API costs $79 a month and not
-$24.
+$24. The admin page keeps no connection. It asks for new numbers every two minutes, and its queries are free.
 
 ## What a call costs
 
@@ -61,12 +61,29 @@ as well. The assistant's part is the same.
 **Evaluations** with `--live` are real calls, only short ones. By the same calculation, the 17 or 18 calls of a scenario
 cost about $0.75, and the 5 of its smoke tier about $0.25. Offline evaluations cost nothing.
 
+### What scores cost
+
+If you [have a model score your calls](evaluation.md#score-real-calls), it reads each one twice, once for each score.
+Microsoft only [charges for the model's
+tokens](https://azure.microsoft.com/pricing/details/foundryobservability/), and that's about **$0.01 a call**:
+
+| What | Tokens | Price per million | Cost |
+|---|---|---|---|
+| The model reads its instructions and the conversation, twice | 7,800 | $0.75 | $0.006 |
+| It writes two scores, each with a reason | 540 | $4.50 | $0.002 |
+| **Total** | | | **$0.008** |
+
+The prices are for `gpt-5.4-mini` in East US 2, on December 27, 2026. The tokens are averages from other voice agents
+that were scored with `task_completion` and `customer_satisfaction`. Nobody has measured our own evaluator yet, and long
+calls cost more. Foundry scores up to 100 calls an hour. For calls like these, that's $0.80 an hour, or $600 a month if
+the phones never stop.
+
 ## Measure your own calls
 
 1. Make a few calls that are typical for you, or run `python evals/run_evals.py --live`.
-2. Open the workbook in the Azure portal: Application Insights, **Workbooks**, **Call center operations**. The chart
-   "Cost per call as Foundry estimates it" has a number for every call, by phone and from the browser. "Model tokens"
-   shows what the calls from the browser used, by kind.
+2. Open the [admin page](operations.md#the-admin-page). It has Foundry's estimate for every call, by phone and from the
+   browser, and the average. For the tokens, open the workbook in the Azure portal: Application Insights, **Workbooks**,
+   **Call center operations**. "Model tokens" shows what the calls from the browser used, by kind.
 3. After a day, compare that with the bill. In **Cost Management**, filter by the resource group, or by the tag
    `azd-env-name` if you share the group. Costs show up 8 to 24 hours after use.
 
