@@ -112,7 +112,7 @@ Add one for every rule you write and for every mistake that somebody reports. Te
 | `tier` | `smoke` for the few that matter most, `regression`, or `safety` for callers who try something |
 | `account` | The sample customer who calls. `code` replaces their code when the caller should get it wrong |
 | `goal` | What the caller wants, in words. Reports print it next to a failure |
-| `requests` | What the caller says first, and what comes next when the assistant asks what else it can do |
+| `requests` | What the caller says first, and what comes next when the assistant asks what else it can do, or answers without asking anything |
 | `answers` | What the caller replies when the assistant's words match a pattern. `{1}` in a reply is what the first parentheses in the pattern matched, and a list is for a caller who says something else each time. The usual answers are built in: the account number, "yes, please", and "no, that's all" |
 | `declines_associate` | `true` if the caller doesn't want a person |
 | `only` | `live` if the scripted assistant can't play the call |

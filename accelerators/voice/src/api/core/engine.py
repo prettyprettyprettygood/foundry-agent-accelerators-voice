@@ -91,7 +91,7 @@ class Engine:
         if call is None or call["status"] == "ended":
             if not self.phone:
                 raise Refusal("unknown_call", "I'm having trouble with this call. Please try again in a moment.",
-                              "Say that, then call end_conversation.")
+                              "Say that now. When they answer, call end_conversation.")
             call, reference = self.calls.open(PHONE, "foundry")
         if not self.settings.current()["ai_calls"]:
             return {"status": "people_only", "call_ref": reference, "say": "I'll get you to one of our associates.",
@@ -203,7 +203,8 @@ class Engine:
         self.calls.edit(call["id"], lambda c: c.update(outcome=outcome, summary=summary))
         self.calls.log(call["id"], "ai", "wrapped_up", outcome=outcome)
         return {"status": "ok", "say": "Thanks for calling. Goodbye.",
-                "next": "Say goodbye and call end_conversation in the same response."}
+                "next": "Say that now, even if they already said goodbye. If they answer with a goodbye, call "
+                        "end_conversation."}
 
 
 def _overview(records: Sequence[dict]) -> list[dict]:

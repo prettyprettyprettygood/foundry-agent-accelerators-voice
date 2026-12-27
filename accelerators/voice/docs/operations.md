@@ -208,9 +208,9 @@ The alert looks at two times:
    runs](evaluation.md#compare-runs). Four regions don't have it, and Microsoft may process its speech anywhere in the
    world: see [`VOICE_MODEL`](options.md). A region closer to your callers may help too.
 
-After a second and a half without an answer, Foundry should say something like "One moment, please.": the definition of
-the assistant asks for it. Microsoft's pages disagree about whether that works with a model like `gpt-realtime-2.1`, so
-listen for it in your first calls.
+After a second and a half without an answer, the caller hears something like "One moment, please.": the definition of the
+assistant asks for it. We heard it in test calls with `gpt-realtime-2.1` over the Voice Live API. Those didn't go through
+a deployed voice agent, so listen for it in your first calls.
 
 ### The API logs errors
 

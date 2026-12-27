@@ -112,14 +112,16 @@ Nobody has deployed this version to Azure yet. This is what was checked, and how
 | Container image | Built and run on Linux, with up to 100 calls at once |
 | Bicep and Terraform | Both compile. Evaluated without Azure, they give the same resources and settings |
 | Definition of the assistant | Accepted by the checks in azd's own extension, for every scenario |
+| Instructions and tools | The five smoke test calls of the retail scenario, and a call with sound, with `gpt-realtime-2.1` over the Voice Live API. The API ran on a laptop |
 | Storage | The tests also run against Azurite, Microsoft's storage emulator |
 | Alerts and workbook | Every query ran in the Kusto emulator, with made-up telemetry |
 | Pipeline | Checked with a linter, and its steps tried one by one without Azure |
 | Hooks | Each one started by azd 1.40.1, without Azure. What they send to Foundry was only tested against a stand-in |
 | Dev container | Built on a Mac, and every check in the [contribution guide](contributing.md) run in it. Not tried in a codespace |
 
-Only a real deployment can show whether Azure accepts the templates, how the assistant sounds, how well it follows its
-instructions, how long callers wait for an answer, and whether phone calls work. Expect to fix something the first time.
+Only a real deployment can show whether Azure accepts the templates, how long callers wait for an answer, and whether
+phone calls work. How well the assistant follows its instructions in the other scenarios is also still open. Expect to
+fix something the first time.
 
 ## Use an existing resource group
 

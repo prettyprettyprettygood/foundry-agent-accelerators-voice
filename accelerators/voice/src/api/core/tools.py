@@ -59,8 +59,8 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
                                                          "Never a code the caller said out loud."}},
               ("account_number",)),
         _tool("search_policy", "Look up company policy. Use for any question about rules, fees, coverage or timing.",
-              {"question": {"type": "string", "description": "What the caller wants to know."}}, ("question",),
-              read_only=True),
+              {"question": {"type": "string", "description": "What the caller asked, in their words. Keep it short, "
+                            "and don't add topics: they hide the right section."}}, ("question",), read_only=True),
         _tool("lookup_records", f"Read the verified caller's {records}. Use before answering anything about them.",
               {"record_id": {"type": "string", "description": "One number. Leave out to list the most recent."}},
               read_only=True),

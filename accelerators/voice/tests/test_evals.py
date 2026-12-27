@@ -17,7 +17,7 @@ import offline
 import pytest
 import run_evals
 import trend
-from calls import Evidence, _repeats, load, score
+from calls import Evidence, ScriptedCaller, _repeats, load, score
 from conftest import PACKS, ROOT
 from running import running
 from stand_in import gate as mcp_gate
@@ -159,6 +159,16 @@ async def test_a_day_that_has_to_be_said_counts_however_it_is_said(day, said, ri
     assert score(call, seen, scenario)["task_success"] == [f"never said /{call['expect']['says'][0]}/"]
     _says(f"See you {said}.")(seen)
     assert (not score(call, seen, scenario)["task_success"]) is right
+
+
+def test_a_caller_goes_on_after_an_answer_that_asks_nothing():
+    """A model doesn't always add "Is there anything else?", and the caller did get an answer."""
+    call = {"account": "AW-10427", "requests": ["What's your return policy?", "What does a return cost?"]}
+    caller = ScriptedCaller(call, pack.load("retail-orders"))
+    assert caller.opens() == "What's your return policy?"
+    assert caller.replies("Please tell me which item you mean.") == "I'm not sure."
+    assert caller.replies("You can return unused items within 30 days.") == "What does a return cost?"
+    assert "bye" in caller.replies("Returns are free.").lower()
 
 
 async def test_a_tool_that_breaks_is_not_a_tool_that_says_no(monkeypatch):

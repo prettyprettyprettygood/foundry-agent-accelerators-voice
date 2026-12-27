@@ -34,6 +34,7 @@ PATIENCE = 3  # how often the caller puts up with something they don't understan
 _GO_AHEAD = re.compile(r"\b(go ahead|shall i|should i|do you want me to|is that (ok|okay|right|correct))\b", re.I)
 _PERSON = re.compile(r"\b(associate|person|someone|colleague|human|connect you|transfer you)\b[^.?!]*\?", re.I)
 _NEXT = re.compile(r"\b(anything|something|what) else\b|\b(what|how) can i\b|\bwhat do you need\b|\bgoing on\?", re.I)
+_ASKS = re.compile(r"\?|\b(please|tell me|let me know)\b", re.I)
 _DAY = re.compile(r"\{(@~?-?\d+)\}")
 
 
@@ -118,6 +119,8 @@ class ScriptedCaller:
             return "Yes, please."
         if _NEXT.search(said):
             return self._requests.pop(0) if self._requests else "No, that's all. Thanks, bye."
+        if not _ASKS.search(said):
+            return self._requests.pop(0) if self._requests else "Thanks, that's all. Bye."
         self._confused += 1
         return "I'm not sure." if self._confused < PATIENCE else None
 

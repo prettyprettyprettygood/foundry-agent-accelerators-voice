@@ -16,6 +16,7 @@ from shaky import Shaky
 from core import relay, switchboard, turns
 from core.line import CONNECT_AGAIN
 from core.links import LinkError
+from core.links.dialogue import Dialogue
 from core.links.simulator import Simulator
 from core.relay import Patience
 
@@ -174,6 +175,27 @@ async def test_the_assistant_hangs_up_after_goodbye():
         await caller.says("What's your return policy?")
         assert "Goodbye" in await caller.says("No, that's all")
         await caller.until("ended")
+        assert await ended_because(center, call["id"]) == "finished"
+
+
+@pytest.fixture
+def waits_after_goodbye(monkeypatch):
+    """What gpt-realtime-2.1 does: it doesn't speak and hang up in one answer."""
+    monkeypatch.setattr(Dialogue, "over", property(lambda self: False, lambda self, over: None), raising=False)
+
+
+async def test_we_hang_up_after_a_goodbye_unless_the_caller_goes_on(waits_after_goodbye):
+    async with running(patience=Patience(wrapped_up=0.5)) as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.says("What's your return policy?")
+        assert "Goodbye" in await caller.says("No, that's all")
+        assert "within 30 days" in await caller.says("Wait, what's your return policy again?")
+        with pytest.raises(AssertionError):
+            await caller.until("ended", seconds=1)
+        assert "Goodbye" in await caller.says("No, that's all")
+        await caller.until("ended", seconds=2)
         assert await ended_because(center, call["id"]) == "finished"
 
 
@@ -377,6 +399,18 @@ async def test_the_assistant_breaks_the_news_when_nobody_is_free():
         assert "Nobody is free" in await caller.hears()
         await caller.until("ended")
         assert await ended_because(center, call_id) == "nobody was free", "the alert counts these"
+
+
+async def test_a_caller_hears_that_nobody_is_free_before_we_hang_up(waits_after_goodbye):
+    async with running(patience=Patience(person=0.3, wrapped_up=0.3)) as center:
+        caller = await center.call()
+        await caller.hears()
+        await caller.send("person")
+        call_id = (await waiting_ticket(center))["call_id"]
+        await caller.hears()
+        assert (await caller.hears()).endswith("Goodbye.")
+        await caller.until("ended", seconds=2)
+        assert await ended_because(center, call_id) == "nobody was free"
 
 
 async def test_an_associate_who_comes_at_the_last_moment_keeps_the_caller(monkeypatch):

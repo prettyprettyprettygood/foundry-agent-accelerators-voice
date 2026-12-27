@@ -52,7 +52,7 @@ class Patience:
 
     quiet: float = 30.0       # until the assistant asks if the caller is still there, and again until it hangs up
     keypad: float = 90.0      # the same, while the caller looks for their code, or types instead of talking
-    wrapped_up: float = 10.0  # until we hang up, if the assistant said goodbye but didn't
+    wrapped_up: float = 4.0   # after the goodbye, until we hang up. gpt-realtime-2.1 rarely does it by itself
     person: float = 600.0     # in the queue
     associate: float = 15.0   # with a claimed ticket, but no associate's page on the line
     assistant: float = 1200.0
@@ -502,7 +502,7 @@ class CallRelay:
 
     async def _check_time(self, now: float) -> None:
         """What's due is only crossed off once it's done. If it fails, it's due again."""
-        if self._leaving_at and now > self._leaving_at:
+        if self._leaving_at and (now > self._leaving_at or self._heard_everything()):
             self.finish("nobody was free")
         elif self.stage == ASSOCIATE and self._alone_since and now - self._alone_since > self._patience.associate:
             since = self._alone_since
@@ -526,10 +526,13 @@ class CallRelay:
         elif self.stage == ASSISTANT:
             self._check_silence(conversation)
 
+    def _heard_everything(self) -> bool:
+        return self._conversation is not None and self._conversation.quiet_for() > self._patience.wrapped_up
+
     def _check_silence(self, conversation: Conversation) -> None:
         patience, quiet = self._patience, conversation.quiet_for()
         enough = patience.keypad if self._keypad_open or not self._sound else patience.quiet
-        if self._wrapped_up_at == self.metrics.turns and quiet > patience.wrapped_up:
+        if self._wrapped_up_at == self.metrics.turns and self._heard_everything():
             self.finish("finished")
         elif quiet > enough:
             if self._nudged_at == self.metrics.turns:
@@ -551,8 +554,8 @@ class CallRelay:
         self._leaving_at = time.monotonic() + (FAREWELL_SECONDS if self._conversation else 0.0)
         if self._conversation:
             self._tell_assistant("handoff", {
-                "status": "nobody_free", "say": _goodbye("nobody was free", bool(later)),
-                "next": "Say that, say goodbye, and call end_conversation in the same response."})
+                "status": "nobody_free", "say": f"{_goodbye('nobody was free', bool(later))} Goodbye.",
+                "next": "Say that now, and use no tool. The call ends by itself."})
 
 
 _LAST_WORDS = {

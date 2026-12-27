@@ -47,11 +47,13 @@ The [scenarios](../scenarios/README.md) list what the assistant may do in each o
 to end the way they should. Then an assistant that misbehaves on purpose tries 30 ways around the rules, more than 350
 times in all. None of them may make a change that wasn't allowed.
 
-**The voice agent: not yet.** This version hasn't been deployed to Azure, so nobody has measured how often the model
-understands a caller, follows its instructions or says something wrong. The test is ready, with about 17 calls for each
-scenario. It passes when callers get what they called for in at least 85 % of the calls, when the assistant looks up the
-right policy and says nothing it shouldn't in at least 95 %, and when nothing changed that a caller hadn't agreed to.
-Run it before you rely on the assistant.
+**The voice agent: hardly.** The five most important calls of the retail scenario were made with the real model,
+`gpt-realtime-2.1`, and all five ended the way they should. That was over the Voice Live API, because this version
+hasn't been deployed to Azure. Five calls don't show how often the model understands a caller, follows its instructions
+or says something wrong. The whole test is ready, with about 17 calls for each scenario. It passes when callers get what
+they called for in at least 85 % of the calls, when the assistant looks up the right policy and says nothing it
+shouldn't in at least 95 %, and when nothing changed that a caller hadn't agreed to. Run it before you rely on the
+assistant.
 
 **Speech and fairness: not at all.** The test callers type, so they say nothing about accents, dialects, speech
 impairments or background noise. Whether all groups of callers are served equally well is unknown.

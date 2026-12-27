@@ -20,12 +20,12 @@
     {
       "type": "system",
       "name": "digit_recognition",
-      "description": "Returns the transcript of what the caller said last. Call it with no arguments and without saying anything, right after the caller says or corrects an account number or another long number, even when you are sure what you heard. Then use the number in the transcript, with every zero and repeated digit. If the transcript is empty or incomplete, ask for the number again. Not needed for numbers the caller typed, or for a yes or no."
+      "description": "Returns the transcript of what the caller said last. Call it with no arguments and without saying anything, right after the caller says or corrects an account number or another long number, even when you are sure what you heard. Then use the number in the transcript, with every zero and repeated digit. If digits are missing, ask for the number again. It only covers speech, so don't call it for a number the caller typed. If there's no number in the transcript at all, use the one they typed."
     },
     {
       "type": "system",
       "name": "end_conversation",
-      "description": "Hang up. Use it in the same response as your goodbye, after wrap_up, when the caller needs nothing else."
+      "description": "Hang up. Use it only when the caller has heard your goodbye and answers it."
     }
   ],
   "phone": [
