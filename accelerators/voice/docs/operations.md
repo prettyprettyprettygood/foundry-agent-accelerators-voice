@@ -36,8 +36,17 @@ The page explains each number under "What these numbers mean". These are easy to
 - **Resolution rate**: the calls where the caller got what they needed, from the assistant or from an associate, out of
   all calls that are over. A call that waits for an associate counts once somebody has closed its ticket. A caller who
   hung up early counts as not resolved.
-- **Cost**: Foundry's estimate for what the voice agent used. The phone line and the hosting aren't in it.
-- Traces arrive a few minutes after a call. Until then the page only shows what the API knows about it.
+- **Cost**: Foundry's estimate for what the voice agent used. The phone line and the hosting aren't in it. In our test
+  it was a tenth lower than [the list prices](cost.md#what-a-call-costs).
+- **Sentiment**: only calls in which the caller spoke have one. Foundry doesn't score a call that was typed.
+- **Calls with errors**: a tool that failed counts if the last try in that call failed too. The table with the steps
+  counts every failed try.
+- **Interruptions**: the page shows what the API counted if that's more than the traces have. Foundry doesn't write down
+  every one.
+- Each answer is in the traces about half a minute after it's over, so a call's cost can still grow for a moment. Until
+  the first one is there, the page only shows what the API knows about the call.
+- Now and then Foundry doesn't write the last entry of a trace, the one for the whole conversation. Cost and length are
+  then added up from the answers.
 - Some calls have a trace but no caller. They ended before the assistant used a tool, or somebody tried the agent in the
   Foundry portal.
 - With more than 10,000 calls, it counts the newest 10,000 and says so.
@@ -184,7 +193,7 @@ while we get an associate."
 | `… HTTP 404` | Foundry doesn't know this agent. Run `azd deploy`. If you use `VOICE_AGENT_NAME`, run `azd up` so that the API and the agent get the same name. |
 | `… HTTP 429` | Too many new connections in a minute. See [Capacity](#capacity). |
 | `The voice agent didn't answer in time.`, `The session never started.` | Foundry is slow or down. Look at Azure Service Health for your region. |
-| `The voice agent couldn't load its tools.` | Foundry can't reach `/mcp`, or the API turns it away. See [Tools fail](#tools-fail). |
+| `The voice agent couldn't load its tools.` | Foundry got no token for them, can't reach `/mcp`, or the API turns it away. See [Tools fail](#tools-fail). |
 | `The voice agent couldn't answer twice in a row.` | The API asked twice, and no answer came, or an empty one. If Foundry said why, it's in the lines above that begin with "the voice agent reported". If it didn't, Foundry is slow or down: look at Azure Service Health for your region. |
 | `The voice agent stopped in the middle of an answer.` | Nothing came for 15 seconds, though the connection was still there. One is no reason to worry. For many, look at Azure Service Health. |
 | `The voice agent didn't notice that the caller had stopped talking.` | It took two minutes for one sentence of the caller. Often that's a loud room or a television. |
@@ -211,8 +220,8 @@ failed is safe to try again, because the API never makes the same one twice.
 3. If only changes fail, turn off "Ava makes changes" until it's fixed. Callers can still ask questions, and associates
    see what was requested.
 
-When the assistant has no tools at all, its calls never got as far as a tool. The log then says `refused a tool
-request:` and why:
+When the assistant has no tools at all, its calls never got as far as a tool, and go to a person right after the
+greeting. The log then says `refused a tool request:` and why:
 
 | Reason in the log | What to check |
 |---|---|
@@ -220,7 +229,11 @@ request:` and why:
 | `The token isn't valid here: …` | The token is meant for another app registration. If you use `EXISTING_ENTRA_CLIENT_ID`, check the [settings of that registration](security.md#your-own-app-registration), then run `azd provision`. |
 | `The signing keys can't be reached right now.` | The API can't reach `login.microsoftonline.com`. |
 
-If there's no such line, the requests don't arrive. Check the ingress of the container app, and any proxy or firewall in
+If the log says `the voice agent reported tool_credential_unresolved` instead, Foundry got no token for the tools from
+Microsoft Entra ID. Check that the app registration in `ENTRA_CLIENT_ID` still exists and that it has an enterprise
+application in your tenant. Then run `azd provision --no-state`.
+
+If there's neither, the requests don't arrive. Check the ingress of the container app, and any proxy or firewall in
 front of it.
 
 ### Nobody picks up
@@ -254,9 +267,10 @@ The alert looks at two times:
    runs](evaluation.md#compare-runs). Four regions don't have it, and Microsoft may process its speech anywhere in the
    world: see [`VOICE_MODEL`](options.md). A region closer to your callers may help too.
 
-After a second and a half without an answer, the caller hears something like "One moment, please.": the definition of the
-assistant asks for it. We heard it in test calls with `gpt-realtime-2.1` over the Voice Live API. Those didn't go through
-a deployed voice agent, so listen for it in your first calls.
+Voice agents have a setting for this, `interim_response`: after a while without an answer, the service says something
+like "One moment, please." We tried it and took it out. While it's on, the answer after a quick tool waits until that
+time is up, so every such answer came later. Instead, the instructions tell the model to say a few words before it looks
+something up.
 
 ### The API logs errors
 
@@ -348,6 +362,7 @@ agent gets a new version with the old content.
 | 60 new calls a minute, web and phone together | `NEW_CALLS_PER_MINUTE` in `src/api/core/calls.py` | The same message as above |
 | 100 new voice connections a minute | [Foundry's quota](https://learn.microsoft.com/azure/ai-services/speech-service/speech-services-quotas-and-limits), shared by all voice agents in the Foundry resource | Callers lose the assistant at the start of the call |
 | 60 minutes for each call | Foundry | The session ends |
+| About six minutes in which Foundry gets nothing from the API (we measured 375 seconds, the documentation doesn't mention it) | Foundry | The session ends. The API prevents it with a quarter of a second of silence once a minute, for callers who type and then wait for a person. |
 
 In our [load test](../scripts/perf/README.md), 20 calls used 15 % of one core of an Apple M5 Pro. We haven't measured a
 cloud vCPU, which is probably slower. There should be room to raise `MAX_LIVE_CALLS`, but do it in steps and watch the

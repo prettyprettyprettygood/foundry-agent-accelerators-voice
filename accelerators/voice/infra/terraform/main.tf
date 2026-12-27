@@ -164,7 +164,7 @@ resource "azapi_resource" "tools_connection" {
       category      = "RemoteTool"
       target        = "https://${azurerm_container_app.api.ingress[0].fqdn}/mcp"
       authType      = "ProjectManagedIdentity"
-      audience      = "api://${local.client_id}"
+      audience      = local.client_id # not api://…, which a registration that you bring doesn't have to have
       isSharedToAll = false
     }
   }

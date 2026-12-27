@@ -21,9 +21,9 @@ PROJECT = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.CognitiveServi
 SINCE = datetime(2026, 6, 1, 7, tzinfo=UTC)
 TRACE = "0af7651916cd43dd8448eb211c80319c"
 # Lists arrive as text, times have seven digits after the point, and what isn't there is null or empty.
-ROOT = {"id": TRACE, "started_at": "2026-06-15T12:00:00.1234567Z", "seconds": 61.5, "turns": 3, "interruptions": 1,
-        "first_audio": "[812.4,1400.6]", "tools": 2, "failed_tools": '["lookup_records"]', "keys": '["ab12"]',
-        "began": '["2026-06-15T12:00:02.1234567Z/2026-06-15T12:00:03.5Z"]',
+CALL = {"id": TRACE, "started_at": "2026-06-15T12:00:00.1234567Z", "seconds": 61.5, "closed": True, "turns": 3,
+        "interruptions": 1, "first_audio": "[812.4,1400.6]", "tools": 2, "failed_tools": '["lookup_records"]',
+        "keys": '["ab12"]', "began": '["2026-06-15T12:00:02.1234567Z/2026-06-15T12:00:03.5Z"]',
         "outcome": "resolved", "handoff": "", "failed": False, "error": "", "ended": "completed", "version": "4",
         "conversation": "conv_1", "cost": 0.042, "tokens": 5120}
 SCORE = {"at": "2026-06-15T13:05:00Z", "trace": "", "conversation": "conv_1", "name": "caller_sentiment",
@@ -57,9 +57,9 @@ def reader(agent: str = "voice-agent", project: str = "") -> AppInsights:
 
 
 def test_a_call_comes_back_as_names_times_and_numbers(insights):
-    empty = dict.fromkeys(ROOT) | {"id": "f" * 32, "started_at": "2026-06-15T11:00:00Z", "seconds": 4.0,
-                                   "failed": True, "error": "server_error"}  # they hung up during the greeting
-    insights.rows["let turns ="] = [ROOT, empty]
+    empty = dict.fromkeys(CALL) | {"id": "f" * 32, "started_at": "2026-06-15T11:00:00Z", "seconds": 4.0, "tokens": 0,
+                                   "closed": True, "failed": True, "error": "server_error"}  # during the greeting
+    insights.rows["let turns ="] = [CALL, empty]
     assert reader().calls(SINCE) == [
         Trace(TRACE, "2026-06-15T12:00:00.123+00:00", 61.5, turns=3, interruptions=1, first_audio_ms=(812, 1401),
               tools=2, failed_tools=("lookup_records",), cost=.042, tokens=5120, ended="completed", version="4",
@@ -95,21 +95,36 @@ def test_sentiment_goes_from_one_to_five_even_if_a_score_does_not_say_its_scale(
     assert [score.value for score in reader().scores(SINCE)] == [rating]
 
 
-def test_one_call_step_by_step(insights):
-    def row(number, parent, name, at, took=100.0, **more):
-        return {"id": number, "parent": parent, "name": name, "at": f"2026-06-15T12:00:{at}Z", "took": took,
-                "failed": False, "turn": None, "first_audio": None, "first_chunk": None, "interrupted": False,
-                "tool": "", "error": "", **more}
+@pytest.mark.parametrize(("problem", "why"), [
+    ("Rubric evaluator 'caller_sentiment': content-policy refusal. The judge's input or output was blocked by the "
+     "model content policy and cannot be scored.", "The content filter of the model that scores calls blocked this"),
+    ("(RateLimit) Try 4111 1111 1111 1111 later.", "Foundry couldn't score this call: (RateLimit) Try "),
+])
+def test_a_call_that_foundry_could_not_score_says_why(insights, problem, why):
+    insights.rows["let turns ="] = [CALL]
+    insights.rows["gen_ai.evaluation.result"] = [
+        SCORE | {"value": None, "label": "", "low": None, "high": None, "why": "None", "problem": problem}]
+    score, = reader().story(TRACE, SINCE).scores
+    assert (score.value, score.passed) == (None, None)
+    assert score.why.startswith(why) and "4111" not in score.why
 
-    insights.rows["let turns ="] = [ROOT | {"started_at": "2026-06-15T12:00:00Z"}]
+
+def span(number, parent, name, at, took=100.0, **more) -> dict:
+    return {"id": number, "parent": parent, "name": name, "at": f"2026-06-15T12:00:{at}Z", "took": took,
+            "failed": False, "first_audio": None, "first_chunk": None, "interrupted": False, "tool": "", "error": "",
+            **more}
+
+
+def test_one_call_step_by_step(insights):
+    insights.rows["let turns ="] = [CALL | {"started_at": "2026-06-15T12:00:00Z"}]
     insights.rows["gen_ai.evaluation.result"] = [SCORE]
     insights.rows["union requests"] = [
-        row("s0", "gone", "text_to_speech", "00.5"),  # the greeting's turn wasn't recorded
-        row("t2", "root", "invoke_agent voice-agent:4", "09.25", 900.0, turn=2, interrupted=True),
-        row("m1", "t1", "chat gpt-realtime", "01", 700.0, first_chunk=310.4),
-        row("t1", "root", "invoke_agent voice-agent:4", "01", 2000.4, turn=1, first_audio=812.4),
-        row("x1", "gone", "execute_tool lookup_records", "01.7", tool="lookup_records", failed=True, error="timeout"),
-        row("h2", "t2", "speech_to_text whisper", "09.25", 640.0)]
+        span("s0", "gone", "text_to_speech", "00.5"),  # the greeting itself wasn't recorded
+        span("t2", "root", "invoke_agent voice-agent:4", "09.25", 900.0, interrupted=True),
+        span("m1", "t1", "chat gpt-realtime", "01", 700.0, first_chunk=310.4),
+        span("t1", "root", "invoke_agent voice-agent:4", "01", 2000.4, first_audio=812.4),
+        span("x1", "gone", "execute_tool lookup_records", "01.7", tool="lookup_records", failed=True, error="timeout"),
+        span("h2", "t2", "speech_to_text whisper", "09.25", 640.0)]
     story = reader().story(TRACE, SINCE)
     assert story.trace.id == TRACE and [score.measure for score in story.scores] == ["caller_sentiment"]
     assert story.spans == (
@@ -118,8 +133,24 @@ def test_one_call_step_by_step(insights):
         Span("turn", "", 9250, 900, interrupted=True), Span("transcript", "whisper", 9250, 640))
 
 
+def test_let_me_check_and_the_answer_are_one_turn(insights):
+    """Foundry writes two answers. The caller waited until they heard the first of them."""
+    insights.rows["let turns ="] = [CALL | {"started_at": "2026-06-15T12:00:00Z"}]
+    insights.rows["union requests"] = [
+        span("a1", "root", "invoke_agent voice-agent:4", "01", 900.0, first_audio=640.0),
+        span("v1", "a1", "text_to_speech", "01.4", 500.0, first_chunk=230.0),
+        span("x1", "a1", "execute_tool lookup_records", "01.7", tool="lookup_records"),
+        span("a2", "root", "invoke_agent voice-agent:4", "01.94", 3060.0, first_audio=1510.0, error="rate_limit"),
+        span("m2", "a2", "chat gpt-realtime", "01.94", 3060.0, first_chunk=310.0),
+        span("a3", "root", "invoke_agent voice-agent:4", "05.25", 900.0)]  # the caller has said something by then
+    assert reader().story(TRACE, SINCE).spans == (
+        Span("turn", "", 1000, 4000, 640, error="rate_limit"), Span("voice", "", 1400, 500, 230),
+        Span("tool", "lookup_records", 1700, 100), Span("model", "gpt-realtime", 1940, 3060, 310),
+        Span("turn", "", 5250, 900))
+
+
 def test_a_trace_of_another_agent_is_not_there(insights):
-    insights.rows["union requests"] = [{"id": "secret"}]  # it's in the same place, but the root isn't one of ours
+    insights.rows["union requests"] = [{"id": "secret"}]  # it's in the same place, but none of it is ours
     assert reader().story(TRACE, SINCE) is None
     assert all(f'operation_Id == "{TRACE}"' in query for query in insights.asked) and len(insights.asked) == 3
 
@@ -130,7 +161,7 @@ def test_another_project_can_have_an_agent_of_the_same_name(insights):
         ask(SINCE)
     read.story(TRACE, SINCE)
     ours = f'customDimensions["microsoft.foundry.project.id"]) in~ ("", "{PROJECT}")'  # a trace may not name one
-    assert sum(ours in query for query in insights.asked if "let roots" in query) == 4
+    assert sum(ours in query for query in insights.asked if "let ours" in query) == 4
     reader().calls(SINCE)
     assert "project.id" not in insights.asked[-1], "without the setting, they all count"
 
@@ -142,7 +173,7 @@ def test_a_name_stays_text_in_a_query(insights):
 
 
 def test_nothing_asks_for_what_was_said(insights):
-    insights.rows["let turns ="] = [ROOT]
+    insights.rows["let turns ="] = [CALL]
     read = reader()
     for ask in (read.calls, read.scores, read.steps):
         ask(SINCE)
@@ -153,7 +184,7 @@ def test_nothing_asks_for_what_was_said(insights):
 
 
 def test_what_azure_moves_to_its_own_table_is_still_found(insights):
-    insights.rows["let turns ="] = [ROOT]
+    insights.rows["let turns ="] = [CALL]
     reader().story(TRACE, SINCE)
     calls, scores = (next(query for query in insights.asked if text in query) for text in ("let turns", "let its_"))
     assert "coalesce(given, " in calls and "toolCallArguments" in calls and "toolCallResult" in calls

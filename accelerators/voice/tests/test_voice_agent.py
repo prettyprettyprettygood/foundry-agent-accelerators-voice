@@ -23,7 +23,6 @@ async def test_a_spoken_call_from_greeting_to_goodbye(tmp_path):
         assert "virtual assistant" in await caller.hears()
 
         request = service.requests[0]
-        assert request.query["agent_session_id"] == call["id"]
         assert request.headers["authorization"] == "Bearer token for https://ai.azure.com/.default"
         assert request.headers["sec-websocket-protocol"] == "realtime"
 

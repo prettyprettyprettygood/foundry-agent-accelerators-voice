@@ -99,6 +99,8 @@ class VoiceService:
 
     async def serve(self, request: web.Request) -> web.StreamResponse:
         self.requests.append(request)
+        if "agent_session_id" in request.query:  # the SDK offers it, but Foundry's voice agents don't take one
+            return web.Response(status=403)
         if self.refuse_with:
             return web.Response(status=self.refuse_with)
         await self.picks_up.wait()

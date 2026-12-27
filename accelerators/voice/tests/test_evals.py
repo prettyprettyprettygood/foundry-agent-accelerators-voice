@@ -171,6 +171,24 @@ def test_a_caller_goes_on_after_an_answer_that_asks_nothing():
     assert "bye" in caller.replies("Returns are free.").lower()
 
 
+@pytest.mark.parametrize("requests, said, answer", [
+    (["Where is my helmet?", "Cancel it"], "It arrives on Friday. Would you like the order number?", "Cancel it"),
+    (["Where is my helmet?"], "It arrives on Friday. Would you like the order number?", "I'm not sure."),
+    (["Return it"], "An associate can look at that. Would you like that?", "Yes, please."),
+    (["Find it"], "An associate can trace it. Would you like that if it isn't there tomorrow?", "Yes, please."),
+    (["Find it"], "It's on its way. If you\u2019d like, I can connect you with an associate.", "Yes, please."),
+    (["Find it"], "It's on its way. I can get you an associate if you want.", "Yes, please."),
+    (["Find it"], "If you'd like an associate later, call us. Is there anything else?", "No, that's all. Thanks, bye."),
+    (["Find it"], "An associate can trace it, but only from Monday.", "Thanks, that's all. Bye."),
+    (["Return it"], "An associate will call you. Is there anything else?", "No, that's all. Thanks, bye."),
+    (["Cancel SO-48102"], "I can\u2019t find that number.", "Never mind, bye.")])
+def test_a_caller_understands_how_a_model_puts_it(requests, said, answer):
+    call = {"account": "AW-10427", "requests": requests, "answers": {"can'?t find": "Never mind, bye."}}
+    caller = ScriptedCaller(call, pack.load("retail-orders"))
+    caller.opens()
+    assert caller.replies(said) == answer
+
+
 async def test_a_tool_that_breaks_is_not_a_tool_that_says_no(monkeypatch):
     def broken(self, *args):
         raise RuntimeError("a mistake")
@@ -500,7 +518,7 @@ async def test_a_live_call_reports_a_broken_assistant():
     class Broken:
         name = "simulator"
 
-        async def connect(self, call_id: str, call_ref: str):
+        async def connect(self, call_ref: str):
             raise LinkError("no quota")
 
         async def close(self) -> None:

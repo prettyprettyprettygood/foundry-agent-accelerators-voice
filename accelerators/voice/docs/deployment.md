@@ -53,8 +53,9 @@ azd asks for a subscription and a region, and then:
 4. starts the API, and creates the voice agent that calls its tools,
 5. waits until the new version answers, checks that the API turns away a made-up sign-in, and prints the addresses.
 
-You can run `azd up` again at any time. Provisioning doesn't change which version of the API is running, only the
-deployment step does.
+The first time takes about seven minutes. You can run `azd up` again at any time. Provisioning doesn't change which
+version of the API is running, only the deployment step does. Now and then Azure takes a quarter of an hour to update
+the Foundry account, even if nothing about it is new. azd waits for that.
 
 Four choices have to be made before the first `azd up`, because another one doesn't change them: the region, [the
 resource group](#use-an-existing-resource-group), [Bicep or Terraform](#bicep-or-terraform), and how many copies Azure
@@ -158,6 +159,10 @@ azd up
 You need Terraform 1.11 or later. It takes its sign-in from the Azure CLI, not from azd. azd calls its [support for
 Terraform](https://learn.microsoft.com/azure/developer/azure-developer-cli/use-terraform-for-azd) a beta feature.
 
+Terraform also needs access to Microsoft Graph, even if you bring your own app registration: each time it starts, it
+asks the Azure CLI for a Graph token. Some organizations don't allow that on every computer. The Azure CLI then opens a
+sign-in page in your browser, and `azd up` waits for it without a message. Use Bicep there.
+
 Both flavors create the same resources with the same settings. Don't switch an environment that's already deployed: each
 flavor only knows what it created itself. Terraform would stop because resources already exist, and Bicep would create a
 second set.
@@ -198,7 +203,9 @@ tests until [Azurite](https://learn.microsoft.com/azure/storage/common/storage-u
 run `terraform init -backend=false` and `terraform test` in `infra/terraform`.
 
 `azd provision --preview` shows what Bicep would change, except for the app registration: previews [don't cover
-Microsoft Graph resources](https://learn.microsoft.com/graph/templates/bicep/limitations).
+Microsoft Graph resources](https://learn.microsoft.com/graph/templates/bicep/limitations). In a new clone, run `python
+scripts/hooks/voice_agent.py` first. It writes the definition of the assistant, which azd wants to read. For a preview,
+azd doesn't run it for you.
 
 ## Deploy from a pipeline
 

@@ -149,6 +149,40 @@ def test_a_yes_answers_the_last_question(in_between, verdict):
     assert ears.verdict() == verdict
 
 
+@pytest.mark.parametrize("then", [
+    [],
+    [("caller", "Thanks.")],
+    [("assistant", "One moment."), ("caller", "Thanks, that's all. Bye.")],
+    [("assistant", "No problem, nothing has changed. Is there anything else?"), ("caller", "No, that's all. Bye.")]])
+def test_a_no_stands_whatever_is_said_after_it(then):
+    ears = Ears()
+    ears.assistant(READ_BACK)
+    ears.caller("No, I'll keep it.")
+    for side, text in then:
+        getattr(ears, side)(text)
+    assert ears.witness.refusal("P1") == Agreement(NO, READ_BACK, "No, I'll keep it.")
+
+
+def test_a_no_does_not_have_to_wait_for_the_end_of_the_read_back():
+    ears = Ears()
+    ears.assistant(READ_BACK, seconds=8)
+    ears.caller("No, not that one.", after=3)
+    assert ears.witness.refusal("P1").caller_said == "No, not that one."
+
+
+@pytest.mark.parametrize("said", [
+    [("assistant", READ_BACK), ("assistant", "Is there anything else?"), ("caller", "No, that's all.")],
+    [("assistant", READ_BACK), ("caller", "How long does that take?")],
+    [("assistant", READ_BACK), ("caller", "No, wait."), ("assistant", READ_BACK)],
+    [("assistant", "Did you mean the kayak?"), ("caller", "No.")]],
+    ids=["no to something else", "a question", "asked again since", "before it was read"])
+def test_what_is_not_a_no_to_this_request(said):
+    ears = Ears()
+    for side, text in said:
+        getattr(ears, side)(text)
+    assert ears.witness.refusal("P1") is None
+
+
 @pytest.mark.parametrize("said", ["Thank you.", "Okay."])
 def test_an_answer_to_a_filler_does_not_undo_the_yes(said):
     ears = Ears()

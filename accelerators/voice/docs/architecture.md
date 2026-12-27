@@ -146,6 +146,10 @@ A trace and a record are the same call if one of these is true:
 A call can also have only one of the two. If somebody hangs up during the greeting on the phone, there's a trace and no
 record. If the assistant is switched off and a web call goes straight to an associate, there's a record and no trace.
 
+A trace isn't always complete. The entry for the whole conversation has the cost and the tokens, but it sometimes comes
+without them and now and then doesn't come at all. The query then adds up the answers. Where the API counted more turns
+or interruptions than the trace has, the page shows the API's number.
+
 The queries are in `traces.py`. All the counting is Python code in `report.py`, so its tests run without Azure.
 
 ## From the scenario to the running app

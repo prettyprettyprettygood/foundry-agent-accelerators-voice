@@ -23,7 +23,7 @@ from core import traces  # noqa: E402
 
 VERSIONS, EVALUATIONS = "evaluators/caller_sentiment/versions?api-version=v1", "openai/v1/evals"
 RULE = "evaluationrules/score-calls?api-version=v1"
-SCORED = {"status": "completed", "result_counts": {"total": 12, "errored": 1}}
+SCORED = {"status": "completed", "result_counts": {"total": 12, "passed": 2, "failed": 1, "errored": 1, "skipped": 8}}
 
 
 class Foundry:
@@ -33,6 +33,7 @@ class Foundry:
     def __init__(self):
         self.versions, self.evaluations, self.runs, self.changes = [], [], [], []
         self.rule, self.busy, self.fails, self.refuses = None, 0, "", ""
+        self.outspoken = False  # says why in the status line as well
         self.judge = "deployment_name"  # what a rubric calls the model that it needs
         self.progress = [{"status": "in_progress"}, SCORED]
         self.now = 1_800_000_000.0
@@ -51,6 +52,8 @@ class Foundry:
         if request == f"GET {VERSIONS}&limit=100" and self.versions:
             return 200, {"value": self.versions[::-1]}
         if request == f"POST {VERSIONS}":
+            if body["name"] in [dimension["id"] for dimension in body["definition"]["dimensions"]]:
+                return 400, {"error": {"message": "A dimension conflicts with the evaluator name (primary metric)."}}
             takes = {"type": "object", "properties": {self.judge: {"type": "string"}}}
             self.versions.append({**body, "version": str(len(self.versions) + 1), "created_by": "someone",
                                   "definition": {**body["definition"], "init_parameters": takes}})
@@ -75,7 +78,7 @@ class Foundry:
             self.rule, self.busy = {**body, "id": "score-calls", "systemData": {}}, 2
             return 201, {**self.rule, "provisioningStatus": "Creating"}
         if not self.rule:
-            return 404, {}
+            return 400, {"error": {"code": "UserError", "message": "Evaluation rule 'score-calls' not found"}}
         if method == "DELETE":
             self.rule = None
             return 204, None
@@ -95,7 +98,7 @@ def foundry(monkeypatch) -> Iterator[Foundry]:
             assert not sent or self.headers["Content-Type"] == "application/json"
             status, body = kept.answer(self.command, self.path.removeprefix("/api/projects/proj/"),
                                        json.loads(sent or "null"))
-            self.send_response(status)
+            self.send_response(status, body["error"]["message"] if kept.outspoken else None)
             self.end_headers()
             self.wfile.write(b"" if body is None else json.dumps(body).encode())
 
@@ -189,6 +192,7 @@ def test_a_schedule_that_failed_is_not_taken_for_a_good_one(foundry):
 @pytest.mark.parametrize(("change", "says"), [
     ({"values": {"SCORING_MODEL_DEPLOYMENT": ""}}, "there's no model to do it yet. Run azd provision"),
     ({"refuses": "You need the role Foundry User."}, "HTTP Error 403: Forbidden (You need the role Foundry User.)"),
+    ({"refuses": "You need the role Foundry User.", "outspoken": True}, "403: You need the role Foundry User."),
     ({"refuses": "No.", "values": {"SCORE_CALLS": "false"}}, "couldn't check that Foundry has stopped scoring calls"),
     ({"busy": 1000}, "still busy"),
 ])
@@ -200,6 +204,7 @@ def test_a_deployment_succeeds_without_scores(foundry, capsys, change, says):
     postdeploy.score_the_calls(values, "retail-orders")
     said = capsys.readouterr().out
     assert says in said and "To try again: python scripts/hooks/score_calls.py" in said
+    assert said.count(change.get("refuses", says)) == 1
 
 
 def command(monkeypatch, foundry: Foundry, *options: str) -> None:
@@ -214,11 +219,14 @@ def test_calls_from_before_can_be_scored_too(foundry, monkeypatch, capsys):
     source, week = run["data_source"]["trace_source"], 7 * 24 * 60 * 60
     assert run["evaluation_level"] == "conversation" and source["agent_name"] == "adventure-works-voice"
     assert source["start_time"] <= foundry.now - week <= foundry.now <= source["end_time"]
-    assert "done: 12 calls, 1 of them with an error" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "done: 3 of 12 calls got all their scores, 8 were left out" in said and "and 1 had an error" in said
 
 
 @pytest.mark.parametrize(("ends", "says"), [
     ({"status": "completed", "result_counts": {"total": 0}}, "found no calls"),
+    ({"status": "completed", "result_counts": {"total": 26, "skipped": 26}}, "the caller spoke, and nobody did"),
+    ({"status": "canceled", "result_counts": {"total": 26, "skipped": 26}}, "the status canceled, and no reason"),
     ({"status": "failed", "error": {"message": "The judge has no quota left."}}, "no quota left"),
     ({"status": "in_progress"}, "still at it"),
 ])

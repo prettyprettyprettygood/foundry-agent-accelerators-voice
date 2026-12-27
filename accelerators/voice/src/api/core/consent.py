@@ -12,6 +12,9 @@ they listen. Only their page knows when that was: what we sent can be stuck on t
 
 A transcript can arrive after the model has already asked to confirm, so the check waits briefly for it. If it never
 arrives, nobody knows what the caller said, and an earlier yes doesn't count any more.
+
+After a no there's nothing to confirm, so nobody asks. The no is kept until the request is read out again, and goes on
+record at the end of the call.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .readback import ASKED, BEGUN, FILLER, OTHER, READ, heard_as
@@ -74,18 +77,20 @@ class Agreement:
     verdict: str
     assistant_said: str | None = None
     caller_said: str | None = None
+    refusal: Agreement | None = field(default=None, compare=False)  # their no to this request, whatever came after it
 
 
 def judge(request: Request, assistant: Iterable[Turn], caller: Iterable[Turn], *, last: bool) -> Agreement | None:
     """What the caller answered. None if that depends on a transcript we don't have yet and this isn't the last try."""
     said = deque(turn for turn in assistant if turn.started >= request.since)
     result, a_yes, read, before, missing = Agreement(NOT_READ), NOT_READ, "", "", False
+    refusal = None
     for reply in (*(turn for turn in caller if turn.started >= request.since), None):
         while said and (reply is None or said[0].started <= reply.started):
             turn = said.popleft()
             kind, before = _kind(turn, reply, request), turn.text or before
             if kind == READ:
-                a_yes, read, before, missing = YES, turn.text, "", False
+                a_yes, read, before, missing, refusal = YES, turn.text, "", False, None
                 if result.verdict != YES:  # saying it all again after a yes doesn't take the yes back
                     result = Agreement(UNCLEAR, read)
             elif reply:
@@ -99,11 +104,13 @@ def judge(request: Request, assistant: Iterable[Turn], caller: Iterable[Turn], *
             continue  # "Thank you", or "Okay" to "One moment.": what they answered before still stands
         verdict = answer if answer in (NO, MORE) or answer == UNCLEAR and a_yes == YES else a_yes
         result = Agreement(verdict, f"{read} {before}".strip() or None, reply.text)
+        if answer == NO and a_yes in (YES, EARLY, UNCLEAR):  # and not to "Is there anything else?"
+            refusal = result
         if answer in (NO, MORE) or reply.text is None:
             a_yes = _NOW[FILLER if reply.text is None else OTHER].get(a_yes, a_yes)
     if missing and not last:
         return None
-    return Agreement(NOT_READ, before or None) if result == Agreement(NOT_READ) else result
+    return replace(Agreement(NOT_READ, before or None) if result == Agreement(NOT_READ) else result, refusal=refusal)
 
 
 def _kind(turn: Turn, reply: Turn | None, request: Request) -> str:
@@ -184,6 +191,10 @@ class Witness:
         """The assistant gets this read-back now. `name` is the caller's."""
         with self._changed:
             self._requests.setdefault(proposal_id, Request(self._clock(), read_back, name))
+
+    def refusal(self, proposal_id: str) -> Agreement | None:
+        """How they turned it down, unless they were asked again since."""
+        return self.agreement(proposal_id, timeout=0).refusal
 
     def agreement(self, proposal_id: str, timeout: float) -> Agreement:
         """The caller's answer. It's judged on a copy, so that the relay never waits for this."""

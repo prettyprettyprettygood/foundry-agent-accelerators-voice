@@ -3,7 +3,7 @@
 param accountName string
 param projectName string
 param apiUrl string
-param audience string
+param clientId string
 
 resource account 'Microsoft.CognitiveServices/accounts@2026-09-01' existing = { name: accountName }
 resource project 'Microsoft.CognitiveServices/accounts/projects@2026-09-01' existing = {
@@ -20,7 +20,7 @@ resource tools 'Microsoft.CognitiveServices/accounts/projects/connections@2026-0
     #disable-next-line BCP036 // newer than the published type definitions
     authType: 'ProjectManagedIdentity'
     #disable-next-line BCP037
-    audience: audience
+    audience: clientId // not api://…, which a registration that you bring doesn't have to have
     isSharedToAll: false
   }
 }

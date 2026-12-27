@@ -102,6 +102,10 @@ run "a_new_environment" {
     error_message = "Tokens must be meant for our own app registration."
   }
   assert {
+    condition     = contains(split(",", local.settings.MCP_AUDIENCE), azapi_resource.tools_connection.body.properties.audience)
+    error_message = "Foundry asks for the kind of token that the API accepts."
+  }
+  assert {
     condition     = azurerm_container_app.api.template[0].min_replicas == 1 && azurerm_container_app.api.template[0].max_replicas == 1
     error_message = "Live calls share the memory of one replica."
   }

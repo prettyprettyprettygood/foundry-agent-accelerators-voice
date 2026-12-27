@@ -43,6 +43,7 @@ POSITIVE, NEUTRAL, NEGATIVE = "positive", "neutral", "negative"
 MOODS = (POSITIVE, NEUTRAL, NEGATIVE)
 _EDGE = timedelta(hours=1)  # a call and its trace don't begin at the same moment, so we look for both a little earlier
 _APART = 1.0  # seconds that Foundry's clock and ours can differ
+_SILENCE = timedelta(minutes=5)  # after which a call is over, if nothing else says so
 
 
 @dataclass(frozen=True)
@@ -350,10 +351,11 @@ def _by_call(scores: Iterable[Score]) -> dict[tuple[str, str], Score]:
 
 def _row(record: Record | None, trace: Trace | None, judged: dict[tuple[str, str], Score], reasons: dict[str, Any],
          now: datetime, sample: bool) -> Row:
-    # Foundry writes the trace when the conversation is over. A phone call's record can stay open for longer.
-    live = trace is None and record is not None and record.ended_at is None
-    starts = [source.started_at for source in (record, trace) if source]
-    ends = [record.ended_at or (now.isoformat() if live else record.last_activity)] if record else []
+    live = _on_the_line(record, trace, now)
+    known = [source for source in (trace, record) if source]
+    starts, ends = [source.started_at for source in known], [now.isoformat()] if live else []
+    if record:
+        ends.append(record.ended_at or record.last_activity)
     if trace:
         ends.append(_later(trace.started_at, trace.seconds))
     reason, resolution, outcome = _what_happened(record, trace, reasons)
@@ -363,7 +365,7 @@ def _row(record: Record | None, trace: Trace | None, judged: dict[tuple[str, str
         found = [judged[name, measure] for name in names if (name, measure) in judged]
         return max(found, key=lambda score: score.at, default=None)
 
-    feeling, complete, talk = newest(SENTIMENT), newest(COMPLETED), trace or record
+    feeling, complete = newest(SENTIMENT), newest(COMPLETED)
     return Row(
         id=record.id if record else "",
         trace=trace.id if trace else "",
@@ -377,12 +379,21 @@ def _row(record: Record | None, trace: Trace | None, judged: dict[tuple[str, str
         reason=reason,
         sentiment=feeling.value if feeling else None,
         completed=complete.passed if complete else None,
-        turns=talk.turns,
-        interruptions=talk.interruptions,
-        first_audio_ms=talk.first_audio_ms,
+        turns=max(source.turns for source in known),  # a trace can lack the answers that the caller interrupted
+        interruptions=max(source.interruptions for source in known),
+        first_audio_ms=known[0].first_audio_ms,
         cost=trace.cost if trace else None,
         failed=bool(trace and (trace.failed or trace.error or trace.failed_tools)),
         sample=sample)
+
+
+def _on_the_line(record: Record | None, trace: Trace | None, now: datetime) -> bool:
+    """A phone call's record can stay open for longer than the call, and Foundry can lose the end of a trace."""
+    if trace and trace.closed:
+        return False
+    if record:
+        return record.ended_at is None
+    return now - datetime.fromisoformat(_later(trace.started_at, trace.seconds)) < _SILENCE
 
 
 def _what_happened(record: Record | None, trace: Trace | None, reasons: dict[str, Any]) -> tuple[str, str, str]:
@@ -411,7 +422,7 @@ def _figures(rows: Sequence[Row]) -> dict[str, Any]:
     results = Counter(row.result for row in rows)
     over = [row for row in rows if not row.live]
     judged = [row.completed for row in rows if row.completed is not None]
-    costs = [row.cost for row in rows if row.cost is not None]
+    costs = [row.cost for row in over if row.cost is not None]
     return {
         "calls": {"total": len(rows), "live": len(rows) - len(over),
                   "by_channel": Counter(row.channel for row in rows),

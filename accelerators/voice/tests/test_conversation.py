@@ -368,6 +368,29 @@ async def test_a_microphone_lost_in_the_middle_of_a_word_does_not_hold_up_the_ca
         assert on.told("response.create") and len(on.told("input_audio_buffer.append")) == sent
 
 
+async def test_a_call_without_a_microphone_sends_a_little_silence_once_a_minute(quick):
+    """Foundry ends a session that got nothing from us for six minutes. Waiting for a person can take longer."""
+    async with stage() as on:
+        await on.speaks("r1", "a1", "What can I do for you?", seconds=1)
+        await on.passes(1)
+        for minutes in (1, 2, 3):
+            on.time.now += 60
+            await on.passes(1)
+            assert len(on.told("input_audio_buffer.append")) == minutes
+        assert not any(base64.b64decode(on.told("input_audio_buffer.append")[-1]["audio"]))
+        assert on.conversation.quiet_for() > 180, "a caller who has left still counts as quiet"
+
+
+async def test_a_microphone_keeps_the_call_alive_by_itself(quick):
+    async with stage() as on:
+        await on.speaks("r1", "a1", "What can I do for you?", seconds=1)
+        for _ in range(4):
+            on.time.now += 30
+            on.conversation.hear(b"\1\0" * 100)
+            await on.passes(0.5)
+        assert len(on.told("input_audio_buffer.append")) == 4
+
+
 async def test_quiet_starts_when_playback_ends_and_not_while_a_tool_runs():
     async with stage() as on:
         await on.speaks("r1", "a1", "What can I do for you?", seconds=4)
@@ -454,6 +477,49 @@ async def test_one_missed_answer_is_asked_for_again(quick):
         assert not on.running.done()
 
 
+VERIFIED = {"status": "verified", "say": "Thanks, Casey. You're verified."}
+
+
+@pytest.mark.parametrize("before", [None, "completed", "cancelled"])
+async def test_an_assistant_that_stops_after_the_code_is_asked_to_go_on(quick, before):
+    async with stage() as on:
+        if before:  # an answer from before the code, which doesn't count
+            await on.speaks("r0", "a0", "Please type your code. Do you see the keypad?", seconds=2, done=False)
+        on.conversation.note("keypad", VERIFIED)
+        if before:
+            await on.does("response.done", response={"id": "r0", "status": before})
+        await on.passes(0.3)
+        assert len(on.told("response.create")) == 1
+        await on.speaks("r1", "a1", "Thanks, Casey. You're verified.", seconds=2)
+        await on.passes(1)
+        assert len(on.told("response.create")) == 2
+        await on.speaks("r2", "a2", "One moment.", seconds=1)
+        await on.passes(10)
+        assert len(on.told("response.create")) == 2 and on.conversation.quiet_for() > 5  # once is enough
+
+
+@pytest.mark.parametrize("how", ["with a question", "with a tool", "in a second answer"])
+async def test_an_assistant_that_goes_on_after_the_code_is_left_alone(quick, how):
+    async with stage() as on:
+        on.conversation.note("keypad", VERIFIED)
+        await on.passes(0.3)
+        if how == "with a question":
+            await on.speaks("r1", "a1", "Thanks, Casey. You're verified. Which jacket is it?", seconds=3)
+        else:
+            await on.speaks("r1", "a1", "Thanks, Casey. You're verified.", seconds=2, done=how != "with a tool")
+            answer = "r1"
+            if how == "in a second answer":  # the service starts that one by itself
+                answer = "r2"
+                await on.does("response.created", response={"id": answer})
+            await on.does("response.mcp_call_arguments.done", item_id="t1")
+            await on.does("response.done", response={"id": answer, "status": "completed"})
+            await on.does("response.mcp_call.in_progress", item_id="t1")
+            await on.does("response.mcp_call.completed", item_id="t1")
+            await on.speaks("r3", "a3", "It arrives on Friday.", seconds=2)
+        await on.passes(10)
+        assert len(on.told("response.create")) == 1
+
+
 async def test_noise_needs_no_answer(quick):
     async with stage() as on:
         await on.speaks("r1", "a1", "Hello. How can I help?", seconds=1)
@@ -483,6 +549,8 @@ async def test_no_line_stays_open_when_the_agent_is_gone():
 @pytest.mark.parametrize(("events", "why"), [
     ([None], "without a goodbye"),
     ([{"type": "mcp_list_tools.failed", "item_id": "tools"}], "couldn't load its tools"),
+    ([{"type": "error", "error": {"code": "tool_credential_unresolved", "param": "tools", "message": "Dropped."}}],
+     "couldn't load its tools"),
     ([{"type": "response.done", "response": {"id": f"r{n}", "status": "failed"}} for n in (1, 2)], "twice in a row"),
 ])
 async def test_a_broken_session_is_reported(events, why):

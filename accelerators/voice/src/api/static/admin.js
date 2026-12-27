@@ -83,7 +83,8 @@ function notes({ calls, traces, samples, most, sentiment, completed }) {
     samples > 0 && ["", `${samples === calls.total ? "All" : samples.toLocaleString("en-US")} of these calls are made up, to show what this page can do. `
       + `They say nothing about how good ${assistant} is.`],
     traces.found > 0 && !traces.missing.includes("scores") && !total(sentiment) && !completed.of
-      && ["", "No call has a score yet, so there's no sentiment. With the option SCORE_CALLS, Foundry scores new calls every hour."],
+      && ["", "No call has a score yet, so there's no sentiment. With the option SCORE_CALLS, Foundry scores new calls every hour, "
+        + "if the caller spoke. It doesn't score typed ones."],
     traces.unclear > 0 && ["", `Several calls began at the same moment, so it isn't clear which of them ${counted(traces.unclear, "trace")} `
       + `${traces.unclear === 1 ? "belongs" : "belong"} to. These calls are in the list, but without costs, errors and scores.`],
     most && ["warn", `There were more than ${most.toLocaleString("en-US")} calls. The numbers are about the newest ones.`],
@@ -181,7 +182,7 @@ function row(call) {
     h("td", {}, call.mood && tag(MOODS[call.mood])), h("td", { class: "extra" }, task(call)), h("td", { class: "extra" }, CHANNELS[call.channel]),
     h("td", { class: "number extra" }, call.live ? "" : clock(call.seconds)),
     h("td", { class: "number extra" }, call.first_audio_ms === null ? "" : seconds(call.first_audio_ms)),
-    h("td", { class: "number extra" }, call.cost === null ? "" : dollars(call.cost)));
+    h("td", { class: "number extra" }, call.live || call.cost === null ? "" : dollars(call.cost)));
 }
 
 function renderCalls() {
@@ -229,13 +230,13 @@ function renderCall() {
       Started: when(call.started_at), Lasted: !call.live && clock(call.seconds), "Handed over": call.reason && setup.reasons[call.reason],
       Note: details?.handoff?.note, "Time to answer": call.first_audio_ms !== null && `${seconds(call.first_audio_ms)} on a typical turn`,
       Interrupted: call.interruptions > 0 && `${counted(call.interruptions, "time")} in ${counted(call.turns, "turn")}`,
-      Cost: call.cost !== null && dollars(call.cost), Tokens: trace?.tokens?.toLocaleString("en-US"),
+      Cost: call.cost !== null && `${dollars(call.cost)}${call.live ? " so far" : ""}`, Tokens: trace?.tokens?.toLocaleString("en-US"),
       "Agent version": trace?.version, "Connection ended": trace?.ended && words(trace.ended), Error: trace?.error,
       "Conversation ID": call.conversation, "Trace ID": call.trace,
     })]);
   show($("#turns"), [call, story, record?.transcript], () => [
     record?.transcript?.length > 0 && [h("h3", {}, "Conversation"), transcript(record.transcript)], h("h3", {}, "Turn by turn"), turns(call, story)]);
-  show($("#judged"), [call, story?.scores], () => story?.scores && scores(story.scores));
+  show($("#judged"), [call, story?.scores], () => story?.scores && scores(story));
   show($("#asked"), [call, record?.proposals], () => record?.proposals && requests(record.proposals, details, setup.assistant));
   show($("#happened"), [call, record?.timeline, record?.problem], () => {
     if (record?.problem) return h("p", { class: "error" }, record.problem);
@@ -255,7 +256,7 @@ function transcript(lines) {
 /** Why there's nothing to see, or every turn with its steps. All turns have the same scale. */
 function turns(call, story) {
   const say = (text, look = "empty") => h("p", { class: look }, text);
-  if (!call.trace) return say(call.live ? "Foundry writes the trace when the call is over." : setup.traces ? "There's no trace of this call yet. It can take a few minutes."
+  if (!call.trace) return say(setup.traces ? "There's no trace of this call yet. It can take a few minutes."
     : "This app isn't connected to Application Insights, so there's no trace to show.");
   if (!story) return say("Reading the trace…", "empty later");
   if (story.problem) return say(story.problem, "error");
@@ -263,6 +264,8 @@ function turns(call, story) {
   let turn = 0, start = 0;
   if (!story.steps.length) return say("The trace has no turns.");
   return [say("The solid part of a bar, and the time beside it, is the wait for the first words or the first sound.", "mute small"),
+    !story.trace.closed && say(call.live ? "The call is still going on. A turn gets here about half a minute after it's over."
+      : "Foundry didn't write the end of this call, so some turns and their cost can be missing."),
     h("ol", { class: "turns" }, story.steps.map((step) => {
       if (step.kind !== "turn") return stepLine(step, start, longest);
       turn += 1;
@@ -293,9 +296,10 @@ const JUDGED = {
 };
 
 /** The newest score of each kind is the one that counts. */
-function scores(all) {
-  const newestFirst = [...all].sort((a, b) => b.at.localeCompare(a.at));
-  if (!all.length) return [h("h3", {}, "Scores"), h("p", { class: "empty" }, "This call has no scores.")];
+function scores({ scores: all, steps }) {
+  const newestFirst = [...all].sort((a, b) => b.at.localeCompare(a.at)), spoke = steps.some(({ kind }) => kind === "transcript");
+  if (!all.length) return [h("h3", {}, "Scores"), h("p", { class: "empty" },
+    `This call has no scores.${spoke ? "" : " Foundry only scores calls in which the caller spoke."}`)];
   return [h("h3", {}, "Scores"), h("p", { class: "mute small" }, "A model read the conversation and gave these. It can be wrong."),
     Object.entries(JUDGED).map(([measure, [label, judge]]) => {
       const score = newestFirst.find((each) => each.measure === measure);

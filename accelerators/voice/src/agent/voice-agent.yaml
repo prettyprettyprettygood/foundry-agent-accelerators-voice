@@ -53,18 +53,10 @@ toolChoice: auto
 maxOutputTokens: 4096  # stops a runaway answer; far above a normal one, because the model's reasoning counts too
 store: false  # true keeps every conversation in Foundry for 60 days, with its audio
 
-# Settings azd has no field for yet, in the service's own names.
+# Settings azd has no field for yet, in the service's own names. There's no interim_response, which would fill long
+# waits with a "One moment, please.": while it's on, the answer after a quick, silent tool waits for its threshold, too.
+# The base instructions have the model say something itself.
 definitionOverlay:
-  # What callers hear when an answer is slow. Keep these neutral: nothing is done yet.
-  interim_response:
-    type: static_interim_response
-    triggers:
-      - latency
-    latency_threshold_ms: 1500
-    texts:
-      - One moment, please.
-      - Let me check.
-      - Just a second.
   audio:
     input:
       transcription:

@@ -42,6 +42,7 @@ AUDIO_HEAD_START = 5.0     # seconds of audio a page may send ahead of real time
 TICK = 0.25                # seconds
 SILENCE = base64.b64encode(bytes(int(TICK * BYTES_PER_SECOND))).decode()
 CUT_OFF = 2.0              # seconds without any audio, not even silence, in the middle of the caller's turn
+KEEP_ALIVE = 60.0          # and in any call: Foundry ends a session that got nothing from us for six minutes
 SAMPLES = 200
 HARMLESS = ("response_cancel_not_active",)
 
@@ -87,7 +88,7 @@ class Conversation:
         self._spoken: dict[str, Spoken] = {}
         self._caller: dict[str, Turn] = {}
         self._response: str | None = None
-        self._started_at = self._last = self._heard_at = clock()
+        self._started_at = self._last = self._heard_at = self._fed_at = clock()
         self._session = self._tools_ready = self.said_goodbye = self._working = False
         self._answered_at: float | None = None      # when the caller's turn ended, until we hear the reply
         self._audio_seconds = 0.0
@@ -161,11 +162,17 @@ class Conversation:
                 self._release_held()
             if self.floor.caller_talking and self._clock() - self._heard_at > CUT_OFF:
                 # Their microphone is gone. The service would wait for the rest of the sentence, and answer nothing.
-                self._send("input_audio_buffer.append", audio=SILENCE)
+                self._feed(SILENCE)
+            elif self._clock() - self._fed_at > KEEP_ALIVE:  # they type, and may have to wait for a person
+                self._feed(SILENCE)
             self._move_on()
 
     def _send(self, kind: str, **fields: Any) -> None:
         self._outbox.put_nowait({"type": kind, **fields})
+
+    def _feed(self, audio: str) -> None:
+        self._fed_at = self._clock()
+        self._send("input_audio_buffer.append", audio=audio)
 
     def _move_on(self) -> None:
         """Ask for an answer when it's time to, and show the caller whether one is on its way."""
@@ -186,7 +193,7 @@ class Conversation:
         allowed = self._heard_at - self._started_at + AUDIO_HEAD_START
         if self._audio_seconds < allowed and self._outbox.qsize() < AUDIO_BACKLOG:
             self._audio_seconds += len(pcm) / BYTES_PER_SECOND
-            self._send("input_audio_buffer.append", audio=base64.b64encode(pcm).decode())
+            self._feed(base64.b64encode(pcm).decode())
 
     def played(self, samples: int) -> None:
         """The page has played this much of what the assistant said on this call."""
@@ -205,6 +212,8 @@ class Conversation:
 
     def note(self, event: str, result: dict[str, Any]) -> None:
         """Tell the model what happened on the caller's screen, in the same shape as a tool result."""
+        if result.get("status") == "verified":
+            self.floor.needs_more()  # they called about something else
         self._tell("system", json.dumps({"event": event, **result}, ensure_ascii=False))
 
     def hush(self) -> None:
@@ -289,6 +298,8 @@ class Conversation:
             self.floor.rejected()
         elif code not in HARMLESS:
             log.warning("the voice agent reported %s: %s", code, str(error.get("message"))[:200])
+            if error.get("param") == "tools":  # Foundry would go on without them, and the assistant can't do anything
+                raise LinkError("The voice agent couldn't load its tools.")
 
     # ---- the assistant speaks --------------------------------------------------------------------------------------
 
@@ -338,7 +349,8 @@ class Conversation:
 
     def _response_done(self, response: Mapping[str, Any]) -> None:
         self._last, status = self._clock(), response["status"]
-        self.floor.response_ended(status)
+        self.floor.response_ended(status, any("?" in spoken.text for spoken in self._spoken.values()
+                                              if spoken.response == response["id"]))
         for item_id, spoken in self._spoken.items():
             if spoken.response == response["id"] and spoken.turn.settled is None:
                 self._settle(item_id, spoken, finished=status == "completed" and not spoken.dropped)

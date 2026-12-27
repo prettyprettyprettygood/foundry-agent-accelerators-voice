@@ -162,8 +162,8 @@ Use your own if you can't register applications, or if your organization manages
 
    | Page in the Microsoft Entra admin center | Setting | Why |
    |---|---|---|
-   | **Expose an API** | Application ID URI `api://<client ID>` | The assistant's tokens are issued for this address. |
-   | **Expose an API** | A scope `access_as_user`, and the client application `04b07795-8ddb-461a-bbee-02f9e1bf7b46` authorized for it | The client is azd and the Azure CLI. It lets the [live evaluations](evaluation.md) sign in as you. |
+   | **Expose an API** | Application ID URI `api://<client ID>` | The [live evaluations](evaluation.md) ask for a token for this address. |
+   | **Expose an API** | A scope `access_as_user`, and the client application `04b07795-8ddb-461a-bbee-02f9e1bf7b46` authorized for it | The client is azd and the Azure CLI. It lets the live evaluations sign in as you. |
    | **App roles** | `Associate` and `Supervisor`, for users, groups and applications | They open the desk, the supervisor page and the admin page. |
    | **Authentication** | **ID tokens** switched on | Container Apps signs people in with them. |
    | **Manifest** | `requestedAccessTokenVersion` set to `2` | Container Apps checks this version. |

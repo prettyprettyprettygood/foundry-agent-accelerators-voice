@@ -54,11 +54,12 @@ class Foundry:
         self._client = AIProjectClient(endpoint=endpoint, credential=credential)
         self._credential, self._agent_name, self._options = credential, agent_name, options
 
-    async def connect(self, call_id: str, call_ref: str) -> FoundryLink:
-        """`call_ref` fills the placeholder in the agent's instructions. `call_id` ties its trace to our records."""
+    async def connect(self, call_ref: str) -> FoundryLink:
+        """`call_ref` fills the placeholder in the agent's instructions. The SDK would also take an `agent_session_id`,
+        but voice agents refuse every session that brings one. The conversation ID ties the trace to our records."""
         opening = self._client.voice_agents.realtime.connect(
-            agent_name=self._agent_name, agent_session_id=call_id, structured_inputs={"call_ref": call_ref},
-            heartbeat=HEARTBEAT_SECONDS, **self._options)
+            agent_name=self._agent_name, structured_inputs={"call_ref": call_ref}, heartbeat=HEARTBEAT_SECONDS,
+            **self._options)
         try:
             async with asyncio.timeout(CONNECT_SECONDS):
                 return FoundryLink(await opening.enter())

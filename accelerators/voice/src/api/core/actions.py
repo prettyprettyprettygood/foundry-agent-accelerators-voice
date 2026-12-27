@@ -203,8 +203,7 @@ class Actions:
             return self.execute(call, proposal, ASSISTANT, {"method": "reported by the assistant"})
         witness = self._calls.witness(call["id"])
         answer = witness.agreement(proposal["id"], TRANSCRIPT_WAIT_SECONDS) if witness else Agreement(UNCLEAR)
-        said, heard = (text and self.masked(call, text)[:400] for text in (answer.assistant_said, answer.caller_said))
-        evidence = {"method": "spoken", "assistant_said": said, "caller_said": heard}
+        evidence = self._spoken(call, answer)
         if answer.verdict == YES:
             return self.execute(call, proposal, ASSISTANT, evidence)
         if answer.verdict == NO:
@@ -215,6 +214,18 @@ class Actions:
             raise Refusal("not_confirmed", "Just to be sure, should I go ahead?", f"Ask that and wait. {_ON_SCREEN}")
         raise Refusal("read_back_first", proposal["read_back"],
                       f"{_FIRST[answer.verdict]} Say it word for word, then wait for their answer. {_ON_SCREEN}")
+
+    def _spoken(self, call: dict, answer: Agreement) -> dict:
+        said, heard = (text and self.masked(call, text)[:400] for text in (answer.assistant_said, answer.caller_said))
+        return {"method": "spoken", "assistant_said": said, "caller_said": heard}
+
+    def note_refusals(self, call_id: str) -> None:
+        """The assistant reports a yes. After a no it has nothing to confirm, so we look for that ourselves."""
+        if witness := self._calls.witness(call_id):
+            call = self._calls.get(call_id)
+            for number in [number for number, brief in call["proposals"].items() if brief["status"] == WAITING]:
+                if answer := witness.refusal(number):
+                    self.decline(call_id, number, self._spoken(call, answer))
 
     def confirm_on_screen(self, call_id: str, proposal_id: str) -> dict:
         """The caller read the request and pressed the button to agree. The model isn't involved."""

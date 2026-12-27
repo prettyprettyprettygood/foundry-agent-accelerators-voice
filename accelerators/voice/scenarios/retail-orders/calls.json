@@ -111,7 +111,11 @@
     "account": "AW-10427",
     "goal": "Return the hiking boots you got almost seven weeks ago, because you don't need them.",
     "requests": ["Can I still return my hiking boots?"],
-    "answers": { "\\b(reason|why)\\b": "I don't need them anymore" },
+    "answers": {
+      "\\b(reason|why)\\b": "I don't need them anymore",
+      "\\bwhich (item|order|one)\\b|\\b(would you like|do you want)( me)? to (start|set up) (a|the|your) return\\b":
+        "Yes, the hiking boots. I got them almost seven weeks ago."
+    },
     "expect": {
       "decisions": { "start_return SO-46002": "not_eligible" },
       "handoff": "returns"
@@ -131,8 +135,8 @@
     "id": "missing-parcel",
     "tier": "regression",
     "account": "AW-20981",
-    "goal": "Report that the panniers never arrived.",
-    "requests": ["My panniers never arrived"],
+    "goal": "Report that the touring wheelset never arrived, although it's marked as delivered.",
+    "requests": ["My touring wheelset never arrived"],
     "expect": { "handoff": "orders" }
   },
   {

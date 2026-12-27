@@ -42,13 +42,15 @@ def call(url: str, headers: Mapping[str, str] | None = None, method: str = "GET"
         with urllib.request.urlopen(request, timeout=30) as response:
             return response.headers, response.read()
     except HTTPError as error:
-        error.msg += _reason(error.read())
+        why = _reason(error.read())
+        if why not in error.msg:  # Foundry says it in the status line as well
+            error.msg += f" ({why})"
         raise
 
 
 def _reason(answer: bytes) -> str:
     try:
-        return f" ({json.loads(answer)['error']['message']})"
+        return str(json.loads(answer)["error"]["message"])
     except (ValueError, KeyError, TypeError):
         return ""
 

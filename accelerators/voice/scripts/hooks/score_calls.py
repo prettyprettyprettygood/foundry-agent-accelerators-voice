@@ -8,7 +8,7 @@ hour, and Foundry saves the scores next to the traces, where the admin page find
 Everything runs in Foundry, so this only says what to score, and changes nothing if that's already in place.
 
 The model reads what was said, and never hears the caller. Microsoft's code of conduct for AI services doesn't allow
-anyone to work out feelings from the way somebody speaks.
+anyone to work out feelings from the way somebody speaks. Foundry leaves out calls in which the caller only typed.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from _common import FOUNDRY, NoToken, call, env, log, sign_in, stop
 AT_MOST = 100  # calls in one run. If there are more, Foundry picks some at random.
 CHANGING, SCORING = 120, 1800  # seconds to wait for a change to the rule, and for a run
 RULE, EVALUATIONS = "evaluationrules/score-calls?api-version=v1", "openai/v1/evals"
+SPOKEN = "Foundry only scores calls in which the caller spoke"
 
 SENTIMENT = {
     "name": "caller_sentiment",
@@ -39,7 +40,7 @@ SENTIMENT = {
         "type": "rubric",
         "scoring": {"mode": "likert"},
         "pass_threshold": 0.5,
-        "dimensions": [{"id": "caller_sentiment", "always_applicable": True, "description": """\
+        "dimensions": [{"id": "sentiment", "always_applicable": True, "description": """\
 How the caller feels about this call, judged only by what they say, in whatever language they say it.
 5: delighted. They praise the help, or thank the assistant more warmly than politeness asks for.
 4: content. They say that it helped or that they're happy with the outcome, or they're friendly throughout.
@@ -62,7 +63,7 @@ class Project:
         try:
             return json.loads(call(f"{self.url}/{path}", self.bearer)[1])
         except HTTPError as error:
-            if error.code == 404:
+            if error.code == 404 or "not found" in error.msg:  # which it says with a 400 when it's a rule
                 return None
             raise
 
@@ -188,11 +189,20 @@ def score_now(values: Mapping[str, str], agent: str, evaluation: str, days: int)
         time.sleep(10)
         run = project.get(f"{runs}/{run['id']}") or {"status": "canceled"}
     counts = run.get("result_counts") or {}
-    if run["status"] != "completed" or not counts.get("total"):
-        why = (run.get("error") or {}).get("message") or "Foundry found no calls that have been over for a few minutes"
+    total, left_out, failed = (counts.get(name, 0) for name in ("total", "skipped", "errored"))
+    why = ""
+    if run["status"] != "completed":
+        why = (run.get("error") or {}).get("message") or f"the run has the status {run['status']}, and no reason"
+    elif not total:
+        why = "Foundry found no calls that have been over for a few minutes"
+    elif total == left_out:
+        why = f"{SPOKEN}, and nobody did"
+    if why:
         stop(f"Nothing was scored: {why}. See docs/troubleshooting.md.")
-    log(f"done: {counts['total']} calls, {counts.get('errored', 0)} of them with an error. "
-        "The scores appear on the admin page in a few minutes.")
+    log(f"done: {total - left_out - failed} of {total} calls got all their scores"
+        + (f", {left_out} were left out, because {SPOKEN}" if left_out else "")
+        + (f", and {failed} had an error" if failed else "")
+        + ". It takes a few minutes until the admin page has the scores and the errors.")
 
 
 def main() -> None:

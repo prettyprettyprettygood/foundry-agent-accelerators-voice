@@ -36,6 +36,8 @@ SENTIMENT, COMPLETED = "caller_sentiment", "task_completion"  # what Foundry's e
 MEASURES = {SENTIMENT: SENTIMENT, "customer_satisfaction": SENTIMENT, COMPLETED: COMPLETED}
 MODEL, VOICE, TRANSCRIPT, TOOL = "model", "voice", "transcript", "tool"  # the steps in a turn
 
+AT_ONCE = 250  # milliseconds after an answer. Nobody has said anything in that time, so the next one belongs to it
+
 _API, _SCOPE = "https://api.loganalytics.io/v1", "https://api.loganalytics.io/.default"
 _SECONDS = (5, 60)  # to connect, and to answer
 
@@ -51,6 +53,7 @@ class Trace:
     id: str
     started_at: str
     seconds: float
+    closed: bool = True                   # it isn't while the conversation goes on, or if Foundry lost its end
     turns: int = 0
     interruptions: int = 0
     first_audio_ms: tuple[int, ...] = ()  # from the end of the caller's turn to the first sound of the answer
@@ -127,29 +130,48 @@ class Traces(Protocol):
     def link(self, trace: str) -> str: ...
 
 
-# Foundry's names. The conversation is the root of a trace, and each turn is an `invoke_agent` under it. What the turn
-# needed is under that: the model, the voice, the transcript and the tools. A tool can have its server's name in front,
+# Foundry's names. The conversation is the root of a trace, and each answer is an `invoke_agent` under it. Under that is
+# what the answer took: the model, the voice, the transcript and the tools. A tool can have its server's name in front,
 # with three underscores in between. Projects that share one Application Insights can have agents of the same name.
+#
+# The root comes when the conversation is over, sometimes without the cost, and now and then not at all. So whatever the
+# answers know as well is taken from them if need be.
+#
+# After "Let me check." or a tool, the next answer begins at once. To a caller that's one turn. Each of its answers says
+# how long they had been waiting when it could be heard, so the shortest time is the wait for the first sound.
+#
+# If a tool fails, the assistant usually tries again. Only when the last try failed too, the call counts as one with an
+# error.
 #
 # What a tool was given and answered, and the reason for a score, have a table of their own: `genAIContent`. Until Azure
 # keeps them only there, they're with the tool and the score, too. If the table is protected, it looks empty to anybody
 # without the role for it: https://learn.microsoft.com/azure/azure-monitor/app/protect-sensitive-content
 _BEGIN = Template("""let agent = $agent;
 let since = datetime($since);
-let roots = materialize(requests
-| where timestamp >= since and name startswith "conversation "
-| where tostring(customDimensions["gen_ai.agent.name"]) == agent $ours $only
-| top $most by timestamp desc);
-let ids = roots | project operation_Id;
+let ours = materialize(requests
+| where timestamp >= since and (name startswith "conversation " or name startswith "invoke_agent ")
+| extend d = customDimensions
+| where tostring(d["gen_ai.agent.name"]) == agent $ours $only
+| project operation_Id, at = timestamp, over = timestamp + duration * 1ms, root = name startswith "conversation ",
+    broke = success == false, error = tostring(coalesce(d["microsoft.foundry.voice.error.code"], d["error.type"])),
+    ended = tostring(d["microsoft.foundry.voice.session.outcome"]), version = tostring(d["gen_ai.agent.version"]),
+    conversation = tostring(d["gen_ai.conversation.id"]),
+    cost = todouble(d["microsoft.foundry.voice.estimated_cost.total_amount"]),
+    tokens = tolong(coalesce(d["microsoft.foundry.voice.conversation.usage.total_tokens"],
+        d["microsoft.foundry.voice.turn.usage.total_tokens"])),
+    waited = todouble(d["microsoft.foundry.voice.turn.ttfa_ms"]),
+    cut = tostring(d["microsoft.foundry.voice.interruption.role"]) == "interrupted");
+let ids = ours | summarize began = min(at) by operation_Id | top $most by began desc | project operation_Id;
 """)
 
-_CALLS = """let turns = requests
-| where timestamp >= since and name startswith "invoke_agent " and operation_Id in (ids)
-| extend d = customDimensions
-| summarize turns = count(),
-    interruptions = countif(tostring(d["microsoft.foundry.voice.interruption.role"]) == "interrupted"),
-    first_audio = make_list(todouble(d["microsoft.foundry.voice.turn.ttfa_ms"])) by operation_Id;
-let tools = dependencies
+_CALLS = f"""let turns = ours
+| where not(root)
+| order by operation_Id asc, at asc
+| extend same = prev(operation_Id) == operation_Id
+| extend turn = row_cumsum(iff(same and at - prev(over) < {AT_ONCE}ms, 0, 1), not(same))
+| summarize waited = min(waited), cut = max(cut) by operation_Id, turn
+| summarize turns = count(), interruptions = countif(cut), first_audio = make_list(waited) by operation_Id;
+""" + """let tools = dependencies
 | where timestamp >= since and name startswith "execute_tool " and operation_Id in (ids)
 | join kind=leftouter (genAIContent
     | where timestamp >= since and operation_Id in (ids)
@@ -160,22 +182,24 @@ let tools = dependencies
     given = coalesce(given, tostring(d["gen_ai.tool.call.arguments"])),
     answer = coalesce(answer, tostring(d["gen_ai.tool.call.result"]))
 | extend reference = extract(@"\\bcall_[2-9a-z]{16}\\b", 0, strcat(given, answer))
-| summarize tools = count(), failed_tools = make_set_if(tool, success == false),
+| order by operation_Id asc, tool asc, timestamp asc
+| extend again = next(operation_Id) == operation_Id and next(tool) == tool
+| summarize tools = count(), failed_tools = make_set_if(tool, success == false and not(again)),
     keys = make_set_if(hash_sha256(reference), isnotempty(reference)),
     began = make_list_if(strcat(timestamp, "/", timestamp + duration * 1ms), tool == "begin_call"),
     outcome = take_anyif(tostring(parse_json(given).outcome), tool == "wrap_up"),
     handoff = take_anyif(tostring(parse_json(given).reason), tool == "request_handoff") by operation_Id;
-roots
+ours
+| where operation_Id in (ids)
+| summarize started_at = min(at), seconds = (max(over) - min(at)) / 1s, closed = countif(root) > 0,
+    failed = countif(root and broke) > 0, error = take_anyif(error, root), ended = take_anyif(ended, root),
+    version = take_any(version), conversation = take_any(conversation),
+    cost = iff(countif(isnotnull(cost)) > 0, coalesce(maxif(cost, root), sumif(cost, not(root))), real(null)),
+    tokens = coalesce(maxif(tokens, root), sumif(tokens, not(root))) by operation_Id
 | join kind=leftouter turns on operation_Id
 | join kind=leftouter tools on operation_Id
-| extend d = customDimensions
-| project id = operation_Id, started_at = timestamp, seconds = duration / 1000.0, turns, interruptions, first_audio,
-    tools, failed_tools, keys, began, outcome, handoff, failed = success == false,
-    error = tostring(coalesce(d["microsoft.foundry.voice.error.code"], d["error.type"])),
-    ended = tostring(d["microsoft.foundry.voice.session.outcome"]), version = tostring(d["gen_ai.agent.version"]),
-    conversation = tostring(d["gen_ai.conversation.id"]),
-    cost = todouble(d["microsoft.foundry.voice.estimated_cost.total_amount"]),
-    tokens = tolong(d["microsoft.foundry.voice.conversation.usage.total_tokens"])
+| project id = operation_Id, started_at, seconds, closed, turns, interruptions, first_audio, tools, failed_tools, keys,
+    began, outcome, handoff, failed, error, ended, version, conversation, cost, tokens
 """
 
 # How long the model and the voice take until something comes, because nobody waits for the rest of it.
@@ -192,7 +216,7 @@ _STEPS = """dependencies
 """
 
 # An evaluation names the trace, the conversation or both.
-_ITS_SCORES = """let its_conversation = toscalar(roots | project tostring(customDimensions["gen_ai.conversation.id"]));
+_ITS_SCORES = """let its_conversation = toscalar(ours | summarize take_any(conversation));
 """
 
 _SCORES = Template("""customEvents
@@ -208,19 +232,20 @@ _SCORES = Template("""customEvents
 | top $most by at desc
 """)
 
-_WHY = ', why = tostring(d["gen_ai.evaluation.explanation"]), content = tostring(d["_MS.GenAIContentId"])'
+_WHY = (', why = tostring(d["gen_ai.evaluation.explanation"]), problem = tostring(d["error.type"]), '
+        'content = tostring(d["_MS.GenAIContentId"])')
 _REASONS = """| join kind=leftouter (genAIContent
     | where timestamp >= since and isnotempty(evaluationExplanation)
     | project content = genAIContentId, reason = evaluationExplanation
 ) on content
-| project at, trace, conversation, name, evaluator, value, label, low, high, why = iff(isempty(content), why, reason)
+| project at, trace, conversation, name, evaluator, value, label, low, high, problem,
+    why = iff(isempty(content), why, reason)
 """
 
 _SPANS = Template("""union requests, dependencies
 | where timestamp >= datetime($since) and operation_Id == $trace
 | extend d = customDimensions
 | project id, parent = operation_ParentId, name, at = timestamp, took = duration, failed = tostring(success) == "False",
-    turn = toint(d["microsoft.foundry.voice.turn.index"]),
     first_audio = todouble(d["microsoft.foundry.voice.turn.ttfa_ms"]),
     first_chunk = todouble(d["gen_ai.response.time_to_first_chunk"]) * 1000.0,
     interrupted = tostring(d["microsoft.foundry.voice.interruption.role"]) == "interrupted",
@@ -336,10 +361,11 @@ def _list(value: Any) -> list[Any]:
 
 def _trace(row: dict[str, Any]) -> Trace:
     return Trace(
-        id=row["id"], started_at=_utc(row["started_at"]), seconds=row["seconds"], turns=row["turns"] or 0,
-        interruptions=row["interruptions"] or 0, first_audio_ms=tuple(round(ms) for ms in _list(row["first_audio"])),
-        tools=row["tools"] or 0, failed_tools=tuple(sorted(_list(row["failed_tools"]))), cost=row["cost"],
-        tokens=row["tokens"], failed=bool(row["failed"]), error=row["error"] or "", ended=row["ended"] or "",
+        id=row["id"], started_at=_utc(row["started_at"]), seconds=row["seconds"], closed=bool(row["closed"]),
+        turns=row["turns"] or 0, interruptions=row["interruptions"] or 0,
+        first_audio_ms=tuple(round(ms) for ms in _list(row["first_audio"])), tools=row["tools"] or 0,
+        failed_tools=tuple(sorted(_list(row["failed_tools"]))), cost=row["cost"], tokens=row["tokens"] or None,
+        failed=bool(row["failed"]), error=row["error"] or "", ended=row["ended"] or "",
         version=row["version"] or "", conversation=row["conversation"] or "", keys=tuple(_list(row["keys"])),
         began=tuple((_utc(start), _utc(end)) for start, end in (run.split("/") for run in _list(row["began"]))),
         outcome=row["outcome"] or "", handoff=row["handoff"] or "")
@@ -352,8 +378,15 @@ def _scores(rows: Iterable[dict[str, Any]]) -> list[Score]:
         return Score(trace=row["trace"] or "", conversation=row["conversation"] or "", measure=MEASURES[name],
                      value=row["value"] if name == COMPLETED else _rating(row, name),
                      passed={"pass": True, "fail": False}.get((row["label"] or "").lower()), at=_utc(row["at"]),
-                     why=mask_numbers(row.get("why") or ""))
+                     why=_problem(row.get("problem") or "") or mask_numbers(row.get("why") or ""))
     return [score(row) for row in rows]
+
+
+def _problem(said: str) -> str:
+    """Why there's no score. Foundry's explanation is "None" then."""
+    if re.search(r"content.?(policy|filter)", said, re.IGNORECASE):
+        return "The content filter of the model that scores calls blocked this one."
+    return f"Foundry couldn't score this call: {mask_numbers(said[:300])}" if said else ""
 
 
 def _rating(row: dict[str, Any], name: str) -> float | None:
@@ -367,24 +400,32 @@ def _rating(row: dict[str, Any], name: str) -> float | None:
 
 
 def _spans(rows: list[dict[str, Any]], started: datetime) -> Iterable[Span]:
-    """Turns in their order, each with its steps. A step whose turn is missing goes with the one before it."""
+    """Turns in their order, each with its steps. A step whose answer is missing goes with the one before it."""
     def since(row: dict[str, Any]) -> int:
         return max(0, round((datetime.fromisoformat(row["at"]) - started) / timedelta(milliseconds=1)))
 
-    turns = [row for row in rows if row["name"].startswith("invoke_agent ")]
-    turns.sort(key=lambda row: (since(row), row["turn"] or 0))
-    steps: dict[str | None, list[Span]] = {None: [], **{turn["id"]: [] for turn in turns}}
+    turns: list[list[dict[str, Any]]] = []  # each with its answers
+    for answer in sorted((row for row in rows if row["name"].startswith("invoke_agent ")), key=since):
+        if turns and since(answer) - since(turns[-1][-1]) - turns[-1][-1]["took"] < AT_ONCE:
+            turns[-1].append(answer)
+        else:
+            turns.append([answer])
+    steps: list[list[Span]] = [[] for _ in (None, *turns)]  # first those before any turn
+    its_turn = {answer["id"]: number for number, answers in enumerate(turns, 1) for answer in answers}
     for row in rows:
         if row["name"].startswith("invoke_agent "):
             continue
         at = since(row)
-        before = (turn["id"] for turn in reversed(turns) if since(turn) <= at)
-        steps[row["parent"] if row["parent"] in steps else next(before, None)].append(_step(row, at))
-    yield from steps[None]
-    for turn in turns:
-        yield Span("turn", "", since(turn), round(turn["took"]), _whole(turn["first_audio"]), bool(turn["interrupted"]),
-                   bool(turn["failed"]), turn["error"] or "")
-        yield from steps[turn["id"]]
+        before = sum(since(answers[0]) <= at for answers in turns)
+        steps[its_turn.get(row["parent"], before)].append(_step(row, at))
+    yield from steps[0]
+    for answers, its_steps in zip(turns, steps[1:], strict=True):
+        at, last = since(answers[0]), answers[-1]
+        waits = [round(each["first_audio"]) for each in answers if each["first_audio"] is not None]
+        yield Span("turn", "", at, round(since(last) + last["took"] - at), min(waits, default=None),
+                   any(each["interrupted"] for each in answers), any(each["failed"] for each in answers),
+                   next((each["error"] for each in answers if each["error"]), ""))
+        yield from its_steps
 
 
 def _step(row: dict[str, Any], at: int) -> Span:

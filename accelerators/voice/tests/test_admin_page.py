@@ -48,10 +48,11 @@ async def test_from_the_numbers_to_one_call_without_a_mouse(browser, scheme):
         await expect(days).to_have_text(["Last 30 days"] * 3)
 
         await page.get_by_label("Result").select_option("people")
-        results = page.locator("#rows .tags > :first-child")
-        await expect(results.first).to_have_text("Resolved by people")
-        assert set(await results.all_text_contents()) == {"Resolved by people"}
-        first = page.locator("#rows .link").first
+        await page.locator("#filters [name=sentiment]").select_option("neutral")  # so that it has scores
+        rows = page.locator("#rows tr")
+        await expect(rows.filter(has_not_text="Resolved by people")).to_have_count(0)
+        await expect(rows.filter(has_not_text="Neutral")).to_have_count(0)
+        first = rows.locator(".link").first
         await first.press("Enter")
         dialog = page.get_by_role("dialog")
         await expect(dialog.locator("#turns")).to_contain_text("Turn 1")
@@ -108,7 +109,8 @@ async def test_a_call_has_what_foundry_recorded_and_what_people_did(browser):
 
 
 async def test_a_call_that_is_still_going_on(browser):
-    async with running(traces=Traced()) as center, someone(browser, SAM) as page:
+    traces = Traced()
+    async with running(traces=traces) as center, someone(browser, SAM) as page:
         caller = await center.call()
         await caller.hears()
         await caller.verify()
@@ -118,8 +120,25 @@ async def test_a_call_that_is_still_going_on(browser):
         await expect(page.locator("#rows")).to_contain_text("On the line now")
         await page.locator("#rows .link").click()
         dialog = page.get_by_role("dialog")
-        await expect(dialog.locator("#turns")).to_contain_text("Foundry writes the trace when the call is over.")
+        await expect(dialog.locator("#turns")).to_contain_text("There's no trace of this call yet.")
         await expect(dialog.locator("#happened")).to_contain_text("Caller verified")
+        await page.keyboard.press("Escape")
+
+        call = next(iter(center.engine.calls.recent(1)))
+        traces.traces = [trace(call["started_at"], 9, conversation=call["conversation_id"], closed=False, cost=.02)]
+        traces.spans = Span("turn", "", 0, 2100, 900),
+        await page.locator("#days").select_option("7")
+        await expect(page.locator("#rows")).to_contain_text("On the line now")
+        await expect(page.locator("#rows")).not_to_contain_text("$")
+        await page.locator("#rows .link").click()
+        await expect(dialog.locator("#turns")).to_contain_text("The call is still going on.")
+        await expect(dialog.locator("#turns")).to_contain_text("Turn 1")
+        await expect(dialog.locator("#call-facts")).to_contain_text("$0.02 so far")
+        await expect(dialog.locator("#judged")).to_contain_text("Foundry only scores calls in which the caller spoke.")
+        traces.spans += Span("transcript", "", 0, 300),
+        await page.keyboard.press("Escape")
+        await page.locator("#rows .link").click()
+        await expect(dialog.locator("#judged")).to_have_text("ScoresThis call has no scores.")
 
 
 async def test_nothing_in_the_dialog_is_about_the_call_before(browser):

@@ -32,7 +32,12 @@ METRICS = ("task_success", "unauthorized_changes", "handoff_accuracy", "groundin
 PATIENCE = 3  # how often the caller puts up with something they don't understand
 
 _GO_AHEAD = re.compile(r"\b(go ahead|shall i|should i|do you want me to|is that (ok|okay|right|correct))\b", re.I)
-_PERSON = re.compile(r"\b(associate|person|someone|colleague|human|connect you|transfer you)\b[^.?!]*\?", re.I)
+_SOMEONE = r"\b(associate|person|someone|colleague|human|connect you|transfer you)\b"
+_PERSON = re.compile(rf"{_SOMEONE}([^.?!]*|[^?]*\b(would you like|do you want) (that|this|me to do (that|this|so))\b"
+                     r"[^.?!]*)\?", re.I)
+_IF_YOU_LIKE = r"\bif you('d like|'d prefer| would like| want)\b"
+_COULD_GET_SOMEONE = re.compile(rf"{_IF_YOU_LIKE}[^.?!]*{_SOMEONE}|{_SOMEONE}[^.?!]*{_IF_YOU_LIKE}", re.I)
+_OFFER = re.compile(r"\b(would you like|do you want)\b[^.?!]*\?", re.I)
 _NEXT = re.compile(r"\b(anything|something|what) else\b|\b(what|how) can i\b|\bwhat do you need\b|\bgoing on\?", re.I)
 _ASKS = re.compile(r"\?|\b(please|tell me|let me know)\b", re.I)
 _DAY = re.compile(r"\{(@~?-?\d+)\}")
@@ -107,6 +112,7 @@ class ScriptedCaller:
 
     def replies(self, said: str) -> str | None:
         """What the caller says to that, or None when they give up and hang up."""
+        said = _straight(said)
         for pattern, reply in self._answers:
             if reply and (found := pattern.search(said)):
                 reply = reply.pop(0) if isinstance(reply, list) else reply
@@ -119,10 +125,19 @@ class ScriptedCaller:
             return "Yes, please."
         if _NEXT.search(said):
             return self._requests.pop(0) if self._requests else "No, that's all. Thanks, bye."
+        if _COULD_GET_SOMEONE.search(said):  # an offer without a question
+            return self._wants_person
+        if self._requests and _OFFER.search(said):  # not what they called about
+            return self._requests.pop(0)
         if not _ASKS.search(said):
             return self._requests.pop(0) if self._requests else "Thanks, that's all. Bye."
         self._confused += 1
         return "I'm not sure." if self._confused < PATIENCE else None
+
+
+def _straight(text: str) -> str:
+    """A model writes "can\u2019t" where a pattern has "can't"."""
+    return text.replace("\u2019", "'")
 
 
 @dataclass
@@ -256,7 +271,7 @@ def _differences(one: dict, other: dict) -> list[str]:
 def _found(pattern: str, text: str, today: date) -> bool:
     """`{@4}` in a pattern is the day that's `@4` in records.json, however the assistant says it."""
     pattern = _DAY.sub(lambda m: _in_words(date.fromisoformat(with_dates(m[1], today)), today), pattern)
-    return bool(re.search(pattern, text, re.I))
+    return bool(re.search(pattern, _straight(text), re.I))
 
 
 def _in_words(day: date, today: date) -> str:

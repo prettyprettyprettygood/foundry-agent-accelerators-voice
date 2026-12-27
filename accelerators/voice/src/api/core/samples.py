@@ -10,7 +10,7 @@ import math
 import random
 from collections import defaultdict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from datetime import time as clock_time
 from typing import Any
@@ -49,8 +49,8 @@ _PLOTS = (
     Plot(2, HUNG_UP, ("verify_caller",)),
 )
 _HOURS = (4, 8, 10, 10, 8, 7, 9, 9, 8, 6, 4, 2)  # how busy it is, from 8 in the morning
-# The typical time in milliseconds and how much it varies, as measured on real voice agents.
-_MODEL, _VOICE, _TRANSCRIPT, _TOOL, _SEARCH = (780, .5), (240, .45), (640, .4), (90, .6), (420, .4)
+# The typical time in milliseconds and how much it varies, about as measured on real calls with this assistant.
+_MODEL, _VOICE, _TRANSCRIPT, _TOOL = (420, .55), (230, .4), (160, .25), (90, .4)
 _RESOLUTIONS = {"completed": 60, "called_back": 14, "not_needed": 4, "declined": 9, "no_answer": 8, "caller_left": 5}
 # How often each score from 1 to 5 is given, and how often a call counts as complete.
 _MOODS = {RESOLVED: (1, 3, 15, 46, 35), PERSON: (7, 18, 35, 29, 11), NOT_RESOLVED: (28, 38, 26, 7, 1)}
@@ -150,8 +150,7 @@ class Samples:
         if channel == PHONE and answers:
             answers = (f"begin_call {answers[0]}", *answers[1:])
         spans = _talk(chance, answers)
-        turns = [span for span in spans if span.kind == "turn"]
-        tools = [span for span in spans if span.kind == TOOL]
+        turns, tools, asked = ([span for span in spans if span.kind == kind] for kind in ("turn", TOOL, MODEL))
         seconds = (max(span.at_ms + span.took_ms for span in spans) + chance.randint(800, 4000)) / 1000
         number, key = f"{chance.getrandbits(128):032x}", f"{chance.getrandbits(256):064x}"
         trace = Trace(
@@ -159,8 +158,8 @@ class Samples:
             interruptions=sum(span.interrupted for span in turns),
             first_audio_ms=tuple(span.first_ms for span in turns if span.first_ms is not None), tools=len(tools),
             failed_tools=tuple(sorted({span.name for span in tools if span.failed})),
-            cost=round(.01 + len(turns) * chance.uniform(.007, .017), 4),
-            tokens=len(turns) * chance.randint(1500, 3200),
+            cost=round(seconds * chance.uniform(.001, .0013), 4),
+            tokens=len(asked) * (1700 + 170 * len(asked)),  # the model reads the whole conversation each time
             ended="client_abort" if plot.ends == HUNG_UP else "completed", version="1",
             conversation=f"conv_{chance.getrandbits(128):032x}", keys=(key,) if tools else ())
         call = self._document(chance, plot, channel, trace, key, day) if tools or channel == BROWSER else None
@@ -189,33 +188,29 @@ class Samples:
 
 
 def _talk(chance: random.Random, answers: tuple[str, ...]) -> tuple[Span, ...]:
-    """The greeting, then for each answer the turns that call a tool and the one that speaks."""
-    spans: list[Span] = []
-    at = 0
-    for tools in (None, *answers):
-        asked = None if tools is None else at
-        for tool in (*(tools or "").split(), ""):
-            turn = _turn(chance, at, asked, tool)
-            spans += turn
-            at += turn[0].took_ms
-        at += chance.randint(2000, 9000)  # the caller speaks
+    """The greeting, which nobody asked for, and then a turn for each answer."""
+    spans = _turn(chance, 0, "")
+    spans[0] = replace(spans[0], first_ms=None)
+    for tools in answers:
+        at = spans[-1].at_ms + spans[-1].took_ms + chance.randint(2000, 9000)  # the caller speaks
+        turn, *steps = _turn(chance, at, tools)
+        spans += [turn, Span(TRANSCRIPT, "", at, _time(chance, _TRANSCRIPT)), *steps]
     return tuple(spans)
 
 
-def _turn(chance: random.Random, at: int, asked: int | None, tool: str = "") -> list[Span]:
-    """The caller waits from `asked`, when they stopped speaking. Nobody asked for the greeting."""
-    first = _time(chance, _MODEL)
-    heard = [Span(TRANSCRIPT, "", at, _time(chance, _TRANSCRIPT))] if asked == at else []
-    if tool:
-        name, failed = tool.rstrip("!"), tool.endswith("!")
-        took = 20_000 if failed else _time(chance, _SEARCH if name == "search_policy" else _TOOL)
-        return [Span("turn", "", at, first + took), *heard, Span(MODEL, "", at, first, first),
-                Span(TOOL, name, at + first, took, failed=failed, error="timeout" if failed else "")]
-    voice, interrupted = _time(chance, _VOICE), asked is not None and chance.random() < .07
-    whole = first + voice + chance.randint(2500, 11_000) // (3 if interrupted else 1)
-    waited = None if asked is None else at + first + voice - asked
-    return [Span("turn", "", at, whole, waited, interrupted), *heard, Span(MODEL, "", at, whole, first),
-            Span(VOICE, "", at + first, whole - first, voice)]
+def _turn(chance: random.Random, start: int, tools: str) -> list[Span]:
+    """The model asks for its tools one after the other, and speaks when it has everything."""
+    steps, at = [], start
+    for tool in tools.split():
+        first, failed = _time(chance, _MODEL), tool.endswith("!")
+        took = 20_000 if failed else _time(chance, _TOOL)
+        steps += [Span(MODEL, "", at, first, first),
+                  Span(TOOL, tool.rstrip("!"), at + first, took, failed=failed, error="timeout" if failed else "")]
+        at += first + took
+    first, voice, interrupted = _time(chance, _MODEL), _time(chance, _VOICE), start > 0 and chance.random() < .07
+    speaks = voice + chance.randint(2500, 11_000) // (3 if interrupted else 1)
+    return [Span("turn", "", start, at + first + speaks - start, at + first + voice - start, interrupted), *steps,
+            Span(MODEL, "", at, first + speaks, first), Span(VOICE, "", at + first, speaks, voice)]
 
 
 def _time(chance: random.Random, step: tuple[int, float]) -> int:

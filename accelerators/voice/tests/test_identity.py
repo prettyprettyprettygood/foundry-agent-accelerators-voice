@@ -44,7 +44,10 @@ def test_wrong_code_and_unknown_account_look_the_same(center):
 
 def test_three_attempts_per_call(center):
     caller = center.browser_call()
-    assert [caller.verify("AW-10427", "000000")["attempts_left"] for _ in range(3)] == [2, 1, 0]
+    answers = [caller.verify("AW-10427", "000000") for _ in range(3)]
+    assert [answer["attempts_left"] for answer in answers] == [2, 1, 0]
+    assert "They have 2 more tries." in answers[0]["next"] and "They have 1 more try." in answers[1]["next"]
+    assert "reason verification_failed" in answers[2]["next"]
     assert caller.tool("verify_caller", account_number="AW-10427")["code"] == "verification_failed"
     with pytest.raises(Refusal):
         center.engine.identity.submit(caller.id, CODE)
@@ -67,6 +70,20 @@ def test_parallel_guesses_cannot_outrun_the_limits(center):
         list(pool.map(lambda c: center.engine.identity.submit(c.id, "000000"), calls))
     guard = center.store.get("attempts", "AW10427")
     assert guard["failed"] == 5 and guard["locked_until"]
+
+
+def test_the_right_code_on_another_call_does_not_get_in_the_way(center, monkeypatch):
+    """It clears the count of the account, and that can happen just before this call adds to it."""
+    caller, insert, cleared = center.browser_call(), center.store.insert, []
+
+    def then_clear(pk, rk, doc):
+        done = insert(pk, rk, doc)
+        if pk == "attempts" and not cleared:
+            cleared.append(rk)
+            center.store.delete(pk, rk)
+        return done
+    monkeypatch.setattr(center.store, "insert", then_clear)
+    assert caller.verify("AW-10427", CODE)["status"] == "verified" and cleared
 
 
 def test_one_account_per_call(center):

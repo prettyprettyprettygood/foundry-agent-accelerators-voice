@@ -127,7 +127,7 @@ class Simulator:
     def __init__(self, pack: Pack, tools: Toolbox, in_thread: RunInThread, *, pace: float = SECONDS_PER_WORD):
         self._pack, self._tools, self._in_thread, self._pace = pack, tools, in_thread, pace
 
-    async def connect(self, call_id: str, call_ref: str) -> SimulatorLink:
+    async def connect(self, call_ref: str) -> SimulatorLink:
         return SimulatorLink(self._pack, self._tools, self._in_thread, call_ref, self._pace)
 
     async def close(self) -> None:

@@ -207,7 +207,7 @@ module connection 'modules/connection.bicep' = {
     accountName: foundry.outputs.accountName
     projectName: foundry.outputs.projectName
     apiUrl: api.outputs.url
-    audience: 'api://${api.outputs.clientId}'
+    clientId: api.outputs.clientId
   }
 }
 

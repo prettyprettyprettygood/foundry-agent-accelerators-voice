@@ -42,7 +42,7 @@ Morgan's return costs more than Ava may approve. Kim, an associate, joins the sa
 Supervisors see how it's going: every call, how many were resolved, how callers felt, how long they waited for an answer
 and what the calls cost. The numbers come from [the traces that Foundry writes](docs/operations.md#the-admin-page) for
 every conversation. How callers felt is judged by a second model, which you
-[turn on](docs/evaluation.md#score-real-calls) for about $0.01 a call.
+[turn on](docs/evaluation.md#score-real-calls) for about half a cent a call.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/admin-dark.png">
@@ -125,9 +125,9 @@ This version hasn't been deployed to Azure yet, so expect to fix something the f
 tested](docs/deployment.md#what-has-been-tested) lists what was checked instead.
 
 **What it costs.** At list prices in East US 2, the deployment costs about **$37 a month when nobody calls**, mostly for
-the API, which has to run all the time. A **three-minute call costs about $0.13**, or about half of that with the
-smaller model. A day of trying it out with ten calls comes to about $3. Phone companies charge extra. See
-[Cost](docs/cost.md) for how this was calculated.
+the API, which has to run all the time. Each **minute of a call costs about $0.07**, or about half of that with the
+smaller model. A day of trying it out, with ten calls of three minutes, comes to about $4. Phone companies charge extra.
+See [Cost](docs/cost.md) for how this was measured and calculated.
 
 ## Adapt it to your scenario
 

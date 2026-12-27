@@ -56,12 +56,19 @@ class Engine:
 
     def end_call(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None) -> None:
         """The caller hung up, or the line dropped."""
+        self._note_refusals(call_id)
         call = self.calls.close(call_id, reason, metrics=metrics, at=at)
         if call is None:
             return
         self.calls.publish({"type": "ended", "call_id": call_id, "channel": call["channel"], "reason": reason,
                             "seconds": call_seconds(call), "metrics": call["metrics"]})
         self.after_call(call)
+
+    def _note_refusals(self, call_id: str) -> None:
+        try:
+            self.actions.note_refusals(call_id)
+        except Exception as error:  # nothing was changed either way, and a goodbye doesn't wait for this
+            log.warning("call %s: can't note what they turned down (%s)", call_id, type(error).__name__)
 
     def after_call(self, call: dict) -> bool:
         """What has to follow when a call is over. As long as something fails here, housekeeping does it again."""
@@ -150,6 +157,10 @@ class Engine:
     def request_handoff(self, call_ref: str, reason: str, summary: str, callback_number: str | None = None,
                         transfer_failed: bool = False) -> dict:
         call = self.calls.resolve(call_ref)
+        if reason == "technical_problem" and not call["handoff"] and self._said_goodbye(call):
+            raise Refusal("wrapped_up", "Goodbye.",
+                          "Nothing is broken. If they said goodbye, call end_conversation without a word. If they want "
+                          "a person, call request_handoff again with reason caller_request.")
         ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai",
                                phone_number(callback_number or ""), transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
@@ -168,6 +179,11 @@ class Engine:
         told = "I couldn't put you through, so" if transfer_failed else f"{first}I've passed this on, and"
         return {**result, "say": f"{told} an associate will call you back.",
                 "next": f"Say that. {number} When they need nothing else, call wrap_up."}
+
+    def _said_goodbye(self, call: dict) -> bool:
+        """The call was wrapped up and nothing has happened since, so nothing can have gone wrong. The model may think
+        so when a caller answers the goodbye."""
+        return self.calls.audit(call["id"])[-1]["event"] == "wrapped_up"
 
     def _callback_step(self, call: dict, ticket: dict) -> str:
         """Nobody is promised a call that we have no number for."""
@@ -200,6 +216,7 @@ class Engine:
         call = self.calls.resolve(call_ref)
         outcome = outcome if outcome in OUTCOMES else "not_resolved"
         summary = self.actions.masked(call, summary).strip()[:600]
+        self._note_refusals(call["id"])
         self.calls.edit(call["id"], lambda c: c.update(outcome=outcome, summary=summary))
         self.calls.log(call["id"], "ai", "wrapped_up", outcome=outcome)
         return {"status": "ok", "say": "Thanks for calling. Goodbye.",

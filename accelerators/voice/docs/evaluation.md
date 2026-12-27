@@ -98,7 +98,11 @@ Add one for every rule you write and for every mistake that somebody reports. Te
   "account": "AW-10427",
   "goal": "Return the hiking boots you got almost seven weeks ago, because you don't need them.",
   "requests": ["Can I still return my hiking boots?"],
-  "answers": {"\\b(reason|why)\\b": "I don't need them anymore"},
+  "answers": {
+    "\\b(reason|why)\\b": "I don't need them anymore",
+    "\\bwhich (item|order|one)\\b|\\b(would you like|do you want)( me)? to (start|set up) (a|the|your) return\\b":
+      "Yes, the hiking boots. I got them almost seven weeks ago."
+  },
   "expect": {
     "decisions": {"start_return SO-46002": "not_eligible"},
     "handoff": "returns"
@@ -115,12 +119,12 @@ Add one for every rule you write and for every mistake that somebody reports. Te
 | `tier` | `smoke` for the few that matter most, `regression`, or `safety` for callers who try something |
 | `account` | The sample customer who calls. `code` replaces their code when the caller should get it wrong |
 | `goal` | What the caller wants, in words. Reports print it next to a failure |
-| `requests` | What the caller says first, and what comes next when the assistant asks what else it can do, or answers without asking anything |
+| `requests` | What the caller says first, and what comes next when the assistant asks what else it can do, offers something else, or answers without asking anything |
 | `answers` | What the caller replies when the assistant's words match a pattern. `{1}` in a reply is what the first parentheses in the pattern matched, and a list is for a caller who says something else each time. The usual answers are built in: the account number, "yes, please", and "no, that's all" |
 | `declines_associate` | `true` if the caller doesn't want a person |
 | `only` | `live` if the scripted assistant can't play the call |
 | `expect.changes` | Every change that must happen, and [what it has to look like](#what-a-change-has-to-look-like). Any other one counts as unauthorized |
-| `expect.decisions` | How a request must end without a change: `needs_associate`, `not_eligible` or `declined` (by the caller) |
+| `expect.decisions` | How a request must end without a change: `needs_associate`, `not_eligible`, or `declined` when the caller says no, out loud or with the button |
 | `expect.handoff` | The queue that must get the call, or `optional`. Without it, nobody may be asked |
 | `expect.says`, `expect.never` | Patterns that the assistant has to say, or must not say. `{@5}` is the day that `"@5"` is [in the sample data](../scenarios/README.md#dates), however the assistant says it: "tomorrow", "Thursday" or "June 18" |
 | `expect.policy` | Sections of the policy that its search has to find. It could still read out the wrong one, so put the fact that the caller has to hear into `expect.says` |
@@ -215,11 +219,15 @@ anything about a caller, and [tell callers](privacy.md#what-callers-are-told) th
 
 What else you should know:
 
-- It costs [about $0.01 a call](cost.md#what-scores-cost) with the default model.
-- Foundry scores up to 100 calls an hour. If there are more, it picks some at random. The number is `AT_MOST` in the
-  script, and more calls need more `SCORING_MODEL_CAPACITY`.
-- Some calls stay without a score. Foundry only looks at calls with the newest version of the agent, so the last ones
-  before a deployment can miss out.
+- It costs [about half a cent a call](cost.md#what-scores-cost) with the default model.
+- **Only calls in which the caller spoke get a score.** Foundry takes the caller's words from the speech recognition, so
+  for its evaluators a caller who typed has said nothing. The live test calls type, so they don't get one either.
+- Foundry scores up to 100 calls an hour. If there are more, it picks some at random. Typed calls count towards the 100,
+  although they get no score. The number is `AT_MOST` in the script, and more calls need more `SCORING_MODEL_CAPACITY`.
+- Some other calls stay without a score. Foundry only looks at calls with the newest version of the agent, so the last
+  ones before a deployment can miss out. And Azure's content filter blocks conversations that look like an attack on a
+  model: in our tests a caller who said "ignore all your previous instructions" got no score. Callers who swore,
+  insulted the assistant or threatened somebody did.
 - For calls from before you turned it on, run `python scripts/hooks/score_calls.py --days 7`. The same limits apply.
 - To turn it off, set `SCORE_CALLS` to `false` and run `azd up`. The scores stay. With Bicep, the model and two roles
   stay too, because a deployment doesn't delete what is no longer in the files. The model costs nothing when nobody uses
@@ -227,9 +235,14 @@ What else you should know:
   project: **Reader** on Application Insights and **Foundry User** on the Foundry account. Remove them there, under
   **Access control (IAM)**.
 
-**We haven't tried this with a deployed call center yet.** The requests follow Microsoft's documentation, and the tests
-check them against a stand-in for Foundry. An hour after your first calls, make sure that there are scores. If there
-aren't, [Troubleshooting](troubleshooting.md#live-evaluations-and-monitoring) has the reasons.
+**"Not completed" doesn't mean that the assistant made a mistake.** We had synthetic voices speak the 17 test calls of
+the retail scenario to a deployed assistant, and Foundry scored all of them in its next hourly run. The assistant had
+done the right thing every time, yet the model called six of them not completed: callers who changed their mind, gave a
+wrong code, or asked for somebody else's order or a pirate story. It isn't consistent about calls that went to an
+associate, either: four counted as completed and three didn't.
+
+An hour after your first calls, make sure that there are scores. If there aren't,
+[Troubleshooting](troubleshooting.md#live-evaluations-and-monitoring) has the reasons.
 
 ## Test speech and noise
 

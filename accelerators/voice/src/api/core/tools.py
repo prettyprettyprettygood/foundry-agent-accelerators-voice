@@ -58,14 +58,15 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
                "code": {"type": "string", "description": "Phone calls only: the secret reference from collect_dtmf. "
                                                          "Never a code the caller said out loud."}},
               ("account_number",)),
-        _tool("search_policy", "Look up company policy. Use for any question about rules, fees, coverage or timing.",
+        _tool("search_policy", "Look up company policy. Use for general questions about rules, fees, coverage or "
+              "timing. What this caller has or can do is in lookup_records and propose_action.",
               {"question": {"type": "string", "description": "What the caller asked, in their words. Keep it short, "
                             "and don't add topics: they hide the right section."}}, ("question",), read_only=True),
         _tool("lookup_records", f"Read the verified caller's {records}. Use before answering anything about them.",
               {"record_id": {"type": "string", "description": "One number. Leave out to list the most recent."}},
               read_only=True),
         _tool("propose_action", "Check whether you can do what the caller wants, and get the exact words to read back. "
-              "Nothing changes yet. Actions: "
+              "It decides, so use it even if you expect a no. Nothing changes yet. Actions: "
               + " ".join(f"{name}: {spec['description']}" for name, spec in pack.actions.items()),
               {"action": {"type": "string", "enum": list(pack.actions)},
                "record_id": {"type": "string", "description": "The number to act on, from lookup_records."},

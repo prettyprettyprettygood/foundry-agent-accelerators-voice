@@ -98,6 +98,32 @@ def test_the_assistant_gets_an_answer_even_if_nothing_can_be_written_down(make_c
     assert (seen["tool"], seen["status"]) == ("lookup_records", "error")
 
 
+def test_a_goodbye_is_not_a_technical_problem(center):
+    """gpt-realtime-2.1 sometimes reports one when a caller answers the goodbye, and nothing is left to do."""
+    caller = center.browser_call()
+    caller.tool("wrap_up", outcome="resolved", summary="Asked about returns.")
+    turned_down = caller.tool("request_handoff", reason="technical_problem", summary="Used the wrong tool.")
+    assert (turned_down["status"], turned_down["code"]) == ("refused", "wrapped_up")
+    assert "call end_conversation" in turned_down["next"] and center.desk.queue() == []
+    assert caller.tool("request_handoff", reason="caller_request", summary="Wants a person.")["status"] == "queued"
+
+
+def test_a_tool_that_breaks_after_the_goodbye_is_one(center, monkeypatch):
+    caller = center.verified_call()
+    caller.tool("wrap_up", outcome="resolved", summary="Asked about an order.")
+    monkeypatch.setattr(center.engine.pack.rules, "summarize", None)
+    assert caller.tool("lookup_records")["status"] == "error"
+    assert caller.tool("request_handoff", reason="technical_problem", summary="Can't look.")["status"] == "queued"
+
+
+def test_a_new_number_for_a_promised_call_is_taken_after_the_goodbye(center):
+    caller = center.phone_call()
+    caller.tool("request_handoff", reason="technical_problem", summary="Nothing works.", callback_number="4255550100")
+    caller.tool("wrap_up", outcome="not_resolved", summary="Somebody calls back.")
+    caller.tool("request_handoff", reason="technical_problem", summary="Other number.", callback_number="4255550199")
+    assert center.desk.queue()[0]["callback_number"].endswith("0199")
+
+
 def test_the_call_reference_is_never_published(center):
     caller = center.verified_call()
     caller.tool("lookup_records")

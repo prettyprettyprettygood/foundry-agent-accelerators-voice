@@ -142,14 +142,29 @@ async def test_the_buttons_on_the_card_agree_and_decline():
         await caller.until("proposal", proposal__status="executed")
 
 
+async def test_a_page_hears_about_a_no_that_the_assistant_did_not_report(monkeypatch):
+    async def leaves_it_at_that(*_):
+        return "No problem."
+    monkeypatch.setattr(Dialogue, "_take_decision", leaves_it_at_that)
+    async with running() as center:
+        caller = await center.call()
+        await caller.hears()
+        await caller.says("Cancel my helmet order")
+        await caller.verify()
+        await caller.says("No, I'll keep it.")
+        await caller.send("hang_up")
+        await caller.until("proposal", proposal__status="declined")
+        await caller.until("ended")
+
+
 class SlowToPickUp(Simulator):
     def __init__(self, picks_up, *rest, **options):
         super().__init__(*rest, **options)
         self._picks_up = picks_up
 
-    async def connect(self, call_id, call_ref):
+    async def connect(self, call_ref):
         await self._picks_up.wait()
-        return await super().connect(call_id, call_ref)
+        return await super().connect(call_ref)
 
 
 async def test_a_caller_does_not_have_to_wait_for_the_assistant_to_pick_up():
@@ -197,6 +212,22 @@ async def test_we_hang_up_after_a_goodbye_unless_the_caller_goes_on(waits_after_
         assert "Goodbye" in await caller.says("No, that's all")
         await caller.until("ended", seconds=2)
         assert await ended_because(center, call["id"]) == "finished"
+
+
+async def test_a_caller_who_answers_the_goodbye_gets_to_hang_up_and_not_an_associate(waits_after_goodbye, monkeypatch):
+    async def confused(self, said):
+        return (await self._tool("request_handoff", reason="technical_problem", summary="Used the wrong tool."))["say"]
+    async with running(patience=Patience(wrapped_up=0.5)) as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.says("What's your return policy?")
+        assert "Goodbye" in await caller.says("No, that's all")
+        monkeypatch.setattr(Dialogue, "hear", confused)
+        assert await caller.says("Thanks, bye") == "Goodbye."
+        await caller.until("ended", seconds=2)
+        assert await ended_because(center, call["id"]) == "finished"
+        assert await center.ask(KIM, "GET", "/api/desk/queue") == []
 
 
 @pytest.mark.parametrize("saved", [True, False])
@@ -514,7 +545,7 @@ async def test_callers_hear_a_limit_as_the_supervisor_typed_it():
 class Unreachable:
     name = "unreachable"
 
-    async def connect(self, call_id, call_ref):
+    async def connect(self, call_ref):
         raise LinkError("The voice agent refused the session: HTTP 404.")
 
     async def close(self):
@@ -526,7 +557,7 @@ class Mute:
 
     name = "mute"
 
-    async def connect(self, call_id: str, reference: str) -> Mute:
+    async def connect(self, reference: str) -> Mute:
         return self
 
     async def send(self, event: dict) -> None:
@@ -555,8 +586,8 @@ async def test_a_caller_reaches_a_person_when_the_voice_agent_says_nothing(monke
 class GoesAway(Simulator):
     """The connection to the voice agent breaks when the test says so."""
 
-    async def connect(self, call_id: str, reference: str):
-        self.link = await super().connect(call_id, reference)
+    async def connect(self, reference: str):
+        self.link = await super().connect(reference)
         return self.link
 
 
@@ -607,9 +638,9 @@ async def test_a_person_is_asked_for_until_storage_answers():
     store = Shaky()
 
     class Breaks(Unreachable):
-        async def connect(self, call_id, call_ref):
+        async def connect(self, call_ref):
             out_for(store, 0.15)
-            return await super().connect(call_id, call_ref)
+            return await super().connect(call_ref)
 
     async with running(store=store, backend=lambda *_: Breaks(), patience=Patience(again=0.1)) as center:
         caller = await center.call()

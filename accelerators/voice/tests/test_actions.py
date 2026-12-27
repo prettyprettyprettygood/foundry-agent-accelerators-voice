@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from core.errors import DeskError, Refusal
+from core.store import StoreError
 
 
 def cancel(caller, record="48215"):
@@ -44,6 +45,45 @@ def test_no_means_no(center):
     assert caller.agrees_to(proposal, "No, leave it.")["status"] == "declined"
     caller.says("Yes.")
     assert caller.tool("confirm_action", proposal_id="P1")["code"] == "proposal_declined"
+
+
+def hang_up(caller):
+    caller.center.engine.end_call(caller.id, "caller hung up")
+
+
+@pytest.mark.parametrize("leave, last", [
+    (lambda caller: caller.tool("wrap_up", outcome="resolved", summary="They keep it."), "wrapped_up"),
+    (hang_up, "call_ended")], ids=["goodbye", "hangs up"])
+def test_a_no_goes_on_record_without_the_assistant(center, leave, last):
+    """It reports a yes. After a no there's nothing to confirm, so it just goes on."""
+    caller = center.verified_call()
+    caller.hears(cancel(caller)["read_back"])
+    caller.says("No, I'll keep it.")
+    caller.hears("No problem. Is there anything else?")
+    caller.says("No, that's all. Bye.")
+    leave(caller)
+    request = caller.proposal()
+    assert (request["status"], request["evidence"]["caller_said"]) == ("declined", "No, I'll keep it.")
+    assert caller.audit()[-2:] == ["action_declined", last]
+
+
+def test_a_request_without_an_answer_stays_open(center):
+    caller = center.verified_call()
+    caller.hears(cancel(caller)["read_back"])
+    hang_up(caller)
+    assert caller.proposal()["status"] == "awaiting_confirmation" and "action_declined" not in caller.audit()
+
+
+def test_a_call_ends_even_if_the_no_cannot_be_saved(center, monkeypatch):
+    caller = center.verified_call()
+    caller.hears(cancel(caller)["read_back"])
+    caller.says("No, I'll keep it.")
+
+    def away(*_):
+        raise StoreError("Table Storage: ServiceRequestError")
+    monkeypatch.setattr(center.engine.actions, "decline", away)
+    hang_up(caller)
+    assert caller.doc["status"] == "ended"
 
 
 def test_a_no_at_the_same_moment_does_not_hide_a_change(center, monkeypatch):

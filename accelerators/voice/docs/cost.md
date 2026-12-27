@@ -3,14 +3,15 @@
 You pay for two things: a small set of resources that run all the time, and speech by the minute.
 
 - About **$37 a month** when nobody calls.
-- About **$0.13 for a three-minute call** with the default model, and about half of that with `gpt-realtime-2.1-mini`.
+- About **$0.07 for each minute of a call** with the default model, and about half of that with `gpt-realtime-2.1-mini`.
 
-A month with 1,000 such calls and associates at their desks during working hours comes to about $180. A day of trying it
-out, with ten calls, costs about $3.
+A month with 1,000 calls of three minutes and associates at their desks during working hours comes to about $270. A day
+of trying it out, with ten such calls, costs about $4.
 
-These are estimates from Azure's public list prices for East US 2 in US dollars, on December 24, 2026. Nobody has
-compared them with a bill yet. They leave out taxes, discounts, free amounts, your phone provider and plans that cover
-the whole subscription, such as Microsoft Defender for Cloud. For your own numbers, use the [Azure pricing
+The first number is an estimate. The second one comes from [test calls](#what-a-call-costs) in Azure. Both use the
+public list prices for East US 2 in US dollars, from December 2026, and nobody has compared them with a bill yet. They
+leave out taxes, discounts, free amounts, your phone provider and plans that cover the whole subscription, such as
+Microsoft Defender for Cloud. For your own numbers, use the [Azure pricing
 calculator](https://azure.microsoft.com/pricing/calculator/) and [measure real calls](#measure-your-own-calls).
 
 ## What runs all the time
@@ -36,47 +37,51 @@ Voice agents are billed at the [Voice Live prices](https://azure.microsoft.com/p
 second of speech is [about 10 tokens](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live#pricing)
 when the assistant listens and about 20 when it talks.
 
-This is a call of three minutes in which the caller talks for 60 seconds and the assistant for 75. The rest is silence.
-The assistant uses eight tools, so the model writes 16 times: eight answers and eight tool calls.
+This is the average of the 17 test calls of the retail scenario, spoken by synthetic voices on December 27, 2026. Such a
+call took 63 seconds. The assistant talked for 40 of them, and the model wrote ten times: answers and tool calls.
 
 | What | Tokens | Price per million | Cost |
 |---|---|---|---|
-| The assistant's voice | 1,500 | $31 | $0.047 |
-| The model listens to the caller | 600 | $32 | $0.019 |
-| The caller's words are transcribed | 600 | $17 | $0.010 |
-| The model writes answers and tool calls | 570 | $24 | $0.014 |
-| The model reads something for the first time: 2,600 tokens of instructions and tools, and all results and answers | 4,050 | $4 | $0.016 |
-| The model reads everything again, 15 times, from its cache | 54,000 | $0.40 | $0.022 |
-| **Total** | | | **$0.13** |
+| The assistant's voice | 800 | $31 | $0.025 |
+| The model listens to the caller | 320 | $32 | $0.010 |
+| The caller's words are transcribed | 320 | $17 | $0.005 |
+| The model writes answers and tool calls | 430 | $24 | $0.010 |
+| The model reads something for the first time: instructions, tools, results and answers | 3,900 | $4 | $0.016 |
+| The model reads everything again before each answer, from its cache | 28,500 | $0.40 | $0.011 |
+| **Total** | | | **$0.078** |
 
-With `gpt-realtime-2.1-mini`, the same call costs about $0.07. Microsoft's price examples don't say whether the
-transcription costs extra, so this counts it. Long calls cost more per minute than short ones, because the model reads
-the whole conversation again before each answer.
+That's $0.074 a minute. With `gpt-realtime-2.1-mini`, the same call would cost about $0.04. Longer calls may cost more
+per minute, because the model has more to read again before each answer. We haven't measured any.
+
+Foundry's own estimate for these calls, which the [admin page](operations.md#the-admin-page) shows, is lower: $0.069. It
+leaves out the transcription, because Microsoft doesn't say whether that costs extra. And it counts what the model
+writes at $16 per million tokens, although the [price list](https://azure.microsoft.com/pricing/details/speech/) says
+$24 for this model.
 
 **Phone calls** also cost what Twilio or your phone company charges. With Teams Phone, Azure Communication Services
 [charges by the
 minute](https://learn.microsoft.com/azure/communication-services/concepts/interop/tpe/teams-phone-extensibility-connectivity-cost)
 as well. The assistant's part is the same.
 
-**Evaluations** with `--live` are real calls, only short ones. By the same calculation, the 17 or 18 calls of a scenario
-cost about $0.75, and the 5 of its smoke tier about $0.25. Offline evaluations cost nothing.
+**Evaluations** with `--live` are real calls. The 17 of the retail scenario cost about $1.10, and the 5 of its smoke
+tier about $0.30. Offline evaluations cost nothing.
 
 ### What scores cost
 
 If you [have a model score your calls](evaluation.md#score-real-calls), it reads each one twice, once for each score.
 Microsoft only [charges for the model's
-tokens](https://azure.microsoft.com/pricing/details/foundryobservability/), and that's about **$0.01 a call**:
+tokens](https://azure.microsoft.com/pricing/details/foundryobservability/), and that's about **half a cent a call**:
 
 | What | Tokens | Price per million | Cost |
 |---|---|---|---|
-| The model reads its instructions and the conversation, twice | 7,800 | $0.75 | $0.006 |
-| It writes two scores, each with a reason | 540 | $4.50 | $0.002 |
-| **Total** | | | **$0.008** |
+| The model reads its instructions and the conversation, twice | 5,070 | $0.75 | $0.0038 |
+| It writes two scores, each with a reason | 250 | $4.50 | $0.0011 |
+| **Total** | | | **$0.0049** |
 
-The prices are for `gpt-5.4-mini` in East US 2, on December 27, 2026. The tokens are averages from other voice agents
-that were scored with `task_completion` and `customer_satisfaction`. Nobody has measured our own evaluator yet, and long
-calls cost more. Foundry scores up to 100 calls an hour. For calls like these, that's $0.80 an hour, or $600 a month if
-the phones never stop.
+The prices are for `gpt-5.4-mini` in East US 2, on December 27, 2026. The tokens are the average of 17 test calls of
+about a minute, and longer calls cost more. A call that Foundry skips, because the caller typed for example, costs
+nothing. Foundry scores up to 100 calls an hour. For calls like these, that's $0.50 an hour, or $360 a month if the
+phones never stop.
 
 ## Measure your own calls
 
@@ -118,7 +123,7 @@ Nothing in Azure stops a voice agent when it gets expensive, so set the limits t
 
 - `MAX_LIVE_CALLS` (20) is how many callers can be on the web page at once, and `MAX_AI_MINUTES` (20) how long each can
   talk to the assistant. One caller can have two calls. **Someone who keeps all 20 lines busy for a whole day can cost
-  you more than $1,000**, so think about both numbers before you set `CALLER_ACCESS=public`.
+  you $2,000**, so think about both numbers before you set `CALLER_ACCESS=public`.
 - Phone calls go straight to Foundry, and neither limit applies. Set one with your phone provider.
 - A supervisor can turn off "Ava answers calls". New web calls then go to people without using the model. On the phone
   the assistant still answers, but only to hand the call over.

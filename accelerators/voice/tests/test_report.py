@@ -105,6 +105,36 @@ def test_a_call_that_is_going_on_is_not_a_failure(center):
     assert rows(center)[0]["result"] == "left"
 
 
+def test_a_trace_without_an_end_belongs_to_a_call_that_goes_on_or_foundry_lost_it(center):
+    """Foundry writes each answer when it's over, and the end of the call last."""
+    caller = center.browser_call()
+    center.engine.calls.edit(caller.id, lambda call: call.update(conversation_id="conv_1"))
+    started = center.engine.calls.now()
+    talk = trace(started, 50, closed=False, conversation="conv_1", cost=.06, turns=4)
+    portal = trace(started, 50, closed=False)  # somebody tries the agent there, so nothing else knows about it
+    report = Report(center.engine, Traced([talk, portal]), None)
+
+    def found() -> tuple:
+        listed = report.calls(7, False)["calls"]
+        numbers = report.numbers(7, False, fresh=True)
+        return {row["trace"]: (row["live"], row["seconds"]) for row in listed}, numbers["cost"]["of"]
+
+    center.clock.tick(minutes=5)
+    assert found() == ({talk.id: (True, 300), portal.id: (True, 300)}, 0), "their cost isn't final"
+    center.engine.calls.close(caller.id, "caller hung up")
+    center.clock.tick(minutes=2)
+    report = Report(center.engine, Traced([talk, portal]), None)
+    assert found() == ({talk.id: (False, 300), portal.id: (False, 50)}, 1)
+
+
+def test_what_foundrys_trace_leaves_out_is_in_the_record(center):
+    """An answer that the caller interrupts may never get into the trace."""
+    caller, metrics = center.browser_call(), {"turns": 6, "interruptions": 2, "first_audio_ms": [700]}
+    center.engine.calls.edit(caller.id, lambda call: call.update(conversation_id="conv_1", metrics=metrics))
+    found, = rows(center, trace(conversation="conv_1", turns=5, first_audio_ms=(900,)))
+    assert (found["turns"], found["interruptions"], found["first_audio_ms"]) == (6, 2, 900)
+
+
 def test_the_newest_score_counts_wherever_it_is_attached(center):
     first, second, third = trace(conversation="conv_1"), trace(), trace()
     scores = [Score(first.id, "", SENTIMENT, 1, False, "2026-06-15T13:00:00.000+00:00"),

@@ -52,7 +52,7 @@ class Patience:
 
     quiet: float = 30.0       # until the assistant asks if the caller is still there, and again until it hangs up
     keypad: float = 90.0      # the same, while the caller looks for their code, or types instead of talking
-    wrapped_up: float = 4.0   # after the goodbye, until we hang up. gpt-realtime-2.1 rarely does it by itself
+    wrapped_up: float = 4.0   # after the goodbye, until we hang up, unless the assistant does it first
     person: float = 600.0     # in the queue
     associate: float = 15.0   # with a claimed ticket, but no associate's page on the line
     assistant: float = 1200.0
@@ -136,6 +136,8 @@ class CallRelay:
             await self._quietly(self._request_person, "technical_problem", "The call broke on our side.", "system", 1)
         try:
             await self._in_thread(self._engine.end_call, self.id, reason, metrics=self.metrics.as_dict())
+            for proposal in await self._in_thread(self._engine.actions.all, self.id):
+                self._proposal(self._engine.actions.public(proposal))  # what became of it at the very end
             ended = await self._in_thread(self._engine.calls.get, self.id)
             if (ended["handoff"] or {}).get("status") == CALLBACK:
                 call_back = bool(await self._in_thread(self._engine.can_call_back, ended))
@@ -158,7 +160,7 @@ class CallRelay:
         """The assistant's part. It ends with a goodbye, because a person takes over, or because it broke."""
         link = conversation = None
         try:
-            link = await self._services.backend.connect(self.id, self._reference)
+            link = await self._services.backend.connect(self._reference)
             if self.stage == ASSOCIATE:
                 return
             conversation = self._conversation = Conversation(
@@ -368,7 +370,7 @@ class CallRelay:
                     self._handoff(event["ticket"], event["status"], event["associate"])
                 case "refresh" | "look_again":
                     await self._catch_up()
-                case "activity" if event["event"] == "wrapped_up":
+                case "activity" if "wrapped_up" in (event["event"], event["detail"].get("code")):  # or it was already
                     self._wrapped_up_at = self.metrics.turns
                 case "activity" if event["event"] == "records_read":  # their numbers aren't a secret on this call
                     self.captions.references.update(map(digits, event["detail"]["records"]))

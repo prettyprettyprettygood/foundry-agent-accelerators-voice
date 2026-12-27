@@ -14,7 +14,7 @@ from .errors import Refusal
 from .pack import Pack
 from .records import Records
 from .speech import digits, spell
-from .store import Store, update
+from .store import ConflictError, Store, tries, update
 
 CALL_ATTEMPTS = 3
 ACCOUNT_ATTEMPTS = 5
@@ -70,7 +70,7 @@ class Identity:
     def _already(self, call: dict, account: str) -> dict:
         if self._pack.account_number(call["account"]) != account:
             raise _other_account()
-        return {"status": "verified", "next": "Continue with the caller's request."}
+        return {"status": "verified", "next": "Go on with what they called about right away. They're waiting for it."}
 
     def _open_keypad(self, call: dict, account: str, code: str | None) -> dict:
         def ask(c: dict) -> None:
@@ -83,8 +83,10 @@ class Identity:
             return self._already(call, account)
         self._calls.log(call["id"], "ai", "code_requested")
         self._calls.publish({"type": "keypad", "call_id": call["id"], "open": True, "account": account})
+        # The model that scores calls reads this too. "A system message brings the result" looked like an attack to its
+        # content filter, so no call with a code got a sentiment.
         return {"status": "waiting_for_keypad", "say": "Please enter your six-digit code on your screen.",
-                "next": "Say that, then stop. Never ask for the code out loud. A system message brings the result."}
+                "next": "Say that, then wait. Never ask for the code out loud. The result comes by itself."}
 
     def submit(self, call_id: str, code: str) -> dict:
         """The on-screen keypad posts here directly, so the code never reaches the model or a transcript."""
@@ -120,8 +122,13 @@ class Identity:
                 guard["locked_until"] = self._calls.later(LOCKOUT) if guard["failed"] >= ACCOUNT_ATTEMPTS else None
 
         self._calls.edit(call["id"], on_call)
-        self._store.insert("attempts", account, {"failed": 0, "locked_until": None})
-        return update(self._store, "attempts", account, on_account)["open"]
+        for _ in tries():
+            self._store.insert("attempts", account, {"failed": 0, "locked_until": None})
+            try:
+                return update(self._store, "attempts", account, on_account)["open"]
+            except KeyError:  # the right code on another call has just cleared the count
+                continue
+        raise ConflictError("attempts stayed contended")
 
     def _check(self, call: dict, account_number: str, code: str, method: str) -> dict:
         open_account = self._reserve_attempt(call, account_number)
@@ -131,8 +138,9 @@ class Identity:
             self._store.delete("attempts", account_number)
             self._calls.log(call["id"], "caller", "verified", method=method, account=account["id"])
             first_name = account["name"].split()[0]
+            # With only "Continue with the caller's request", one call in nine went silent here.
             return {"status": "verified", "name": first_name, "say": f"Thank you, {first_name}. You're verified.",
-                    "next": "Continue with the caller's request."}
+                    "next": "Say that, then go on with what they called about right away. They're waiting for it."}
         left = CALL_ATTEMPTS - self._calls.get(call["id"])["verification"]["attempts"]
         self._calls.log(call["id"], "caller", "verification_failed", method=method, attempts_left=left,
                         locked=not open_account)
@@ -140,9 +148,11 @@ class Identity:
             self._calls.edit(call["id"], lambda c: c["verification"].update(status="failed", candidate=None))
             self._calls.publish({"type": "keypad", "call_id": call["id"], "open": False})
             return {"attempts_left": 0, **_failed().result(), "status": "not_verified"}
+        # Without the number of tries, one assistant in five took a second wrong code for a fault and fetched a person.
         return {"status": "not_verified", "attempts_left": left,
                 "say": "Those details didn't match. Please check the number and the code, then try again.",
-                "next": "Confirm the account number with the caller, then call verify_caller again."}
+                "next": "Confirm the account number with the caller, then call verify_caller again. "
+                        f"They have {left} more {'try' if left == 1 else 'tries'}."}
 
     def forgive(self, before: str | None = None) -> int:
         """Forget failed attempts: all of them, or those from before a moment."""

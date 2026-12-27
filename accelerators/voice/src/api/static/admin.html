@@ -72,16 +72,16 @@
           <dd>A model reads what the caller said to the assistant and gives it 1 to 5. 4 and 5 are positive, 1 and 2 are negative. It goes by the
             words and never hears the voice. It can be wrong, so look at the call before you act on it.</dd>
           <dt>Time to answer</dt>
-          <dd>From the moment the assistant notices that the caller has finished to the first sound of the answer, with everything it looks up
-            in between. The short silence that it waits for first isn't counted.</dd>
+          <dd>From the moment the assistant notices that the caller has finished to the first sound that they hear. That can be a short "Let me
+            check." before the answer itself. The silence that the assistant waits for first isn't counted.</dd>
           <dt>Cost</dt>
           <dd>Foundry's own estimate for what the voice agent used. The phone line and the hosting of this app aren't in it.</dd>
           <dt>Errors</dt>
-          <dd>The call itself or one of its tools failed.</dd>
+          <dd>The call itself or one of its tools failed. A tool that worked on the next try doesn't count.</dd>
         </dl>
         <h2>Where they come from</h2>
         <p>Foundry writes a trace for every conversation with the voice agent, by phone and in the browser. This page reads the traces from
-          Application Insights and stores nothing. They get there a few minutes after a call.</p>
+          Application Insights and stores nothing. They usually get there within a minute.</p>
         <p>What associates did with a call comes from this app's own call records.</p>
         <p>A call without a record has only a trace: the caller hung up before the assistant used a tool, or somebody tried the agent in the
           Foundry portal.</p>

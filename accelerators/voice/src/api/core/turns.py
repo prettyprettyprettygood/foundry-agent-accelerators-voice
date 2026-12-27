@@ -7,6 +7,10 @@ them or fail, so `Floor` waits for the right moment.
 A voice agent can also stay connected and say nothing, for example when its model is overloaded. So `Floor` knows by
 when an answer must have begun. If none has, or if it comes to nothing, we ask once more. If that doesn't help either,
 there's a `problem`, and a person takes over.
+
+It can also stop too early. After the right code it sometimes says "You're verified" and nothing else, while the caller
+waits for the rest. So `needs_more` says that there's something left to do. If it then stops without using a tool or
+asking something, we ask it to go on, once.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from collections.abc import Callable
 
 AFTER_SPEECH = 1.0    # time for the service to start answering what the caller just said
 AFTER_TOOL = 2.0      # or to go on after a tool finished
+AFTER_WORDS = 0.5     # or after it only announced something. It does that within 0.1 seconds, or not at all
 RETRY = 1.0
 NO_REPLY = 5.0        # an answer that hasn't begun by then isn't coming
 GREETING = 15.0       # the first one can take longer
@@ -35,6 +40,7 @@ class Floor:
         self._again = False                   # the last one came to nothing
         self._missed = 0                      # how many in a row did
         self._ours = self._something = False  # the answer under way: did we ask for it, and is there anything in it?
+        self._more = self._halfway = False    # there's something left to do, and it stopped before that
         self._tools: dict[str, float] = {}
         self._hold_until = self._alive_at = 0.0
         self._talking_since: float | None = None
@@ -60,7 +66,7 @@ class Floor:
     @property
     def taken(self) -> bool:
         """The assistant is answering, or about to. When False, it's the caller's turn."""
-        return (self.busy or bool(self._unseen) or self._again or self._due is not None
+        return (self.busy or bool(self._unseen) or self._again or self._halfway or self._due is not None
                 or self._clock() < self._hold_until)
 
     @property
@@ -82,8 +88,10 @@ class Floor:
             return False
         if self._due is not None and now >= self._due:
             self._came_to_nothing()
-        if not (self._unseen or self._again) or self._asking or now < self._hold_until or self.problem:
+        if not (self._unseen or self._again or self._halfway) or self._asking or now < self._hold_until or self.problem:
             return False
+        if self._halfway:
+            self._more = self._halfway = False
         self._asked, self._unseen, self._asking, self._again = tuple(self._unseen), {}, True, False
         self._due = min(self._due or math.inf, now + NO_REPLY)
         return True
@@ -96,6 +104,10 @@ class Floor:
 
     def added(self, item_id: str) -> None:
         self._unseen[item_id] = False
+
+    def needs_more(self) -> None:
+        """What we're about to add isn't the end of it: the caller waits for something else."""
+        self._more = True
 
     def confirmed(self, item_id: str) -> None:
         if item_id in self._unseen:
@@ -122,15 +134,16 @@ class Floor:
         if not self._asking:  # it answers by itself, having read everything it confirmed
             self._unseen = {item: confirmed for item, confirmed in self._unseen.items() if not confirmed}
         self._ours, self._something = self._asking, False
-        self._asking, self._again, self._due, self.responding = False, False, None, True
+        self._asking, self._again, self._halfway, self._due, self.responding = False, False, False, None, True
         self.goes_on()
 
     def starts_to_speak(self) -> None:
         """The assistant went on by itself, so there's nothing left to wait for."""
         self._something, self._due, self._hold_until = True, None, 0.0
 
-    def response_ended(self, status: str = "completed") -> None:
-        """An answer without words is right after a noise. After a question it isn't, and we only ask with one."""
+    def response_ended(self, status: str = "completed", asks: bool = False) -> None:
+        """An answer without words is right after a noise. After a question it isn't, and we only ask with one.
+        `asks`: it asked the caller something."""
         self.responding = False
         if self._due is not None:  # a tool has finished meanwhile, and the answer to that begins now
             self._due = max(self._due, self._clock() + NO_REPLY)
@@ -140,10 +153,13 @@ class Floor:
             self._hold(RETRY)
         elif status != "cancelled":
             self._missed = 0
+            if self._more and not self._unseen:  # it knows that there's something left to do
+                self._more = self._halfway = not asks
+                self._hold(AFTER_WORDS)
 
     def tool_requested(self) -> None:
         """It runs any moment now, sometimes only after the response has ended."""
-        self._something, self._due = True, self._clock() + STUCK_TOOL
+        self._something, self._more, self._due = True, False, self._clock() + STUCK_TOOL
         self._hold(AFTER_TOOL)
 
     def tool_started(self, item_id: str) -> None:
