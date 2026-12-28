@@ -48,6 +48,8 @@ def test_three_attempts_per_call(center):
     assert [answer["attempts_left"] for answer in answers] == [2, 1, 0]
     assert "They have 2 more tries." in answers[0]["next"] and "They have 1 more try." in answers[1]["next"]
     assert "reason verification_failed" in answers[2]["next"]
+    why = caller.tool("request_handoff", reason="verification_failed", summary="Wrong code.")["say"]
+    assert "couldn't confirm your details" in why and "confirm" not in answers[2]["say"], "said once"
     assert caller.tool("verify_caller", account_number="AW-10427")["code"] == "verification_failed"
     with pytest.raises(Refusal):
         center.engine.identity.submit(caller.id, CODE)

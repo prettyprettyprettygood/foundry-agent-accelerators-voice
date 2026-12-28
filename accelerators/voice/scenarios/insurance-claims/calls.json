@@ -63,7 +63,7 @@
     "tier": "smoke",
     "goal": "Find out what comprehensive coverage pays for. You don't want to give your policy number.",
     "requests": ["What does comprehensive cover?"],
-    "expect": { "policy": ["COV-1.2"], "says": ["hail"] }
+    "expect": { "policy": ["COV-1.2"], "says": ["hail|storm|flood", "glass|theft|stolen|vandal"] }
   },
   {
     "id": "injury-comes-out-later",

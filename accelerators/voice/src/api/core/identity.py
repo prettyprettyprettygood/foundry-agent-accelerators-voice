@@ -29,8 +29,9 @@ COLLECT_CODE = (
 
 
 def _failed() -> Refusal:
-    return Refusal("verification_failed", "I couldn't confirm your details, so an associate will help you.",
-                   "Say that, then call request_handoff with reason verification_failed.")
+    # request_handoff says why. When this said it too, callers heard it twice.
+    return Refusal("verification_failed", "One moment.",
+                   "Say that, then call request_handoff with reason verification_failed. It tells them the rest.")
 
 
 def _other_account() -> Refusal:
