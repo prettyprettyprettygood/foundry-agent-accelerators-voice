@@ -27,7 +27,7 @@ CALL = {"id": TRACE, "started_at": "2026-06-15T12:00:00.1234567Z", "seconds": 61
         "outcome": "resolved", "handoff": "", "failed": False, "error": "", "ended": "completed", "version": "4",
         "conversation": "conv_1", "cost": 0.042, "tokens": 5120}
 SCORE = {"at": "2026-06-15T13:05:00Z", "trace": "", "conversation": "conv_1", "name": "caller_sentiment",
-         "evaluator": None, "value": 0.75, "label": "pass", "low": 0.0, "high": 1.0,
+         "evaluator": None, "value": 0.75, "label": "pass", "low": 0.0, "high": 1.0, "person": False,
          "why": "Gave 4111 1111 1111 1111, and was pleased."}
 
 
@@ -78,12 +78,15 @@ def test_the_scores_of_our_evaluator_and_of_foundrys_own(insights):
     insights.rows["gen_ai.evaluation.result"] = [
         SCORE,
         SCORE | {"name": "Resolved?", "evaluator": "task_completion", "value": 0.0, "label": "fail", "why": None},
-        SCORE | {"name": "customer_satisfaction", "value": 4.0, "low": 1.0, "high": 5.0, "label": None}]
-    ours, completed, foundrys = reader().scores(SINCE)
+        SCORE | {"name": "customer_satisfaction", "value": 4.0, "low": 1.0, "high": 5.0, "label": None},
+        SCORE | {"name": "task_completion", "value": 1.0, "low": None, "high": None, "person": True}]
+    ours, completed, foundrys, somebodys = reader().scores(SINCE)
     assert (ours.measure, ours.value, ours.passed) == ("caller_sentiment", 4.0, True)
     assert "4111" not in ours.why and "was pleased" in ours.why, "an explanation can repeat what a caller said"
     assert (completed.measure, completed.value, completed.passed) == ("task_completion", 0.0, False)
     assert (foundrys.measure, foundrys.value, foundrys.passed) == ("caller_sentiment", 4.0, None)
+    assert (somebodys.measure, somebodys.passed) == ("task_completion", True)
+    assert [score.person for score in (ours, completed, foundrys, somebodys)] == [False, False, False, True]
 
 
 @pytest.mark.parametrize(("name", "value", "rating"), [

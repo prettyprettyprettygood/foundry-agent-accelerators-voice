@@ -53,6 +53,27 @@ _WHILE = re.compile(r"\b(a|one|half a) (second|sec|moment|minute)\b", re.I)
 _ASKED = re.compile(r"[^.,;!?]*\?")
 _LIGHT = frozenset("arrange book create file get make open place put request reserve schedule set start take".split())
 _ENDINGS = frozenset("s es d ed ing led ling lation ation ion tion ment".split())
+_GOODBYE = re.compile(
+    r"\b((good ?)?bye([- ]?bye)*|good ?(night|day)|cheers|ta([- ]?(ra|ta))?|take care( of yourself)?|so long|"
+    r"god bless( you)?|likewise|(the )?same to you|(see|talk to|speak to|catch) (you|ya)( (soon|later|around|then))?|"
+    r"talk (soon|later)|merry christmas|happy (holidays|new year|easter)|"
+    r"((many )?thanks|thank (you|ya))( kindly| (so|very) much| a (lot|bunch|million)| heaps| again)*"
+    r"( for (((all|everything)( of)? )?(your|the|that|this)( (great|quick|kind))?"
+    r"( (help|time|call|info(rmation)?|assistance|patience|support|service))?|everything|helping( me)?( out)?))?|"
+    r"(i )?((really|do|truly) )*appreciate (it|that|(all )?(your|the) (help|time))|much (appreciated|obliged)|"
+    r"(i (think|guess|believe) )?that('?s| is| was| will be|'?ll be|'?ll do) ?(all|it|everything|me)?"
+    r"( (that )?(i|we)('ve| have)? (need|want|got|ha(ve|d))(ed)?)?( to (ask|know))?( (for|from) (me|now|today))?|"
+    r"((there('?s| is)|i have) )?nothing (else|more)|(i('m| am)|we('re| are)) off|(i('ve| have) )?(gotta|got to) go|"
+    r"i('ll| will) (leave it (there|at that)|let you go)|no (worries|problem)|(i )?will do|"
+    r"((i|you|that|we)('m|'re|'s| am| are| is) )?(all )?(good|set|done|sorted|finished)( (here|for now))?|"
+    r"you('ve| have)?( been| were)? (very |so |really |super |most |a (great|big|huge|real) )*(help|helpful|kind)|"
+    r"(you )?(have|enjoy) (yourself )?(a |the |your )?((very|really) )?"
+    r"(good|great|nice|lovely|wonderful|fantastic|blessed|rest of)?"
+    r"( (rest of )?(your |the )?(one|day|evening|night|weekend|week|afternoon|morning|holidays?))?)\b", re.I)
+_NOTHING_NEW = frozenset(
+    "a ah alright all and awesome brilliant cool excellent fantastic fine for good grand great hey hm hmm lovely lot "
+    "ma'am mate mm much nice no nope now oh ok okay perfect really right righto sir so sounds stuff super sure sweet "
+    "that's then today too uh um very well wonderful yeah yep yes you".split())
 
 
 def classify(text: str, about: str = "") -> str:
@@ -69,6 +90,14 @@ def classify(text: str, about: str = "") -> str:
         return MORE
     hesitates = agreed or not text or _HEDGE.search(text) or any(word not in _PADDING for word in rest)
     return UNCLEAR if hesitates else POLITE
+
+
+def says_goodbye(text: str) -> bool:
+    """ "Okay, thanks, bye", and nothing that anybody would have to answer. A mere yes or no may well be an answer."""
+    text = text.replace("\u2019", "'").strip()
+    rest = re.findall(r"[^\W\d_]+(?:'[a-z]+)?|\d+", _GOODBYE.sub(" ", text).lower())
+    answers = re.fullmatch(r"\W*(yes|yeah|yep|no|nope)\W*", text, re.I)
+    return bool(text) and "?" not in text and not answers and all(word in _NOTHING_NEW for word in rest)
 
 
 def _asks_for_it(text: str, about: str) -> bool:

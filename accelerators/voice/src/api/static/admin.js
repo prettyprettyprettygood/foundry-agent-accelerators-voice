@@ -102,7 +102,7 @@ function figures({ calls, resolution, alone, completed, sentiment, first_audio_m
     [`Resolved by ${assistant} alone`, percent(alone.yes, alone.of), [alone.of && `${alone.yes} calls that needed no person`]],
     ["Task completed", percent(completed.yes, completed.of), [completed.of ? `${completed.yes} of ${completed.of} scored calls` : unscored]],
     ["Positive sentiment", percent(sentiment.positive, scored), [scored ? `${sentiment.negative} of ${scored} scored calls were negative` : unscored]],
-    ["Time to answer", sound ? seconds(sound.p50) : "–", [sound ? `95% within ${seconds(sound.p95)}` : "Measured on calls with sound"]],
+    ["Reply time", sound ? seconds(sound.p50) : "–", [sound ? `95% within ${seconds(sound.p95)}` : "Measured on calls with sound"]],
     ["Cost of a call", cost.of ? dollars(cost.total / cost.of) : "–", [cost.of ? `${dollars(cost.total)} for ${counted(cost.of, "call")}`
       : without("calls") || "No call has a cost yet"]],
     ["Calls with errors", without("calls") ? "–" : failed, [without("calls") || calls.total > 0 && `${percent(failed, calls.total)} of all calls`]],
@@ -228,7 +228,7 @@ function renderCall() {
     details?.summary && h("p", {}, readable(details.summary)),
     known({
       Started: when(call.started_at), Lasted: !call.live && clock(call.seconds), "Handed over": call.reason && setup.reasons[call.reason],
-      Note: details?.handoff?.note, "Time to answer": call.first_audio_ms !== null && `${seconds(call.first_audio_ms)} on a typical turn`,
+      Note: details?.handoff?.note, "Reply time": call.first_audio_ms !== null && `${seconds(call.first_audio_ms)} on a typical turn`,
       Interrupted: call.interruptions > 0 && `${counted(call.interruptions, "time")} in ${counted(call.turns, "turn")}`,
       Cost: call.cost !== null && `${dollars(call.cost)}${call.live ? " so far" : ""}`, Tokens: trace?.tokens?.toLocaleString("en-US"),
       "Agent version": trace?.version, "Connection ended": trace?.ended && words(trace.ended), Error: trace?.error,
@@ -295,15 +295,18 @@ const JUDGED = {
   task_completion: ["Task completed", ({ passed }) => (passed === null ? ["No score", ""] : passed ? ["Yes", "ok"] : ["No", "bad"])],
 };
 
-/** The newest score of each kind is the one that counts. */
+/** The first score of each kind is the one that counts. */
 function scores({ scores: all, steps }) {
-  const newestFirst = [...all].sort((a, b) => b.at.localeCompare(a.at)), spoke = steps.some(({ kind }) => kind === "transcript");
+  const spoke = steps.some(({ kind }) => kind === "transcript");
   if (!all.length) return [h("h3", {}, "Scores"), h("p", { class: "empty" },
     `This call has no scores.${spoke ? "" : " Foundry only scores calls in which the caller spoke."}`)];
-  return [h("h3", {}, "Scores"), h("p", { class: "mute small" }, "A model read the conversation and gave these. It can be wrong."),
-    Object.entries(JUDGED).map(([measure, [label, judge]]) => {
-      const score = newestFirst.find((each) => each.measure === measure);
-      return score && h("article", { class: "item" }, h("div", { class: "top" }, h("b", {}, label), tag(judge(score))), score.why && h("p", {}, score.why));
+  const shown = Object.keys(JUDGED).map((measure) => all.find((each) => each.measure === measure)).filter(Boolean);
+  return [h("h3", {}, "Scores"),
+    !shown.every(({ person }) => person) && h("p", { class: "mute small" }, "A model read the conversation and gave these. It can be wrong."),
+    shown.map((score) => {
+      const [label, judge] = JUDGED[score.measure];
+      return h("article", { class: "item" }, h("div", { class: "top" }, h("b", {}, label), tag(judge(score))), score.why && h("p", {}, score.why),
+        score.person && h("p", { class: "mute small" }, "A person gave this one."));
     })];
 }
 

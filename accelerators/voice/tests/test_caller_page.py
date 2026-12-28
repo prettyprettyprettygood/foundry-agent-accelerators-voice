@@ -13,7 +13,19 @@ import re
 from functools import partial
 
 import pytest
-from browsing import LISTEN, SAMPLE, SLOW_CONNECTION, SLOW_MICROPHONE, TONE, accessible, say, someone, too_wide, until
+from browsing import (
+    LISTEN,
+    SAMPLE,
+    SLOW_CONNECTION,
+    SLOW_MICROPHONE,
+    TONE,
+    VOICE,
+    accessible,
+    say,
+    someone,
+    too_wide,
+    until,
+)
 from conftest import KIM, SAM
 from playwright.async_api import expect
 from running import eventually, running
@@ -205,6 +217,24 @@ async def test_nobody_seems_to_be_talking_after_the_assistant_is_gone(browser, t
         await expect(page.locator(".captions")).to_contain_text("Your order ships on (interrupted)")
 
 
+@pytest.mark.parametrize("talks", [True, False])
+async def test_callers_who_listen_also_hear_what_went_wrong(browser, tmp_path, talks):
+    """They may have the phone at their ear, and nobody is left on the line to tell them."""
+    async with (voice_service(tmp_path, TONE) as (service, backend), someone(browser, script=VOICE) as page):
+        async with running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center:
+            service.tools_at = center.base
+            await page.goto(center.base)
+            await page.get_by_role("button", name="Start call" if talks else "Type instead").click()
+            await expect(page.locator(".captions")).to_contain_text("virtual assistant")
+            await service.link.close()
+            await expect(page.locator(".captions")).to_contain_text("We lost our assistant. Please stay on the line")
+            await page.wait_for_timeout(200)
+        await expect(page.locator("#ended")).to_contain_text("The connection was lost.")
+        await page.wait_for_timeout(200)
+        lost = ["We lost our assistant. Please stay on the line while we get an associate.", "The connection was lost."]
+        assert await page.evaluate("said") == (lost if talks else [])
+
+
 async def test_a_dead_audio_device_does_not_stop_the_call(browser, tmp_path):
     stuck = "Object.defineProperty(AudioContext.prototype, 'currentTime', { get: () => 0.01 })"
     async with (voice_service(tmp_path, TONE) as (service, backend),
@@ -375,12 +405,8 @@ async def test_a_key_that_is_held_down_counts_once(browser, tmp_path):
 
 
 async def test_what_the_caller_cut_off_is_not_read_aloud(browser):
-    voice = """window.said = [];
-        window.SpeechSynthesisUtterance = function (text) { this.text = text; };
-        speechSynthesis.getVoices = () => [{ lang: "en-US", localService: true, default: true }];
-        speechSynthesis.speak = ({ text }) => said.push(text);"""
     async with (running(sign_in="none", backend=partial(Simulator, pace=0.03)) as center,
-                someone(browser, script=voice) as page):
+                someone(browser, script=VOICE) as page):
         await page.goto(center.base)
         await page.get_by_label("Read replies aloud").check()
         await page.get_by_role("button", name="Start call").click()

@@ -325,7 +325,7 @@ async def test_noise_leaves_no_line_and_is_not_a_turn():
         assert on.metrics.turns == 0 and on.captions.join(Screen()) == []
 
 
-async def test_first_sound_is_timed_from_the_end_of_the_callers_turn():
+async def test_first_sound_is_timed_from_the_end_of_what_a_caller_says():
     async with stage() as on:
         await on.speaks("r0", "a0", "Hello.", seconds=0.5)
         on.time.now += 2
@@ -333,6 +333,8 @@ async def test_first_sound_is_timed_from_the_end_of_the_callers_turn():
         on.time.now += 0.8
         await on.speaks("r1", "a1", "Let me look.", seconds=1)
         await on.speaks("r2", "a2", "It ships on Friday.", seconds=1)
+        on.conversation.read("And the other one?")
+        await on.speaks("r3", "a3", "On Monday.", seconds=1)
         assert on.metrics.first_audio_ms == [800]
 
 
@@ -430,6 +432,69 @@ async def test_nothing_is_asked_after_the_goodbye(quick):
         await on.passes(6)
         await asyncio.wait_for(on.running, 5)
         assert len(on.told("response.create")) == 1
+
+
+@pytest.mark.parametrize("typed", [True, False])
+async def test_a_caller_who_goes_on_after_the_goodbye_still_has_the_assistant(quick, typed):
+    async with stage() as on:
+        await on.speaks("r1", "a1", "Thanks for calling. Goodbye.", seconds=1)
+        await on.passes(10)
+        await goodbye(on, "r2")
+        await on.passes(1)
+        if typed:
+            on.conversation.read("Wait, the battery of my bike is smoking!")
+            await on.passes(0.1)
+            assert len(on.told("response.create")) == 1
+            await on.does("session.end_conversation.cancelled")
+        else:
+            await on.does("input_audio_buffer.speech_started", item_id="c1")
+            await on.does("session.end_conversation.cancelled")
+            await on.passes(7)  # it takes them longer to say it than we would have waited
+            await on.does("input_audio_buffer.speech_stopped", item_id="c1")
+        await on.speaks("r3", "a3", "Call your emergency number now.", seconds=1)
+        await on.passes(10)
+        assert not on.running.done()
+
+
+async def test_words_that_come_too_late_for_the_assistant_go_to_a_person(quick):
+    async with stage() as on:
+        await on.speaks("r1", "a1", "Goodbye.", seconds=2, done=False)
+        await goodbye(on)
+        on.agent.events.put_nowait(None)
+        await on.passes(1)
+        on.conversation.read("Wait, the battery of my bike is smoking!")
+        with pytest.raises(LinkError):
+            await on.passes(3)
+            await asyncio.wait_for(on.running, 5)
+
+
+async def test_a_goodbye_typed_while_the_assistant_hangs_up_does_not_stop_it(quick):
+    async with stage() as on:
+        await on.speaks("r1", "a1", "Thanks for calling. Goodbye.", seconds=1)
+        await on.passes(10)
+        await goodbye(on, "r2")
+        on.conversation.read("Thank you, bye!")
+        await on.passes(6)
+        await asyncio.wait_for(on.running, 5)
+        assert on.conversation.said_goodbye and not on.told("conversation.item.create")
+
+
+async def test_only_the_words_of_the_caller_stop_the_assistant_from_hanging_up(quick):
+    async with stage() as on:
+        await on.speaks("r1", "a1", "Thanks for calling. Goodbye.", seconds=1)
+        await on.passes(10)
+        await on.hears("c1", "Wait, one more thing. How much is express delivery?")
+        await goodbye(on, "r2")
+        on.conversation.stay_on()
+        await on.passes(0.3)
+        note, words = (item["item"] for item in on.told("conversation.item.create"))
+        assert "still open" in note["content"][0]["text"] and note["role"] == "system"
+        assert (words["role"], words["content"][0]["text"]) == (
+            "user", "Wait, one more thing. How much is express delivery?")
+        await on.does("session.end_conversation.cancelled")
+        await on.speaks("r3", "a3", "Express delivery is $15.", seconds=1)
+        await on.passes(10)
+        assert not on.running.done()
 
 
 ANSWER = {"id": "r1", "output": []}

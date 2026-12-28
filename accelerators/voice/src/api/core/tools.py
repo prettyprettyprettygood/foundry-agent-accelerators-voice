@@ -75,8 +75,8 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
         _tool("confirm_action", "Complete a proposed action. Use only after you said the read-back word for word and "
               "the caller clearly said yes.",
               {"proposal_id": {"type": "string", "description": "From propose_action."}}, ("proposal_id",)),
-        _tool("request_handoff", "Bring in a person. Use when the caller asks for one, is upset or in danger, can't be "
-              "verified, or needs something you can't do.",
+        _tool("request_handoff", "Bring in a person. Use when the caller asks for one, is upset (go by their words, "
+              "never by their voice) or in danger, can't be verified, or needs something you can't do.",
               {"reason": {"type": "string", "enum": reasons},
                "summary": {"type": "string", "description": "One or two sentences on what the caller needs."},
                "callback_number": {"type": "string", "description": "Phone calls only: a number the caller gave you, "

@@ -161,8 +161,8 @@ class Engine:
         if not call["handoff"] and self._last_step(call)["event"] == "wrapped_up":
             # When a caller answers the goodbye, the model sometimes asks for a person instead of hanging up.
             raise Refusal("wrapped_up", "One moment.",
-                          "Did they ask for a person? Then call request_handoff again, and they get one. If they only "
-                          "said goodbye, call end_conversation without a word.")
+                          "Do they want a person, or is someone in danger? Then call request_handoff again now, and "
+                          "they get one. If they only said goodbye, call end_conversation without a word.")
         ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai",
                                phone_number(callback_number or ""), transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")

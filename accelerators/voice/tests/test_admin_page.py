@@ -80,7 +80,8 @@ async def test_a_call_has_what_foundry_recorded_and_what_people_did(browser):
         found = trace(call["started_at"], conversation=call["conversation_id"], cost=.07, turns=2, version="3")
         traces.traces = [found]
         traces.judged = [Score(found.id, "", SENTIMENT, 2, False, why="Was <b>fed up</b>."),
-                         Score(found.id, "", COMPLETED, 0, False)]
+                         Score(found.id, "", COMPLETED, 1, True, at="2026-06-15T14:00:00.000+00:00"),
+                         Score(found.id, "", COMPLETED, 0, False, at="2026-06-15T13:00:00.000+00:00", person=True)]
         traces.spans = (Span("turn", "", 0, 2100, 900), Span("model", "gpt-realtime", 0, 2100, 410),
                         Span("turn", "", 9000, 700),
                         Span("tool", "lookup_records", 9300, 80, failed=True, error="timeout"))
@@ -101,6 +102,7 @@ async def test_a_call_has_what_foundry_recorded_and_what_people_did(browser):
         await expect(dialog.locator("#turns")).to_contain_text("Answered in 900 ms")
         await expect(dialog.locator(".turns li").last).to_have_text("lookup_recordsTimeout")
         await expect(dialog.locator("#judged")).to_contain_text("2 of 5Was <b>fed up</b>.")
+        await expect(dialog.locator("#judged")).to_contain_text("Task completedNoA person gave this one.")
         await expect(dialog.locator("#happened")).to_contain_text("Caller verified")
         await expect(dialog.locator("#happened")).to_contain_text("Finished: Completed")
         link = dialog.get_by_role("link", name="Open in Azure")

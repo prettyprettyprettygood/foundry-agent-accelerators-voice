@@ -145,6 +145,18 @@ def test_the_newest_score_counts_wherever_it_is_attached(center):
     assert found == {first.id: (5, "positive", True), second.id: (2, "negative", None), third.id: (None, None, None)}
 
 
+def test_a_person_overrules_the_model(center):
+    """Whoever rates a call in Foundry does it once. The model may read the same call again after that."""
+    call = trace(conversation="conv_1")
+    scores = [Score(call.id, "", COMPLETED, 0, False, "2026-06-15T13:00:00.000+00:00"),
+              Score(call.id, "", COMPLETED, 1, True, "2026-06-15T14:00:00.000+00:00", person=True),
+              Score("", "conv_1", COMPLETED, 0, False, "2026-06-15T15:00:00.000+00:00")]
+    found, = rows(center, call, scores=scores)
+    assert found["completed"] is True
+    listed = Report(center.engine, Traced([call], scores), None).trace(call.id)["scores"]
+    assert [score["at"][11:13] for score in listed] == ["14", "13"], "the one that counts comes first"
+
+
 def test_a_call_without_a_cost_is_not_a_free_call(center):
     traces = [trace(cost=.10, first_audio_ms=(900, 1100)), trace(cost=.20), trace(failed_tools=("lookup_records",))]
     found = Report(center.engine, Traced(traces), None).numbers(7, False)

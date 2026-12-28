@@ -39,6 +39,7 @@ from .speech import digits, long_numbers
 log = logging.getLogger("voice.relay")
 
 CONNECTING = "connecting"
+STAY = "Please stay on the line. An associate will be with you as soon as one is free."
 MAX_TYPED = 500
 FAREWELL_SECONDS = 25.0
 CLOSING_SECONDS = 3.0
@@ -55,6 +56,7 @@ class Patience:
     wrapped_up: float = 4.0   # after the goodbye, until we hang up, unless the assistant does it first
     person: float = 600.0     # in the queue
     associate: float = 15.0   # with a claimed ticket, but no associate's page on the line
+    reminder: float = 60.0    # without a word in the queue, until the caller hears that we haven't forgotten them
     assistant: float = 1200.0
     again: float = 3.0        # before we try once more what failed, because storage didn't answer for example
 
@@ -91,9 +93,12 @@ class CallRelay:
         self._unsure = False  # whether a change was made
         self._wants_person = False  # they pressed the button, so the call goes on when the assistant says goodbye
         self.caller_sound = {"hears": True, "talks": True}  # until their page says otherwise
-        self._wrapped_up_at: int | None = None  # these two hold the number of turns so far, so talking resets them
-        self._nudged_at: int | None = None
+        self._wrapped_up_at: int | None = None  # how many wishes they'd had by then, so a new one makes it out of date
+        self._kept_at: int | None = None        # the same, when the assistant wanted to hang up on a new one
+        self._nudged_at: int | None = None      # how many turns they'd had, so anything they say resets it
         self._leaving_at: float | None = None
+        self._assistant_tells = False  # the assistant is telling them that nobody is free
+        self._reminded_at = 0.0
         self._over: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self._tasks: TaskGroup | None = None
 
@@ -143,7 +148,9 @@ class CallRelay:
                 call_back = bool(await self._in_thread(self._engine.can_call_back, ended))
         except Exception:
             log.exception("call %s couldn't be closed properly", self.id)
-        self._line.send("ended", text=_goodbye(reason, call_back), call_back=call_back)
+        told = reason == "nobody was free" and self._assistant_tells
+        self._line.send("ended", text=_goodbye(reason, call_back), call_back=call_back,
+                        aloud=reason in _LAST_WORDS and not told)
         if self._headset:
             self._headset.send("caller_left", call_id=self.id, reason=reason)
 
@@ -176,13 +183,16 @@ class CallRelay:
             await conversation.run()
         except LinkError as error:
             log.warning("call %s lost the voice agent: %s", self.id, error)
-            if self.stage != ASSOCIATE:
+            self._assistant_left()
+            if self._leaving_at:  # it was telling them that nobody is free, so now the page has to
+                self._assistant_tells = False
+                self.finish("nobody was free")
+            elif self.stage != ASSOCIATE:
                 self._line.send("flush")
                 self._notice("We lost our assistant. Please stay on the line while we get an associate.")
                 await self._request_person("technical_problem", f"The assistant stopped working. {error}")
         finally:
-            self._conversation, self._assistant_gone = None, True
-            self._show_status()
+            self._assistant_left()
             if link:
                 with anyio.move_on_after(CLOSING_SECONDS, shield=True):
                     await link.close()
@@ -192,8 +202,13 @@ class CallRelay:
             elif self.stage == ASSISTANT and not self._wants_person:
                 self.finish("finished")
 
+    def _assistant_left(self) -> None:
+        self._conversation, self._assistant_gone = None, True
+        self._show_status()
+
     def _enter(self, stage: str) -> None:
-        self.stage, self._entered = stage, time.monotonic()
+        self.stage = stage
+        self._entered = self._reminded_at = time.monotonic()
         self._show_status()
 
     def _show_status(self) -> None:
@@ -201,7 +216,8 @@ class CallRelay:
                         assistant=self._conversation is not None)
 
     def _notice(self, text: str) -> None:
-        self._line.send("notice", text=text)
+        """If nobody is on the line who could say it, the page reads it aloud: the caller may not be looking."""
+        self._line.send("notice", text=text, aloud=self._assistant_gone and not self.joined)
 
     async def _request_person(self, reason: str, summary: str, actor: str = "system", tries: int = 3) -> None:
         for left in reversed(range(tries)):
@@ -371,7 +387,7 @@ class CallRelay:
                 case "refresh" | "look_again":
                     await self._catch_up()
                 case "activity" if "wrapped_up" in (event["event"], event["detail"].get("code")):  # or it was already
-                    self._wrapped_up_at = self.metrics.turns
+                    self._wrapped_up_at = self.metrics.wishes
                 case "activity" if event["event"] == "records_read":  # their numbers aren't a secret on this call
                     self.captions.references.update(map(digits, event["detail"]["records"]))
                 case "tool":  # nor is what we told the assistant, such as the tracking number of a parcel
@@ -419,9 +435,9 @@ class CallRelay:
     def _handoff(self, ticket: str, status: str, associate: str | None) -> None:
         self.ticket = ticket
         if status == WAITING and self.stage != WAITING:
+            self.release()
             if self.stage == ASSOCIATE:
                 self._notice(f"{self.associate} had to leave the call. Another associate will be with you soon.")
-            self.release()
             self.associate = None
             self._enter(WAITING)
         elif status == ACTIVE and self.stage != ASSOCIATE:
@@ -513,18 +529,30 @@ class CallRelay:
             if self._alone_since == since:  # nobody else took the ticket in the meantime
                 self._alone_since = None
                 self._look_again()
-        elif self.stage == WAITING and not self._leaving_at and now - self._entered > self._patience.person:
-            await self._nobody_free()
+        elif self.stage == WAITING and not self._leaving_at:
+            if now - self._entered > self._patience.person:
+                await self._nobody_free()
+            elif self._sound:  # those who type can see that they're waiting
+                self._remind(now)
         if self._conversation:
             await self._check_assistant(self._conversation)
+
+    def _remind(self, now: float) -> None:
+        """Nobody waits in silence for long, or they think we've forgotten them."""
+        if self._conversation:
+            if self._conversation.quiet_for() > self._patience.reminder:
+                self._conversation.note("handoff", {"status": "queued", "say": STAY, "next": "Say that, then wait."})
+        elif now - self._reminded_at > self._patience.reminder:
+            self._reminded_at = now
+            self._notice(STAY)
 
     async def _check_assistant(self, conversation: Conversation) -> None:
         if time.monotonic() - self.started > self._patience.assistant:
             await self._request_person("technical_problem", "The call reached the assistant's time limit.")
             if self._conversation is conversation:
                 conversation.stop()
-                self._conversation = None
-                self._notice("I've done what I can on this call, so an associate will take it from here.")
+                self._assistant_left()
+                self._notice("Our assistant can't stay on the line any longer, so an associate will take it from here.")
         elif self.stage == ASSISTANT:
             self._check_silence(conversation)
 
@@ -534,8 +562,12 @@ class CallRelay:
     def _check_silence(self, conversation: Conversation) -> None:
         patience, quiet = self._patience, conversation.quiet_for()
         enough = patience.keypad if self._keypad_open or not self._sound else patience.quiet
-        if self._wrapped_up_at == self.metrics.turns and self._heard_everything():
+        finished = self._wrapped_up_at == self.metrics.wishes
+        if finished and self._heard_everything():
             self.finish("finished")
+        elif conversation.said_goodbye and not finished and self._kept_at != self.metrics.wishes:
+            self._kept_at = self.metrics.wishes  # if it hangs up again, it's right: they said goodbye in other words
+            conversation.stay_on()
         elif quiet > enough:
             if self._nudged_at == self.metrics.turns:
                 self.finish("no answer from the caller")
@@ -553,8 +585,9 @@ class CallRelay:
             log.exception("call %s: can't tell whether we can call back, so we don't promise it", self.id)
         if self.stage != WAITING:
             return  # somebody came after all
-        self._leaving_at = time.monotonic() + (FAREWELL_SECONDS if self._conversation else 0.0)
-        if self._conversation:
+        self._assistant_tells = self._conversation is not None
+        self._leaving_at = time.monotonic() + (FAREWELL_SECONDS if self._assistant_tells else 0.0)
+        if self._assistant_tells:
             self._tell_assistant("handoff", {
                 "status": "nobody_free", "say": f"{_goodbye('nobody was free', bool(later))} Goodbye.",
                 "next": "Say that now, and use no tool. The call ends by itself."})

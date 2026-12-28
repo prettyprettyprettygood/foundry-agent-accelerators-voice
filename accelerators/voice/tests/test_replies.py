@@ -2,7 +2,7 @@
 
 import pytest
 
-from core.replies import MORE, NO, POLITE, UNCLEAR, YES, classify
+from core.replies import MORE, NO, POLITE, UNCLEAR, YES, classify, says_goodbye
 
 READ_BACK = "I'll cancel order S O, 4 8 2 1 5, the Trail 3 helmet, and refund $89 to your Visa. Should I go ahead?"
 FEE = "I'll take the $29 late fee off your account. Should I go ahead?"
@@ -75,3 +75,22 @@ def test_a_longer_word_is_another_word():
     """The late fee is waived now, not later."""
     assert classify("Yes, the late fee.", FEE) == YES
     assert classify("Yes, later.", FEE) == MORE
+
+
+@pytest.mark.parametrize("said", [
+    "Bye.", "Thank you, bye bye.", "No, that's all. Thanks. Bye.", "Okay, thanks.", "Okay.", "No, thank you.",
+    "You too!", "That was it, thanks.", "I\u2019m good, thanks.", "Great, thanks for all your help. Have a nice day!",
+    "Cheers, mate.", "Nope, that's everything I needed.", "Perfect, much appreciated.", "All sorted, ta.",
+    "Alright, take care now.",
+])
+def test_only_a_goodbye(said):
+    assert says_goodbye(said)
+
+
+@pytest.mark.parametrize("said", [
+    "", "Yes.", "No.", "Hello?", "Hold on.", "That's it?", "Bye, but my battery is smoking.", "Thanks for nothing.",
+    "Thanks, can you also check my order", "That's all wrong.", "No, that's not all.", "Sorry, what did you say?",
+    "Okay, get me a person.", "You're not very helpful.", "Good, and the other one?", "Adi\u00f3s.", "482915",
+])
+def test_somebody_has_to_react_to_this(said):
+    assert not says_goodbye(said)

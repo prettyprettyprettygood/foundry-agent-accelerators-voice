@@ -83,7 +83,7 @@ class SimulatorLink:
             text = item["content"][0]["text"]
             replies.append(await (self._dialogue.told(json.loads(text)) if item["role"] == "system"
                                   else self._dialogue.hear(text)))
-        return " ".join(replies) or "I'm here. What can I do for you?"
+        return " ".join(filter(None, replies)) or "I'm here. What can I do for you?"
 
     async def _respond(self, compose: Callable[[], Awaitable[str]]) -> None:
         self._response, self._cancelled = f"resp_{random_id(12)}", False

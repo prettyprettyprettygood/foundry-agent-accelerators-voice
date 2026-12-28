@@ -51,6 +51,13 @@ SLOW_MICROPHONE = """const media = navigator.mediaDevices, open = media.getUserM
     window.live = () => all.filter((track) => track.readyState === "live").length;
     window.unplug = () => all.at(-1).dispatchEvent(new Event("ended"));"""
 
+VOICE = """window.said = [];
+    let stopped = -Infinity;
+    window.SpeechSynthesisUtterance = function (text) { this.text = text; };
+    speechSynthesis.getVoices = () => [{ lang: "en-US", localService: true, default: true }];
+    speechSynthesis.cancel = () => { stopped = performance.now(); };
+    speechSynthesis.speak = ({ text }) => performance.now() - stopped > 50 && said.push(text);"""  # real ones need that
+
 
 @asynccontextmanager
 async def someone(browser: Browser, user: User | None = None, *, script: str = "", expected: str = "", **options):

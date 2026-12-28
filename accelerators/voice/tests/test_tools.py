@@ -105,7 +105,8 @@ def test_a_goodbye_brings_nobody_to_the_phone_but_a_request_does(center, reason)
     caller.tool("wrap_up", outcome="resolved", summary="Asked about returns.")
     questioned = caller.tool("request_handoff", reason=reason, summary="Used the wrong tool.")
     assert (questioned["status"], questioned["code"]) == ("refused", "wrapped_up")
-    assert "call end_conversation" in questioned["next"] and center.desk.queue() == []
+    assert "someone in danger" in questioned["next"] and "call end_conversation" in questioned["next"]
+    assert center.desk.queue() == []
     assert caller.tool("request_handoff", reason=reason, summary="Wants a person.")["status"] == "queued"
 
 

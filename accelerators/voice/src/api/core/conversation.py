@@ -29,6 +29,7 @@ from .consent import Turn, Witness
 from .line import Line
 from .links import Link, LinkError
 from .playback import RATE, Playback
+from .replies import says_goodbye
 from .turns import Floor
 
 log = logging.getLogger("voice.conversation")
@@ -66,6 +67,7 @@ class Spoken:
 @dataclass
 class Metrics:
     turns: int = 0
+    wishes: int = 0  # turns with more in them than a goodbye
     interruptions: int = 0
     first_audio_ms: list[int] = field(default_factory=list)  # from the end of the caller's turn to the first sound
     tokens: Counter = field(default_factory=Counter)
@@ -89,7 +91,9 @@ class Conversation:
         self._caller: dict[str, Turn] = {}
         self._response: str | None = None
         self._started_at = self._last = self._heard_at = self._fed_at = clock()
-        self._session = self._tools_ready = self.said_goodbye = self._working = False
+        self._session = self._tools_ready = self._working = False
+        self._goodbye_at: float | None = None       # when the assistant decided to hang up
+        self._wish: str | None = None               # what the caller has just said, if it was more than a goodbye
         self._answered_at: float | None = None      # when the caller's turn ended, until we hear the reply
         self._audio_seconds = 0.0
         self._scope = anyio.CancelScope()
@@ -108,6 +112,10 @@ class Conversation:
             self._tidy_up()
         if self._problem:
             raise LinkError(self._problem)
+
+    @property
+    def said_goodbye(self) -> bool:
+        return self._goodbye_at is not None
 
     def stop(self) -> None:
         """A person takes over. Whatever the assistant was saying stops here."""
@@ -140,18 +148,20 @@ class Conversation:
             except (KeyError, TypeError, ValueError):
                 log.exception("ignored an event that wasn't in the expected shape: %s", event.get("type"))
             self._move_on()
-        if not self.said_goodbye:
-            raise LinkError("The session ended without a goodbye.")
-        while (left := self._playback.until - self._clock()) > 0:
+        while self.said_goodbye and (left := self._playback.until - self._clock()) > 0:
             await anyio.sleep(min(left, TICK))
-        await anyio.sleep(0.3)
+        if self.said_goodbye:
+            await anyio.sleep(0.3)
+        if not self.said_goodbye:  # it broke, or they typed something after the service had hung up
+            raise LinkError("The session ended without a goodbye.")
 
     async def _write(self) -> None:
         while True:
             await self._link.send(await self._outbox.get())
 
     async def _keep_time(self) -> None:
-        while not (self.said_goodbye and self._clock() > self._playback.until + GOODBYE_SECONDS):
+        while not (self.said_goodbye
+                   and self._clock() > max(self._goodbye_at, self._playback.until) + GOODBYE_SECONDS):
             await anyio.sleep(TICK)
             self._playback.send()
             waited = self._clock() - self._started_at
@@ -205,10 +215,22 @@ class Conversation:
     def read(self, text: str, seen: Any = None) -> None:
         """A typed message, which interrupts like speech does. `seen` is the last of our lines that it can answer."""
         self._witness.caller_typed(text, seen)
+        self._count_turn(text)
+        if self.said_goodbye and self._wish is None:
+            return  # they said goodbye as well
+        self._goodbye_at = None
         self.hush()
-        self.metrics.turns += 1
-        self._answered_at = self._clock()
+        self._answered_at = None  # nobody has to notice where it ends, so its answer would make the others look faster
         self._tell("user", text)
+
+    def stay_on(self) -> None:
+        """The assistant is hanging up on somebody who has just said something new. Only words of theirs stop that."""
+        if self._wish:
+            self._goodbye_at = None
+            self.note("call", {"status": "open", "next": (
+                "You didn't hang up: the line is still open, and the caller isn't done. Help them with what they say "
+                "next, as in any call. If it's only a goodbye, call end_conversation.")})
+            self._tell("user", self._wish)
 
     def note(self, event: str, result: dict[str, Any]) -> None:
         """Tell the model what happened on the caller's screen, in the same shape as a tool result."""
@@ -288,7 +310,9 @@ class Conversation:
             case "response.output_item.done" if event["item"]["type"] == "mcp_call":
                 self._on_tool(event["item"])
             case "response.system_tool_arguments.done" if event["name"] == "end_conversation":
-                self.said_goodbye = True
+                self._goodbye_at = self._clock()
+            case "session.end_conversation.cancelled":  # they said something else before the service hung up
+                self._goodbye_at = None
             case "error":
                 self._error(event["error"])
 
@@ -381,11 +405,18 @@ class Conversation:
         turn = self._caller.pop(item_id, None)
         if turn and (text is None or text.strip()):
             self._witness.settle(turn, text)
-            self.metrics.turns += 1
+            self._count_turn(text)
         elif turn:
             self._witness.discard(turn)
             self.floor.only_noise()
         self._captions.write(item_id, CALLER, text or "", final=True)
+
+    def _count_turn(self, text: str | None) -> None:
+        self.metrics.turns += 1
+        self._wish = None
+        if text is None or not says_goodbye(text):
+            self.metrics.wishes += 1
+            self._wish = text
 
     def _interrupt(self) -> bool:
         """Silence the page, and tell the model how much of its answer was heard. False when it wasn't speaking."""

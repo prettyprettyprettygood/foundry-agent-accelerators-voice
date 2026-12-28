@@ -46,7 +46,7 @@ every conversation. How callers felt is judged by a second model, which you
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/admin-dark.png">
-  <img alt="The admin page. Eight tiles show the number of calls, the resolution rate, how many calls Ava resolved alone, completed tasks, positive sentiment, the time to answer, the cost of a call and the calls with errors. Below them are three charts with calls, resolution rate and sentiment for each day, a list of every call with a search field and filters, and the reasons why callers needed a person." src="docs/media/admin-light.png" width="100%">
+  <img alt="The admin page. Eight tiles show the number of calls, the resolution rate, how many calls Ava resolved alone, completed tasks, positive sentiment, the reply time, the cost of a call and the calls with errors. Below them are three charts with calls, resolution rate and sentiment for each day, a list of every call with a search field and filters, and the reasons why callers needed a person." src="docs/media/admin-light.png" width="100%">
 </picture>
 
 These were recorded with the simulator that you can [run on your machine](#run-it-locally). It types scripted answers

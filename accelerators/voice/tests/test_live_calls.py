@@ -13,11 +13,11 @@ from conftest import KIM, LEE, SAM
 from running import SILENCE, eventually, running
 from shaky import Shaky
 
-from core import relay, switchboard, turns
+from core import conversation, relay, switchboard, turns
 from core.line import CONNECT_AGAIN
 from core.links import LinkError
 from core.links.dialogue import Dialogue
-from core.links.simulator import Simulator
+from core.links.simulator import Simulator, SimulatorLink
 from core.relay import Patience
 
 DOT = "\u2022"
@@ -230,6 +230,58 @@ async def test_a_caller_who_answers_the_goodbye_gets_to_hang_up_and_not_an_assoc
         assert await center.ask(KIM, "GET", "/api/desk/queue") == []
 
 
+async def test_a_goodbye_is_not_a_new_wish(waits_after_goodbye, monkeypatch):
+    async def polite(self, said):
+        return "You're welcome."
+    async with running(patience=Patience(wrapped_up=0.5)) as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.says("What's your return policy?")
+        assert "Goodbye" in await caller.says("No, that's all")
+        assert "verify you" in await caller.says("Oh, and cancel my helmet order")
+        await caller.says("Okay, thanks")
+        with pytest.raises(AssertionError):
+            await caller.until("ended", seconds=1)
+        assert "Goodbye" in await caller.says("Never mind")
+        monkeypatch.setattr(Dialogue, "hear", polite)
+        assert await caller.says("Thanks, bye") == "You're welcome."
+        await caller.until("ended", seconds=2)
+        assert await ended_because(center, call["id"]) == "finished"
+
+
+@pytest.mark.parametrize("insists", [False, True])
+async def test_the_assistant_is_stopped_once_when_it_hangs_up_on_somebody(waits_after_goodbye, monkeypatch, insists):
+    """About one caller in a hundred who thought of something after the goodbye lost the line."""
+    monkeypatch.setattr(conversation, "GOODBYE_SECONDS", 1.0)
+    answer, hung_up = SimulatorLink._answer, []
+
+    async def hasty(self):
+        if self._dialogue._answer or hung_up and not insists:  # nobody has said goodbye yet, or it has learned
+            return await answer(self)
+        hung_up.append(self._unread)
+        self._unread = []
+        self._emit("response.system_tool_arguments.done", item_id="g1", response_id=self._response,
+                   name="end_conversation", arguments="{}")
+        return ""
+
+    async with running(patience=Patience(wrapped_up=0.5)) as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.says("What's your return policy?")
+        assert "Goodbye" in await caller.says("No, that's all")
+        monkeypatch.setattr(SimulatorLink, "_answer", hasty)
+        await caller.send("text", text="Wait, what's your return policy again?")
+        if insists:
+            await caller.until("ended")
+            assert await ended_because(center, call["id"]) == "finished" and len(hung_up) == 2
+        else:
+            assert "within 30 days" in await caller.hears()
+            with pytest.raises(AssertionError):
+                await caller.until("ended", seconds=1.5)
+
+
 async def test_a_caller_who_asks_for_a_person_after_the_goodbye_gets_one(waits_after_goodbye):
     async with running(patience=Patience(wrapped_up=0.5)) as center:
         caller = await center.call()
@@ -369,7 +421,7 @@ async def test_a_lost_associate_puts_the_caller_back_in_the_queue():
         await desk.send("join", ticket=(await claimed(center))["id"])
         await caller.until("status", on_the_line=True)
         await desk.connection.close()
-        assert "had to leave" in (await caller.until("notice"))["text"]
+        assert "had to leave" in (await caller.until("notice", aloud=True))["text"]
         await caller.until("status", stage="waiting", on_the_line=False)
         assert (await claimed(center, LEE))["claimed_by"]["name"] == "Lee Gu"
 
@@ -419,6 +471,27 @@ async def test_a_ticket_put_back_at_the_last_moment_is_not_joined(monkeypatch):
         assert not [message for message in desk.seen if message["type"] == "joined"]
 
 
+@pytest.mark.parametrize("assistant", [True, False])
+async def test_nobody_waits_in_silence(assistant):
+    async with running(patience=Patience(reminder=0.3)) as center:
+        await center.ask(SAM, "PATCH", "/api/supervisor/settings", {"ai_calls": assistant})
+        caller = await center.call()
+        if assistant:
+            await caller.hears()
+            await caller.send("person")
+        await caller.until("status", stage="waiting", assistant=assistant)
+        for _ in range(2):
+            if assistant:
+                await caller.until("caption", text=relay.STAY, speaker="assistant", final=True)
+            else:
+                await caller.until("notice", text=relay.STAY, aloud=True)
+        await caller.send("sound", on=False)  # they type now, and can see that they're waiting
+        await caller.send("text", text="Is it still on?")
+        await caller.until("caption", speaker="caller", text="Is it still on?")
+        with pytest.raises(AssertionError):
+            await caller.until("caption" if assistant else "notice", text=relay.STAY, seconds=1)
+
+
 async def test_nobody_free_becomes_a_callback_for_a_known_caller():
     async with running(patience=Patience(person=0.4)) as center:
         caller = await center.call()
@@ -440,7 +513,7 @@ async def test_the_assistant_breaks_the_news_when_nobody_is_free():
         call_id = (await waiting_ticket(center))["call_id"]
         await caller.hears()
         assert "Nobody is free" in await caller.hears()
-        await caller.until("ended")
+        assert (await caller.until("ended"))["aloud"] is False, "they've just heard it"
         assert await ended_because(center, call_id) == "nobody was free", "the alert counts these"
 
 
@@ -541,7 +614,7 @@ async def test_calls_go_straight_to_people_when_the_assistant_is_off():
     async with running() as center:
         await center.ask(SAM, "PATCH", "/api/supervisor/settings", {"ai_calls": False})
         caller = await center.call()
-        assert "isn't available" in (await caller.until("notice"))["text"]
+        assert "isn't available" in (await caller.until("notice", aloud=True))["text"]
         await caller.until("status", stage="waiting", assistant=False)
 
 
@@ -588,7 +661,7 @@ async def test_a_caller_reaches_a_person_when_the_voice_agent_says_nothing(monke
     monkeypatch.setattr(turns, "NO_REPLY", 0.2)
     async with running(backend=lambda *_: Mute()) as center:
         caller = await center.call()
-        assert "lost our assistant" in (await caller.until("notice"))["text"]
+        assert "lost our assistant" in (await caller.until("notice", aloud=True))["text"]
         await caller.until("status", stage="waiting", assistant=False)
         ticket = await waiting_ticket(center)
         assert ticket["reason"] == "technical_problem" and "couldn't answer twice in a row" in ticket["summary"]
@@ -629,6 +702,27 @@ async def test_a_caller_without_an_assistant_knows_who_reads_what_they_type():
         assert said[-2:] == ["My helmet is broken", "It fell down the stairs"]
         await caller.until("status", stage="associate")
         assert len([m for m in caller.seen if m["type"] == "notice" and "will read that" in m["text"]]) == 1
+        await caller.until("status", on_the_line=True)
+        await caller.send("person")
+        assert (await caller.until("notice"))["aloud"] is False, "someone is talking to them"
+
+
+async def test_a_caller_hears_that_nobody_is_free_even_if_the_assistant_breaks_meanwhile(waits_after_goodbye):
+    backends = []
+
+    def backend(*arguments):
+        backends.append(GoesAway(*arguments, pace=0))
+        return backends[0]
+
+    async with running(backend=backend, patience=Patience(person=0.3)) as center:
+        caller = await center.call()
+        await caller.hears()
+        await caller.send("person")
+        call = center.center.board.calls[(await waiting_ticket(center))["call_id"]]
+        await eventually(lambda: call._leaving_at)
+        await backends[0].link.close()
+        assert "Nobody is free" in (await caller.until("ended", aloud=True, seconds=2))["text"]
+        assert not [m for m in caller.seen if m["type"] == "notice"], "or they'd stay on the line for nothing"
 
 
 async def test_a_caller_reaches_a_person_when_the_voice_agent_is_down():
@@ -681,7 +775,7 @@ async def test_a_wait_that_is_too_long_ends_even_if_storage_is_away():
         caller = await center.call()
         await caller.until("status", stage="waiting")
         store.away = True
-        ended = await caller.until("ended")
+        ended = await caller.until("ended", aloud=True)
         assert (ended["text"], ended["call_back"]) == ("Nobody is free right now. Please try again later.", False)
         assert await caller.closed() == 1000
 
@@ -697,7 +791,7 @@ async def test_a_caller_sees_what_was_done_even_if_the_answer_got_lost(answer):
         finish, actions._finish = actions._finish, None  # everything after the change fails
         if answer == "the button":
             await caller.send("confirm", proposal_id=proposal["id"])
-            await caller.until("notice", text="That didn't work. Please try again.")
+            await caller.until("notice", text="That didn't work. Please try again.", aloud=False)
         else:
             await caller.send("text", text=answer)
             await caller.until("behind", event__type="tool", event__status="error")

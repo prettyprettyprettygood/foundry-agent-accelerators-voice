@@ -42,4 +42,4 @@ Memory isn't the limit: the API needed about 110 MB without calls and 210 MB wit
   [Production readiness](../../docs/production-readiness.md).
 
 This measures our part only. How fast the assistant answers depends on the model and the region: the supervisor page
-shows it for real calls, as "Time to answer".
+shows it for real calls, as "Reply time".

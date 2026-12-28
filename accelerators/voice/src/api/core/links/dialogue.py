@@ -89,7 +89,7 @@ class Dialogue:
 
     async def told(self, note: dict) -> str:
         """Something happened on the caller's screen. Notes have the same shape as tool results."""
-        event, status, say = note["event"], note["status"], note["say"]
+        event, status, say = note["event"], note["status"], note.get("say", "")
         if event == "keypad" and status == "verified":
             self._verified, self._answer = True, None
             return f"{say} {await self._continue() if self._request else 'What can I do for you?'}"

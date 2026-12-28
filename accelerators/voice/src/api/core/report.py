@@ -199,8 +199,9 @@ class Report:
         root = asdict(story.trace)
         for name in ("keys", "began", "outcome", "handoff"):  # they were for the list, and the page has that
             del root[name]
+        scores = sorted(story.scores, key=lambda score: score.weight, reverse=True)
         return {"trace": root, "steps": [asdict(span) for span in story.spans],
-                "scores": [asdict(score) for score in story.scores], "link": source.link(trace),
+                "scores": [asdict(score) for score in scores], "link": source.link(trace),
                 "sample": source is self._samples}
 
     @staticmethod
@@ -341,9 +342,9 @@ def _later(at: str, seconds: float) -> str:
 
 
 def _by_call(scores: Iterable[Score]) -> dict[tuple[str, str], Score]:
-    """The newest score of each kind. It names the trace, the conversation or both."""
+    """The score of each kind that counts. It names the trace, the conversation or both."""
     found: dict[tuple[str, str], Score] = {}
-    for score in sorted(scores, key=lambda score: score.at, reverse=True):
+    for score in sorted(scores, key=lambda score: score.weight, reverse=True):
         for name in filter(None, (score.trace, score.conversation)):
             found.setdefault((name, score.measure), score)
     return found
@@ -360,12 +361,12 @@ def _row(record: Record | None, trace: Trace | None, judged: dict[tuple[str, str
         ends.append(_later(trace.started_at, trace.seconds))
     reason, resolution, outcome = _what_happened(record, trace, reasons)
 
-    def newest(measure: str) -> Score | None:
+    def judgement(measure: str) -> Score | None:
         names = (trace.id, trace.conversation) if trace else ()
         found = [judged[name, measure] for name in names if (name, measure) in judged]
-        return max(found, key=lambda score: score.at, default=None)
+        return max(found, key=lambda score: score.weight, default=None)
 
-    feeling, complete = newest(SENTIMENT), newest(COMPLETED)
+    feeling, complete = judgement(SENTIMENT), judgement(COMPLETED)
     return Row(
         id=record.id if record else "",
         trace=trace.id if trace else "",

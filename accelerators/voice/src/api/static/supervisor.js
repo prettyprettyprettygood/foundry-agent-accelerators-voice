@@ -130,7 +130,7 @@ function figures({ calls: all, verification, actions, handoffs, voice }) {
     ["Verified", percent(verification.verified, verification.asked),
       [verification.asked && `${verification.verified} of ${verification.asked} callers who were asked`]],
     ["Changes made", changes, [changes && `${actions.by_assistant} by ${assistant}, ${actions.by_people} by people`]],
-    ["Time to answer", sound ? seconds(sound.p50) : "–", [sound ? `95% within ${seconds(sound.p95)}` : "Measured on calls with sound"]],
+    ["Reply time", sound ? seconds(sound.p50) : "–", [sound ? `95% within ${seconds(sound.p95)}` : "Measured on calls with sound"]],
     ["Interrupted", percent(voice.interruptions, voice.turns), [voice.turns && `${counted(voice.interruptions, "time")} in ${counted(voice.turns, "turn")}`]],
   ];
 }
@@ -222,7 +222,7 @@ function renderCall() {
       Started: moment(call.started_at), "Ended because": call.ended_because && words(call.ended_because),
       Lasted: call.ended_at && clock(lasted(call)), Verified: call.verification.method && words(call.verification.method),
       "Handed over": handoff && setup.reasons[handoff.reason], Note: handoff?.note,
-      "Time to answer": sound.length > 0 && `${seconds(sound[Math.ceil(sound.length / 2) - 1])}, typically`,
+      "Reply time": sound.length > 0 && `${seconds(sound[Math.ceil(sound.length / 2) - 1])}, typically`,
       Transcript: !watchable && !transcript.length && "Not kept",
       "Conversation ID": call.backend === "foundry" && call.conversation_id,
     };

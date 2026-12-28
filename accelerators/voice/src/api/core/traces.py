@@ -74,7 +74,7 @@ class Trace:
 
 @dataclass(frozen=True)
 class Score:
-    """What a model made of one conversation, from its text."""
+    """What a model made of one conversation, from its text. Or a person, because anybody can rate a call in Foundry."""
 
     trace: str
     conversation: str
@@ -83,6 +83,12 @@ class Score:
     passed: bool | None
     at: str = ""
     why: str = ""
+    person: bool = False
+
+    @property
+    def weight(self) -> tuple[bool, str]:
+        """A person knows better than the model, and a newer score replaces an older one."""
+        return self.person, self.at
 
 
 @dataclass(frozen=True)
@@ -146,6 +152,8 @@ class Traces(Protocol):
 # What a tool was given and answered, and the reason for a score, have a table of their own: `genAIContent`. Until Azure
 # keeps them only there, they're with the tool and the score, too. If the table is protected, it looks empty to anybody
 # without the role for it: https://learn.microsoft.com/azure/azure-monitor/app/protect-sensitive-content
+#
+# Nobody has to notice the end of a typed message, so how long its answer took would make the others look faster.
 _BEGIN = Template("""let agent = $agent;
 let since = datetime($since);
 let ours = materialize(requests
@@ -159,7 +167,8 @@ let ours = materialize(requests
     cost = todouble(d["microsoft.foundry.voice.estimated_cost.total_amount"]),
     tokens = tolong(coalesce(d["microsoft.foundry.voice.conversation.usage.total_tokens"],
         d["microsoft.foundry.voice.turn.usage.total_tokens"])),
-    waited = todouble(d["microsoft.foundry.voice.turn.ttfa_ms"]),
+    waited = iff(todouble(d["microsoft.foundry.voice.turn.usage.input_token_details.audio_tokens"]) == 0, real(null),
+        todouble(d["microsoft.foundry.voice.turn.ttfa_ms"])),
     cut = tostring(d["microsoft.foundry.voice.interruption.role"]) == "interrupted");
 let ids = ours | summarize began = min(at) by operation_Id | top $most by began desc | project operation_Id;
 """)
@@ -227,7 +236,8 @@ _SCORES = Template("""customEvents
 | project at = timestamp, trace = operation_Id, conversation = tostring(d["gen_ai.conversation.id"]),
     name = tostring(d["gen_ai.evaluation.name"]), evaluator = tostring(more["gen_ai.evaluator.name"]),
     value = todouble(d["gen_ai.evaluation.score.value"]), label = tostring(d["gen_ai.evaluation.score.label"]),
-    low = todouble(more["gen_ai.evaluation.min_value"]), high = todouble(more["gen_ai.evaluation.max_value"])$why
+    low = todouble(more["gen_ai.evaluation.min_value"]), high = todouble(more["gen_ai.evaluation.max_value"]),
+    person = tostring(d["microsoft.gen_ai.evaluation.actor.type"]) == "human"$why
 | where name in ($measures) or evaluator in ($measures)
 | top $most by at desc
 """)
@@ -238,7 +248,7 @@ _REASONS = """| join kind=leftouter (genAIContent
     | where timestamp >= since and isnotempty(evaluationExplanation)
     | project content = genAIContentId, reason = evaluationExplanation
 ) on content
-| project at, trace, conversation, name, evaluator, value, label, low, high, problem,
+| project at, trace, conversation, name, evaluator, value, label, low, high, person, problem,
     why = iff(isempty(content), why, reason)
 """
 
@@ -378,7 +388,7 @@ def _scores(rows: Iterable[dict[str, Any]]) -> list[Score]:
         return Score(trace=row["trace"] or "", conversation=row["conversation"] or "", measure=MEASURES[name],
                      value=row["value"] if name == COMPLETED else _rating(row, name),
                      passed={"pass": True, "fail": False}.get((row["label"] or "").lower()), at=_utc(row["at"]),
-                     why=_problem(row.get("problem") or "") or mask_numbers(row.get("why") or ""))
+                     why=_problem(row.get("problem") or "") or mask_numbers(row.get("why") or ""), person=row["person"])
     return [score(row) for row in rows]
 
 

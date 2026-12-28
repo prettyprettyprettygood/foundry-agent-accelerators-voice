@@ -61,16 +61,17 @@ class Call {
       flush: () => this.hush(),
       closed: async () => {
         if (!opened) await api("GET", "/config").catch(() => {});  // goes to the sign-in page if that's why
-        this.finish("The connection was lost.");
+        this.finish("The connection was lost.", true);
       },
-      ended: ({ text }) => this.finish(text),
+      ended: ({ text, aloud }) => this.finish(text, aloud),
       call: ({ started_at: started }) => { this.steps.started = started; },
       status: (status) => this.change(status),
       working: ({ on }) => { this.working = on; },
       caption: (line) => this.caption(line),
-      notice: ({ text }) => {
+      notice: ({ text, aloud }) => {
         this.pressed.clear();
-        this.captions.note(text);
+        if (aloud && this.read(text)) this.captions.insert(h("p", { class: "event" }, text));  // a screen reader needn't say it as well
+        else this.captions.note(text);
       },
       keypad: (keypad) => this.enter(keypad),
       proposal: ({ proposal }) => this.decide(proposal),
@@ -95,10 +96,11 @@ class Call {
     if (this.over) this.awake?.release();
   }
 
-  finish(text) {
+  finish(text, aloud = false) {
     if (this.over) return;
     this.over = true;
     this.hush();
+    if (aloud) this.read(text);
     this.keypad.hide();  // with whatever was typed into it
     this.sound.close();
     this.awake?.release();
@@ -154,7 +156,12 @@ class Call {
 
   hush() {
     this.sound.flush();
-    this.reader?.stop();
+    Reader.stop();
+  }
+
+  /** Says what nobody on the line can say, to callers who listen: they may not be looking. Returns whether it could. */
+  read(text) {
+    return (this.reader !== null || this.audible) && Reader.say(text);
   }
 
   enter({ open, account, error }) {
@@ -249,9 +256,15 @@ function toggle(element, shown) {
   if (used) focusOnTalking();
 }
 
-async function begin(talking) {
+/** Takes the last call off the page. */
+function clear() {
   call?.captions.list.remove();
   call?.captions.spoken.remove();
+  Reader.stop();
+}
+
+async function begin(talking) {
+  clear();
   call = new Call(!setup.speaks && $("#aloud input").checked);
   page.dataset.view = "call";
   $("#microphone").disabled = false;  // the browser may still be asking about the last call's
@@ -262,8 +275,7 @@ async function begin(talking) {
 }
 
 function showIdle() {
-  call?.captions.list.remove();
-  call?.captions.spoken.remove();
+  clear();
   call = null;
   page.dataset.view = "idle";
   $("#state").textContent = `Talk to ${setup.assistant}`;
@@ -352,11 +364,9 @@ async function open() {
     setup.scores_calls && "Later, an AI model can read it to judge how well we helped you.",
   ].filter(Boolean).join(" ");
   $("#simulated").hidden = speaks;
-  if (!speaks && window.speechSynthesis) {
-    const offer = () => { $("#aloud").hidden = !Reader.voice(); };
-    speechSynthesis.addEventListener("voiceschanged", offer);
-    offer();
-  }
+  const offer = () => { $("#aloud").hidden = !Reader.voice() || speaks; };
+  window.speechSynthesis?.addEventListener("voiceschanged", offer);
+  offer();  // browsers only load their voices once somebody asks for them
   if (demo) offerCustomers(demo.callers);
   page.toggleAttribute("data-demo", demo !== null);
   $("#behind").hidden = demo === null;
