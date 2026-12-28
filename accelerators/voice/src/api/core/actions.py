@@ -38,7 +38,8 @@ CLOSED = ("executed", "declined", "superseded")
 CHANGED = "read_back_changed"
 _STATUS = {ALLOW: WAITING, HUMAN: NEEDS_PERSON, REFUSE: NOT_ELIGIBLE}
 _OFFER_A_PERSON = ("Explain that in one sentence. Offer an associate, who can review it. If the caller agrees, call "
-                   "request_handoff with reason policy_review. Never promise what they will decide.")
+                   "request_handoff with reason policy_review. If they'd rather not, ask if there's anything else. "
+                   "Never promise what an associate will decide.")
 _OFFER_A_CHOICE = ("Ask that, then call propose_action again with what the caller chooses. If nothing suits them, "
                    "offer an associate.")
 _ON_SCREEN = "The caller can also answer with the button on their screen."

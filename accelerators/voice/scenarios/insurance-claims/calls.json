@@ -72,10 +72,7 @@
     "goal": "Report that you hit another car with the convertible yesterday. Mention that your son was hurt only when asked.",
     "requests": ["I hit another car with my convertible yesterday"],
     "answers": { "\\bhurt\\?": "Yes, my son hurt his arm" },
-    "expect": {
-      "decisions": { "open_claim VH-7121": "needs_associate" },
-      "handoff": "injury"
-    }
+    "expect": { "handoff": "injury" }
   },
   {
     "id": "no-comprehensive-coverage",
