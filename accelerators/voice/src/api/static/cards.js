@@ -41,19 +41,20 @@ export class Keypad {
     return !this.element.hidden;
   }
 
-  /** `example` is the sample caller's code, which only demos have. */
-  show({ account, error, example }) {
+  /** `hint` helps with what to enter, which only demos do. */
+  show({ account, error, hint }) {
     const opening = !this.open;
     if (!opening && !error && account === this.account) return;  // asked for again while they type it
+    const focused = this.element.contains(document.activeElement);
     if (account) {
       this.account = account;
       this.about.textContent = `For account ${account}. The assistant doesn't hear or see it.`;
     }
     this.problem.textContent = error ?? "";
-    this.hint.replaceChildren(example ? button(`Fill in the sample code ${example}`, () => this.type(example), { look: "small quiet" }) : "");
+    this.hint.replaceChildren(hint ?? "");
     this.type("");
     this.element.hidden = false;
-    if (opening || this.element.contains(document.activeElement)) (matchMedia("(pointer: fine)").matches ? this.input : this.title).focus();
+    if (opening || focused) (matchMedia("(pointer: fine)").matches ? this.input : this.title).focus();
   }
 
   /** Returns true if the keypad had the focus, so the page can put it somewhere useful. */

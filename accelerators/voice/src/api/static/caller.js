@@ -183,13 +183,21 @@ class Call {
     if (open) {
       const digits = (text) => text.replaceAll("-", "");
       const sample = setup.demo?.callers.find((each) => account && digits(each.id) === account);
-      if (account) this.example = sample?.code;
-      this.keypad.show({ account: sample?.id ?? account, error, example: this.example });
+      if (account && customer) this.hint = this.help(sample);
+      this.keypad.show({ account: sample?.id ?? account, error, hint: this.hint });
     } else {
       if (error) this.captions.note(error);
       if (this.keypad.hide()) focusOnTalking();
     }
     refresh();
+  }
+
+  /** Only demos can: with the sample caller's code, or with a number they know. */
+  help(sample) {
+    const look = { look: "small quiet" };
+    if (sample) return button(`Fill in the sample code ${sample.code}`, () => this.keypad.type(sample.code), look);
+    return h("div", { class: "row" }, h("span", { class: "mute" }, "This demo doesn't know that number."),
+      button(`Say ${customer.id} instead`, () => this.press("text", { text: introduction(), seen: this.shown }), look));
   }
 
   decide(proposal) {
@@ -314,10 +322,15 @@ function say(text, seen) {
   if (text.trim()) call.line.send("text", { text: text.trim(), seen });
 }
 
+/** The sample customer says which account is theirs. */
+function introduction() {
+  const number = setup.account.label.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase());
+  return `My ${number} is ${customer.id}`;
+}
+
 /** In demos, one click says something worth trying as this customer. */
 function fillChips() {
-  const number = setup.account.label.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase());
-  const lines = customer ? [`My ${number} is ${customer.id}`, ...customer.try, ...setup.demo.suggestions] : [];
+  const lines = customer ? [introduction(), ...customer.try, ...setup.demo.suggestions] : [];
   $("#chips").replaceChildren(...lines.map((line) => {
     const chip = h("button", { type: "button", class: line === lines[0] ? "pill account" : "pill", onclick: () => {
       say(line, call.shown);

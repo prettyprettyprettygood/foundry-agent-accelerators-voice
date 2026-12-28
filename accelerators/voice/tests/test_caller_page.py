@@ -341,6 +341,30 @@ async def test_an_impatient_caller_is_heard_once_and_can_try_again(browser, monk
         await expect(page.locator("#code")).to_have_value("")
 
 
+async def test_a_demo_helps_with_a_number_it_doesnt_know(browser):
+    """The first person who tried it out made up a number, and then guessed codes."""
+    async with running(sign_in="none") as center, someone(browser) as page:
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await say(page, "AW-99999")
+        instead = page.get_by_role("button", name="Say AW-10427 instead")
+        await expect(page.locator("form.card")).to_contain_text("This demo doesn't know that number.")
+        await page.locator("#code").fill("111111")
+        await page.get_by_role("button", name="Submit").click()
+        await expect(page.locator("#keypad-problem")).to_contain_text("didn't match")
+        await accessible(page)
+        await instead.dblclick()
+        await expect(page.locator("form.card")).to_contain_text("For account AW-10427")
+        await expect(page.locator("form.card")).not_to_contain_text("doesn't know")
+        await expect(page.locator("#code")).to_be_focused()
+        await page.get_by_role("button", name=f"Fill in the sample code {SAMPLE}").click()
+        await page.get_by_role("button", name="Submit").click()
+        await expect(page.locator("form.card")).to_be_hidden()
+        call = center.engine.calls.since(1)[0]
+        assert call["account"] == "AW-10427"
+        assert await page.locator(".captions").get_by_text("My account number is AW-10427").count() == 1
+
+
 async def test_a_page_that_hears_everything_again_stays_as_it_is(browser):
     """After a hiccup, the call center says once more how things stand."""
     async with running(sign_in="none") as center, someone(browser) as page:
