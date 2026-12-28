@@ -42,6 +42,14 @@ _OFFER_A_PERSON = ("Explain that in one sentence. Offer an associate, who can re
                    "Never promise what an associate will decide.")
 _OFFER_A_CHOICE = ("Ask that, then call propose_action again with what the caller chooses. If nothing suits them, "
                    "offer an associate.")
+_THIS_FIRST = ("Explain that in one sentence. Then call propose_action with {action} for the same record, because that "
+               "shouldn't wait for an associate. Offer an associate afterwards.")
+_NOW_THE_REST = ("offer an associate for the rest, unless one is on the way. If the caller agrees, call "
+                 "request_handoff with reason policy_review. If they'd rather not, ask if there's anything else.")
+_ANSWER_FIRST = ("They have to answer that first. If you haven't said it yet, say it word for word, then stop. After "
+                 "their answer, call propose_action with {action} for {record} again.")
+_CONFIRM_FIRST = ("They just answered {first}. If they agreed, call confirm_action with it. After that, call "
+                  "propose_action with {action} for {record} again.")
 _ON_SCREEN = "The caller can also answer with the button on their screen."
 _FIRST = {
     NOT_READ: "The caller hasn't heard all of this.",
@@ -128,10 +136,20 @@ class Actions:
                     "policy": proposal["decision"]["policy"],
                     "next": "Say read_back word for word, then stop. Nothing has changed yet. Call confirm_action only "
                             "after the caller answers with a clear yes."}
-        say = proposal["decision"]["say"]
-        return {"status": proposal["status"], "proposal_id": proposal["id"], "say": say,
-                "policy": proposal["decision"]["policy"],
-                "next": _OFFER_A_CHOICE if say.endswith("?") else _OFFER_A_PERSON}
+        say, result = proposal["decision"]["say"], {"status": proposal["status"], "proposal_id": proposal["id"]}
+        result.update(say=say, policy=proposal["decision"]["policy"])
+        if first := self._meanwhile(call, record, proposal["decision"]):
+            return {**result, "meanwhile": first, "next": _THIS_FIRST.format(action=first)}
+        return {**result, "next": _OFFER_A_CHOICE if say.endswith("?") else _OFFER_A_PERSON}
+
+    def _meanwhile(self, call: dict, record: dict, decision: dict) -> str | None:
+        """What the assistant can do about this record right away, while a person has to decide the rest."""
+        action = decision.get("meanwhile")
+        if decision["outcome"] != HUMAN or action is None:
+            return None
+        account, records = self._records.account(call["account"]) or {}, self._records.all(call["account"])
+        possible = self.decide(call, action, record, {}, account, records, ASSISTANT.actor).outcome == ALLOW
+        return action if possible else None
 
     def repeat(self, call: dict, action: str, record: dict, details: dict) -> dict | None:
         """The same request again, while the first is still open: reuse it instead of starting over.
@@ -152,8 +170,8 @@ class Actions:
         return None
 
     def prepare(self, call: dict, action: str, record: dict, details: dict, actor: str) -> dict:
-        """Decide, write the read-back and save the proposal. It replaces the one that is waiting for a yes, and any
-        earlier one that asked for the same."""
+        """Decide, write the read-back and save the proposal. It replaces any earlier one that asked for the same. It
+        also replaces the one that is waiting for a yes, unless the caller hasn't had their say about it yet."""
         account, records = self._records.account(call["account"]) or {}, self._records.all(call["account"])
         decision, context = self.decide(call, action, record, details, account, records, actor), self.context(records)
         proposal = {"action": action, "record_id": record["id"], "details": details,
@@ -163,11 +181,16 @@ class Actions:
                     "expires_at": self._calls.later(PROPOSAL_TTL)}
         with self._calls.turn(call["id"]):
             earlier = [self._settled(call["id"], p) for p in self.all(call["id"])]
+            if actor == ASSISTANT.actor:
+                self._finish_first(call, earlier, action, record["id"])
             for old in earlier:
                 same = (old["action"], old["record_id"], old["details"]) == (action, record["id"], details)
                 if old["status"] == WAITING or same and old["status"] in (NEEDS_PERSON, NOT_ELIGIBLE):
                     self._set(call["id"], old, status="superseded")
             proposal["id"] = f"P{int(earlier[-1]['id'][1:]) + 1 if earlier else 1}"
+            proposal["still_open"] = next((
+                p["id"] for p in earlier if p["status"] == NEEDS_PERSON and p["record_id"] == record["id"]
+                and p["decision"].get("meanwhile") == action), None)  # it's only what could be done meanwhile
             proposal["proposed"] = self._calls.entry(actor, "action_proposed", proposal=proposal["id"], action=action,
                                                      record=record["id"], outcome=decision.outcome,
                                                      reason=decision.reason, policy=list(decision.policy))
@@ -175,6 +198,27 @@ class Actions:
                 raise ConflictError("Another request got this number.")
             self._present(call, proposal)
         return proposal
+
+    def _finish_first(self, call: dict, earlier: list[dict], action: str, record_id: str) -> None:
+        """When a caller wants two things, the assistant tends to ask for both at once. If the second replaced the
+        first, their yes to the first would come too late, and they'd be asked everything twice."""
+        first = next((p for p in earlier if p["status"] == WAITING), None)
+        if first is None or first["expires_at"] <= self._calls.now() or self.outdated(first):
+            return
+        if witness := self._calls.witness(call["id"]):
+            answer = witness.so_far(first["id"])
+        else:
+            answer = None if self._too_soon(first) else UNCLEAR
+        then = {"first": first["id"], "action": action, "record": record_id}
+        if answer is None:
+            raise Refusal("one_at_a_time", first["read_back"], _ANSWER_FIRST.format(**then))
+        if answer == YES:
+            raise Refusal("one_at_a_time", "One moment.", _CONFIRM_FIRST.format(**then))
+
+    def _too_soon(self, proposal: dict) -> bool:
+        """On the phone we hear nothing, but we know how long it takes to say a read-back."""
+        age = self._calls.clock() - datetime.fromisoformat(proposal["created_at"])
+        return age.total_seconds() < PHONE_MIN_SECONDS
 
     def _present(self, call: dict, proposal: dict) -> None:
         """From here on, the caller can agree to it. The call's own list comes last: what's on it has been presented."""
@@ -198,8 +242,7 @@ class Actions:
             return self._done(proposal)
         self._check_open(call, proposal)
         if call["channel"] != BROWSER:
-            age = self._calls.clock() - datetime.fromisoformat(proposal["created_at"])
-            if age.total_seconds() < PHONE_MIN_SECONDS:
+            if self._too_soon(proposal):
                 raise Refusal("not_confirmed", proposal["read_back"], "Say that word for word, then wait for a yes.")
             return self.execute(call, proposal, ASSISTANT, {"method": "reported by the assistant"})
         witness = self._calls.witness(call["id"])
@@ -243,8 +286,9 @@ class Actions:
                 proposal = self._drop(proposal, call_id, "caller", evidence)
         if proposal["status"] == "executed":
             return self._done(proposal)
-        return {"status": "declined", "say": "No problem. I haven't changed anything.",
-                "next": "Ask what they'd like to do instead."}
+        result = {"status": "declined", "say": "No problem. I haven't changed anything."}
+        return _go_on(result, proposal, "Say that",
+                      "go on with what else they asked for, or ask what they'd like to do instead.")
 
     def discard(self, call_id: str, proposal_id: str, actor: str) -> dict:
         """An associate removes a request, because the caller changed their mind or it was a mistake."""
@@ -389,9 +433,10 @@ class Actions:
         if not self.outdated(proposal):
             details = self._pack.spoken_details(action, proposal["details"])
             sentence = self._pack.actions[action]["done"].format(record=spell(proposal["record_id"]), **details)
-        return {"status": "done", "reference": code,
-                "say": f"{sentence} Your reference is {spell(code[:4])}, {spell(code[4:])}.",
-                "next": "Tell the caller, then ask if there's anything else."}
+        result = {"status": "done", "reference": code,
+                  "say": f"{sentence} Your reference is {spell(code[:4])}, {spell(code[4:])}."}
+        return _go_on(result, proposal, "Tell the caller",
+                      "go on with what else they asked for. If that was all, ask if there's anything else.")
 
     def masked(self, call: dict | None, text: str) -> str:
         """Callers say codes and card numbers out loud, and the model repeats them. Only numbers that we know stay: the
@@ -448,6 +493,13 @@ class Actions:
                 "outcome": proposal["decision"]["outcome"], "final": proposal["decision"]["final"],
                 "policy": proposal["decision"]["policy"],
                 "reference": proposal.get("reference")}
+
+
+def _go_on(result: dict, proposal: dict, now: str, then: str) -> dict:
+    """What comes after this request: the one that still waits for an associate, or whatever the caller likes."""
+    if waiting := proposal.get("still_open"):
+        return {**result, "still_open": waiting, "next": f"{now}, then {_NOW_THE_REST}"}
+    return {**result, "next": f"{now}, then {then}"}
 
 
 def _brief(proposal: dict) -> dict:

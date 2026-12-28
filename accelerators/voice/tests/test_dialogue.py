@@ -234,6 +234,24 @@ async def test_a_person_is_offered_when_a_supervisor_steps_in_before_the_yes():
     assert chat.caller.record("SO-48215")["status"] == "processing"
 
 
+@pytest.mark.parametrize("answer, card", [("Yes, please.", "locked"), ("No, thanks.", "active")])
+async def test_a_lost_card_is_locked_first_and_the_new_one_is_not_forgotten(answer, card):
+    chat = Chat("card-services", "WB-72995")
+    said = await chat.verified("I lost my card.")
+    assert "an associate has to check it" in said and said.endswith("Should I go ahead?")
+    assert (await chat.say(answer)).endswith("Would you like me to connect you?")
+    assert chat.caller.record("CD-8830")["status"] == card
+    await chat.say("Yes, please.")
+    assert chat.caller.doc["handoff"]["queue"] == "fraud"
+
+
+async def test_nobody_is_offered_an_associate_who_is_on_the_way():
+    chat = Chat("card-services", "WB-72995")
+    await chat.verified("I lost my card.")
+    await chat.assistant.told({"event": "handoff", "status": "queued", "say": "I'm getting an associate for you now."})
+    assert (await chat.say("Yes, please.")).endswith("Is there anything else?")
+
+
 async def test_a_question_that_was_open_for_too_long_is_asked_again():
     chat = Chat("retail-orders", "AW-10427")
     _, question = (await chat.verified("Cancel order SO-48215.")).split("verified. ")
@@ -275,7 +293,7 @@ def result_of(chat: Chat) -> str:
     """What a call came to, in the words of the pages."""
     call, proposals = chat.caller.doc, chat.center.engine.actions.all(chat.caller.id)
     if proposals:
-        status = proposals[-1]["status"]
+        status = [p for p in proposals if not p["still_open"]][-1]["status"]
         return {"executed": "Done", "needs_associate": "Needs an associate",
                 "not_eligible": "Policy says no"}.get(status, status)
     if call["handoff"]:

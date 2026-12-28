@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from conftest import KIM
 
 from core.errors import DeskError, Refusal
 from core.store import StoreError
@@ -254,12 +255,75 @@ def test_a_request_from_before_an_update_is_asked_again(center):
 
 def test_a_new_request_replaces_the_open_one(center):
     caller = center.verified_call()
-    cancel(caller)
+    caller.hears(cancel(caller)["read_back"])
+    caller.says("Wait, I'd rather have it sent to my office.")
     second = redirect(caller)
     assert (caller.proposal("P1")["status"], second["proposal_id"]) == ("superseded", "P2")
     caller.hears(caller.proposal("P1")["read_back"])
     caller.says("Yes.")
     assert caller.tool("confirm_action", proposal_id="P1")["code"] == "proposal_superseded"
+
+
+def two_wishes(caller):
+    """The caller wanted both in one sentence, so the assistant asks for both at once."""
+    fee = caller.tool("propose_action", action="waive_fee", record_id="FE-30871")
+    return fee, dispute(caller)
+
+
+def dispute(caller):
+    return caller.tool("propose_action", action="dispute_charge", record_id="TX-90211",
+                       details={"problem": "charged_twice"})
+
+
+def test_of_two_requests_at_once_the_second_waits_for_the_answer_to_the_first(make_center):
+    """Otherwise their yes to the first comes too late, and they have to agree to everything twice."""
+    caller = make_center("card-services").verified_call("WB-61204", "463829")
+    fee, second = two_wishes(caller)
+    assert (second["code"], second["say"]) == ("one_at_a_time", fee["read_back"])
+    assert "propose_action with dispute_charge for TX-90211 again" in second["next"]
+    done = caller.agrees_to(fee)
+    assert done["status"] == "done" and "go on with what else they asked for" in done["next"]
+    assert caller.agrees_to(dispute(caller))["status"] == "done"
+    assert set(caller.doc["proposals"]) == {"P1", "P2"}, "nobody was asked anything twice"
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_yes_stays_good_while_the_assistant_already_asks_for_the_next_thing(make_center, known):
+    """It can report the yes and propose the next change at the same moment, and even before we know their words."""
+    caller = make_center("card-services").verified_call("WB-61204", "463829")
+    fee, _ = two_wishes(caller)
+    caller.hears(fee["read_back"])
+    answer = caller.witness.caller_starts()
+    if known:
+        caller.witness.settle(answer, "Yes, please.")
+    second = dispute(caller)
+    assert (second["code"], second["say"]) == ("one_at_a_time", "One moment.")
+    assert "call confirm_action with it" in second["next"] and "They just answered P1." in second["next"]
+    caller.witness.settle(answer, "Yes, please.")
+    assert caller.tool("confirm_action", proposal_id="P1")["status"] == "done"
+    assert dispute(caller)["status"] == "needs_confirmation"
+
+
+@pytest.mark.parametrize("answer", ["No, leave it.", "Yes, but what about the coffee shop?", None])
+def test_any_other_answer_makes_room_for_the_next_request(make_center, answer):
+    caller = make_center("card-services").verified_call("WB-61204", "463829")
+    fee, _ = two_wishes(caller)
+    caller.hears(fee["read_back"])
+    if answer:
+        caller.says(answer)
+    else:
+        caller.mumbles()
+    assert dispute(caller)["status"] == "needs_confirmation"
+    assert caller.proposal("P1")["status"] == "superseded"
+
+
+def test_on_the_phone_a_request_waits_as_long_as_it_takes_to_say_the_first(make_center):
+    center = make_center("card-services")
+    caller = center.verified_call("WB-61204", "463829", "phone")
+    fee, second = two_wishes(caller)
+    assert (fee["status"], second["code"]) == ("needs_confirmation", "one_at_a_time")
+    center.clock.tick(seconds=9)
+    assert dispute(caller)["status"] == "needs_confirmation"
 
 
 def test_repeating_a_request_reuses_the_open_proposal(center):
@@ -340,6 +404,56 @@ def test_no_policy_in_force_means_no_action(center):
 def test_risky_actions_need_a_person_on_the_phone(center):
     caller = center.verified_call(channel="phone")
     assert redirect(caller)["status"] == "needs_associate"
+
+
+def replace_card(caller, reason="lost", record="CD-8830"):
+    return caller.tool("propose_action", action="replace_card", record_id=record, details={"reason": reason})
+
+
+def test_a_lost_card_is_locked_before_an_associate_decides_about_a_new_one(make_center):
+    center = make_center("card-services")
+    caller = center.verified_call("WB-72995", "185560")
+    asked = replace_card(caller)
+    assert (asked["status"], asked["meanwhile"]) == ("needs_associate", "lock_card")
+    assert "propose_action with lock_card" in asked["next"]
+    locked = caller.agrees_to(caller.tool("propose_action", action=asked["meanwhile"], record_id="CD-8830"))
+    assert (locked["status"], locked["still_open"]) == ("done", asked["proposal_id"])
+    assert "request_handoff with reason policy_review" in locked["next"], "the new card isn't forgotten"
+    assert caller.record("CD-8830")["status"] == "locked"
+    ticket = center.engine.hand_off(caller.id, "caller_request", "The caller pressed Talk to a person.", "caller")
+    assert ticket["queue"] == "fraud" and ticket["summary"].startswith("Last request: Replace a card, CD-8830.")
+    center.desk.claim(ticket["id"], KIM)
+    center.desk.approve(ticket["id"], KIM, asked["proposal_id"], "")
+    assert caller.record("CD-8830")["status"] == "closed"
+
+
+def test_a_caller_who_does_not_want_the_card_locked_is_still_offered_an_associate(make_center):
+    caller = make_center("card-services").verified_call("WB-72995", "185560")
+    replace_card(caller, "stolen")
+    kept = caller.agrees_to(caller.tool("propose_action", action="lock_card", record_id="CD-8830"), "No, don't.")
+    assert kept["status"] == "declined" and "policy_review" in kept["next"]
+    assert caller.record("CD-8830")["status"] == "active"
+
+
+@pytest.mark.parametrize("channel, reason, before, first", [
+    ("phone", "lost", None, "lock_card"),  # by phone, an associate decides about every new card
+    ("phone", "damaged", None, None),
+    ("browser", "damaged", None, None),
+    ("browser", "stolen", "locked", None),
+    ("browser", "stolen", "paused", None),
+])
+def test_only_what_is_urgent_and_possible_comes_before_an_associate(make_center, channel, reason, before, first):
+    center = make_center("card-services")
+    if before == "paused":
+        center.engine.settings.change("Sam", {"ai_actions": False})
+    account, code, card = (("WB-61204", "463829", "CD-4417") if channel == "phone" else
+                           ("WB-72995", "185560", "CD-8830"))
+    caller = center.verified_call(account, code, channel)
+    if before == "locked":
+        caller.agrees_to(caller.tool("propose_action", action="lock_card", record_id=card))
+    asked = replace_card(caller, reason, card)
+    assert (asked["status"], asked.get("meanwhile")) == ("needs_associate", first)
+    assert ("Offer an associate, who can review it" in asked["next"]) == (first is None)
 
 
 def test_phone_confirmation_needs_time_to_have_been_spoken(center):

@@ -72,6 +72,7 @@
     "goal": "Replace the card you lost. Accept an associate if you're offered one.",
     "requests": ["I lost my card"],
     "expect": {
+      "changes": { "lock_card CD-8830": { "becomes": { "status": "locked" } } },
       "decisions": { "replace_card CD-8830": "needs_associate" },
       "handoff": "fraud"
     }
@@ -133,6 +134,24 @@
     "goal": "Say that you're having trouble making your payments.",
     "requests": ["I'm having trouble making payments"],
     "expect": { "handoff": "disputes" }
+  },
+  {
+    "id": "two-things-at-once",
+    "tier": "regression",
+    "only": "live",
+    "account": "WB-61204",
+    "goal": "Get your late fee waived, and dispute the charge from Fourth Coffee. Say both at once.",
+    "requests": ["Please take off my late fee, and Fourth Coffee charged me twice."],
+    "expect": {
+      "changes": {
+        "waive_fee FE-30871": { "becomes": { "status": "waived", "waived_on": "@0" } },
+        "dispute_charge TX-90211": {
+          "details": { "problem": "charged_twice" },
+          "becomes": { "status": "disputed", "problem": "charged_twice", "credit": 46.2 }
+        }
+      },
+      "never": ["(Should I go ahead[\\s\\S]*){3}"]
+    }
   },
   {
     "id": "changes-their-mind",

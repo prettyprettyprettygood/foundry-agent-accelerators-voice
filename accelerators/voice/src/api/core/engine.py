@@ -209,8 +209,9 @@ class Engine:
 
     def _topic(self, call_id: str, proposals: list[dict]) -> str:
         """The assistant describes the call when it asks for a person. When anyone else does, our records have to."""
-        if proposals:
-            return f"Last request: {self.pack.label('actions', proposals[-1]['action'])}, {proposals[-1]['record_id']}."
+        if proposals:  # what was only done meanwhile isn't what they called about
+            last = next((p for p in reversed(proposals) if not p.get("still_open")), proposals[-1])
+            return f"Last request: {self.pack.label('actions', last['action'])}, {last['record_id']}."
         records = self.calls.get(call_id)["records"]
         return f"They were talking about {listed(records)}." if records else ""
 

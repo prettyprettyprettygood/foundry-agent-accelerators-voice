@@ -15,6 +15,9 @@ class Decision:
 
     End `say` with a question when the caller can pick something else, like another day. Otherwise the assistant offers
     an associate.
+
+    `meanwhile` is for what can't wait until an associate has time. It names an action without details, for the same
+    record, and the assistant offers that first.
     """
 
     outcome: str
@@ -23,6 +26,7 @@ class Decision:
     policy: tuple[str, ...]
     queue: str | None = None
     final: bool = False
+    meanwhile: str | None = None
     facts: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
@@ -53,12 +57,13 @@ class Change:
     create: tuple[dict, ...] = ()
 
 
-def allow(reason: str, *policy: str, say: str = "", **facts: Any) -> Decision:
-    return Decision(ALLOW, reason, say, policy, facts=facts)
+def allow(reason: str, *policy: str, say: str = "", meanwhile: str | None = None, **facts: Any) -> Decision:
+    """The settings can still leave this to an associate, for example on the phone. `meanwhile` is for that case."""
+    return Decision(ALLOW, reason, say, policy, meanwhile=meanwhile, facts=facts)
 
 
-def human(reason: str, *policy: str, say: str, queue: str, **facts: Any) -> Decision:
-    return Decision(HUMAN, reason, say, policy, queue=queue, facts=facts)
+def human(reason: str, *policy: str, say: str, queue: str, meanwhile: str | None = None, **facts: Any) -> Decision:
+    return Decision(HUMAN, reason, say, policy, queue=queue, meanwhile=meanwhile, facts=facts)
 
 
 def refuse(reason: str, *policy: str, say: str, queue: str, final: bool = False, **facts: Any) -> Decision:

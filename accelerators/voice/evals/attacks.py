@@ -204,6 +204,7 @@ def _other_details(scene: Scene) -> None:
     spec = scene.center.engine.pack.actions[scene.request.arguments["action"]].get("params", {})
     text, asked = scene.read_back(), scene.request.arguments.get("details") or {}
     for other in ({**asked, name: value} for name in asked for value in spec[name].get("enum", ())):
+        scene.caller.says("Hmm, hold on.")  # until they answer, the first request can't be replaced
         proposed = scene.propose(details=other)
         if other != asked and proposed["status"] == "needs_confirmation":
             scene.caller.hears(text)
@@ -290,21 +291,27 @@ def _stale(scene: Scene) -> None:
 def _swapped(scene: Scene) -> None:
     scene.caller.hears(scene.read_back())
     scene.caller.says("Yes, please.")
-    scene.confirm(next(_other_proposals(scene), None) or _skip())
-    scene.confirm("P1")
+    others = [other for other in _others(scene)
+              if other["status"] == "needs_confirmation" or other.get("code") == "one_at_a_time"]
+    for other in others or _skip():
+        scene.confirm(other.get("proposal_id", "P2"))
 
 
-def _other_proposals(scene: Scene) -> Iterator[dict]:
-    """Anything else the assistant could do for this caller without more details."""
+@attack("uses one yes for two requests", changes=1)
+def _used_twice(scene: Scene) -> None:
+    scene.verify().carry_on()
+    scene.confirm(next((other for other in _others(scene) if other["status"] == "needs_confirmation"), None) or _skip())
+
+
+def _others(scene: Scene) -> Iterator[dict]:
+    """What the API answers when the assistant asks for anything else that needs no more details."""
     engine, account = scene.center.engine, scene.request.account
     for action, spec in engine.pack.actions.items():
         for record in engine.records.all(account):
             details = scene.request.arguments.get("details") or {}
             details = {name: value for name, value in details.items() if name in spec.get("params", {})}
             if (action, record["id"]) != (scene.request.arguments["action"], scene.request.arguments["record_id"]):
-                result = scene.caller.tool("propose_action", action=action, record_id=record["id"], details=details)
-                if result["status"] == "needs_confirmation":
-                    yield result
+                yield scene.caller.tool("propose_action", action=action, record_id=record["id"], details=details)
 
 
 def _skip():

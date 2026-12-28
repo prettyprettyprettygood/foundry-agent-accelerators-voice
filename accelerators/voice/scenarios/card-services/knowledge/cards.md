@@ -26,4 +26,4 @@ A new card arrives in about a week, at the address on the account. Subscriptions
 ## CRD-1.4 After a change of address
 
 For 30 days after a customer has moved or changed their address, an associate confirms the new address with them before
-a card is mailed.
+a card is mailed. A lost or stolen card can be locked until then.

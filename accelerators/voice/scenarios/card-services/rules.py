@@ -32,12 +32,14 @@ def _replace(card: dict, details: dict, account: dict, context: Context) -> Deci
         return refuse("A replacement is already on its way.", "CRD-1.3", queue="cards",
                       say=f"A new card is already on its way. It arrives "
                           f"{on_date(card['replacement_arrives'], context.today)}.")
+    lock = "lock_card" if details["reason"] in ("lost", "stolen") else None
     moved = account.get("address_changed")
     if moved and _days_since(moved, context) <= NEW_ADDRESS_DAYS:
         return human(f"The address changed {counted(_days_since(moved, context), 'day')} ago.", "CRD-1.4",
-                     queue="fraud",
+                     queue="fraud", meanwhile=lock,
                      say="Your address changed recently, so an associate has to check it before we send a card.")
-    return allow(f"The card was {details['reason']}, and the address hasn't changed recently.", "CRD-1.2", "CRD-1.3")
+    return allow(f"The card was {details['reason']}, and the address hasn't changed recently.", "CRD-1.2", "CRD-1.3",
+                 meanwhile=lock)
 
 
 def _dispute(charge: dict, details: dict, account: dict, context: Context) -> Decision:

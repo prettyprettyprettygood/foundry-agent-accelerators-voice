@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from ..handoff import KEEP_TALKING
@@ -100,7 +100,7 @@ class Dialogue:
         elif event == "keypad":
             return await self._hand_off("verification_failed", "Couldn't be verified.")
         elif event == "proposal":
-            return self._anything_else(say)
+            return self._go_on(note)
         elif event == "handoff":
             self._waiting, self.over = True, status == "nobody_free"
         return say
@@ -226,11 +226,14 @@ class Dialogue:
             self._answer = self._take_decision
             return self._read_back
         else:
-            return self._cannot(result)
+            return await self._cannot(result)
         return result["say"]
 
-    def _cannot(self, result: dict) -> str:
+    async def _cannot(self, result: dict) -> str:
         """We can't do it like that. A question asks for something that we can do."""
+        if first := result.get("meanwhile"):
+            self._request = replace(self._request, intent={**self._request.intent, "action": first}, details={})
+            return f"{result['say']} {await self._propose()}"
         if not result["say"].endswith("?"):
             return self._offer(result)
         self._answer = self._take_choice
@@ -239,8 +242,14 @@ class Dialogue:
     def _offer(self, result: dict) -> str:
         """We can't do it, but a person may."""
         self._answer = self._take_offer
-        offer = "connect you" if "needs_associate" in (result["status"], result.get("code")) else "get an associate"
-        return f"{result['say']} Would you like me to {offer}?"
+        needed = "needs_associate" in (result["status"], result.get("code")) or result.get("still_open")
+        return f"{result['say']} Would you like me to {'connect you' if needed else 'get an associate'}?"
+
+    def _go_on(self, result: dict) -> str:
+        """The request is done, or they said no to it."""
+        if result.get("still_open") and not self._waiting:
+            return self._offer(result)
+        return self._anything_else(result["say"])
 
     # ---- answers to our own questions ------------------------------------------------------------------------------
 
@@ -284,8 +293,8 @@ class Dialogue:
         if code in ("read_back_changed", "proposal_expired"):
             return f"{result['say']} {await self._propose()}"
         if result["status"] == "refused" and code != "proposal_declined":  # something changed since we read it out
-            return self._cannot(result)
-        return self._anything_else(result["say"])
+            return await self._cannot(result)
+        return self._go_on(result)
 
     async def _take_choice(self, said: str) -> str:
         """We can't do what they asked, but we named what we can do."""

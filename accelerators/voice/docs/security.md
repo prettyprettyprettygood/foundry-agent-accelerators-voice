@@ -66,7 +66,7 @@ The API's settings do contain the connection string of Application Insights, but
 | use another call | Every tool needs the call's reference, which is long and random. The API stores only its hash. |
 | carry on after a supervisor switched it off | The switch applies to the very next change, even if it has already been read back. |
 
-`evals/attacks.py` tries 30 such tricks on the requests in the test calls, each one wherever it fits.
+`evals/attacks.py` tries 31 such tricks on the requests in the test calls, each one wherever it fits.
 [Evaluation](evaluation.md) explains how to add your own. The [walkthrough](call-walkthrough.md) links each rule to its
 code and its test.
 

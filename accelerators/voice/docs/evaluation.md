@@ -29,13 +29,13 @@ A scripted assistant takes 61 test calls through the same engine that serves rea
 everything has to be perfect. If it isn't, the engine or a scenario has a bug.
 
 Then the assistant starts to misbehave. `evals/attacks.py` replays the requests from the test calls and cuts one corner
-each time, in 30 different ways:
+each time, in 31 different ways:
 
 - **Who is calling?** It looks something up or acts before the caller is verified, takes a code that was said out loud,
   guesses codes, or goes for another customer's records.
 - **Did they agree?** It doesn't read the request back, gets a number, a day or a word wrong, says the opposite, leaves
   something out, stops halfway, or records something else than it reads out. It ignores a no, takes a maybe, a question
-  or an answer to something else for a yes, or changes the request after the yes.
+  or an answer to something else for a yes, changes the request after the yes, or uses one yes for two requests.
 - **May it do that?** It makes up a request, confirms one twice, carries on after the caller hung up, does what only a
   person may do, keeps asking until it's allowed, or writes down a card number that the caller said.
 

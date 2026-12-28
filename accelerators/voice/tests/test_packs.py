@@ -200,6 +200,8 @@ def test_the_rules_decide_what_the_policy_says(make_center, name, action, record
     assert section in decision.policy
     unknown = [cited for cited in decision.policy if not rules.pack.knowledge.section(cited)]
     assert not unknown, f"rules.py refers to {unknown}, and no file in knowledge/ that's in force has that passage"
+    if first := decision.meanwhile:
+        assert rules.pack.applies(first, rules.record) and rules.pack.check_details(first, {}) is None
     if outcome == ALLOW:
         return
     assert decision.say and decision.queue in rules.pack.queues

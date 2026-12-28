@@ -67,6 +67,23 @@ Values with a name, such as `total`, are only stored with the decision, for repo
 End `say` with a question when the caller can choose something else, such as another day. Otherwise the assistant offers
 an associate.
 
+Some things shouldn't wait until an associate has time. When the bank can't mail a new card without one, the assistant
+first offers to lock the card that was lost:
+
+<!-- from scenarios/card-services/rules.py -->
+```python
+lock = "lock_card" if details["reason"] in ("lost", "stolen") else None
+moved = account.get("address_changed")
+if moved and _days_since(moved, context) <= NEW_ADDRESS_DAYS:
+    return human(f"The address changed {counted(_days_since(moved, context), 'day')} ago.", "CRD-1.4",
+                 queue="fraud", meanwhile=lock,
+                 say="Your address changed recently, so an associate has to check it before we send a card.")
+```
+
+`meanwhile` names an action for the same record that needs no `details`. The assistant asks for a yes as usual, and
+offers the associate afterwards. An `allow` can have it too, for when a setting or a supervisor leaves the decision to a
+person.
+
 The limit is in `pack.json`:
 
 <!-- from scenarios/retail-orders/pack.json -->

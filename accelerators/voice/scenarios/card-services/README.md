@@ -23,7 +23,8 @@ When policy says no, Brian explains why and offers an associate. A supervisor ca
 down the reason.
 
 Supervisors can change both amounts while calls are going on, up to $500 for a disputed charge and $50 for a fee. On the
-phone, an associate decides about every new card.
+phone, an associate decides about every new card. If a lost or stolen card has to wait for one, Brian offers to lock it
+first.
 
 If somebody else is using the card, or if the caller has trouble making payments, Brian gets a person at once.
 
@@ -46,7 +47,7 @@ Brian asks for the account number when it's needed. The code goes into the keypa
 | Adele | "Fourth Coffee charged me twice" | Done | The charge of $46.20 is disputed, and she gets a temporary credit tomorrow. |
 | Adele | "Can you take off the late fee?" | Done | It's the first one in 12 months. |
 | Adele | "I can't find my card, please lock it" | Done | New purchases are declined until she unlocks it in the app. |
-| Pradeep | "I lost my card" | Needs an associate | His address changed nine days ago. |
+| Pradeep | "I lost my card" | Needs an associate | His address changed nine days ago. Brian locks the card first, so nobody can use it while he waits. |
 | Pradeep | "The charge from Margie's Travel has the wrong amount" | Needs an associate | It's more than the $200 that Brian may credit. |
 | Pradeep | "Someone else is using my card" | Person at once | The Fraud team, before Brian asks who is calling. |
 | Henrietta | "I never got my order from Alpine Ski House" | Policy says no | The charge is pending and can still change. |

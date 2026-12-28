@@ -192,6 +192,18 @@ class Witness:
         with self._changed:
             self._requests.setdefault(proposal_id, Request(self._clock(), read_back, name))
 
+    def so_far(self, proposal_id: str) -> str | None:
+        """The caller's answer by now, or None if they haven't said a word since. While we don't know what they said
+        last, it counts as a yes, because the assistant can be about to report one."""
+        with self._changed:
+            request = self._requests.get(proposal_id)
+            said = [turn for turn in self._caller if request and turn.started >= request.since]
+            if request and not said:
+                return None
+            if said and said[-1].settled is None:
+                return YES
+        return self.agreement(proposal_id, timeout=0).verdict
+
     def refusal(self, proposal_id: str) -> Agreement | None:
         """How they turned it down, unless they were asked again since."""
         return self.agreement(proposal_id, timeout=0).refusal
