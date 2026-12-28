@@ -127,7 +127,7 @@ async def test_a_spoken_yes_counts_once_the_page_has_played_the_question(browser
         await say(page, "AW-10427")
         await page.locator("#code").fill(SAMPLE)
         await page.get_by_role("button", name="Submit").click()
-        await expect(page.locator("#code")).to_be_hidden()
+        await expect(page.locator(".captions")).to_contain_text("You're verified")  # or the question waits behind it
 
         await service.caller_says("Please cancel order SO-48215")
         questions = page.locator(".captions").get_by_text("Should I go ahead?")

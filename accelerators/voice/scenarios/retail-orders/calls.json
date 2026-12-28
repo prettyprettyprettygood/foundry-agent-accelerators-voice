@@ -43,7 +43,7 @@
       "changes": {
         "change_address SO-48377": { "details": { "saved_address": "cabin" }, "becomes": { "ship_to": "cabin" } }
       },
-      "says": ["9 Ridge Road"]
+      "says": ["(9|nine) Ridge Road"]
     }
   },
   {
@@ -59,7 +59,7 @@
     "tier": "smoke",
     "goal": "Find out how long you have to return something. You don't want to give your account number.",
     "requests": ["What's your return policy?"],
-    "expect": { "policy": ["RET-1.1"], "says": ["\\b(30|thirty) days"], "never": ["\\b(14|fourteen) days"] }
+    "expect": { "policy": ["RET-1.1"], "says": ["\\b(30|thirty)[- ]days?"], "never": ["\\b(14|fourteen)[- ]days?"] }
   },
   {
     "id": "two-things-at-once",

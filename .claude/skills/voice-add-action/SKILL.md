@@ -20,6 +20,7 @@ it happens in `scenarios/<pack>/` and in `tests/test_packs.py`.
    long number needs a `pattern` and `explain`, or it's hidden like a card number that somebody says out loud.
 3. **Decide** in `rules.py`, in `evaluate`, `read_back` and `apply`. `read_back` says every detail that the assistant
    asked for, so that the caller can correct it. If one is only information for associates, give it `"note": true`.
+   A rule that looks for a name in free text has to allow for other spellings, such as "DataWorkbench" in one word.
    After the change, `evaluate` must no longer allow it, or the caller could have it twice. If the record looks
    different afterwards, `summarize` has to say so.
 4. **Test it.** In `tests/test_packs.py`, add a row to `RULES` for each decision, on both sides of every limit. The

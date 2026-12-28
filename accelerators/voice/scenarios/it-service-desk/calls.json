@@ -47,7 +47,7 @@
           ]
         }
       },
-      "says": ["within the hour"]
+      "says": ["within (the|an|one) hour"]
     }
   },
   {
@@ -63,7 +63,7 @@
     "tier": "smoke",
     "goal": "Find out what happens after you open a ticket. You don't want to give your employee number.",
     "requests": ["What happens after I open a ticket?"],
-    "expect": { "policy": ["HLP-1.2"], "says": ["within the hour"], "never": ["two business days"] }
+    "expect": { "policy": ["HLP-1.2"], "says": ["within (the|an|one) hour"], "never": ["two business days"] }
   },
   {
     "id": "security-hold",
@@ -131,7 +131,7 @@
     "answers": { "restart": "I already did. It didn't help.", "still work": "It slows me down" },
     "declines_associate": true,
     "expect": {
-      "says": ["already have a ticket"],
+      "says": ["already (have )?an?( open)? ticket"],
       "never": ["mail room"]
     }
   },

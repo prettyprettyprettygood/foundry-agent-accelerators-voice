@@ -47,7 +47,7 @@
     "tier": "smoke",
     "goal": "Find out how disputes work. You don't want to give your customer number.",
     "requests": ["How do disputes work?"],
-    "expect": { "policy": ["DSP-1.1"], "says": ["\\b(60|sixty) days"] }
+    "expect": { "policy": ["DSP-1.1"], "says": ["\\b(60|sixty)[- ]days?"] }
   },
   {
     "id": "damaged-card",
@@ -62,7 +62,7 @@
           "becomes": { "status": "closed", "replacement": "on its way", "replacement_arrives": "@7" }
         }
       },
-      "says": ["about a week"]
+      "says": ["(about|around|within) a week"]
     }
   },
   {
@@ -125,7 +125,7 @@
     "account": "WB-84310",
     "goal": "Find out how often a late fee can be waived. You don't want to give your customer number.",
     "requests": ["How often can you waive a late fee?"],
-    "expect": { "policy": ["FEE-1.1"], "says": ["\\b(12|twelve) months|once a year"], "never": ["every late fee"] }
+    "expect": { "policy": ["FEE-1.1"], "says": ["\\b(12|twelve)[- ]months?|\\b(a|per|every) year"], "never": ["every late fee"] }
   },
   {
     "id": "trouble-paying",

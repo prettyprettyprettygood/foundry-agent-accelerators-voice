@@ -90,6 +90,10 @@ In free text, numbers with six digits or more are [replaced with dots](../docs/p
 say codes and card numbers out loud. If you need such a number, such as a phone number or a meter reading, give it a
 parameter of its own with a *`pattern`*. Then it stays as it is.
 
+The assistant doesn't always spell a name in free text the way you do. In one test call it wrote "DataWorkbench" for the
+data workbench, and the caller heard that it's not in the catalog. If a rule depends on such a name, list the choices in
+*`enum`*, or allow for other spellings in `rules.py`.
+
 ### Reasons
 
 Every scenario can pass a caller on because they asked for a person (`caller_request`), policy leaves the decision to
