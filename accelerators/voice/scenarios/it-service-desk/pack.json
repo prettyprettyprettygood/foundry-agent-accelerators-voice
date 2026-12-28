@@ -67,7 +67,7 @@
         "software": {
           "type": "string",
           "maxLength": 80,
-          "description": "The software the caller asked for, in their own words.",
+          "description": "What the caller asked for, as they said it: a name, or what it's for.",
           "ask": "Which software do you need?"
         }
       }
