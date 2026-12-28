@@ -154,7 +154,8 @@ class Traces(Protocol):
 # without the role for it: https://learn.microsoft.com/azure/azure-monitor/app/protect-sensitive-content
 #
 # Only answers to something spoken count for the wait. Nobody has to notice the end of a typed message, so those answers
-# would make the others look faster. An answer that was cut off doesn't say whether it heard any sound.
+# would make the others look faster. An answer that was cut off doesn't say whether it heard any sound. After
+# `digit_recognition`, which the traces show as an answer without words or tools, the whole turn has no time.
 _BEGIN = Template("""let agent = $agent;
 let since = datetime($since);
 let ours = materialize(requests

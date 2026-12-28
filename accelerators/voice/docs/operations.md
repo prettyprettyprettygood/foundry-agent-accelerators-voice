@@ -269,7 +269,9 @@ The alert reads two times from Foundry's traces, for web and phone calls alike:
 
 - How long each tool takes. The caller has to wait for it.
 - How long it takes from the moment the assistant notices that the caller has finished to the first sound of the answer.
-  "Let me check." is already a sound, so a slow tool doesn't show up in this one.
+  "Let me check." is already a sound, so a slow tool doesn't show up in this one. The answers to a spoken account number
+  are missing, because Foundry writes no time for an answer that starts with `digit_recognition`. In our test deployment
+  they took 1.0 to 2.4 seconds.
 
 It counts the slow ones, because an average can look fine while one caller in ten waits for five seconds. "Reply time"
 in the workbook shows when it began.

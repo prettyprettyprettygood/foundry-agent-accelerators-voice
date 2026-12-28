@@ -62,6 +62,9 @@ every call, and [an alert](operations.md#answers-are-slow) watches it.
 A tool comes on top, and so does the answer that the model gives afterwards. Before a tool that takes a moment, the
 assistant says "Let me check.", so the caller hears something within the reply time and then waits once more.
 
+After a spoken account number, the answer takes about 0.6 seconds longer. The assistant first gets the digits from the
+transcript, with `digit_recognition`, because a wrong digit would cost the caller a lot more time than that.
+
 ### When the caller interrupts
 
 The assistant stops talking at once, but a tool that is already running goes on to its end. If it stopped halfway,
