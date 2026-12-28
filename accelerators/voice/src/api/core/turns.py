@@ -135,7 +135,9 @@ class Floor:
     def response_started(self) -> None:
         if not self._asking:  # it answers by itself, having read everything it confirmed
             self._unseen = {item: confirmed for item, confirmed in self._unseen.items() if not confirmed}
-        self._ours, self._something = self._asking, False
+        if self._again:  # it goes on before we had to ask again, so this is still the answer to what we asked
+            self._missed, self.missed = self._missed - 1, self.missed - 1
+        self._ours, self._something = self._asking or self._again, False
         self._asking, self._again, self._halfway, self._due, self.responding = False, False, False, None, True
         self.goes_on()
 

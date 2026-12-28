@@ -556,6 +556,23 @@ async def test_one_missed_answer_is_asked_for_again(quick):
         assert on.metrics.failed_answers == 2 and not on.running.done()
 
 
+@pytest.mark.parametrize(("then", "failed"), [("It arrives on Friday.", 0), ("", 1)])
+async def test_an_empty_answer_has_only_failed_if_nothing_follows(quick, then, failed):
+    """The service sometimes ends an answer before the first word, and begins the real one by itself right after."""
+    async with stage() as on:
+        on.conversation.read("Where is my order?")
+        await on.passes(0.3)
+        await on.does("response.created", response={"id": "r1"})
+        await on.does("response.done", response={"id": "r1", "status": "completed"})
+        if then:
+            await on.speaks("r2", "a2", then, seconds=1)
+        else:
+            await on.does("response.created", response={"id": "r2"})
+            await on.does("response.done", response={"id": "r2", "status": "completed"})
+        await on.passes(3)
+        assert on.metrics.failed_answers == failed and len(on.told("response.create")) == 1 + failed
+
+
 FILTERED = {"status": "incomplete", "status_details": {"type": "incomplete", "reason": "content_filter"}}
 
 
