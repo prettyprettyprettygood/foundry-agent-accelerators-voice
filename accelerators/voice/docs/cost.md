@@ -104,8 +104,9 @@ Write down the model, the scenario and the date with every number, or nobody can
   two short sentences. Keep it that way when you change them, in `src/agent/base_instructions.md` and in the scenario.
 - **What it has to read.** Instructions and tools are read again before every answer. A rule that you can check in code
   belongs into `rules.py`, where it costs nothing and always applies.
-- **How long a quiet line stays open.** The assistant asks after 30 seconds of silence and then hangs up.
-  `MAX_AI_MINUTES` ends long conversations, 20 minutes by default.
+- **How long a quiet line stays open.** In web calls, the assistant asks after 30 seconds of silence and then hangs up.
+  `MAX_AI_MINUTES` ends long conversations, 20 minutes by default. Neither works
+  [on the phone](telephony.md#what-is-different-on-the-phone).
 - **The size of the API.** One vCPU should leave plenty of room for 20 calls at a time: they used 15 % of one core of an
   Apple M5 Pro in our [load test](../scripts/perf/README.md). For a demo with a few calls, 0.25 vCPU and 0.5 GiB are
   enough, and cost about $6 a month at rest. The size is in `infra/bicep/modules/app.bicep` and

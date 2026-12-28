@@ -105,6 +105,7 @@ doesn't use.
 | Changes | As the scenario and the supervisor allow | Actions that the pack marks with `"phone": "assist"` always go to an associate, such as sending an order to another address |
 | Getting a person | An associate joins the same call | A transfer or a callback |
 | Supervisor | Can read along and take over | Sees the steps and decisions. The conversation itself doesn't pass through the API |
+| A caller who says nothing | The assistant asks "Are you still there?" after 30 seconds, and hangs up after 30 more | Nobody asks, and nobody hangs up, not even after the goodbye. The line stays open until the caller hangs up, or until the 60 minutes below are over |
 | When the assistant fails | The caller waits for an associate, who takes over | It's up to Foundry what the caller hears, and [nobody takes over](operations.md#phone-calls-that-fail) |
 | Limits | `MAX_LIVE_CALLS`, `MAX_AI_MINUTES`, and 60 new calls a minute | Your [Foundry quota](operations.md#capacity), 60 minutes for each call, and the same 60 new calls a minute, web and phone together |
 | An update of the API | Ends the call | The call goes on. A tool that's called in that moment fails, and the assistant tries again |
@@ -124,6 +125,11 @@ these, one at a time:
   `azure_deep_noise_suppression_headset`.
 - If the assistant interrupts callers who are thinking, raise `silenceDurationMs`.
 - If it misunderstands names or numbers, add them to `phrases` in the scenario pack.
+
+Leave `idleTimeoutMs` off, even if you'd like the assistant to ask silent callers whether they're still there. Foundry
+then gives it a turn after some seconds without a word, but it doesn't say that nobody spoke. In our tests, the
+assistant made up what the caller had said: a problem that they didn't have, and a number to call them back. It could
+make up a yes in the same way, and on the phone the API can't check that.
 
 Set `CALLER_ACCESS` to `off` if nobody should call from the web page any more.
 
