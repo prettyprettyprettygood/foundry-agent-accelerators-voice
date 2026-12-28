@@ -417,6 +417,25 @@ async def test_a_call_goes_on_while_its_details_are_missing(browser):
         await expect(desk.locator("#message")).to_be_visible()
 
 
+async def test_an_associate_can_read_on_while_they_take_a_call(browser):
+    async with running() as center, someone(browser, KIM) as desk:
+        caller = await center.call()
+        await caller.send("person")
+        await desk.goto(f"{center.base}/desk")
+        await desk.locator(".ticket").click()
+        await expect(desk.locator("#caller")).to_contain_text("Unknown caller")
+        await desk.evaluate("""() => {
+            window.seen = [];
+            new MutationObserver(() => seen.push(work.innerText)).observe(work, { childList: true, subtree: true });
+          }""")
+        async with held(desk, "**/api/desk/tickets/*"):
+            await desk.get_by_role("button", name="Take this call").click()
+            await expect(desk.locator("#message")).to_be_focused()
+            await expect(desk.get_by_role("button", name="Finish")).to_be_visible()
+        seen = await desk.evaluate("seen")
+        assert seen and not [text for text in seen if "Unknown caller" not in text or "this page isn't" in text]
+
+
 async def test_a_message_right_after_a_reconnect_waits_until_somebody_can_read_it(browser, monkeypatch):
     async with running() as center, someone(browser, KIM) as desk:
         caller, look_up, back = await center.call(), center.engine.handoffs.get, threading.Event()

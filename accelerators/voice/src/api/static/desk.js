@@ -92,14 +92,17 @@ async function take(ticket) {
   const { id, status, channel } = ticket;
   if (status === "waiting" && talking()) throw new Error("You're on a call. Finish it or put it back first.");
   const [sound] = status === "waiting" && channel === "browser" ? openSound() : [null];
+  let claimed;
   try {
-    await api("POST", `/desk/tickets/${id}/claim`);
+    claimed = await api("POST", `/desk/tickets/${id}/claim`);
   } catch (error) {
     sound?.close();
     throw error;
   }
   if (sound) join(ticket, sound);
-  choose(id);
+  if (selected !== id) return choose(id);
+  update({ ...brief, ticket: await newestBrief(claimed) });  // so that they can read on until the rest is there
+  briefSoon(0);
 }
 
 function join({ id, call_id: call }, sound) {
@@ -412,14 +415,15 @@ function idle(next) {
 
 /** On a call, the conversation doesn't wait for the ticket's details: the caller is already on the line. */
 function renderConversation() {
-  const area = $("#conversation"), onIt = talk?.ticket === selected && talk.joined;
+  const area = $("#conversation"), ours = talk?.ticket === selected, onIt = ours && talk.joined;
   if (onIt && captions.list.parentElement !== area) {
     area.shown = null;
     area.replaceChildren(captions.list, captions.spoken);
     captions.keepUp();
   }
-  if (!onIt && brief) show(area, [brief.ticket, brief.call, brief.caller.phone], () => aside(brief));
-  if (!onIt && !brief) {
+  if (ours && !onIt) show(area, "joining", () => h("p", { class: "empty later" }, "Joining the call"));
+  if (!ours && brief) show(area, [brief.ticket, brief.call, brief.caller.phone], () => aside(brief));
+  if (!ours && !brief) {
     const next = visible().find((ticket) => ticket.status === "waiting");
     show(area, [selected, next?.id, elsewhere()], () => (selected ? h("p", { class: "empty later" }, "Loading") : idle(next)));
   }
