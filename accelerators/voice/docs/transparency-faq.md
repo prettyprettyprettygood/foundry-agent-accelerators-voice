@@ -81,6 +81,10 @@ caller's mood with what people think of the same call.
 - **On the phone, the API can't hear the caller agree** and has to believe the assistant. So risky changes go to an
   associate there.
 - **It speaks English only.** Another language needs [more than a translation](customization.md#other-languages).
+- **It doesn't know earlier calls.** During a call it remembers everything that was said. Our longest test call, almost
+  eleven minutes, took up less than 2 % of what the model can keep. But if the same customer calls again, neither the
+  assistant nor the associate sees what was said the last time. A supervisor finds earlier calls on the admin page, by
+  the account number.
 - **How callers felt is an estimate.** The model that scores calls reads what was said. It can't hear a sigh, and it can
   take irony or politeness at face value.
 - **It's only as good as your policy.** If a text is out of date or contradicts another one, callers get wrong answers.

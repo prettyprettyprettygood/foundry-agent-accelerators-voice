@@ -102,6 +102,9 @@ seconds, and never more than 0.3. Your own system adds to that.
       company.
 - [ ] Associates have practiced at the desk. During opening hours there's somebody for every queue, and somebody calls
       back.
+- [ ] You've decided what happens to callers who insult or harass. Nothing tells the assistant to warn them or to hang
+      up. In nine test calls it stayed polite, offered a person and kept the call open, so these calls reach your
+      associates. Tell them when they may end one.
 - [ ] Supervisors have switched the assistant off and on again, and know when to do it.
 - [ ] Alerts reach a person who knows [what to do](operations.md#alerts).
 - [ ] In a test environment, you've restarted the API during a call, and seen what happens when your own system doesn't

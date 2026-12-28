@@ -41,8 +41,8 @@ An associate who doesn't agree with a prepared change discards it and makes the 
 | Decision | Here | When to choose differently |
 |---|---|---|
 | **1. Who leads the conversation** | A Foundry voice agent. Its model, voice, greeting, turn-taking and tools are in [one definition](../src/agent/voice-agent.yaml), and Foundry runs it. | If your code has to lead every turn, for example because the order of the questions is prescribed. Foundry can keep the speech and [get each answer from your code](https://learn.microsoft.com/azure/foundry/how-to/voice-first-with-hosted-agent). The checks in the API stay the same. |
-| **2. The model** | `gpt-realtime-2.1`. It hears the caller directly and answers the soonest. | A smaller model if your test calls still pass with it. A text model if you need a language or a voice that this one doesn't have. See [Use another model](customization.md#use-another-model). |
-| **3. One set of instructions** | The whole call uses the same instructions and eight tools, because these calls are short. | If the instructions grow until the model mixes up the steps, [split the call into stages](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-subagents) (in preview). A task that takes long can go to a separate text agent, while the voice agent keeps talking. Neither replaces the checks in the API. |
+| **2. The model** | `gpt-realtime-2.1`. It hears the caller directly, which leaves fewer steps before the answer than a text model between speech recognition and a voice. We haven't compared the two. | A smaller model if your test calls still pass with it. A text model if you need a language or a voice that this one doesn't have, or if you want to check each step on its own when something goes wrong. See [Use another model](customization.md#use-another-model). |
+| **3. One set of instructions** | The whole call uses the same instructions and eight tools, because these calls are short. | If your calls split into separate paths, or the instructions grow until the model mixes up the steps, [split the call into stages](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-subagents) (in preview). Every change of stage adds a wait. A task that takes long can go to a separate text agent, while the voice agent keeps talking. Neither replaces the checks in the API. |
 | **4. How sound travels in web calls** | Through the API, for [four reasons](architecture.md#a-call-in-the-browser). | [WebRTC](https://learn.microsoft.com/azure/foundry/agents/how-to/connect-voice-agent-webrtc) copes better with bad connections. The sound then goes straight to Foundry. The API doesn't hear the caller's yes any more, and an associate can't join the call, so treat these calls like phone calls. |
 | **5. The phone line** | Foundry connects to Twilio or Teams Phone itself, which is [what Microsoft recommends for call centers](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live-telephony). | If your numbers are with another provider, or the API has to hear phone calls too. Then your application has to carry the sound. [Another accelerator](https://github.com/Azure-Samples/call-center-voice-agent-accelerator) shows how, with Azure Communication Services and Voice Live. |
 
@@ -62,6 +62,16 @@ every call, and [an alert](operations.md#answers-are-slow) watches it.
 A tool comes on top, and so does the answer that the model gives afterwards. Before a tool that takes a moment, the
 assistant says "Let me check.", so the caller hears something within the reply time and then waits once more.
 
+### When the caller interrupts
+
+The assistant stops talking at once, but a tool that is already running goes on to its end. If it stopped halfway,
+something could be half done, such as an order that is cancelled without an entry in the audit trail. The assistant gets
+the result as usual and says what came of it in its next answer. A change can't start by accident this way, because it
+needs the caller's yes first.
+
+If you add a tool that only looks something up and takes many seconds, stopping it may be better. The API doesn't do
+that today.
+
 ## Who decides
 
 | Decision | Here | When to choose differently |
@@ -70,7 +80,7 @@ assistant says "Let me check.", so the caller hears something within the reply t
 | **7. Who words the question** | The API. The assistant reads its sentence out word for word, and that's what the caller agrees to. | Keep this one. If the model finds its own words, nobody knows later what the caller said yes to. |
 | **8. Proof that the caller agreed** | In web calls, the API checks that the whole sentence was read out and that the answer was a clear yes. On the phone it has to believe the assistant, so risky changes wait for an associate. | If a change needs better proof, have the caller confirm it a second way, such as with a link in a text message or in your app. |
 | **9. Proof of who is calling** | An account number and a six-digit code. It's typed, so that the model doesn't get it. | People who are signed in on your website don't need a code. Pass on who they are when the call starts. Don't rely on the caller's number, which can be faked, or on the voice, which can be copied. |
-| **10. Who takes over** | An associate joins the web call. Teams Phone transfers the caller. In all other cases, somebody calls back. | If your associates already work with contact center software, create its tasks in [`handoff.py`](../src/api/core/handoff.py) in place of the tickets here. |
+| **10. Who takes over** | An associate joins the web call. Teams Phone transfers the caller. In all other cases, somebody calls back. The assistant leaves the call when an associate joins. It doesn't introduce the caller or suggest answers: the desk shows the request, and in web calls what was said. | If your associates already work with contact center software, create its tasks in [`handoff.py`](../src/api/core/handoff.py) in place of the tickets here. Some of it has an assistant for associates, too. |
 | **11. Who can make an exception** | Associates decide what policy leaves to people. Against policy, only a supervisor can decide, and has to write down why. | If you have more levels, such as a second person for large amounts, add them in [`desk.py`](../src/api/core/desk.py). |
 
 ## Data and releases

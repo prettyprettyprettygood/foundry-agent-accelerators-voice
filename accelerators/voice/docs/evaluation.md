@@ -228,7 +228,7 @@ the web page. Each call gets two scores:
 
 | Score | What the model decides | On the admin page |
 |---|---|---|
-| `caller_sentiment` | How the caller felt, from 1 (angry) to 5 (delighted). Foundry has no evaluator for this, so the accelerator brings its own. Its wording is in [`score_calls.py`](../scripts/hooks/score_calls.py). | "Sentiment": 4 and 5 are positive, 1 and 2 are negative |
+| `caller_sentiment` | How the caller felt, from 1 (angry) to 5 (delighted). The accelerator brings its own evaluator for this, and its wording is in [`score_calls.py`](../scripts/hooks/score_calls.py). Foundry's `customer_satisfaction` (in preview) is close, but it judges the assistant's work: whether it was helpful, clear and polite. | "Sentiment": 4 and 5 are positive, 1 and 2 are negative |
 | `task_completion` | Whether the assistant did what the caller asked for. This is one of [Foundry's evaluators](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/agent-evaluators). | "Task completed" |
 
 Foundry saves them next to the traces. The [admin page](operations.md#the-admin-page) shows them, and so does the
@@ -241,6 +241,10 @@ the way they speak. So somebody who says "fine, thanks" through clenched teeth c
 **The scores can be wrong.** We haven't compared them with what people think of the same calls. Before you rely on them,
 score about twenty calls yourself and see whether the model agrees. Don't use them to judge an associate or to decide
 anything about a caller, and [tell callers](privacy.md#what-callers-are-told) that a model reads their calls.
+
+If the model is wrong about whether the task was completed, correct it: open the call's trace in the Foundry portal and
+select [**Annotate**](https://learn.microsoft.com/azure/foundry/observability/how-to/trace-annotations) (in preview).
+The admin page then shows your answer in place of the model's, and counts it that way.
 
 What else you should know:
 
@@ -276,10 +280,10 @@ has tools for this:
 
 - [Simulated
   conversations](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation-simulate-conversations)
-  call your voice agent with a synthetic voice, with street noise or a telephone line if you like, and score the
-  recording. These calls come in like phone calls, so the assistant opens them itself. That works in demo mode or with a
-  phone line. Microsoft doesn't say whether the simulated caller can use a keypad, so start with questions that need no
-  verification.
+  call your voice agent with a synthetic voice, with street noise, a telephone line or interruptions if you like, and
+  score the recording. These calls come in like phone calls, so the assistant opens them itself. That works in demo mode
+  or with a phone line. Microsoft doesn't say whether the simulated caller can use a keypad, so start with questions
+  that need no verification.
 - [Recordings of your
   own](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation-audio-conversations) can be
   scored too.
