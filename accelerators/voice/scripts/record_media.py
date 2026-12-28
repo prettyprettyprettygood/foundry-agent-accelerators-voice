@@ -15,6 +15,7 @@ import base64
 import html
 import io
 import math
+import re
 import sys
 from collections import Counter
 from collections.abc import AsyncIterator
@@ -65,7 +66,7 @@ class Film:
         self.seconds: list[float] = []
 
     async def shot(self, page: Page, sentence: str, seconds: float = 3.0) -> None:
-        await asyncio.sleep(0.6)  # let the page finish its transitions
+        await settled(page)
         picture = base64.b64encode(await page.screenshot()).decode()
         ground, ink, accent = COLORS[self.theme]
         style = (
@@ -133,8 +134,14 @@ def with_256_colors(pictures: list[Image.Image]) -> list[Image.Image]:
     return results
 
 
-async def still(page: Page, name: str, theme: str) -> None:
+async def settled(page: Page) -> None:
+    """Until Ava is done, on a caller's page, and the page has finished its transitions."""
+    await expect(page.locator("#state", has_text=re.compile("One moment|is speaking"))).to_have_count(0)
     await asyncio.sleep(0.6)
+
+
+async def still(page: Page, name: str, theme: str) -> None:
+    await settled(page)
     [picture] = with_256_colors([Image.open(io.BytesIO(await page.screenshot()))])
     target = MEDIA / f"{name}-{theme}.png"
     picture.save(target, optimize=True)
