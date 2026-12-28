@@ -19,6 +19,7 @@ record at the end of the call.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import deque
@@ -139,6 +140,7 @@ class Witness:
         self._assistant: deque[Turn] = deque(maxlen=60)
         self._caller: deque[Turn] = deque(maxlen=60)
         self._requests: dict[str, Request] = {}
+        self._goodbye_due = math.inf
 
     # ---- what the relay reports ------------------------------------------------------------------------------------
 
@@ -201,6 +203,15 @@ class Witness:
         """The assistant gets this read-back now. `name` is the caller's."""
         with self._changed:
             self._requests.setdefault(proposal_id, Request(self._clock(), read_back, name))
+
+    def goodbye_due(self) -> None:
+        """The assistant gets its goodbye now."""
+        self._goodbye_due = self._clock()
+
+    def goodbye_said(self) -> bool:
+        """It has at least begun to say it, and whoever hangs up lets it finish."""
+        with self._changed:
+            return any(turn.started >= self._goodbye_due for turn in self._assistant)
 
     def so_far(self, proposal_id: str) -> str | None:
         """The caller's answer by now, or None if they haven't said a word since. While we don't know what they said

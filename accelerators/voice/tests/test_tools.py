@@ -202,6 +202,21 @@ def test_nobody_is_hung_up_on_without_a_goodbye(center):
     assert caller.tool("hang_up")["code"] == "not_wrapped_up", "that was a new question"
 
 
+def test_in_a_web_call_we_hear_whether_the_goodbye_was_said(center):
+    """So there's nothing to wait for. After a refusal, the assistant said it again or asked for a person, and the
+    evaluator counted the call as not completed."""
+    caller = center.browser_call()
+    caller.hears("You're welcome.")
+    wraps_up(caller)
+    assert caller.tool("hang_up")["code"] == "goodbye_first"
+    caller.hears("Thanks for calling. Goodbye.")
+    assert "Call end_conversation" in caller.tool("hang_up")["next"]
+    caller.tool("search_policy", question="How much is shipping?")
+    assert caller.tool("hang_up")["code"] == "not_wrapped_up"
+    wraps_up(caller)
+    assert caller.tool("hang_up")["code"] == "goodbye_first", "that was the goodbye before"
+
+
 def test_a_goodbye_that_is_said_twice_does_not_delay_the_end(center):
     caller = center.phone_call()
     wraps_up(caller)

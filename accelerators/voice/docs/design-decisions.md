@@ -92,7 +92,8 @@ goodbye in 22 of 24.
 So now it has to ask the API first, with `hang_up`. The API turns that down until the call is wrapped up, and for two
 seconds after that, because nobody can have heard the goodbye and answered it sooner. After that change, all 29 callers
 who answered the goodbye had heard one, and the line closed about two seconds after their "bye". Callers who say nothing
-at all have to hang up themselves.
+at all have to hang up themselves. In web calls, the API hears the assistant say goodbye, so `hang_up` doesn't have to
+wait there.
 
 ## Who decides
 

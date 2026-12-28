@@ -237,6 +237,8 @@ class Engine:
         if asked or last["event"] == "wrapped_up":
             return {"status": "ok", "say": "Goodbye.",
                     "next": "Say that, unless they have just answered your goodbye. Then call hang_up."}
+        if witness := self.calls.witness(call["id"]):
+            witness.goodbye_due()
         return {"status": "ok", "say": GOODBYE,
                 "next": "Say that now, even if they already said goodbye. When they answer it, call hang_up without a "
                         "word."}
@@ -256,8 +258,8 @@ class Engine:
                         "open. Then help them, or, after another goodbye, call hang_up again."}
 
     def _goodbye_at(self, call_ref: str) -> str | None:
-        """When the assistant first got a goodbye to say, unless it has done something else since. A call that we have
-        closed, or can't look up, keeps nobody on the line: its goodbye was long ago."""
+        """When the assistant first got a goodbye to say, unless it has done something else since. That was long ago if
+        we've heard it say that, or if we have closed the call or can't look it up, so nobody is kept on the line."""
         long_ago, moment = "", None
         try:
             call = self.calls.by_reference(call_ref)
@@ -272,7 +274,8 @@ class Engine:
                 moment = step["at"]
             elif step["actor"] == "ai":
                 break
-        return moment
+        witness = self.calls.witness(call["id"])
+        return long_ago if moment and witness and witness.goodbye_said() else moment
 
 
 def _overview(records: Sequence[dict]) -> list[dict]:
