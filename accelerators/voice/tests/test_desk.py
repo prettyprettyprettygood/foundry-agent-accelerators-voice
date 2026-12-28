@@ -7,6 +7,7 @@ import pytest
 from conftest import KIM, LEE, SAM
 
 from core.errors import DeskError
+from core.housekeeping import close_quiet_calls
 
 
 def handed_off(center, **options):
@@ -364,6 +365,20 @@ def test_the_list_of_calls_is_cut_but_the_numbers_are_not(center, monkeypatch):
         center.clock.tick(seconds=2)
     assert [call["id"] for call in center.desk.recent_calls(24)] == [calls[2], calls[1]]
     assert center.desk.overview(24)["calls"]["total"] == 3
+
+
+def test_a_second_record_of_a_call_does_not_count(center):
+    """The assistant sometimes asks for another reference. The relay notices and closes the record, but on the phone
+    nobody does."""
+    caller = center.verified_call(channel="phone")
+    caller.tool("wrap_up", outcome="resolved", summary="Asked about an order.")
+    center.engine.end_call(center.phone_call().id, "duplicate")
+    center.phone_call()
+    assert [call["id"] for call in center.desk.recent_calls(24)] == [caller.id]
+    center.clock.tick(hours=1)
+    assert close_quiet_calls(center.engine) == 2
+    calls = center.desk.overview(24)["calls"]
+    assert (calls["total"], calls["resolved_alone"], calls["no_outcome"]) == (1, 1, 0)
 
 
 def test_the_overview_does_not_flatter(center):

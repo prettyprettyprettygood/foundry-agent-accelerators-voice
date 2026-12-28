@@ -49,7 +49,7 @@ def test_without_references_the_moment_of_begin_call_decides(center):
         center.clock.tick(seconds=after)
         start = center.engine.calls.now()
         center.clock.tick(seconds=.3)
-        caller = center.phone_call()
+        caller = center.verified_call(channel="phone")
         center.clock.tick(seconds=.3)
         return caller.id, trace(start, 600, tools=1, began=((start, center.engine.calls.now()),))
 
@@ -62,7 +62,7 @@ def test_without_references_the_moment_of_begin_call_decides(center):
 
 def test_a_call_whose_record_is_gone_still_counts(center):
     """Its assistant did begin, but the time doesn't lead to the record of another call."""
-    caller = center.phone_call()
+    caller = center.verified_call(channel="phone")
     gone = trace("2026-06-14T12:00:00.000+00:00", began=(("2026-06-14T12:00:01+00:00", "2026-06-14T12:00:02+00:00"),))
     assert {(row["id"], row["trace"]) for row in rows(center, gone)} == {(caller.id, ""), ("", gone.id)}
 

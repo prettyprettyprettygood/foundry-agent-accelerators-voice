@@ -254,12 +254,11 @@ class Report:
 
     def _records(self, since: datetime) -> Iterator[dict]:
         hours = math.ceil((self._engine.calls.clock() - since) / timedelta(hours=1))
-        return self._engine.calls.recent(hours)
+        return self._engine.calls.counted(hours)
 
     def _find(self, documents: Callable[[datetime], Iterable[dict]], source: Traces | None, period: Period,
               now: datetime, *, sample: bool = False) -> _Found:
-        calls = (call for call in documents(period.since - _EDGE) if call["ended_because"] != "duplicate")
-        records = [_record(call) for call in islice(calls, MOST)]
+        records = [_record(call) for call in islice(documents(period.since - _EDGE), MOST)]
         answers = _ask(source, period)
         together, unclear = pairs(records, answers.calls)
         judged, reasons = _by_call(answers.scores), self._engine.pack.reasons

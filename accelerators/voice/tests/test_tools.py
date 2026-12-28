@@ -251,7 +251,7 @@ def test_phone_calls_are_refused_where_there_is_no_phone(make_center):
 def test_begin_call_does_not_open_a_second_call(center):
     caller = center.browser_call()
     assert caller.tool("begin_call")["call_ref"] == caller.ref
-    assert len(center.engine.calls.since(1)) == 1
+    assert len(list(center.engine.calls.recent(1))) == 1
 
 
 def test_new_calls_go_to_people_when_a_supervisor_says_so(center):

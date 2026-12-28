@@ -25,6 +25,7 @@ log = logging.getLogger("voice.calls")
 NEW_CALLS_PER_MINUTE = 60
 TURNS = 64  # as many as there are worker threads
 BROWSER, PHONE = "browser", "phone"
+DUPLICATE = "duplicate"  # why a call ended that was only another record of the same one
 ALPHABET = "23456789abcdefghjkmnpqrstvwxyz"  # nothing that is easy to misread
 
 
@@ -35,6 +36,13 @@ def random_id(length: int) -> str:
 def ticket_number(call_id: str) -> str:
     """A call has one ticket at most, and its number follows from the call's. So asking twice can't create two."""
     return f"T-{call_id[-6:]}"
+
+
+def _spare(call: dict) -> bool:
+    """Now and then the assistant asks for a reference again, usually after the goodbye. `begin_call` can't tell whose
+    call that is, so it makes another record. The relay closes it. On the phone, nothing ever happens in it."""
+    return call["ended_because"] == DUPLICATE or (
+        call["channel"] == PHONE and (call["ended_at"] or call["last_activity"]) == call["started_at"])
 
 
 def _place() -> str:
@@ -80,9 +88,10 @@ class Calls:
         """Start a call. Its reference is the only key to it, so it is unguessable and only its hash is stored."""
         self._admit()
         reference, call_id = f"call_{random_id(16)}", f"{self.clock():%y%m%d}-{random_id(6).upper()}"
+        now = self.now()
         call = {
             "id": call_id, "scenario": self._scenario, "channel": channel, "backend": backend, "status": "active",
-            "started_at": self.now(), "last_activity": self.now(), "ended_at": None, "ended_because": None,
+            "started_at": now, "last_activity": now, "ended_at": None, "ended_because": None,
             "key": self._key(reference),
             "account": None, "verification": {"status": "none", "attempts": 0, "candidate": None, "method": None},
             "proposals": {}, "handoff": None, "outcome": None, "summary": None, "policy": [], "records": [],
@@ -167,8 +176,12 @@ class Calls:
                 if call["started_at"] >= start and call["scenario"] == self._scenario:
                     yield call
 
+    def counted(self, hours: int) -> Iterator[dict]:
+        """The same, without the records that aren't a call of their own."""
+        return (call for call in self.recent(hours) if not _spare(call))
+
     def since(self, hours: int) -> list[dict]:
-        return sorted(self.recent(hours), key=lambda c: c["started_at"], reverse=True)
+        return sorted(self.counted(hours), key=lambda c: c["started_at"], reverse=True)
 
     def before(self, day: datetime) -> Iterator[dict]:
         """The calls of every scenario from before a day, however long ago: they all have to be deleted."""

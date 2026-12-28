@@ -236,6 +236,23 @@ async def test_a_caller_who_answers_the_goodbye_gets_to_hang_up_and_not_an_assoc
         assert await center.ask(KIM, "GET", "/api/desk/queue") == []
 
 
+async def test_a_second_record_of_a_browser_call_is_closed(monkeypatch):
+    """The model has the call's reference from the start, and asks for one all the same."""
+    async def forgetful(self, said):
+        await self._tool("begin_call", call_ref=None)
+        return "Sorry, where were we?"
+    monkeypatch.setattr(Dialogue, "hear", forgetful)
+    async with running() as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.says("Cancel my helmet order")
+        calls = center.engine.calls
+        await eventually(lambda: "stray_call_closed" in [entry["event"] for entry in calls.audit(call["id"])])
+        assert calls.get(call["id"])["status"] == "active"
+        assert sorted(one["ended_because"] or "" for one in calls.recent(24)) == ["", "duplicate"]
+
+
 async def test_a_goodbye_is_not_a_new_wish(waits_after_goodbye, monkeypatch):
     monkeypatch.setattr(conversation, "PARTING_SECONDS", 0.2)
     async with running(patience=Patience(wrapped_up=0.5)) as center:

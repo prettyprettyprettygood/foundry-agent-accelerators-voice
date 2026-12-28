@@ -26,7 +26,7 @@ from typing import Any
 import anyio
 from anyio.abc import TaskGroup
 
-from .calls import BROWSER, random_id
+from .calls import BROWSER, DUPLICATE, random_id
 from .captions import ASSISTANT, ASSOCIATE, CALLER, Captions
 from .conversation import Conversation, Metrics
 from .desk import Desk
@@ -518,7 +518,7 @@ class CallRelay:
 
     def _close_stray(self, reference: str) -> None:
         if stray := self._engine.calls.by_reference(reference):
-            self._engine.end_call(stray["id"], "duplicate")
+            self._engine.end_call(stray["id"], DUPLICATE)
             self._engine.calls.log(self.id, "system", "stray_call_closed", call=stray["id"])
 
     # ---- the associate's page --------------------------------------------------------------------------------------

@@ -104,7 +104,8 @@ class Engine:
             return {"status": "people_only", "call_ref": reference, "say": "I'll get you to one of our associates.",
                     "next": "Say that, then call request_handoff with reason caller_request."}
         return {"status": "ok", "call_ref": reference, "verified": call["verification"]["status"] == "verified",
-                "next": "Pass call_ref to every other tool. Continue with what the caller asked."}
+                "next": "Pass call_ref to every other tool, and don't call begin_call again. Continue with what the "
+                        "caller asked."}
 
     def verify_caller(self, call_ref: str, account_number: str, code: str | None = None) -> dict:
         return self.identity.verify(call_ref, account_number, code)
