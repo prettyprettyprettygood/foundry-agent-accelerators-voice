@@ -107,7 +107,8 @@ async def test_days_and_times_are_the_ones_where_the_company_is(browser):
 async def test_the_desk_does_not_pretend_to_know_how_a_transfer_went(browser):
     async with running(phone=True, transfer_target="associates") as center, someone(browser, KIM) as desk:
         tools = Toolbox(center.engine)
-        about = {"call_ref": tools.call("begin_call", {})["call_ref"], "reason": "caller_request", "summary": "Help."}
+        reference = tools.call("begin_call", {"call_ref": "none"})["call_ref"]
+        about = {"call_ref": reference, "reason": "caller_request", "summary": "Help."}
         ticket = tools.call("request_handoff", about)["ticket"]
         await desk.goto(f"{center.base}/desk")
         await desk.locator(".ticket").click()

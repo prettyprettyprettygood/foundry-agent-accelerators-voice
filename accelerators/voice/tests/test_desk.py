@@ -367,18 +367,23 @@ def test_the_list_of_calls_is_cut_but_the_numbers_are_not(center, monkeypatch):
     assert center.desk.overview(24)["calls"]["total"] == 3
 
 
-def test_a_second_record_of_a_call_does_not_count(center):
-    """The assistant sometimes asks for another reference. The relay notices and closes the record, but on the phone
-    nobody does."""
-    caller = center.verified_call(channel="phone")
+def test_a_second_record_of_a_web_call_does_not_count(center):
+    """The assistant sometimes asks for another reference. The relay notices, and closes the record."""
+    caller = center.verified_call()
     caller.tool("wrap_up", outcome="resolved", summary="Asked about an order.")
     center.engine.end_call(center.phone_call().id, "duplicate")
-    center.phone_call()
     assert [call["id"] for call in center.desk.recent_calls(24)] == [caller.id]
+    assert center.desk.overview(24)["calls"]["total"] == 1
+
+
+def test_a_caller_who_gives_up_early_counts(center):
+    """By phone, one hung up while the assistant looked something up, the other when it asked for the code."""
+    center.phone_call()
+    center.phone_call().tool("verify_caller", account_number="AW-10427")
     center.clock.tick(hours=1)
     assert close_quiet_calls(center.engine) == 2
     calls = center.desk.overview(24)["calls"]
-    assert (calls["total"], calls["resolved_alone"], calls["no_outcome"]) == (1, 1, 0)
+    assert (calls["total"], calls["no_outcome"], len(center.desk.recent_calls(24))) == (2, 2, 2)
 
 
 def test_the_overview_does_not_flatter(center):

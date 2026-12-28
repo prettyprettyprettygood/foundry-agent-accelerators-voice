@@ -274,18 +274,23 @@ def test_new_tickets_do_not_hide_the_laptop(make_center, monkeypatch):
 
 
 def test_phone_calls_are_refused_where_there_is_no_phone(make_center):
-    assert make_center(phone=False).tools.call("begin_call", {})["code"] == "unknown_call"
+    assert make_center(phone=False).tools.call("begin_call", {"call_ref": "none"})["code"] == "unknown_call"
 
 
-def test_begin_call_does_not_open_a_second_call(center):
-    caller = center.browser_call()
-    assert caller.tool("begin_call")["call_ref"] == caller.ref
+@pytest.mark.parametrize("channel", ["browser", "phone"])
+def test_begin_call_does_not_open_a_second_call(center, channel):
+    """Over MCP, gpt-realtime-2.1 answered the caller's last goodbye with it in 8 of 22 calls, and again, and again."""
+    caller = center.verified_call(channel=channel)
+    caller.tool("wrap_up", outcome="resolved", summary="Asked about an order.")
+    assert center.tools.call("begin_call", {})["code"] == "invalid_arguments", "it has to look at what it has"
+    again = caller.tool("begin_call")
+    assert again["call_ref"] == caller.ref and "call end_conversation" in again["next"]
     assert len(list(center.engine.calls.recent(1))) == 1
 
 
 def test_new_calls_go_to_people_when_a_supervisor_says_so(center):
     center.engine.settings.change("Sam", {"ai_calls": False})
-    assert center.tools.call("begin_call", {})["status"] == "people_only"
+    assert center.tools.call("begin_call", {"call_ref": "none"})["status"] == "people_only"
 
 
 @pytest.mark.parametrize("options, channel, promise, instruction", [

@@ -152,9 +152,10 @@ A trace and a record are the same call if one of these is true:
 A call can also have only one of the two. If somebody hangs up during the greeting on the phone, there's a trace and no
 record. If the assistant is switched off and a web call goes straight to an associate, there's a record and no trace.
 
-In our tests, the agent sometimes used `begin_call` again after the goodbye. On the phone, the API can't tell whose call
-that is, so it makes a second record. Nothing ever happens in that one, and neither the admin page nor the supervisor's
-page counts it.
+In our tests, the agent sometimes used `begin_call` again after the goodbye, instead of hanging up. If it doesn't pass
+the reference that it has, the API can't tell whose call that is, so a phone call gets a second record. The admin page
+still shows one call, because the trace has both references. The supervisor's page doesn't read traces, so it lists the
+second record too, as a call without a result.
 
 A trace isn't always complete. The entry for the whole conversation has the cost and the tokens, but it sometimes comes
 without them and now and then doesn't come at all. The query then adds up the answers. Where the API counted more turns

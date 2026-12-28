@@ -92,7 +92,7 @@ class Engine:
 
     # ---- tools -----------------------------------------------------------------------------------------------------
 
-    def begin_call(self, call_ref: str | None = None) -> dict:
+    def begin_call(self, call_ref: str) -> dict:
         """Phone calls start here. Browser calls already have a reference and get the same one back."""
         call, reference = self.calls.by_reference(call_ref), call_ref
         if call is None or call["status"] == "ended":
@@ -105,7 +105,7 @@ class Engine:
                     "next": "Say that, then call request_handoff with reason caller_request."}
         return {"status": "ok", "call_ref": reference, "verified": call["verification"]["status"] == "verified",
                 "next": "Pass call_ref to every other tool, and don't call begin_call again. Continue with what the "
-                        "caller asked."}
+                        "caller asked. If they only said goodbye, call end_conversation without a word."}
 
     def verify_caller(self, call_ref: str, account_number: str, code: str | None = None) -> dict:
         return self.identity.verify(call_ref, account_number, code)

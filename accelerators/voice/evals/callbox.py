@@ -50,8 +50,7 @@ class Center:
         return Caller(self, call["id"], reference)
 
     def phone_call(self) -> Caller:
-        reference = self.tools.call("begin_call", {})["call_ref"]
-        self.clock.tick(milliseconds=1)  # a record in which nothing happens after its start isn't a call
+        reference = self.tools.call("begin_call", {"call_ref": "none"})["call_ref"]
         return Caller(self, self.engine.calls.by_reference(reference)["id"], reference)
 
     def verified_call(self, account: str = "AW-10427", code: str = "482915", channel: str = "browser") -> Caller:

@@ -239,7 +239,7 @@ async def test_a_caller_who_answers_the_goodbye_gets_to_hang_up_and_not_an_assoc
 async def test_a_second_record_of_a_browser_call_is_closed(monkeypatch):
     """The model has the call's reference from the start, and asks for one all the same."""
     async def forgetful(self, said):
-        await self._tool("begin_call", call_ref=None)
+        await self._tool("begin_call", call_ref="none")
         return "Sorry, where were we?"
     monkeypatch.setattr(Dialogue, "hear", forgetful)
     async with running() as center:

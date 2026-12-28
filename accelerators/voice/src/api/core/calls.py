@@ -38,13 +38,6 @@ def ticket_number(call_id: str) -> str:
     return f"T-{call_id[-6:]}"
 
 
-def _spare(call: dict) -> bool:
-    """Now and then the assistant asks for a reference again, usually after the goodbye. `begin_call` can't tell whose
-    call that is, so it makes another record. The relay closes it. On the phone, nothing ever happens in it."""
-    return call["ended_because"] == DUPLICATE or (
-        call["channel"] == PHONE and (call["ended_at"] or call["last_activity"]) == call["started_at"])
-
-
 def _place() -> str:
     """A key that sorts by time."""
     return f"{time.time_ns():020d}-{random_id(4)}"
@@ -177,8 +170,9 @@ class Calls:
                     yield call
 
     def counted(self, hours: int) -> Iterator[dict]:
-        """The same, without the records that aren't a call of their own."""
-        return (call for call in self.recent(hours) if not _spare(call))
+        """The same, without the second records of web calls. On the phone, nobody can tell one from a caller who gave
+        up, so both count."""
+        return (call for call in self.recent(hours) if call["ended_because"] != DUPLICATE)
 
     def since(self, hours: int) -> list[dict]:
         return sorted(self.counted(hours), key=lambda c: c["started_at"], reverse=True)

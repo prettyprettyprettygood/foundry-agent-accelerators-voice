@@ -48,10 +48,9 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
     account = pack.meta["account"]
     reasons = [name for name, spec in pack.reasons.items() if not spec.get("internal")]
     records = listed([kind["plural"] for kind in pack.meta["records"].values()])
-    begin = _tool("begin_call", "Start a call. Use first, and only when you don't have a call reference yet.", {})
-    begin["input_schema"]["required"] = []
     return [
-        begin,
+        _tool("begin_call", "Get the reference for a call that has none yet. Use once, before your first tool.",
+              {"call_ref": {"type": "string", "description": "The reference you already have for the call, or none."}}),
         _tool("verify_caller", "Confirm who is calling. Use before you discuss their account. "
               f"Ask for {account['hint']}.",
               {"account_number": {"type": "string", "description": f"{account['label']}, like {account['example']}."},
