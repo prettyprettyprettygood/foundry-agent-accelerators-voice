@@ -147,10 +147,10 @@ the action group in the portal and select **Test**.
 | Alert | Fires when | Severity |
 |---|---|---|
 | [`api-silent`](#the-api-is-silent) | the API hasn't sent a measurement for 15 minutes | 1 |
-| [`assistant-lost`](#callers-lose-the-assistant) | more than 2 calls in 15 minutes went to a person because of a technical problem | 1 |
+| [`assistant-lost`](#callers-lose-the-assistant) | more than 2 calls in 15 minutes went to a person because of a technical problem, or more than 2 failed in Foundry's traces | 1 |
 | [`tools-failing`](#tools-fail) | more than 2 tool calls in 30 minutes ended in an error | 2 |
 | [`nobody-free`](#nobody-picks-up) | more than 2 callers in 30 minutes waited in vain for a person | 2 |
-| [`slow-answers`](#answers-are-slow) | the answers in web calls, or one of the assistant's tools, took more than 3 seconds on average, at least 5 times in 30 minutes | 3 |
+| [`slow-answers`](#answers-are-slow) | in one hour, more than 2 answers took over 3 seconds, and they were more than one in 20. The same goes for each of the assistant's tools | 3 |
 | [`api-errors`](#the-api-logs-errors) | more than 5 errors in the API's log in 30 minutes | 3 |
 
 The numbers suit a small call center. Change them in `infra/shared/alerts.json`, which both Bicep and Terraform use, and
@@ -185,8 +185,8 @@ After the very first `azd provision` this alert is normal, and it ends once `azd
 
 ### Callers lose the assistant
 
-These callers are still on the line and wait for an associate. They read "We lost our assistant. Please stay on the line
-while we get an associate."
+On the web page, these callers are still on the line and wait for an associate. They hear and read "We lost our
+assistant. Please stay on the line while we get an associate." [On the phone](#phone-calls-that-fail) that's different.
 
 1. Tell the associates that more calls are coming.
 2. If it goes on, turn off "Ava answers calls". New web calls then go straight to people, and callers don't have to lose
@@ -208,11 +208,18 @@ while we get an associate."
 A ticket that says "The call reached the assistant's time limit." counts here too. If your calls really take that long,
 raise `MAX_AI_MINUTES`.
 
-**This alert is about calls from the web page.** On the phone, callers talk to Foundry without the API in between, so
-nothing here notices when the assistant fails them, and nobody takes over. Foundry [keeps a record of each phone
-call](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#inspect-call-records-and-conversations)
-and can list the ones with the status `failed`. If you take calls on the phone, look at that list, and set up an alert
-at your phone provider.
+#### Phone calls that fail
+
+On the phone, callers talk to Foundry without the API in between. If the assistant fails them, nobody takes over, and
+the API has no log of it. That's why the alert also counts the conversations that Foundry's traces mark as failed, and
+the ones that Foundry ended because nothing had come from the caller for minutes (`idle_timeout`). Two things to know
+about that:
+
+- Microsoft doesn't describe these marks. We know them from web calls and haven't had a real phone line to try them on.
+- A call that never got as far as the assistant has no trace. Foundry [keeps a record of each phone
+  call](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#inspect-call-records-and-conversations)
+  and can list the ones with the status `failed`. If you take calls on the phone, look at that list, and set up an alert
+  at your phone provider.
 
 ### Tools fail
 
@@ -258,11 +265,14 @@ let the assistant say so: write them into the scenario's instructions.
 
 ### Answers are slow
 
-The alert looks at two times:
+The alert reads two times from Foundry's traces, for web and phone calls alike:
 
-- How long each tool takes, in web calls and on the phone. The caller has to wait for it.
-- How long it takes from the moment the assistant notices that the caller has finished to the first sound of the answer,
-  in web calls. "Let me check." is already a sound, so a slow tool doesn't show up in this one.
+- How long each tool takes. The caller has to wait for it.
+- How long it takes from the moment the assistant notices that the caller has finished to the first sound of the answer.
+  "Let me check." is already a sound, so a slow tool doesn't show up in this one.
+
+It counts the slow ones, because an average can look fine while one caller in ten waits for five seconds. "Reply time"
+in the workbook shows when it began.
 
 1. Look at "The assistant's tools" in the workbook. Storage in another region makes them slow, and so does a slow system
    behind `records.py`.

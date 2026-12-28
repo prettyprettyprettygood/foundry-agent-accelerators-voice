@@ -171,13 +171,13 @@ kinds of events as Foundry and calls the same tools, so only the model and the s
 
 | What fails | What the caller notices | What happens |
 |---|---|---|
-| The voice agent, in a web call | "We lost our assistant. Please stay on the line while we get an associate." | The call stays open and goes to the queue. If the agent is still connected but silent, the API asks it once more before that, so it takes about ten seconds. |
+| The voice agent, in a web call | "We lost our assistant. Please stay on the line while we get an associate." The page shows it and reads it out, because the assistant's voice is gone. | The call stays open and goes to the queue. If the agent is still connected but silent, the API asks it once more before that, so it takes about ten seconds. |
 | A tool | A short wait | The agent tries once more, then gets a person. A change can't happen twice. |
 | The safety filter stops something, in a web call | The assistant says that it didn't get that, and asks for other words | The API removes [what was stopped](security.md#content-safety) from the conversation. The second time, the assistant gets a person. |
 | Table Storage | New calls don't start, and the assistant can't look anything up or change anything. Callers who need a person stay on the line. | Whatever was interrupted gets finished once storage is back, by the next try or a few minutes later by the API itself, and nothing counts twice. The API logs errors. More than five in half an hour set off an alert. `/readyz` shows whether storage answers. |
 | The API, during an update | Web calls end. In a phone call, a tool can fail for a moment. | Calls are closed properly. Callers who were waiting for a person get a callback, if there's a number to call. |
 | The associate's page | "Kim Akers had to leave the call. Another associate will be with you soon." | After 15 seconds without the page, the call goes back to the queue. |
-| Nobody picks up for 10 minutes | "Nobody is free right now. We'll call you back at the number on your account." Without a number, it ends with "Please try again later." | The request becomes a callback, or is closed if there's no number to call. If that happens to more than two callers in half an hour, there's an alert. |
+| Nobody picks up for 10 minutes | Once a minute, that they should stay on the line. Then "Nobody is free right now. We'll call you back at the number on your account." Without a number, it ends with "Please try again later." | The request becomes a callback, or is closed if there's no number to call. If that happens to more than two callers in half an hour, there's an alert. |
 | The caller's connection | The call is over | Without a yes, nothing has changed. |
 
 [Operations](operations.md#alerts) says what to do about each alert.

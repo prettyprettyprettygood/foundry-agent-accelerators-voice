@@ -440,9 +440,9 @@ And this is what it gets:
 | `flush` | | Stop playing at once, and throw away what's left |
 | `keypad` | `open`, and maybe `account`, `error`, `attempts_left` | Show or hide the keypad |
 | `proposal` | `proposal`, with `id`, `read_back` and `status` | While the status is `awaiting_confirmation`, show the sentence with a button for yes and one for no. Let half a second go by before the yes works, because the caller may be about to click on something else there. |
-| `notice` | `text` | Show it |
+| `notice` | `text`, `aloud` | Show it. With `aloud`, nobody on the line can say it, so read it out if the caller has sound. |
 | `behind` | `event` | Only in `DEMO_MODE`: what the assistant and the API do behind the call |
-| `ended` | `text`, `call_back` | Say goodbye with this text |
+| `ended` | `text`, `call_back`, `aloud` | Say goodbye with this text. `aloud` means the same as with a `notice`. |
 
 The API hangs up on a page that sends more than 40 messages in ten seconds. Sound and `played` don't count.
 

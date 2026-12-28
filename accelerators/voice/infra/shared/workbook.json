@@ -99,8 +99,8 @@
       "customWidth": "50",
       "content": {
         "version": "KqlItem/1.0",
-        "title": "Until the assistant speaks, in ms (calls from the web page)",
-        "query": "customMetrics\n| where name == \"voice.first_audio\"\n| summarize average = sum(valueSum) / sum(valueCount), slowest = max(valueMax) by bin(timestamp, {TimeRange:grain})",
+        "title": "Reply time, in ms: half of the answers came within the typical time, 95 of 100 within the slow one",
+        "query": "requests\n| where name startswith \"invoke_agent \"\n| project operation_Id, at = timestamp, over = timestamp + duration * 1ms, waited = todouble(customDimensions[\"microsoft.foundry.voice.turn.ttfa_ms\"])\n| order by operation_Id asc, at asc\n| extend same = prev(operation_Id) == operation_Id\n| extend turn = row_cumsum(iff(same and at - prev(over) < 250ms, 0, 1), not(same))\n| summarize waited = min(waited), at = min(at) by operation_Id, turn\n| where isnotnull(waited)\n| summarize typical = percentile(waited, 50), slow = percentile(waited, 95) by timestamp = bin(at, {TimeRange:grain})",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
         "resourceType": "microsoft.insights/components",
@@ -169,8 +169,8 @@
       "customWidth": "50",
       "content": {
         "version": "KqlItem/1.0",
-        "title": "The assistant's tools",
-        "query": "customMetrics\n| where name == \"voice.tool.duration\"\n| extend status = tostring(customDimensions.status)\n| summarize calls = sum(valueCount), average_ms = round(sum(valueSum) / sum(valueCount)), slowest_ms = round(max(valueMax)), errors = sumif(valueCount, status == \"error\") by tool = tostring(customDimensions.tool)\n| order by calls desc",
+        "title": "The assistant's tools: half of the uses were done within the typical time, 95 of 100 within the slow one",
+        "query": "union\n    (customMetrics\n    | where name == \"voice.tool.duration\"\n    | extend status = tostring(customDimensions.status)\n    | project timestamp, tool = tostring(customDimensions.tool), calls = tolong(valueCount), errors = iff(status == \"error\", tolong(valueCount), 0)),\n    (dependencies\n    | where name startswith \"execute_tool \"\n    | project timestamp, tool = tostring(split(substring(name, 13), \"___\")[-1]), took = duration)\n| summarize calls = sum(calls), errors = sum(errors), typical_ms = round(percentile(took, 50)), slow_ms = round(percentile(took, 95)), slowest_ms = round(max(took)) by tool\n| order by calls desc",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
         "resourceType": "microsoft.insights/components",
