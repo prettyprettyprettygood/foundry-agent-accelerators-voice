@@ -440,6 +440,8 @@ def test_a_lost_card_is_locked_before_an_associate_decides_about_a_new_one(make_
     asked = replace_card(caller)
     assert (asked["status"], asked["meanwhile"]) == ("needs_associate", "lock_card")
     assert "propose_action with lock_card" in asked["next"]
+    at_once = caller.tool("request_handoff", reason="policy_review", summary="Lost a card.")
+    assert at_once["code"] == "explain_first" and at_once["next"].endswith(asked["next"])
     locked = caller.agrees_to(caller.tool("propose_action", action=asked["meanwhile"], record_id="CD-8830"))
     assert (locked["status"], locked["still_open"]) == ("done", asked["proposal_id"])
     assert "request_handoff with reason policy_review" in locked["next"], "the new card isn't forgotten"

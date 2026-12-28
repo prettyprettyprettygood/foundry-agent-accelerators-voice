@@ -9,7 +9,7 @@ from shaky import Shaky
 
 from core.tools import Toolbox
 
-DOT = "\u2022"
+DOT, BIKE = "\u2022", "SO-48102"
 
 
 def test_every_tool_is_strict_and_describes_when_to_use_it(center):
@@ -125,6 +125,34 @@ def test_nobody_who_wants_a_person_is_questioned_again_and_again(center):
     for _ in range(2):
         caller.tool("wrap_up", outcome="resolved", summary="Said goodbye.")
     assert asks_for_a_person() == "queued"
+
+
+@pytest.mark.parametrize("channel", ["browser", "phone"])
+def test_a_caller_hears_why_they_need_a_person_and_is_asked_first(center, channel):
+    """In 4 of 82 calls, gpt-realtime-2.1 got an associate at once, without a word about the reason."""
+    caller = center.verified_call("AW-20981", "730264", channel=channel)
+    decided = caller.tool("propose_action", action="cancel_order", record_id=BIKE)
+    at_once = caller.tool("request_handoff", reason="policy_review", summary="Wants to cancel a bike.")
+    assert (at_once["code"], at_once["say"]) == ("explain_first", decided["say"]) and center.desk.queue() == []
+    assert caller.accepts_a_person("Wants to cancel a bike.")["status"] == "queued"
+
+
+@pytest.mark.parametrize("reasons", [
+    ["caller_request"], ["urgent"], ["policy_review", "policy_review"], ["caller_request", "policy_review"]])
+def test_an_explanation_keeps_nobody_from_a_person(center, reasons):
+    caller = center.verified_call("AW-20981", "730264")
+    caller.tool("propose_action", action="cancel_order", record_id=BIKE)
+    for reason in reasons:
+        result = caller.tool("request_handoff", reason=reason, summary="Wants to cancel a bike.")
+    assert result["status"] == "queued"
+
+
+def test_nothing_has_to_be_explained_about_a_request_that_is_done(center):
+    """They agreed with the button, so the API hasn't heard them say anything."""
+    caller = center.verified_call()
+    asked = caller.tool("propose_action", action="cancel_order", record_id="SO-48215")
+    center.engine.actions.confirm_on_screen(caller.id, asked["proposal_id"])
+    assert caller.tool("request_handoff", reason="policy_review", summary="Another one.")["status"] == "queued"
 
 
 def test_the_goodbye_is_said_once(center):

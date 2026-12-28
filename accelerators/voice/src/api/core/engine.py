@@ -147,6 +147,7 @@ class Engine:
                 "records": [{"record_id": r["id"], "kind": r["kind"], "facts": self.pack.facts(r),
                              "summary": self.pack.rules.summarize(r, context)} for r in chosen],
                 "next": "Tell the caller only what they asked about. Say identifiers one character at a time."
+                        + ("" if record_id else " If they gave a number that isn't listed, look it up with record_id.")
                         + (f" {more} more aren't listed. If the caller means another one, ask for its number."
                            if more else "")}
 
@@ -166,6 +167,8 @@ class Engine:
             raise Refusal("wrapped_up", "One moment.",
                           "Do they want a person, or is someone in danger? Then call request_handoff again now, and "
                           "they get one. If they only said goodbye, call end_conversation without a word.")
+        if reason == "policy_review" and not call["handoff"] and last["detail"].get("code") != "explain_first":
+            self.actions.explain_first(call)  # once, so that whoever needs a person gets one
         ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai",
                                phone_number(callback_number or ""), transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")

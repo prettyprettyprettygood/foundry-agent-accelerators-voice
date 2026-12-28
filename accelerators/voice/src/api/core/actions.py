@@ -136,11 +136,22 @@ class Actions:
                     "policy": proposal["decision"]["policy"],
                     "next": "Say read_back word for word, then stop. Nothing has changed yet. Call confirm_action only "
                             "after the caller answers with a clear yes."}
+        return self._turned_down(call, record, proposal)
+
+    def _turned_down(self, call: dict, record: dict, proposal: dict) -> dict:
         say, result = proposal["decision"]["say"], {"status": proposal["status"], "proposal_id": proposal["id"]}
         result.update(say=say, policy=proposal["decision"]["policy"])
         if first := self._meanwhile(call, record, proposal["decision"]):
             return {**result, "meanwhile": first, "next": _THIS_FIRST.format(action=first)}
         return {**result, "next": _OFFER_A_CHOICE if say.endswith("?") else _OFFER_A_PERSON}
+
+    def explain_first(self, call: dict) -> None:
+        """The assistant sometimes gets a person at once. Then the caller never hears why, and nobody asked them."""
+        last = next(reversed(self.all(call["id"])), None)
+        if last is None or last["status"] not in (NEEDS_PERSON, NOT_ELIGIBLE) or self._so_far(call, last):
+            return
+        result = self._turned_down(call, self._records.find(call["account"], last["record_id"]), last)
+        raise Refusal("explain_first", result["say"], f"The caller hasn't heard that yet. {result['next']}")
 
     def _meanwhile(self, call: dict, record: dict, decision: dict) -> str | None:
         """What the assistant can do about this record right away, while a person has to decide the rest."""
@@ -205,15 +216,18 @@ class Actions:
         first = next((p for p in earlier if p["status"] == WAITING), None)
         if first is None or first["expires_at"] <= self._calls.now() or self.outdated(first):
             return
-        if witness := self._calls.witness(call["id"]):
-            answer = witness.so_far(first["id"])
-        else:
-            answer = None if self._too_soon(first) else UNCLEAR
+        answer = self._so_far(call, first)
         then = {"first": first["id"], "action": action, "record": record_id}
         if answer is None:
             raise Refusal("one_at_a_time", first["read_back"], _ANSWER_FIRST.format(**then))
         if answer == YES:
             raise Refusal("one_at_a_time", "One moment.", _CONFIRM_FIRST.format(**then))
+
+    def _so_far(self, call: dict, proposal: dict) -> str | None:
+        """What the caller said to it, or None if they can't have said anything yet."""
+        if witness := self._calls.witness(call["id"]):
+            return witness.so_far(proposal["id"])
+        return None if self._too_soon(proposal) else UNCLEAR
 
     def _too_soon(self, proposal: dict) -> bool:
         """On the phone we hear nothing, but we know how long it takes to say a read-back."""

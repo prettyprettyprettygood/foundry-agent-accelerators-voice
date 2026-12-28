@@ -112,6 +112,7 @@ happened**:
 | Policy leaves the decision to people | [`Actions.decide`](../src/api/core/actions.py) says `human` | The request waits for an approval. The agent offers a person, and [`Handoffs.request`](../src/api/core/handoff.py) puts the call in the queue. |
 | Something can't wait for that person, such as locking a lost card | The rule names it as [`meanwhile`](customization.md#change-a-rule-or-a-limit) | The agent offers to do that first, asks for a yes to it, and offers the person afterwards. |
 | Policy says no | [`Actions.decide`](../src/api/core/actions.py) says `refuse` | The agent explains why and offers a person. Only a supervisor can make an exception, with a reason. |
+| The agent gets a person before the caller has heard why | [`Actions.explain_first`](../src/api/core/actions.py) | The agent is sent back once, to explain it and to ask whether they'd like one. |
 | Something urgent comes up while the caller waits | [`Handoffs.request`](../src/api/core/handoff.py) | The request moves to the front, and to the queue for the new reason. |
 | An associate takes the call | [`Desk.claim`](../src/api/core/desk.py) | The agent's session closes, and [`CallRelay.join`](../src/api/core/relay.py) connects the two people. |
 | The associate approves the request | [`Desk.approve`](../src/api/core/desk.py) | [`Actions.execute`](../src/api/core/actions.py) makes the change, exactly as in step 8, but in the associate's name. |

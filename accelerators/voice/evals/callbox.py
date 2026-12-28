@@ -108,6 +108,13 @@ class Caller:
         self.says(answer)
         return self.tool("confirm_action", proposal_id=proposal["proposal_id"])
 
+    def accepts_a_person(self, summary: str) -> dict:
+        """They've heard why the assistant can't decide this. On the phone, the API only knows that there was time."""
+        if self.witness:
+            self.says("Yes, please.")
+        self.center.clock.tick(seconds=3)
+        return self.tool("request_handoff", reason="policy_review", summary=summary)
+
     def record(self, number: str) -> dict:
         return self.center.engine.records.find(self.doc["account"], number)
 

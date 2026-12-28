@@ -55,7 +55,7 @@ def queued(center: Center):
     """Morgan wants to cancel a bike that costs more than the assistant may cancel."""
     caller = center.verified_call("AW-20981", "730264")
     assert caller.tool("propose_action", action="cancel_order", record_id=BIKE)["status"] == "needs_associate"
-    caller.tool("request_handoff", reason="policy_review", summary="Wants to cancel a mountain bike.")
+    caller.accepts_a_person("Wants to cancel a mountain bike.")
     return caller
 
 

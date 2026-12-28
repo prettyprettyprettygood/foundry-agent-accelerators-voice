@@ -15,7 +15,7 @@ def handed_off(center, **options):
     caller = center.verified_call(**options)
     caller.tool("propose_action", action="start_return", record_id="46002",
                 details={"item": "boots", "reason": "wrong_size"})
-    ticket = caller.tool("request_handoff", reason="policy_review", summary="Wants to return boots.")["ticket"]
+    ticket = caller.accepts_a_person("Wants to return boots.")["ticket"]
     return caller, ticket
 
 
@@ -113,7 +113,7 @@ def test_an_associate_may_approve_what_policy_leaves_to_people(center):
     result = caller.tool("propose_action", action="start_return", record_id="47001",
                          details={"item": "wheelset", "reason": "changed_mind"})
     assert result["status"] == "needs_associate"
-    ticket = caller.tool("request_handoff", reason="policy_review", summary="Large return.")["ticket"]
+    ticket = caller.accepts_a_person("Large return.")["ticket"]
     center.desk.claim(ticket, KIM)
     brief = center.desk.approve(ticket, KIM, "P1", "")
     assert brief["proposals"][0]["status"] == "executed"
@@ -129,7 +129,7 @@ def test_what_the_assistant_may_not_finish_waits_for_an_approval(center, channel
         center.engine.settings.change("Sam", setting)
     caller = center.verified_call("AW-31556", "615839", channel=channel)
     caller.tool("propose_action", action="change_address", record_id="SO-48377", details={"saved_address": "cabin"})
-    ticket = caller.tool("request_handoff", reason="policy_review", summary="Another address.")["ticket"]
+    ticket = caller.accepts_a_person("Another address.")["ticket"]
     center.desk.claim(ticket, KIM)
     waiting = center.desk.brief(ticket)["proposals"][0]
     assert (waiting["status"], waiting["final"], waiting["facts"]) == ("needs_associate", False, {"address": "cabin"})
@@ -144,7 +144,7 @@ def test_an_approval_can_wait_until_the_next_day(make_center):
     caller = center.verified_call("CI-30418", "274936")
     caller.tool("propose_action", action="open_claim", record_id="VH-5512",
                 details={"happened_on": "2026-06-15", "incident": "weather", "injuries": "no"})
-    ticket = caller.tool("request_handoff", reason="policy_review", summary="Hail damage.")["ticket"]
+    ticket = caller.accepts_a_person("Hail damage.")["ticket"]
     center.engine.end_call(caller.id, "caller hung up")
     center.clock.tick(days=1)
     center.desk.claim(ticket, KIM)
