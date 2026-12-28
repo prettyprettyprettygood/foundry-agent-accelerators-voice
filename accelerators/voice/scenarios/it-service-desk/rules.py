@@ -8,8 +8,9 @@ from core.decisions import Change, Context, Decision, allow, human, refuse
 from core.speech import listed, money, on_date, spell
 
 CATALOG = {"screen recorder": 0, "diagram editor": 60, "data workbench": 480, "CAD suite": 2100}
-CALLED = {"screen recorder": r"\brecord\w* (my |the )?screen|screen record", "diagram editor": r"\bdiagram|flow ?chart",
-          "data workbench": r"\bworkbench", "CAD suite": r"\bcad\b"}
+# What callers call them. The assistant sometimes writes a name as one word, such as "DataWorkbench".
+CALLED = {"screen recorder": r"\brecord\w* (my |the )?screen|screen.?record", "diagram editor": r"diagram|flow.?chart",
+          "data workbench": r"work.?bench", "CAD suite": r"\bcad(\b|.?suite)"}
 AREAS = {"network": "a network", "hardware": "a hardware", "software": "a software", "printing": "a printing"}
 IMPACTS = {"can_work": ("you can still work", "by tomorrow"), "slowed_down": ("it slows you down", "today"),
            "cannot_work": ("you can't work", "within the hour"),

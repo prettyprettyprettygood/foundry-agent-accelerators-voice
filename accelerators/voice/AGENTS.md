@@ -51,8 +51,8 @@ python3 -m venv .venv && source .venv/bin/activate    # Windows: python -m venv 
 pip install -r requirements-dev.txt
 python -m playwright install chromium                 # the browser tests are skipped without it
 
-python -m pytest -q                                   # all tests, about two minutes
-python evals/run_evals.py                             # the test calls and over 350 attacks, about 20 seconds
+python -m pytest -q                                   # all tests, about seven minutes
+python evals/run_evals.py                             # the test calls and over 400 attacks, about 20 seconds
 ruff check .
 python src/api/app.py                                 # the call center, at http://localhost:8000
 python scripts/hooks/voice_agent.py --show            # the assistant exactly as azd deploys it

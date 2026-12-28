@@ -1,5 +1,6 @@
 """The contract between the model and the API."""
 
+import re
 from decimal import Decimal
 
 import jsonschema
@@ -326,7 +327,8 @@ def test_a_request_does_not_get_lost_over_a_number_that_cannot_be_called(center)
                          callback_number="4111 1111 1111 1111")
     assert result["status"] == "queued" and "isn't a phone number" in result["next"]
     assert "Ask for the best number" in result["next"] and center.desk.queue()[0]["callback_number"] is None
-    assert "1111" not in repr([*center.store._rows.values(), center.events])
+    kept = repr([*center.store._rows.values(), center.events])
+    assert not re.search(r"\b1111\b|1{8}", kept), "only as a group, because 1111 can be part of a hash"
 
 
 def test_a_number_we_already_have_is_confirmed_not_asked_for(center):
