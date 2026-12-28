@@ -226,7 +226,7 @@
       "content": {
         "version": "KqlItem/1.0",
         "title": "Cost per call as Foundry estimates it (not your bill)",
-        "query": "union dependencies, requests\n| mv-expand part = bag_keys(customDimensions) to typeof(string)\n| where part startswith \"microsoft.foundry.voice.estimated_cost\"\n| summarize cost = max(todouble(customDimensions[part])) by operation_Id, part\n| where isnotnull(cost)\n| summarize calls = count(), average = round(avg(cost), 4), highest = round(max(cost), 4), total = round(sum(cost), 2) by part\n| order by total desc",
+        "query": "requests\n| where name startswith \"conversation \" or name startswith \"invoke_agent \"\n| mv-expand part = bag_keys(customDimensions) to typeof(string)\n| where part startswith \"microsoft.foundry.voice.estimated_cost\"\n| extend cost = todouble(customDimensions[part])\n| where isnotnull(cost)\n| summarize whole = maxif(cost, name startswith \"conversation \"), answers = sumif(cost, name startswith \"invoke_agent \") by operation_Id, part\n| extend cost = coalesce(whole, answers)\n| summarize calls = count(), average = round(avg(cost), 4), highest = round(max(cost), 4), total = round(sum(cost), 2) by part\n| order by total desc",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
         "resourceType": "microsoft.insights/components",

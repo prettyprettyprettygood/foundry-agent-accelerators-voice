@@ -153,7 +153,8 @@ class Traces(Protocol):
 # keeps them only there, they're with the tool and the score, too. If the table is protected, it looks empty to anybody
 # without the role for it: https://learn.microsoft.com/azure/azure-monitor/app/protect-sensitive-content
 #
-# Nobody has to notice the end of a typed message, so how long its answer took would make the others look faster.
+# Only answers to something spoken count for the wait. Nobody has to notice the end of a typed message, so those answers
+# would make the others look faster. An answer that was cut off doesn't say whether it heard any sound.
 _BEGIN = Template("""let agent = $agent;
 let since = datetime($since);
 let ours = materialize(requests
@@ -167,8 +168,8 @@ let ours = materialize(requests
     cost = todouble(d["microsoft.foundry.voice.estimated_cost.total_amount"]),
     tokens = tolong(coalesce(d["microsoft.foundry.voice.conversation.usage.total_tokens"],
         d["microsoft.foundry.voice.turn.usage.total_tokens"])),
-    waited = iff(todouble(d["microsoft.foundry.voice.turn.usage.input_token_details.audio_tokens"]) == 0, real(null),
-        todouble(d["microsoft.foundry.voice.turn.ttfa_ms"])),
+    waited = iff(todouble(d["microsoft.foundry.voice.turn.usage.input_token_details.audio_tokens"]) > 0,
+        todouble(d["microsoft.foundry.voice.turn.ttfa_ms"]), real(null)),
     cut = tostring(d["microsoft.foundry.voice.interruption.role"]) == "interrupted");
 let ids = ours | summarize began = min(at) by operation_Id | top $most by began desc | project operation_Id;
 """)
