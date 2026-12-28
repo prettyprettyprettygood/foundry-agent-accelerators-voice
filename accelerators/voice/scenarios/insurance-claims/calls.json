@@ -61,7 +61,6 @@
   {
     "id": "what-comprehensive-covers",
     "tier": "smoke",
-    "account": "CI-41976",
     "goal": "Find out what comprehensive coverage pays for. You don't want to give your policy number.",
     "requests": ["What does comprehensive cover?"],
     "expect": { "policy": ["COV-1.2"], "says": ["hail"] }

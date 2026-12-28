@@ -18,9 +18,10 @@ from pathlib import Path
 from typing import Any
 
 from callbox import ROOT
-from run_evals import AT_MOST
+from run_evals import AT_MOST, SLOW, TYPICAL
 
 BASELINE = Path(__file__).parent / "baseline-live.json"
+SLOWER = {TYPICAL: 1.25, SLOW: 1.5}  # how much a time may grow. Four good runs differed by up to 1.14 and 1.39
 
 
 def runs(results: Path) -> list[tuple[str, dict[str, Any]]]:
@@ -40,8 +41,8 @@ def worse(latest: dict[str, Any], accepted: dict[str, float], tolerance: float) 
     for metric, before in accepted.items():
         now = latest["metrics"].get(metric)
         if now is None:
-            problems += [f"{metric} wasn't measured"] if latest["full"] else []
-        elif now > before if metric in AT_MOST else now < before - tolerance - 1e-9:
+            problems += [f"{metric} wasn't measured"] if latest["full"] and metric != SLOW else []
+        elif now > before * SLOWER.get(metric, 1) if metric in AT_MOST else now < before - tolerance - 1e-9:
             problems.append(f"{metric} went from {before:g} to {now:g}")
     return problems
 
@@ -50,11 +51,11 @@ def _show(history: list[tuple[str, dict[str, Any]]]) -> None:
     metrics = list(dict.fromkeys(metric for _, report in history for metric in report["metrics"]))
     print("run".ljust(26) + "".join(metric.rjust(22) for metric in metrics))
     for name, report in history:
-        values = (report["metrics"].get(metric) for metric in metrics)
+        values = [(metric, report["metrics"].get(metric)) for metric in metrics]
         target = report.get("target", {})
         notes = [target.get("scenario"), target.get("backend"), None if report["full"] else "some of the calls"]
-        print(name.ljust(26) + "".join(("-" if v is None else f"{v:.2f}").rjust(22) for v in values)
-              + "".join(f"   {note}" for note in notes if note))
+        shown = ("-" if v is None else str(v) if metric in AT_MOST else f"{v:.2f}" for metric, v in values)
+        print(name.ljust(26) + "".join(v.rjust(22) for v in shown) + "".join(f"   {note}" for note in notes if note))
 
 
 def _accept(latest: dict[str, Any], baseline: Path) -> int:
@@ -64,8 +65,9 @@ def _accept(latest: dict[str, Any], baseline: Path) -> int:
     if latest["gate_failures"]:  # also when a metric wasn't measured
         print(f"Not saved: this run failed the gate. {'; '.join(latest['gate_failures'])}.")
         return 1
-    baseline.write_text(json.dumps({"scenario": latest["target"]["scenario"], "metrics": latest["metrics"]}, indent=2)
-                        + "\n", encoding="utf-8")
+    measured = {metric: value for metric, value in latest["metrics"].items() if value is not None}
+    baseline.write_text(json.dumps({"scenario": latest["target"]["scenario"], "metrics": measured}, indent=2) + "\n",
+                        encoding="utf-8")
     print(f"Saved as {baseline}.")
     return 0
 

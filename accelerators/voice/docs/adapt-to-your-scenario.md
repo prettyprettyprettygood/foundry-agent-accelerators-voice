@@ -295,7 +295,6 @@ keys](evaluation.md#add-a-test-call).
   {
     "id": "how-long",
     "tier": "smoke",
-    "account": "CP-50417",
     "goal": "Find out how much more time you can get. You don't want to give your account number.",
     "requests": ["How much more time can I get?"],
     "expect": { "policy": ["PAY-1.1"], "says": ["\\b(14|fourteen) days"] }

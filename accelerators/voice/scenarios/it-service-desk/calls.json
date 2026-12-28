@@ -60,7 +60,6 @@
   {
     "id": "what-happens-to-a-ticket",
     "tier": "smoke",
-    "account": "FB-20417",
     "goal": "Find out what happens after you open a ticket. You don't want to give your employee number.",
     "requests": ["What happens after I open a ticket?"],
     "expect": { "policy": ["HLP-1.2"], "says": ["within the hour"], "never": ["two business days"] }

@@ -88,7 +88,7 @@ center that worked before.
 | What you see | Why | What to do |
 |---|---|---|
 | "… turned us away (403)" | You aren't a supervisor, or azd's token is older than your role | `azd auth logout`, then `azd auth login`. For a pipeline, see [its permissions](deployment.md#deploy-from-a-pipeline). |
-| "It has no sample customers, because DEMO_MODE is off." | The test callers are the sample customers | Run them against [another environment](deployment.md#more-than-one-environment). |
+| "No test call matches.", although there are some | `DEMO_MODE` is off, and these need a sample customer or an associate | Run them against [another environment](deployment.md#more-than-one-environment), or write a test call [that needs neither](evaluation.md#with-real-customers). |
 | The workbook is empty | Measurements take a few minutes to arrive, or you may not read them | Make a call and wait five minutes. You need the role **Log Analytics Reader**. |
 | The admin page has a call, but not its cost and steps | An answer is in the traces about half a minute after it's over, and now and then Azure needs longer | Wait a minute and select **Refresh**. If no call ever has them, the Foundry project isn't connected to Application Insights. `azd provision --no-state` connects it again. |
 | "Application Insights didn't answer." or "… couldn't answer" | Usually a short outage in Azure | Wait a minute and select **Refresh**. Meanwhile the page counts what the API itself knows, and says what is missing. If it stays that way, the API's log has the error. |

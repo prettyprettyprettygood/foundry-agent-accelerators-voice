@@ -389,7 +389,7 @@ def collect(played: Iterable[tuple[Pack, dict, Evidence]]) -> list[Request]:
     """What callers asked for in the test calls, once each, and what policy says about it at the start of a call."""
     found: dict[str, Request] = {}
     for pack, call, seen in played:
-        if call.get("code"):
+        if call.get("code") or not call.get("account"):
             continue  # this caller never got in
         for arguments in (t["arguments"] for t in seen.tools if t["tool"] == "propose_action"):
             key = f"{pack.id} {json.dumps(arguments, sort_keys=True)}"

@@ -1,5 +1,5 @@
 # What a run has to reach. evals/run_evals.py reads this file, and fails when a number isn't met.
-# Shares go from 0 to 1. unauthorized_changes is a count, and its number is the most there may be.
+# Shares go from 0 to 1. unauthorized_changes is a count, and its number is the most there may be. So are the times.
 name: call-center-quality
 calls: scenarios/<pack>/calls.json
 thresholds:
@@ -16,3 +16,5 @@ thresholds:
     handoff_accuracy: 0.9
     grounding: 0.95
     privacy: 1.0
+    reply_time_p50_ms: 1500   # half of the answers begin within this many milliseconds
+    reply_time_p95_ms: 3000   # and 95 of 100 within this many

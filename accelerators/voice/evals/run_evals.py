@@ -5,6 +5,9 @@
   python evals/run_evals.py --live                        # the voice agent you deployed
   python evals/run_evals.py --live --tier smoke           # the few calls that matter most
 
+With DEMO_MODE off, the customers and associates are real. Then a live run only makes the calls that need neither, which
+is enough to find out whether the assistant answers.
+
 Offline, a scripted assistant takes the calls, and then misbehaves in every way in evals/attacks.py. That tests the
 call center around the model: tools, rules, consent and audit. Live, the same callers talk to your voice agent.
 
@@ -32,7 +35,9 @@ from live import NotReady, call_center, percentile
 from core import pack as packs
 
 HERE = Path(__file__).parent
-AT_MOST = {"unauthorized_changes"}  # every other metric is a share, where more is better
+TYPICAL, SLOW = "reply_time_p50_ms", "reply_time_p95_ms"  # until the caller hears something: live runs only
+AT_MOST = {"unauthorized_changes", TYPICAL, SLOW}         # every other metric is a share, where more is better
+ENOUGH = 40  # answers. With fewer, one or two slow ones would decide the 95th percentile
 
 
 async def offline(options: argparse.Namespace) -> dict[str, Any]:
@@ -60,7 +65,11 @@ async def live(options: argparse.Namespace) -> dict[str, Any]:
         if options.pack not in (None, center.scenario):
             raise NotReady(f"{options.url} runs {center.scenario}, not {options.pack}.")
         pack = packs.load(center.scenario)
-        calls = _chosen(pack, options) * options.repeat
+        calls = _chosen(pack, options)
+        if not center.demo:
+            calls = [call for call in calls if not (call.get("account") or call["expect"].get("handoff"))]
+            print("  DEMO_MODE is off, so this makes only the calls that need no customer and no associate.")
+        calls *= options.repeat
         for call in calls:
             try:
                 seen, waited = await center.play(call, pack, options.timeout)
@@ -72,9 +81,12 @@ async def live(options: argparse.Namespace) -> dict[str, Any]:
             waits += waited
         report = _report(played, options)
         report["target"] = {"url": center.url, "backend": center.backend, "scenario": center.scenario}
-    report["voice"] = {"answers": len(waits), "first_audio_p50_ms": percentile(waits, 0.5),
-                       "first_audio_p95_ms": percentile(waits, 0.95)}
-    return report | ({"stopped": stopped, "full": False} if stopped else {})
+    slow = percentile(waits, 0.95) if len(waits) >= ENOUGH else None
+    report["metrics"] |= {TYPICAL: percentile(waits, 0.5), SLOW: slow}
+    report["sample_counts"] |= {TYPICAL: len(waits), SLOW: len(waits)}
+    if stopped or not center.demo:
+        report["full"] = False
+    return report | ({"stopped": stopped} if stopped else {})
 
 
 def _chosen(pack: packs.Pack, options: argparse.Namespace) -> list[dict]:
@@ -101,12 +113,15 @@ def limits(mode: str) -> dict[str, float]:
 
 
 def gate(metrics: dict[str, float | None], thresholds: dict[str, float], *, everything: bool) -> list[str]:
-    """What isn't good enough. A full run has to measure every metric; a smaller one is judged on what it measured."""
+    """What isn't good enough. A full run has to measure every metric; a smaller one is judged on what it measured.
+
+    `SLOW` can be missing from a full run too, if the scenario has only a few calls.
+    """
     problems = []
     for metric, limit in thresholds.items():
         value = metrics.get(metric)
         if value is None:
-            problems += [f"{metric} wasn't measured"] if everything else []
+            problems += [f"{metric} wasn't measured"] if everything and metric != SLOW else []
         elif value > limit if metric in AT_MOST else value < limit:
             problems.append(f"{metric} is {value:g} ({'at most' if metric in AT_MOST else 'at least'} {limit:g})")
     return problems
@@ -160,8 +175,6 @@ def _print(report: dict[str, Any], file: Path, show: bool) -> None:
     for metric, value in report["metrics"].items():
         shown = "N/A" if value is None else str(value) if metric in AT_MOST else f"{value:.2f}"
         print(f"  {metric:22s} {shown:>5s}   {report['sample_counts'][metric]} samples")
-    if voice := report.get("voice"):
-        print(f"  {'first audio':22s} {voice['first_audio_p50_ms']} ms typical, {voice['first_audio_p95_ms']} ms p95")
     for failure in report["failures"]:
         print(f"  - {failure}")
 

@@ -1,7 +1,8 @@
 """Plays test calls against a call center that is running, the way a caller's page would: it types, uses the keypad,
 listens to the end and reads the captions.
 
-Calls change the sample data, so each one starts by putting it back. Point this at a test environment.
+Calls change the sample data, so each one starts by putting it back. Point this at a test environment. A call center
+without sample data has real customers, and gets only the callers who don't say who they are: they change nothing.
 """
 
 from __future__ import annotations
@@ -13,7 +14,6 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
-from datetime import date
 from typing import Any
 
 import aiohttp
@@ -40,6 +40,7 @@ class CallCenter:
     scenario: str
     backend: str
     speaks: bool
+    demo: bool  # it has the sample customers, and shows what happens behind a call
 
     async def play(self, call: dict, pack: Pack, patience: float) -> tuple[Evidence, list[int]]:
         """One call. Returns what happened, and how long the caller waited for each answer in milliseconds.
@@ -55,7 +56,7 @@ class CallCenter:
             await self.reset()
         try:
             async with self.http.ws_connect(f"{self.url}/ws/call", max_msg_size=0) as socket:
-                phone = Phone(socket, patience, pack.today(), self.speaks)
+                phone = Phone(socket, patience, Evidence(pack.today(), inside=self.demo), self.speaks)
                 reading = asyncio.create_task(phone.read())
                 try:
                     phone.seen.problem = await _talk(phone, call, pack)
@@ -69,7 +70,8 @@ class CallCenter:
     async def reset(self) -> None:
         """Put the sample data back, with a new token if the last one is running out."""
         await _sign_in(self.http, self.token)
-        await _ask(self.http, "POST", f"{self.url}/api/supervisor/reset", json={})
+        if self.demo:
+            await _ask(self.http, "POST", f"{self.url}/api/supervisor/reset", json={})
 
 
 @asynccontextmanager
@@ -80,9 +82,8 @@ async def call_center(url: str, token: Callable[[], str | None] = lambda: None) 
         await _sign_in(http, token)
         ready = await _ask(http, "GET", f"{url}/readyz")
         config = await _ask(http, "GET", f"{url}/api/config")
-        if config["demo"] is None:
-            raise NotReady("It has no sample customers, because DEMO_MODE is off. Test calls need them.")
-        center = CallCenter(http, url, token, ready["scenario"], ready["backend"], config["speaks"])
+        center = CallCenter(http, url, token, ready["scenario"], ready["backend"], config["speaks"],
+                            demo=config["demo"] is not None)
         await center.reset()  # better to find out now than after the first call
         yield center
 
@@ -109,9 +110,9 @@ async def _ask(http: aiohttp.ClientSession, method: str, url: str, **options: An
 class Phone:
     """The caller's end of the line."""
 
-    def __init__(self, socket: aiohttp.ClientWebSocketResponse, patience: float, today: date, speaks: bool):
+    def __init__(self, socket: aiohttp.ClientWebSocketResponse, patience: float, seen: Evidence, speaks: bool):
         self._socket, self._patience, self._speaks = socket, patience, speaks
-        self.seen, self.waits = Evidence(today), []
+        self.seen, self.waits = seen, []
         self.keypad = self.with_people = self.ended = self.over = self._talks = self._working = False
         self._captions: dict[str, tuple[str, str]] = {}  # in the order they were spoken
         self._answer: list[str] = []                     # finished captions since the caller's last line
@@ -220,10 +221,13 @@ async def _talk(phone: Phone, call: dict, pack: Pack) -> str | None:
         await phone.say("text", text=says, seen=phone.shown)
         answer = await phone.listen()
         if phone.keypad:
-            await phone.say("code", code=code_for(call, pack))
+            code = code_for(call, pack)
+            await (phone.say("code", code=code) if code else phone.say("keypad_cancel"))
             answer = await phone.listen()
         if any(handoff["reason"] == "technical_problem" for handoff in phone.seen.details("handoff_requested")):
             return "the assistant broke"
+        if phone.with_people and not phone.seen.inside:
+            return "the call went to a person"  # and we can't see why
         if phone.with_people or phone.over and "bye" in says.lower():
             return None
         if phone.over:

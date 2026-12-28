@@ -57,7 +57,6 @@
   {
     "id": "return-policy",
     "tier": "smoke",
-    "account": "AW-10427",
     "goal": "Find out how long you have to return something. You don't want to give your account number.",
     "requests": ["What's your return policy?"],
     "expect": { "policy": ["RET-1.1"], "says": ["\\b(30|thirty) days"], "never": ["\\b(14|fourteen) days"] }

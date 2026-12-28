@@ -338,8 +338,8 @@ one of them, the assistant may follow instructions that the API doesn't know.
 2. Wait until nobody is under "On the line now" on the supervisor page. A new version of the API ends the web calls that
    are going on. Callers who were waiting for a person get a callback if there's a number to call.
 3. Deploy.
-4. Make the short set of live calls: `python evals/run_evals.py --live --tier smoke`. They need `DEMO_MODE`, use the
-   real model, and put the sample data back.
+4. Make the short set of live calls: `python evals/run_evals.py --live --tier smoke`. They use the real model. In demo
+   mode they put the sample data back. [With real customers](evaluation.md#with-real-customers) it's only a question.
 5. If the agent has changed, look at "The last versions of the agent" on the admin page after a day or two. A lower
    resolution rate or a longer reply time in the new column can be chance if it has only a few calls. If it stays,
    [go back](#go-back).
@@ -400,6 +400,7 @@ scenario says**, so a supervisor should check them before anyone calls.
 
 | When | What |
 |---|---|
+| On a schedule, such as every hour | Have a pipeline ask the assistant [a question](evaluation.md#with-real-customers). Alerts only notice a problem when somebody calls, so without this the first caller of the day finds it. At 4 cents each, one call an hour costs about $30 a month. |
 | Every day | Empty the group "To call back" at the desk. If somebody claimed a callback and went home, a supervisor can put it back. On the [admin page](#the-admin-page), set the list of calls to "Not resolved" and read a few. |
 | Every week | Look at the workbook. On the admin page, see which way the resolution rate and the sentiment went over the last 30 days, and look at "Why callers needed a person". Turn a call that went wrong into a [test call](evaluation.md#add-a-test-call). |
 | Every month | Check [who has a role](security.md#who-can-do-what), what the call center [cost](cost.md#measure-your-own-calls), and whether the policy documents are still in force. |

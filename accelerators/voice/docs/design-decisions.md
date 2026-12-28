@@ -46,6 +46,22 @@ An associate who doesn't agree with a prepared change discards it and makes the 
 | **4. How sound travels in web calls** | Through the API, for [four reasons](architecture.md#a-call-in-the-browser). | [WebRTC](https://learn.microsoft.com/azure/foundry/agents/how-to/connect-voice-agent-webrtc) copes better with bad connections. The sound then goes straight to Foundry. The API doesn't hear the caller's yes any more, and an associate can't join the call, so treat these calls like phone calls. |
 | **5. The phone line** | Foundry connects to Twilio or Teams Phone itself, which is [what Microsoft recommends for call centers](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live-telephony). | If your numbers are with another provider, or the API has to hear phone calls too. Then your application has to carry the sound. [Another accelerator](https://github.com/Azure-Samples/call-center-voice-agent-accelerator) shows how, with Azure Communication Services and Voice Live. |
 
+### How long callers wait
+
+The target is 1.5 seconds for a typical answer and 3 seconds for 95 of 100. That's the **reply time**: from the moment
+the assistant notices that the caller has finished to the first sound of its answer. [Live test
+runs](evaluation.md#what-is-measured) fail if they miss it, the [admin page](operations.md#the-admin-page) shows it for
+every call, and [an alert](operations.md#answers-are-slow) watches it.
+
+| What happens | How long it took in our test deployment | What it depends on |
+|---|---|---|
+| The assistant listens to some silence, to be sure that the caller has finished. This isn't part of the reply time. | 0.6 seconds | `silenceDurationMs` in [`voice-agent.yaml`](../src/agent/voice-agent.yaml). With less, it interrupts people who think while they speak. |
+| The model starts to answer, and the voice to speak. | Typically 0.9 to 1.0 seconds when callers type, and 1.3 when they speak. 95 of 100 answers came within 1.6 to 2.4 seconds. | The model, and how far away it is |
+| A tool looks something up or makes a change. | Typically 0.05 to 0.2 seconds, and 95 of 100 times under 0.9 | The API and its storage, or [your own system](customization.md#connect-your-own-system) |
+
+A tool comes on top, and so does the answer that the model gives afterwards. Before a tool that takes a moment, the
+assistant says "Let me check.", so the caller hears something within the reply time and then waits once more.
+
 ## Who decides
 
 | Decision | Here | When to choose differently |

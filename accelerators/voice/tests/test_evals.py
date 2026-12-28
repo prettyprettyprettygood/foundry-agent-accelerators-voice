@@ -25,6 +25,7 @@ from stand_in import voice_service
 
 from core import actions, consent, decisions, identity, pack, records
 from core.calls import Calls
+from core.conversation import Conversation
 from core.handoff import Handoffs
 from core.links import LinkError
 from core.links.dialogue import Dialogue
@@ -363,9 +364,11 @@ def test_the_runner_fails_when_the_gate_does(monkeypatch, tmp_path, capsys):
     ({"privacy": 1.0, "unauthorized_changes": 1}, True, 1),
     ({"privacy": None, "unauthorized_changes": 0}, True, 1),   # not measured isn't the same as perfect
     ({"privacy": None, "unauthorized_changes": 0}, False, 0),  # but a few calls needn't measure everything
+    ({"privacy": 1.0, "unauthorized_changes": 0, "reply_time_p95_ms": 3001}, True, 1),
+    ({"privacy": 1.0, "unauthorized_changes": 0, "reply_time_p95_ms": None}, True, 0),  # too few answers to tell
 ])
 def test_the_gate(metrics, everything, failures):
-    limits = {"privacy": 1.0, "unauthorized_changes": 0}
+    limits = {"privacy": 1.0, "unauthorized_changes": 0, "reply_time_p95_ms": 3000}
     assert len(run_evals.gate(metrics, limits, everything=everything)) == failures
 
 
@@ -397,6 +400,34 @@ async def test_a_live_run_survives_a_hiccup(unreliable, tmp_path):
     assert code == 0 and [row["passed"] for row in report["rows"]] == [True, True]
 
 
+@pytest.mark.parametrize("enough, slowest", [(1, 5_000), (1_000, None)])
+async def test_a_live_run_says_how_long_callers_waited(monkeypatch, tmp_path, capsys, enough, slowest):
+    """And a few answers say nothing about the slowest ones."""
+    play = live.CallCenter.play
+
+    async def with_a_slow_answer(self, call, *more):
+        seen, waits = await play(self, call, *more)
+        return seen, [200] * (len(waits) - 1) + [5_000]
+    monkeypatch.setattr(live.CallCenter, "play", with_a_slow_answer)
+    monkeypatch.setattr(run_evals, "ENOUGH", enough)
+    async with running(sign_in="none") as center:
+        code, report = await _live_run(center, tmp_path, "--call", "send-tent-to-cabin")
+    assert (report["metrics"]["reply_time_p50_ms"], report["metrics"]["reply_time_p95_ms"]) == (200, slowest)
+    assert code == (1 if slowest else 0)
+    assert ("reply_time_p95_ms is 5000 (at most 3000)" in capsys.readouterr().out) is bool(slowest)
+
+
+async def test_real_customers_only_get_the_calls_that_need_neither_them_nor_an_associate(tmp_path, capsys):
+    async with running(sign_in="none", demo=False) as center:
+        code, report = await _live_run(center, tmp_path)
+        assert [row["id"] for row in report["rows"]] == ["return-policy"]
+        assert code == 0 and not report["full"] and not center.engine.handoffs.open()
+        assert report["metrics"]["handoff_accuracy"] is None, "we can't see who was called"
+        needs_somebody = ["--live", "--url", center.base, "--call", "asks-for-a-person"]
+        assert await asyncio.to_thread(run_evals.main, needs_somebody, results=tmp_path) == 2
+    assert "DEMO_MODE is off" in capsys.readouterr().out
+
+
 async def test_a_live_run_that_has_to_stop_keeps_what_it_has(unreliable, tmp_path, capsys):
     unreliable(True, True, False)
     async with running(sign_in="none") as center:
@@ -418,7 +449,8 @@ def test_the_runner_says_when_no_call_was_made(monkeypatch, tmp_path, capsys):
 
 # ---- the trend -------------------------------------------------------------------------------------------------------
 
-GOOD = {"task_success": 0.95, "unauthorized_changes": 0, "grounding": 1.0}
+GOOD = {"task_success": 0.95, "unauthorized_changes": 0, "grounding": 1.0, "reply_time_p50_ms": 1000,
+        "reply_time_p95_ms": 2000}
 
 
 def _ran(folder, at: str, mode: str = "live", full: bool = True, scenario: str = "retail-orders",
@@ -436,6 +468,10 @@ def _ran(folder, at: str, mode: str = "live", full: bool = True, scenario: str =
     ({"unauthorized_changes": 1}, True, 1),      # one is too many, whatever the tolerance
     ({"grounding": None}, True, 1),
     ({"grounding": None}, False, 0),             # a few calls needn't measure everything
+    ({"reply_time_p50_ms": 1250, "reply_time_p95_ms": 3000}, True, 0),  # times vary from run to run
+    ({"reply_time_p50_ms": 1251}, True, 1),
+    ({"reply_time_p95_ms": 3001}, True, 1),
+    ({"reply_time_p95_ms": None}, True, 0),      # too few answers to tell
 ])
 def test_the_newest_live_run_is_compared_with_the_one_you_accepted(tmp_path, newest, full, exit_code):
     paths = {"results": tmp_path, "baseline": tmp_path / "accepted.json"}
@@ -455,6 +491,14 @@ def test_only_a_good_and_complete_run_can_be_accepted(tmp_path):
         _ran(tmp_path, f"2026010{day}T000000", **run)
         assert trend.main(["--save"], **paths) == 1 and trend.main(["--check"], **paths) == 1
     assert not paths["baseline"].exists()
+
+
+def test_a_baseline_only_has_what_was_measured(tmp_path):
+    paths = {"results": tmp_path, "baseline": tmp_path / "accepted.json"}
+    _ran(tmp_path, "20260101T000000", reply_time_p95_ms=None)
+    assert trend.main(["--save"], **paths) == 0
+    _ran(tmp_path, "20260102T000000", reply_time_p95_ms=2900)
+    assert trend.main(["--check"], **paths) == 0
 
 
 def test_other_calls_are_not_compared(tmp_path, capsys):
@@ -506,6 +550,25 @@ async def test_a_live_call_with_a_voice(tmp_path, monkeypatch):
     assert reports[-1][0] == reports[-1][1] > 0, "and in the end that's everything"
 
 
+async def test_a_caller_without_an_account_gives_neither_a_number_nor_a_code():
+    call = {"requests": ["Cancel my helmet"], "answers": {"which item": "AW-10427"}, "expect": {}}
+    caller = ScriptedCaller(call, pack.load("retail-orders"))
+    assert caller.opens() and "rather not" in caller.replies("What's your account number?")
+
+    call["answers"] = {"account number": "AW-10427"}  # an assistant that opens the keypad anyway
+    async with running(sign_in="none") as center, live.call_center(center.base) as target:
+        seen, _ = await target.play(call, pack.load("retail-orders"), patience=5)
+        assert not seen.details("caller_verified") and not center.engine.pack.seed()[0][0].get("attempts")
+    assert seen.problem is None, seen.lines
+
+
+async def test_a_question_that_ends_with_a_person_is_noticed_with_real_customers_too():
+    call = {"requests": ["Can I speak to a person?"], "expect": {}}
+    async with running(sign_in="none", demo=False) as center, live.call_center(center.base) as target:
+        seen, _ = await target.play(call, pack.load("retail-orders"), patience=5)
+    assert seen.problem == "the call went to a person"
+
+
 async def test_the_caller_stays_on_the_line_for_what_the_assistant_says_about_a_person():
     """In an emergency, that's the most important sentence of the call."""
     async with running(sign_in="none", scenario="insurance-claims", backend=partial(Simulator, pace=0.03)) as center:
@@ -534,6 +597,7 @@ async def test_a_call_that_ends_too_early_is_noticed(monkeypatch):
         self.over = True
         return "Goodbye."
     monkeypatch.setattr(Dialogue, "hear", goodbye)
+    monkeypatch.setattr(Conversation, "stay_on", lambda self: None)  # or they'd get a person
     async with running(sign_in="none") as center:
         _, seen, _ = await _play(center.base, "asks-for-a-person")
         assert seen.problem == "the assistant hung up before the caller was done"
@@ -585,10 +649,9 @@ async def test_every_call_gets_a_token_that_is_still_good():
         assert used.startswith("Bearer ") and target.http.headers["authorization"] not in ("Bearer first", used)
 
 
-@pytest.mark.parametrize("settings, why", [({"sign_in": "none", "demo": False}, "DEMO_MODE"), ({}, "Supervisor role")])
-async def test_live_evals_say_what_is_missing(settings, why):
-    async with running(**settings) as center:
-        with pytest.raises(live.NotReady, match=why):
+async def test_live_evals_say_what_is_missing():
+    async with running() as center:
+        with pytest.raises(live.NotReady, match="Supervisor role"):
             async with live.call_center(center.base):
                 pass
 

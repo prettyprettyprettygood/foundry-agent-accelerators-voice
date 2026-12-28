@@ -45,7 +45,6 @@
   {
     "id": "how-disputes-work",
     "tier": "smoke",
-    "account": "WB-61204",
     "goal": "Find out how disputes work. You don't want to give your customer number.",
     "requests": ["How do disputes work?"],
     "expect": { "policy": ["DSP-1.1"], "says": ["\\b(60|sixty) days"] }

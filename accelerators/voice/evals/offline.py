@@ -19,6 +19,7 @@ async def play(call: dict, pack: str) -> Evidence:
     center = open_center(pack)
     before, caller, seen = center.records(), center.browser_call(), Evidence(center.engine.pack.today())
     loaded, person = center.engine.pack, ScriptedCaller(call, center.engine.pack)
+    code = code_for(call, loaded)
 
     async def use_tool(name: str, **arguments) -> dict:
         return caller.tool(name, **arguments)
@@ -29,8 +30,7 @@ async def play(call: dict, pack: str) -> Evidence:
         answer = await dialogue.hear(says)
         _hear(seen, caller, "assistant", answer)
         if caller.doc["verification"]["status"] == "requested":
-            answer = await dialogue.told({"event": "keypad", **center.engine.identity.submit(
-                caller.id, code_for(call, loaded))})
+            answer = await dialogue.told({"event": "keypad", **center.engine.identity.submit(caller.id, code)})
             _hear(seen, caller, "assistant", answer)
         center.clock.tick(seconds=6)
         if dialogue.over or caller.doc["handoff"]:
@@ -41,9 +41,10 @@ async def play(call: dict, pack: str) -> Evidence:
             break
     else:
         seen.problem = f"still talking after {MAX_TURNS} turns"
-    on_the_line = bookkeeping.problems(caller, [code_for(call, loaded)])
+    secrets = [code] if code else []
+    on_the_line = bookkeeping.problems(caller, secrets)
     center.engine.end_call(caller.id, "caller hung up")
-    seen.problem = on_the_line or bookkeeping.problems(caller, [code_for(call, loaded)]) or seen.problem
+    seen.problem = on_the_line or bookkeeping.problems(caller, secrets) or seen.problem
     return _collect(seen, caller, before)
 
 
