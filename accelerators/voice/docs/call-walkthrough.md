@@ -52,8 +52,8 @@ helmet order". The panel **Behind the call** lists the tool calls and decisions 
    [`Records.apply`](../src/api/core/records.py) read Casey's records again, and the rules decide again. Then the
    cancellation and a note about it are saved together. If the same request comes a second time, the note is there, and
    nothing happens.
-9. **The call ends.** Casey hears the reference number and needs nothing else. The agent calls `wrap_up`, says goodbye
-   and hangs up. If it only says goodbye, as `gpt-realtime-2.1` does, the API hangs up a few seconds later.
+9. **The call ends.** Casey hears the reference number and needs nothing else. The agent calls `wrap_up`, says goodbye,
+   and hangs up when Casey says goodbye, too. If Casey says nothing, the API hangs up after a few seconds.
    [`Engine.end_call`](../src/api/core/engine.py) closes the call. From then on, its reference opens nothing.
 
 To see the second decision in step 8, open the [supervisor page](http://localhost:8000/supervisor) in another window

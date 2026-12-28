@@ -60,8 +60,9 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
               ("account_number",)),
         _tool("search_policy", "Look up company policy. Use for general questions about rules, fees, coverage or "
               "timing. What this caller has or can do is in lookup_records and propose_action.",
-              {"question": {"type": "string", "description": "What the caller asked, in their words. Keep it short, "
-                            "and don't add topics: they hide the right section."}}, ("question",), read_only=True),
+              {"question": {"type": "string", "description": "What the caller wants to know, in the words that a "
+                            "policy would use. Keep it short, and don't add topics: they hide the right section."}},
+              ("question",), read_only=True),
         _tool("lookup_records", f"Read the verified caller's {records}. Use before answering anything about them.",
               {"record_id": {"type": "string", "description": "One number. Leave out to list the most recent."}},
               read_only=True),
@@ -83,7 +84,8 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
                "transfer_failed": {"type": "boolean", "description": "Phone calls only: true if you used the transfer "
                                                                      "tool and the caller is still with you."}},
               ("reason", "summary")),
-        _tool("wrap_up", "Record how the call went. Use once, when the caller needs nothing else.",
+        _tool("wrap_up", "Record how the call went, and get the goodbye to say. Use once, when the caller needs "
+              "nothing else. It doesn't hang up.",
               {"outcome": {"type": "string", "enum": list(OUTCOMES)},
                "summary": {"type": "string", "description": "One sentence, without personal details."}},
               ("outcome", "summary")),

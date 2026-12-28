@@ -16,7 +16,8 @@ restarted.
 
 ## DEV-1.2 Lost or stolen devices
 
-Report a lost or stolen device right away, at any hour. We lock it remotely, and nobody gets in trouble for reporting it.
+Report a lost, missing or stolen laptop or phone right away, at any hour. We lock it remotely, and nobody gets in
+trouble for reporting it.
 
 ## DEV-1.3 Replacement
 

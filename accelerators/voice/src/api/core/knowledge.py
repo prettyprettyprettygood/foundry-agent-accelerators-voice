@@ -21,10 +21,14 @@ was we what when where which who why will with would you your""".split())
 
 
 def _stem(word: str) -> str:
-    for suffix in ("ation", "ations", "ings", "ing", "ies", "ed", "es", "s"):
+    """What the forms of a word have in common: cancel, cancelled and cancelling, or change, changes and changing."""
+    for suffix in ("ations", "ation", "ings", "ing", "ies", "ed", "es", "s"):
         if word.endswith(suffix) and len(word) - len(suffix) >= 3:
-            return word[: -len(suffix)] + ("y" if suffix == "ies" else "")
-    return word
+            word = word[: -len(suffix)] + ("y" if suffix == "ies" else "")
+            break
+    if len(word) > 3 and word[-1] == word[-2]:
+        word = word[:-1]
+    return word[:-1] if len(word) > 3 and word[-1] in "ey" else word
 
 
 def tokens(text: str) -> list[str]:
@@ -77,7 +81,8 @@ def in_force(folder: Path, as_of: date) -> list[dict]:
                 continue
             passages.append({
                 "section": match.group(), "title": heading[match.end():].strip(),
-                "text": " ".join(content.split()), "document": document, "source": path.name,
+                "text": " ".join(content.split()), "document": document, "topic": str(meta.get("title", "")),
+                "source": path.name,
                 "version": str(meta.get("version", "")), "effective": str(meta.get("effective", "")),
                 "owner": str(meta.get("owner", "")),
             })
@@ -95,7 +100,7 @@ class Knowledge:
         today = self._today()
         if self._built != today:
             passages = in_force(self._folder, today)
-            self._tokens = [tokens(f"{p['title']} {p['title']} {p['text']}") for p in passages]
+            self._tokens = [tokens(f"{p['topic']} {p['title']} {p['title']} {p['text']}") for p in passages]
             self._passages, self._built = passages, today
         return self._passages
 

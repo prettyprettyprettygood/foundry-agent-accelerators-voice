@@ -121,7 +121,8 @@ class Engine:
                     "next": "Search once more with other words. If that finds nothing either, say so and offer an "
                             "associate. Don't guess."}
         return {"status": "ok", "passages": [{k: p[k] for k in ("section", "title", "text")} for p in found],
-                "next": "Answer in one or two short sentences, using only these passages. Don't read section numbers."}
+                "next": "Answer in one or two short sentences, using only these passages. If they don't answer the "
+                        "question, search once more with other words before you say so. Don't read section numbers."}
 
     def lookup_records(self, call_ref: str, record_id: str | None = None) -> dict:
         call = self.identity.verified(call_ref)
@@ -157,10 +158,11 @@ class Engine:
     def request_handoff(self, call_ref: str, reason: str, summary: str, callback_number: str | None = None,
                         transfer_failed: bool = False) -> dict:
         call = self.calls.resolve(call_ref)
-        if reason == "technical_problem" and not call["handoff"] and self._said_goodbye(call):
-            raise Refusal("wrapped_up", "Goodbye.",
-                          "Nothing is broken. If they said goodbye, call end_conversation without a word. If they want "
-                          "a person, call request_handoff again with reason caller_request.")
+        if not call["handoff"] and self._last_step(call)["event"] == "wrapped_up":
+            # When a caller answers the goodbye, the model sometimes asks for a person instead of hanging up.
+            raise Refusal("wrapped_up", "One moment.",
+                          "Did they ask for a person? Then call request_handoff again, and they get one. If they only "
+                          "said goodbye, call end_conversation without a word.")
         ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai",
                                phone_number(callback_number or ""), transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
@@ -180,10 +182,8 @@ class Engine:
         return {**result, "say": f"{told} an associate will call you back.",
                 "next": f"Say that. {number} When they need nothing else, call wrap_up."}
 
-    def _said_goodbye(self, call: dict) -> bool:
-        """The call was wrapped up and nothing has happened since, so nothing can have gone wrong. The model may think
-        so when a caller answers the goodbye."""
-        return self.calls.audit(call["id"])[-1]["event"] == "wrapped_up"
+    def _last_step(self, call: dict) -> dict:
+        return self.calls.audit(call["id"])[-1]
 
     def _callback_step(self, call: dict, ticket: dict) -> str:
         """Nobody is promised a call that we have no number for."""
@@ -217,11 +217,15 @@ class Engine:
         outcome = outcome if outcome in OUTCOMES else "not_resolved"
         summary = self.actions.masked(call, summary).strip()[:600]
         self._note_refusals(call["id"])
+        last = self._last_step(call)
         self.calls.edit(call["id"], lambda c: c.update(outcome=outcome, summary=summary))
         self.calls.log(call["id"], "ai", "wrapped_up", outcome=outcome)
+        if "wrapped_up" in (last["event"], last["detail"].get("code")):  # or we asked whether they want a person
+            return {"status": "ok", "say": "Goodbye.",
+                    "next": "Say that, unless they have just answered your goodbye. Then call end_conversation."}
         return {"status": "ok", "say": "Thanks for calling. Goodbye.",
-                "next": "Say that now, even if they already said goodbye. If they answer with a goodbye, call "
-                        "end_conversation."}
+                "next": "Say that now, even if they already said goodbye. When they answer it, call end_conversation "
+                        "without a word: only that hangs up."}
 
 
 def _overview(records: Sequence[dict]) -> list[dict]:

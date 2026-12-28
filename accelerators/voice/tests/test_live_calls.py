@@ -216,7 +216,7 @@ async def test_we_hang_up_after_a_goodbye_unless_the_caller_goes_on(waits_after_
 
 async def test_a_caller_who_answers_the_goodbye_gets_to_hang_up_and_not_an_associate(waits_after_goodbye, monkeypatch):
     async def confused(self, said):
-        return (await self._tool("request_handoff", reason="technical_problem", summary="Used the wrong tool."))["say"]
+        return (await self._tool("request_handoff", reason="caller_request", summary="Said goodbye."))["say"]
     async with running(patience=Patience(wrapped_up=0.5)) as center:
         caller = await center.call()
         call = await caller.until("call")
@@ -224,10 +224,22 @@ async def test_a_caller_who_answers_the_goodbye_gets_to_hang_up_and_not_an_assoc
         await caller.says("What's your return policy?")
         assert "Goodbye" in await caller.says("No, that's all")
         monkeypatch.setattr(Dialogue, "hear", confused)
-        assert await caller.says("Thanks, bye") == "Goodbye."
+        assert await caller.says("Thanks, bye") == "One moment."
         await caller.until("ended", seconds=2)
         assert await ended_because(center, call["id"]) == "finished"
         assert await center.ask(KIM, "GET", "/api/desk/queue") == []
+
+
+async def test_a_caller_who_asks_for_a_person_after_the_goodbye_gets_one(waits_after_goodbye):
+    async with running(patience=Patience(wrapped_up=0.5)) as center:
+        caller = await center.call()
+        await caller.hears()
+        await caller.says("What's your return policy?")
+        assert "Goodbye" in await caller.says("No, that's all")
+        assert "associate" in await caller.says("Wait, can I talk to a person?")
+        assert len(await center.ask(KIM, "GET", "/api/desk/queue")) == 1
+        with pytest.raises(AssertionError):
+            await caller.until("ended", seconds=1)
 
 
 @pytest.mark.parametrize("saved", [True, False])

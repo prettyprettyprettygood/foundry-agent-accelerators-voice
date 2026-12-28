@@ -11,12 +11,13 @@ owner: Customer Operations
 
 ## ORD-1.1 Order status
 
-An order moves from processing to packed, shipped and delivered. Most orders are packed within one business day.
+An order moves from processing to packed, shipped and delivered. Most orders are packed within one business day, and
+leave us soon after.
 
 ## ORD-2.1 Cancelling an order
 
-An order can be cancelled free of charge until it is packed. The refund goes back to the original payment method within
-five business days. An associate confirms the cancellation of large orders.
+An order can be cancelled until it is packed, and that costs nothing. The refund goes back to the original payment
+method within five business days. An associate confirms the cancellation of large orders.
 
 ## ORD-2.2 Cancelling a packed order
 
@@ -25,12 +26,13 @@ order ships anyway, it can be returned for free.
 
 ## ORD-2.3 Orders that have shipped
 
-An order that has shipped can't be cancelled. The customer can refuse the delivery, or return the order for free within
-the return window.
+An order that has shipped is on its way and can't be cancelled. The customer can refuse the delivery, or return the
+order for free within the return window.
 
 ## ORD-3.1 Changing the delivery address
 
-Until an order is packed, it can be sent to another address that is already saved on the account. There is no charge.
+Until an order is packed, it can be sent to another address that is already saved on the account, such as an office.
+There is no charge.
 
 ## ORD-3.2 Using a new address
 

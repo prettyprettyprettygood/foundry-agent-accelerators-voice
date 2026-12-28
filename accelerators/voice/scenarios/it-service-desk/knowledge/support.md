@@ -17,8 +17,8 @@ nobody repairs the same thing twice.
 
 ## HLP-1.2 What happens after you open a ticket
 
-You get a confirmation by email. A technician calls within the hour if you can't work, the same day if the problem slows
-you down, and by the next day otherwise.
+You get a confirmation by email. The response time depends on the problem: a technician calls within the hour if you
+can't work, the same day if the problem slows you down, and by the next day otherwise.
 
 ## HLP-1.3 Outages
 

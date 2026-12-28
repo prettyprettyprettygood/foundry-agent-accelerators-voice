@@ -141,10 +141,14 @@ So you can deploy next month's policy today. Keep the section numbers, or change
 could put a policy out of force without anybody noticing, so the API doesn't start with a status, a date or a field that
 it doesn't know.
 
-Search compares words and runs inside the API, which is quick and enough for a few dozen pages. Write passages with the
-words that callers use: "extension" and "more time to pay", if that's what they ask for. For more pages, let `search` in
-`src/api/core/knowledge.py` ask your own index, such as Azure AI Search. Keep `section` and `passages` as they are,
-because the rules and the checks need them.
+Search compares words and runs inside the API, which is quick and enough for a few dozen pages. The assistant asks in
+the words that a policy would use, and once more in other words if the passages don't answer the question. It still
+finds more when you write passages with the words that callers use: "extension" and "more time to pay", if that's what
+they ask for. The heading and the file's `title` count, too. Associates and supervisors see what it searched for and
+which sections it found: look for "Looked up the policy" in a call.
+
+For more pages, let `search` in `src/api/core/knowledge.py` ask your own index, such as Azure AI Search. Keep `section`
+and `passages` as they are, because the rules and the checks need them.
 
 ## Add an action
 

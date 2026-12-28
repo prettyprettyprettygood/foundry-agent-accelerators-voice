@@ -26,5 +26,5 @@ credit back and explain why.
 
 ## DSP-1.4 Purchases the customer didn't make
 
-If the customer doesn't recognize a purchase, the fraud team looks at it with them. They check recent purchases together
-and replace the card.
+If the customer doesn't recognize a purchase, or somebody else used their card, the fraud team looks at it with them.
+They check recent purchases together and replace the card.

@@ -25,7 +25,7 @@
     {
       "type": "system",
       "name": "end_conversation",
-      "description": "Hang up. Use it only when the caller has heard your goodbye and answers it."
+      "description": "Hang up. Use it as soon as the caller answers your goodbye, with a bye or a thank-you. No other tool ends the call."
     }
   ],
   "phone": [

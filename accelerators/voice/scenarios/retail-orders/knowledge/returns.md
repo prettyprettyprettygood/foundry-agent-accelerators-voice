@@ -12,7 +12,8 @@ supersedes: [returns-2025]
 
 ## RET-1.1 Return window
 
-Unused items can be returned within 30 days of delivery for a full refund. We email a free return label.
+Unused items can be returned within 30 days of delivery for a full refund. We email a free return label, so it costs
+nothing to send something back.
 
 ## RET-1.2 Final sale
 
@@ -25,7 +26,8 @@ it in full, including final sale items, and we pay for the return.
 
 ## RET-1.4 After the return window
 
-After 30 days, an associate can offer a repair, a trade-in or store credit. Only a supervisor can approve a refund.
+After 30 days, it's too late for a normal return. An associate can still offer a repair, a trade-in or store credit.
+Only a supervisor can approve a refund.
 
 ## RET-2.1 Refund approval
 
@@ -33,4 +35,5 @@ Small refunds are approved right away. An associate approves larger ones, usuall
 
 ## RET-2.2 Refund timing
 
-Refunds go to the original payment method within five business days of the parcel reaching us. PayPal can take up to ten.
+Customers get their money back within five business days of the parcel reaching us, to the original payment method.
+PayPal can take up to ten.

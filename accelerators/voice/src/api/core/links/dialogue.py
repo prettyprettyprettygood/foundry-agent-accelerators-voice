@@ -317,7 +317,10 @@ class Dialogue:
 
     async def _hand_off(self, reason: str, summary: str) -> str:
         self._waiting = True
-        return (await self._tool("request_handoff", reason=reason, summary=summary))["say"]
+        result = await self._tool("request_handoff", reason=reason, summary=summary)
+        if result.get("code") == "wrapped_up":  # the question is whether they really asked for one
+            result = await self._tool("request_handoff", reason=reason, summary=summary)
+        return result["say"]
 
     async def _goodbye(self) -> str:
         solved = self._solved | ({False} if self._request else set())

@@ -591,6 +591,18 @@ def test_a_draft_is_never_quoted(make_center, pack, question, draft):
     assert draft not in repr([loaded.knowledge.passages(), loaded.knowledge.search(question)])
 
 
+@pytest.mark.parametrize("name, question, section", [
+    ("retail-orders", "Can I cancel my order?", "ORD-2.1"),
+    ("retail-orders", "How much is shipping?", "SHP-1.1"),
+    ("retail-orders", "How long do I have to send something back?", "RET-1.1"),
+    ("insurance-claims", "Is it too late to file a claim?", "CLM-1.2"),
+    ("it-service-desk", "Is there an outage?", "HLP-1.3"),
+    ("card-services", "Am I liable for the charges?", "CRD-1.2"),
+])
+def test_the_words_of_a_caller_find_the_passage(name, question, section):
+    assert section in [passage["section"] for passage in pack.load(name).knowledge.search(question)]
+
+
 @pytest.mark.parametrize("day, asked_again", [
     ("2026-06-14", False), ("2026-06-15", False), ("2026-06-16", True), ("2026-02-30", True), ("yesterday", True)])
 def test_a_day_that_cannot_be_right_is_asked_again(make_center, day, asked_again):

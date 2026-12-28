@@ -98,14 +98,28 @@ def test_the_assistant_gets_an_answer_even_if_nothing_can_be_written_down(make_c
     assert (seen["tool"], seen["status"]) == ("lookup_records", "error")
 
 
-def test_a_goodbye_is_not_a_technical_problem(center):
-    """gpt-realtime-2.1 sometimes reports one when a caller answers the goodbye, and nothing is left to do."""
+@pytest.mark.parametrize("reason", ["technical_problem", "caller_request", "urgent"])
+def test_a_goodbye_brings_nobody_to_the_phone_but_a_request_does(center, reason):
+    """When a caller answers the goodbye, gpt-realtime-2.1 sometimes asks for a person instead of hanging up."""
     caller = center.browser_call()
     caller.tool("wrap_up", outcome="resolved", summary="Asked about returns.")
-    turned_down = caller.tool("request_handoff", reason="technical_problem", summary="Used the wrong tool.")
-    assert (turned_down["status"], turned_down["code"]) == ("refused", "wrapped_up")
-    assert "call end_conversation" in turned_down["next"] and center.desk.queue() == []
-    assert caller.tool("request_handoff", reason="caller_request", summary="Wants a person.")["status"] == "queued"
+    questioned = caller.tool("request_handoff", reason=reason, summary="Used the wrong tool.")
+    assert (questioned["status"], questioned["code"]) == ("refused", "wrapped_up")
+    assert "call end_conversation" in questioned["next"] and center.desk.queue() == []
+    assert caller.tool("request_handoff", reason=reason, summary="Wants a person.")["status"] == "queued"
+
+
+def test_the_goodbye_is_said_once(center):
+    caller = center.browser_call()
+    goodbye = caller.tool("wrap_up", outcome="partly_resolved", summary="Asked about returns.")
+    for between in ("nothing", "a request for a person that we questioned"):
+        if between != "nothing":
+            caller.tool("request_handoff", reason="caller_request", summary="Said goodbye.")
+        again = caller.tool("wrap_up", outcome="resolved", summary="Asked about returns and said goodbye.")
+        assert again["say"] != goodbye["say"] and "unless they have just answered your goodbye" in again["next"]
+    assert center.engine.calls.get(caller.id)["outcome"] == "resolved"
+    caller.tool("search_policy", question="How much is shipping?")
+    assert caller.tool("wrap_up", outcome="resolved", summary="Asked about shipping, too.") == goodbye
 
 
 def test_a_tool_that_breaks_after_the_goodbye_is_one(center, monkeypatch):

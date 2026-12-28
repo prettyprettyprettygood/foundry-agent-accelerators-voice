@@ -30,6 +30,7 @@ center that worked before.
 | `DeploymentModelNotSupported`, or a SKU that "is not supported by the model" | Azure doesn't have the model that scores calls in this region, in this version or as this SKU | Choose [another one](options.md#scores-for-real-calls). In `westcentralus` there's none, so set `SCORE_CALLS` to `false`. |
 | `FlagMustBeSetForRestore`, or a resource that "has been soft-deleted" | In the last 48 hours, an environment of the same name was deleted without `--purge`, or in [a group that you brought](deployment.md#take-it-down). Foundry keeps the name for that long. | Find it with `az cognitiveservices account list-deleted`. Then `az cognitiveservices account purge --name <name> --resource-group <group> --location <region>`. |
 | "Another object with the same value for property uniqueName already exists" | Somebody deleted the app registration by hand. Microsoft Entra ID keeps it for 30 days, and its unique name too. | [Restore it, or delete it for good](https://learn.microsoft.com/entra/identity-platform/howto-restore-app). |
+| `404` "The specified blob does not exist", with `rawtext.log` in the address | Azure Container Registry was busy and hadn't started to build the image yet. azd waits about a minute for the build's log, then gives up. | Run `azd deploy` again. Nothing was changed. |
 | "The new version isn't running" | The new container didn't start. If there was an older one, it still answers. | Run both commands from the message. If the app's log says "The call center can't start.", the setting to correct comes next. |
 | "… isn't ready: HTTP Error 500" | The API runs, but can't read its storage. New permissions can take several minutes to work. | Wait a little, then run `azd hooks run postdeploy`. If that doesn't help, [read the log](operations.md#the-api-is-silent). |
 | "Anyone can open the associate desk!" | The sign-in settings of the container app are gone. Without them, the app believes whoever claims to be a supervisor. | Run both commands from the message at once. |
@@ -75,7 +76,7 @@ center that worked before.
 
 | What you see | Why | What to do |
 |---|---|---|
-| It doesn't know a policy that you wrote | The deployed assistant still has the old files, or the document is marked as a draft | Run `azd deploy`. Check `status` at the top of the document. |
+| It doesn't know a policy that you wrote | The deployed assistant still has the old files, the document is marked as a draft, or callers use words that aren't in the passage | Run `azd deploy`. Check `status` at the top of the document. [Add the words that callers use.](customization.md#change-the-policy) |
 | It hands over what it could do itself | A supervisor lowered a limit or turned something off, or the scenario leaves this action to people on the phone | The desk shows the reason next to the request. The rules and limits are explained in [customization.md](customization.md). |
 | It doesn't follow your new instructions | They're part of the voice agent, and a restart of the API doesn't change that | Run `azd deploy`, and make a new call. |
 | It gets a name wrong | Speech recognition doesn't know the word | Add it to `phrases` in `pack.json`, and run `azd deploy`. |
