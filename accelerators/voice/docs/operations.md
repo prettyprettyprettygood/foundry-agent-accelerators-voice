@@ -23,7 +23,8 @@ group=$(azd env get-value AZURE_RESOURCE_GROUP)
 
 `/admin` counts the calls of the last 24 hours, 7 days or 30 days, from the phone and from the web page. It needs the
 role **Supervisor**. It has the resolution rate, how many calls the assistant resolved alone, how callers felt, how long
-they waited for an answer, what the calls cost, and a list with every call. Select one to see it turn by turn.
+they waited for an answer, what the calls cost, and a list with every call. Select one to see it turn by turn. After a
+change to the agent, a table compares its last three versions.
 
 | On the page | Where it comes from |
 |---|---|
@@ -43,6 +44,11 @@ The page explains each number under "What these numbers mean". These are easy to
   counts every failed try.
 - **Interruptions**: the page shows what the API counted if that's more than the traces have. Foundry doesn't write down
   every one.
+- **Failed answers**: the assistant said nothing when it was its turn, or it broke off. The API asks again after one to
+  five seconds, so callers mostly notice a longer wait. It isn't on the line in phone calls, so nobody counts them
+  there.
+- **Versions**: only a change to the agent makes a new one, such as other instructions, another voice or another model.
+  A change to the API or to a policy doesn't, although callers may notice it more.
 - Each answer is in the traces about half a minute after it's over, so a call's cost can still grow for a moment. Until
   the first one is there, the page only shows what the API knows about the call.
 - Now and then Foundry doesn't write the last entry of a trace, the one for the whole conversation. Cost and length are
@@ -334,6 +340,9 @@ one of them, the assistant may follow instructions that the API doesn't know.
 3. Deploy.
 4. Make the short set of live calls: `python evals/run_evals.py --live --tier smoke`. They need `DEMO_MODE`, use the
    real model, and put the sample data back.
+5. If the agent has changed, look at "The last versions of the agent" on the admin page after a day or two. A lower
+   resolution rate or a longer reply time in the new column can be chance if it has only a few calls. If it stays,
+   [go back](#go-back).
 
 Phone calls go on while the API is replaced, because everything they need is in storage. Microsoft doesn't say what a
 new version of the agent means for calls that are going on, so choose a quiet moment for those too.

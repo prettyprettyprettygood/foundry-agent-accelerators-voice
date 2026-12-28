@@ -62,7 +62,8 @@ def test_metrics_say_what_happened_and_nothing_about_who(center):
     ticket = caller.tool("request_handoff", reason="caller_request", summary="Casey wants to talk about boots.")
     center.desk.claim(ticket["ticket"], KIM)
     center.desk.discard(ticket["ticket"], KIM, boots["proposal_id"])
-    center.engine.end_call(caller.id, "caller hung up", metrics={"first_audio_ms": [700, 900], "tokens": {"x": 5}})
+    center.engine.end_call(caller.id, "caller hung up", metrics={
+        "turns": 6, "interruptions": 2, "failed_answers": 1, "first_audio_ms": [700, 900], "tokens": {"x": 5}})
     for event in center.events:
         meters.record(event)
     data = reader.get_metrics_data()
@@ -70,6 +71,7 @@ def test_metrics_say_what_happened_and_nothing_about_who(center):
              for metric in scope.metrics}
     assert found["voice.live_calls"][0].value == 3
     assert found["voice.first_audio"][0].count == 2 and found["voice.tokens"][0].value == 5
+    assert [found[f"voice.{name}"][0].value for name in ("turns", "interruptions", "failed_answers")] == [6, 2, 1]
     done = {tuple(sorted(point.attributes.items())): point.value for point in found["voice.actions"]}
     assert done[(("action", "cancel_order"), ("status", "executed"), ("who", "ai"))] == 1
     assert done[(("action", "start_return"), ("status", "declined"), ("who", "associate"))] == 1

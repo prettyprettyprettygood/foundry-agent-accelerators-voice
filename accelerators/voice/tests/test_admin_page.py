@@ -29,6 +29,10 @@ async def test_from_the_numbers_to_one_call_without_a_mouse(browser, scheme):
         for name in ("Resolution rate", "Resolved by Ava alone", "Task completed", "Positive sentiment"):
             await expect(tile(page, name)).to_contain_text(re.compile(r"\d\d%"))
         await expect(page.locator("#shown")).to_contain_text(re.compile(r"^1 to 50 of \d{3}$"))
+        versions = page.locator("#versions")
+        await expect(versions).to_contain_text("The last versions of the agentSample")
+        await expect(versions.locator("tr", has_text="Resolution rate")).to_have_text(
+            re.compile(r"^Resolution rate(\d\d%){3}$"))
         await accessible(page)
 
         slider, days = page.get_by_role("slider", name="Resolution rate"), page.locator(".chart .head span")
@@ -77,6 +81,7 @@ async def test_a_call_has_what_foundry_recorded_and_what_people_did(browser):
         await center.ask(KIM, "POST", f"{ticket}/resolve", note)
         await caller.connection.close()
         call = await eventually(lambda: next((c for c in center.engine.calls.recent(1) if c["ended_at"]), None))
+        center.engine.calls.edit(call["id"], lambda ended: ended["metrics"].update(failed_answers=1))
         found = trace(call["started_at"], conversation=call["conversation_id"], cost=.07, turns=2, version="3")
         traces.traces = [found]
         traces.judged = [Score(found.id, "", SENTIMENT, 2, False, why="Was <b>fed up</b>."),
@@ -92,12 +97,14 @@ async def test_a_call_has_what_foundry_recorded_and_what_people_did(browser):
         await expect(tile(page, "Resolved by Ava alone")).to_contain_text("0%")
         await expect(tile(page, "Cost of a call")).to_contain_text("$0.07")
         await expect(page.locator("#reasons")).to_contain_text("Caller asked for a person1")
+        await expect(page.locator("#versions")).to_be_hidden()  # there's nothing to compare it with
         row = page.locator("#rows tr")
         for text in ("AW-10427", "Resolved by people", "Negative", "Not completed", "Browser", "$0.07"):
             await expect(row).to_contain_text(text)
         await row.click()
         dialog = page.get_by_role("dialog")
         await expect(dialog.locator("#call-facts")).to_contain_text("Sent a <b>new</b> one.")
+        await expect(dialog.locator("#call-facts")).to_contain_text("Failed answers1")
         await expect(dialog.locator("#turns")).to_contain_text("Turn 1")
         await expect(dialog.locator("#turns")).to_contain_text("Answered in 900 ms")
         await expect(dialog.locator(".turns li").last).to_have_text("lookup_recordsTimeout")

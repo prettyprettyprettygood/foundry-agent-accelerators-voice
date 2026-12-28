@@ -74,12 +74,13 @@ class Metrics:
     turns: int = 0
     wishes: int = 0  # turns with more in them than a goodbye
     interruptions: int = 0
+    failed_answers: int = 0  # never came, or broke off. We asked again, so the caller waited longer
     first_audio_ms: list[int] = field(default_factory=list)  # from the end of the caller's turn to the first sound
     tokens: Counter = field(default_factory=Counter)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"turns": self.turns, "interruptions": self.interruptions, "first_audio_ms": self.first_audio_ms,
-                "tokens": dict(self.tokens)}
+        return {"turns": self.turns, "interruptions": self.interruptions, "failed_answers": self.failed_answers,
+                "first_audio_ms": self.first_audio_ms, "tokens": dict(self.tokens)}
 
 
 class Conversation:
@@ -197,6 +198,7 @@ class Conversation:
         if not self.said_goodbye:
             if self.floor.ask():
                 self._send("response.create")
+            self.metrics.failed_answers = self.floor.missed
             if problem := self.floor.problem:
                 raise LinkError(f"The voice agent {problem}.")
         if self.floor.taken != self._working:
@@ -320,6 +322,7 @@ class Conversation:
             case "response.output_item.done" if event["item"]["type"] == "mcp_call":
                 self._on_tool(event["item"])
             case "response.system_tool_arguments.done" if event["name"] == "end_conversation":
+                self.floor.acts()
                 self._goodbye_at = self._clock()
             case "session.end_conversation.cancelled":  # they said something else before the service hung up
                 self._goodbye_at = None
@@ -349,7 +352,7 @@ class Conversation:
         """The item this event belongs to. The first event about it means the assistant starts to say something new."""
         item_id = event["item_id"]
         if item_id not in self._spoken:
-            self.floor.starts_to_speak()
+            self.floor.acts()
             starts = max(self._clock(), self._playback.until)
             self._spoken[item_id] = Spoken(event.get("response_id"), self._witness.assistant_starts(starts, item_id))
         return self._spoken[item_id]

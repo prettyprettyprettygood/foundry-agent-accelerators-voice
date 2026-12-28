@@ -139,8 +139,8 @@ class Floor:
         self._asking, self._again, self._halfway, self._due, self.responding = False, False, False, None, True
         self.goes_on()
 
-    def starts_to_speak(self) -> None:
-        """The assistant went on by itself, so there's nothing left to wait for."""
+    def acts(self) -> None:
+        """It says something, or it hangs up. So it went on by itself, and there's nothing left to wait for."""
         self._something, self._due, self._hold_until = True, None, 0.0
 
     def response_ended(self, status: str = "completed", asks: bool = False) -> None:

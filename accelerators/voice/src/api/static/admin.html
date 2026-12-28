@@ -45,7 +45,7 @@
           <thead><tr>
             <th scope="col">Started</th><th scope="col">Caller</th><th scope="col">Result</th><th scope="col">Sentiment</th>
             <th scope="col" class="extra">Task</th><th scope="col" class="extra">Channel</th><th scope="col" class="number extra">Lasted</th>
-            <th scope="col" class="number extra">Answered in</th><th scope="col" class="number extra">Cost</th>
+            <th scope="col" class="number extra">Reply time</th><th scope="col" class="number extra">Cost</th>
           </tr></thead>
           <tbody id="rows"></tbody>
         </table>
@@ -58,6 +58,7 @@
 
     <div id="side">
       <section id="reasons" class="panel" aria-label="Why callers needed a person"></section>
+      <section id="versions" class="panel" aria-label="The last versions of the agent"></section>
       <section id="steps" class="panel" aria-label="How long each step takes"></section>
       <section id="meaning" class="panel" aria-labelledby="meaning-title">
         <h2 id="meaning-title">What these numbers mean</h2>
@@ -79,6 +80,12 @@
           <dd>Foundry's own estimate for what the voice agent used. The phone line and the hosting of this app aren't in it.</dd>
           <dt>Errors</dt>
           <dd>The call itself or one of its tools failed. A tool that worked on the next try doesn't count.</dd>
+          <dt>Failed answers</dt>
+          <dd>The assistant said nothing when it was its turn, or it broke off. This app then asked it again, so the caller waited longer. It
+            can only tell on calls from the browser.</dd>
+          <dt>Versions of the agent</dt>
+          <dd>Foundry makes a new one when somebody deploys the agent with other instructions, another voice or another model. A change to
+            this app doesn't show up here, even if callers notice it.</dd>
         </dl>
         <h2>Where they come from</h2>
         <p>Foundry writes a trace for every conversation with the voice agent, by phone and in the browser. This page reads the traces from

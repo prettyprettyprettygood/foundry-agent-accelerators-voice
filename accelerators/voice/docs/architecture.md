@@ -148,7 +148,8 @@ record. If the assistant is switched off and a web call goes straight to an asso
 
 A trace isn't always complete. The entry for the whole conversation has the cost and the tokens, but it sometimes comes
 without them and now and then doesn't come at all. The query then adds up the answers. Where the API counted more turns
-or interruptions than the trace has, the page shows the API's number.
+or interruptions than the trace has, the page shows the API's number. Answers that never came or broke off are only in
+the API's record. Which version of the agent took the call is only in the trace, because the voice session doesn't say.
 
 The queries are in `traces.py`. All the counting is Python code in `report.py`, so its tests run without Azure.
 

@@ -43,6 +43,9 @@ class Meters:
         meter = metrics.get_meter("voice", meter_provider=provider)
         self._tools = meter.create_histogram("voice.tool.duration", "ms", "Time a tool took, by tool and status")
         self._answers = meter.create_histogram("voice.first_audio", "ms", "End of the caller's turn to first sound")
+        self._turns = meter.create_counter("voice.turns", "{turn}", "What browser callers said or typed")
+        self._interruptions = meter.create_counter("voice.interruptions", "{time}", "They spoke over the assistant")
+        self._failed = meter.create_counter("voice.failed_answers", "{answer}", "Never came or broke off, in browsers")
         self._calls = meter.create_histogram("voice.call.duration", "s", "Length of a call, by channel and reason")
         self._tokens = meter.create_counter("voice.tokens", "{token}", "Model tokens for browser calls, by kind")
         self._actions = meter.create_counter("voice.actions", "{action}", "Proposed actions, by status and who decided")
@@ -71,8 +74,12 @@ class Meters:
             case "handoff":
                 self._tickets.add(1, {"status": event["status"]})
             case "ended":
+                measured = event["metrics"]
                 self._calls.record(event["seconds"], {"channel": event["channel"], "reason": event["reason"]})
-                for milliseconds in event["metrics"].get("first_audio_ms", []):
+                self._turns.add(measured.get("turns", 0))
+                self._interruptions.add(measured.get("interruptions", 0))
+                self._failed.add(measured.get("failed_answers", 0))
+                for milliseconds in measured.get("first_audio_ms", []):
                     self._answers.record(milliseconds)
-                for kind, count in event["metrics"].get("tokens", {}).items():
+                for kind, count in measured.get("tokens", {}).items():
                     self._tokens.add(count, {"kind": kind})

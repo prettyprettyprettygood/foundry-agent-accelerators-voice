@@ -327,6 +327,7 @@ class Desk:
                                                          for h in handoffs if h["claimed_at"])},
             "voice": {"turns": sum(c["metrics"].get("turns", 0) for c in calls),
                       "interruptions": sum(c["metrics"].get("interruptions", 0) for c in calls),
+                      "failed_answers": sum(c["metrics"].get("failed_answers", 0) for c in calls),
                       "first_audio_ms": spread([ms for c in calls for ms in c["metrics"].get("first_audio_ms", [])])},
             "settings": self._engine.settings.current(), "setting_changes": self._calls.audit("settings")[-20:],
         }

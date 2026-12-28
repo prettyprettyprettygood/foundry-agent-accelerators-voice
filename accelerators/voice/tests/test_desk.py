@@ -371,7 +371,8 @@ def test_the_overview_does_not_flatter(center):
     alone.agrees_to(alone.tool("propose_action", action="cancel_order", record_id="48215"))
     alone.tool("wrap_up", outcome="resolved", summary="Cancelled an order.")
     center.clock.tick(minutes=2)
-    center.engine.end_call(alone.id, "hung up", metrics={"turns": 6, "first_audio_ms": [500, 700, 900]})
+    center.engine.end_call(alone.id, "hung up", metrics={
+        "turns": 6, "failed_answers": 1, "first_audio_ms": [500, 700, 900]})
     gave_up = center.browser_call()
     center.engine.end_call(gave_up.id, "hung up")
     helped, ticket = handed_off(center)
@@ -387,3 +388,4 @@ def test_the_overview_does_not_flatter(center):
     assert (overview["calls"]["handed_off"], overview["calls"]["no_outcome"]) == (1, 1)
     assert overview["handoffs"]["typical_wait_seconds"] == 30
     assert overview["voice"]["first_audio_ms"] == {"p50": 700, "p95": 900, "samples": 3}
+    assert overview["voice"]["failed_answers"] == 1

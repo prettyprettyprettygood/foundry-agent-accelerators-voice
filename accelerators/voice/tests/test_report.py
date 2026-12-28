@@ -164,6 +164,17 @@ def test_a_call_without_a_cost_is_not_a_free_call(center):
     assert found["first_audio_ms"]["samples"] == 2
 
 
+def test_the_last_versions_of_the_agent_can_be_compared(center):
+    center.browser_call()  # it has no trace yet, so nobody knows which version this is
+    calls = ("8", "resolved"), ("9", "resolved"), ("10", "not_resolved"), ("10", "resolved"), ("11", "resolved")
+    traces = [trace(f"2026-06-1{day}T12:00:00.000+00:00", version=version, outcome=outcome)
+              for day, (version, outcome) in enumerate(calls)]
+    found = Report(center.engine, Traced(traces), None).numbers(7, False)["versions"]
+    assert [(each["version"], each["since"][:10], each["resolution"]) for each in found] == [
+        ("11", "2026-06-14", {"yes": 1, "of": 1}), ("10", "2026-06-12", {"yes": 1, "of": 2}),
+        ("9", "2026-06-11", {"yes": 1, "of": 1})]
+
+
 # ---- periods ---------------------------------------------------------------------------------------------------------
 
 def test_days_are_the_companys(center):
@@ -274,6 +285,7 @@ def test_sample_calls_look_like_real_ones_and_say_that_they_are_not(make_center,
     assert (found, listed) == month(), "a day always has the same calls"
     assert found["samples"] == found["calls"]["total"] == sum(found["results"].values()) > 500
     assert found["steps_are_samples"] and all(row["sample"] for row in listed["calls"])
+    assert found["versions_are_samples"] and len(found["versions"]) == 3
     pack, alone, helped = center.engine.pack, found["alone"], found["resolution"]
     assert {row["account"] for row in listed["calls"]} - {""} <= {account["id"] for account in pack.seed()[0]}
     assert set(dict(found["reasons"])) <= {pack.label("reasons", name) for name in pack.reasons}
@@ -282,12 +294,15 @@ def test_sample_calls_look_like_real_ones_and_say_that_they_are_not(make_center,
 
 
 def test_sample_calls_never_mix_with_real_ones_unless_somebody_wants_that(center):
-    caller = center.verified_call()
-    report = Report(center.engine, Traced(), Samples(center.engine.pack, center.clock))
+    caller, samples = center.verified_call(), Samples(center.engine.pack, center.clock)
+    report = Report(center.engine, Traced(), samples)
     assert not report.offers()["samples_first"]
     assert [row["id"] for row in report.calls(7, False)["calls"]] == [caller.id]
     mixed = report.numbers(7, True)
     assert mixed["calls"]["total"] == mixed["samples"] + 1 and not mixed["steps_are_samples"]
+    assert mixed["versions_are_samples"]
+    mixed = Report(center.engine, Traced([trace(version="3")]), samples).numbers(7, True)
+    assert [each["version"] for each in mixed["versions"]] == ["3"] and not mixed["versions_are_samples"]
 
 
 def test_a_sample_call_opens_like_a_real_one(center):

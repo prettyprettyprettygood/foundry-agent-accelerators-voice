@@ -48,6 +48,7 @@ _PLOTS = (
     Plot(5, HUNG_UP, ()),
     Plot(2, HUNG_UP, ("verify_caller",)),
 )
+_FIRST = date(2025, 1, 6)  # a new version of the agent goes live every other week from here on
 _HOURS = (4, 8, 10, 10, 8, 7, 9, 9, 8, 6, 4, 2)  # how busy it is, from 8 in the morning
 # The typical time in milliseconds and how much it varies, about as measured on real calls with this assistant.
 _MODEL, _VOICE, _TRANSCRIPT, _TOOL = (420, .55), (230, .4), (160, .25), (90, .4)
@@ -160,7 +161,7 @@ class Samples:
             failed_tools=tuple(sorted({span.name for span in tools if span.failed})),
             cost=round(seconds * chance.uniform(.001, .0013), 4),
             tokens=len(asked) * (1700 + 170 * len(asked)),  # the model reads the whole conversation each time
-            ended="client_abort" if plot.ends == HUNG_UP else "completed", version="1",
+            ended="client_abort" if plot.ends == HUNG_UP else "completed", version=str((day - _FIRST).days // 14 + 1),
             conversation=f"conv_{chance.getrandbits(128):032x}", keys=(key,) if tools else ())
         call = self._document(chance, plot, channel, trace, key, day) if tools or channel == BROWSER else None
         return Sample(call, trace, spans, _scores(chance, plot, trace))

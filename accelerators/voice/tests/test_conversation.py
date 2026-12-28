@@ -434,6 +434,20 @@ async def test_nothing_is_asked_after_the_goodbye(quick):
         assert len(on.told("response.create")) == 1
 
 
+async def test_hanging_up_without_a_word_is_not_the_first_of_two_failed_answers(quick):
+    async with stage() as on:
+        on.conversation.read("No, that's all. Bye.")
+        await on.passes(0.1)
+        await on.does("response.created", response={"id": "r1"})
+        await goodbye(on)
+        await on.does("session.end_conversation.cancelled")
+        await on.hears("c1", "Wait, where is my order?")
+        await on.passes(6)
+        await on.speaks("r2", "a2", "It arrives on Friday.", seconds=1)
+        await on.passes(3)
+        assert on.metrics.failed_answers == 1 and not on.running.done()
+
+
 @pytest.mark.parametrize("typed", [True, False])
 async def test_a_caller_who_goes_on_after_the_goodbye_still_has_the_assistant(quick, typed):
     async with stage() as on:
@@ -539,7 +553,7 @@ async def test_one_missed_answer_is_asked_for_again(quick):
             assert len(on.told("response.create")) == int(turn)
             await on.speaks(f"r{turn}", f"a{turn}", "It arrives on Friday.", seconds=2)
             await on.passes(3)
-        assert not on.running.done()
+        assert on.metrics.failed_answers == 2 and not on.running.done()
 
 
 FILTERED = {"status": "incomplete", "status_details": {"type": "incomplete", "reason": "content_filter"}}
@@ -733,7 +747,7 @@ def test_a_rejected_request_is_made_again():
     floor.rejected()
     time.now += 1.1
     assert not floor.ask()
-    floor.starts_to_speak()
+    floor.acts()
     floor.response_ended()
     assert floor.ask()
 
@@ -747,7 +761,7 @@ def test_an_answer_that_was_only_slow_is_not_asked_for_again():
     assert floor.ask()
     floor.response_started()  # to the first request
     floor.rejected()          # the second one
-    floor.starts_to_speak()
+    floor.acts()
     floor.response_ended()
     time.now += 2
     assert not floor.ask() and not floor.taken

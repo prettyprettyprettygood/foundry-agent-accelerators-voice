@@ -13,7 +13,7 @@ import statistics
 import threading
 import time
 from bisect import bisect_left, bisect_right
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -34,6 +34,7 @@ log = logging.getLogger("voice.report")
 
 PERIODS = (1, 7, 30)  # days
 ON_A_PAGE = 50        # calls in the list
+COMPARED = 3          # versions of the agent
 STILL_FRESH, KEPT = 60, 600  # seconds. The list goes with the numbers above it, so it uses what they were counted from
 # What came of a call. A ticket's resolution says it for calls that went to a person.
 ASSISTANT, PEOPLE, UNRESOLVED, LEFT, OPEN = "assistant", "people", "unresolved", "left", "open"
@@ -63,6 +64,7 @@ class Record:
     resolution: str  # of its ticket
     turns: int
     interruptions: int
+    failed_answers: int
     first_audio_ms: tuple[int, ...]
 
 
@@ -84,8 +86,10 @@ class Row:
     completed: bool | None
     turns: int
     interruptions: int
+    failed_answers: int  # nobody counts them on the phone
     first_audio_ms: tuple[int, ...]
     cost: float | None
+    version: str  # of the voice agent
     failed: bool
     sample: bool
 
@@ -234,6 +238,7 @@ class Report:
         made_up = self._find(self._samples.records, self._samples, period, now, sample=True) if samples else None
         rows = sorted((*real.rows, *(made_up.rows if made_up else ())), key=lambda row: row.started_at, reverse=True)
         steps, answers = real if real.answers.steps or not made_up else made_up, real.answers
+        compared = real if any(row.version for row in real.rows) or not made_up else made_up
         numbers = {
             "days": days, "made_at": now.isoformat(timespec="seconds"), "samples": len(made_up.rows) if made_up else 0,
             "traces": {"on": self._traces is not None, "found": len(answers.calls), "unclear": real.unclear,
@@ -243,6 +248,7 @@ class Report:
             "reasons": Counter(pack.label("reasons", row.reason) for row in rows if row.reason).most_common(),
             "steps": [asdict(step) for step in sorted(steps.answers.steps, key=lambda step: -step.runs)],
             "steps_are_samples": steps is made_up,
+            "versions": _versions(compared.rows), "versions_are_samples": compared is made_up,
         }
         return _Counted(time.monotonic(), numbers, rows)
 
@@ -288,6 +294,7 @@ def _record(call: dict) -> Record:
         last_activity=call["last_activity"], account=call["account"] or "", outcome=call["outcome"] or "",
         reason=handoff.get("reason", ""), resolution=handoff.get("resolution") or "",
         turns=metrics.get("turns", 0), interruptions=metrics.get("interruptions", 0),
+        failed_answers=metrics.get("failed_answers", 0),
         first_audio_ms=tuple(metrics.get("first_audio_ms", ())))
 
 
@@ -382,8 +389,10 @@ def _row(record: Record | None, trace: Trace | None, judged: dict[tuple[str, str
         completed=complete.passed if complete else None,
         turns=max(source.turns for source in known),  # a trace can lack the answers that the caller interrupted
         interruptions=max(source.interruptions for source in known),
+        failed_answers=record.failed_answers if record else 0,
         first_audio_ms=known[0].first_audio_ms,
         cost=trace.cost if trace else None,
+        version=trace.version if trace else "",
         failed=bool(trace and (trace.failed or trace.error or trace.failed_tools)),
         sample=sample)
 
@@ -437,6 +446,17 @@ def _figures(rows: Sequence[Row]) -> dict[str, Any]:
         "cost": {"total": round(sum(costs), 2), "of": len(costs)},
         "failed": sum(row.failed for row in rows),
     }
+
+
+def _versions(rows: Iterable[Row]) -> list[dict[str, Any]]:
+    """The same figures for the last few versions of the voice agent, so that a new one can be compared."""
+    found: defaultdict[str, list[Row]] = defaultdict(list)
+    for row in rows:
+        if row.version:
+            found[row.version].append(row)
+    versions = [{"version": version, "since": min(row.started_at for row in mine), **_figures(mine)}
+                for version, mine in found.items()]
+    return sorted(versions, key=lambda version: version["since"], reverse=True)[:COMPARED]
 
 
 def _resolution(results: Counter[str]) -> dict[str, int]:

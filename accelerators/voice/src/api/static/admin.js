@@ -152,6 +152,26 @@ function stepTable({ steps: all }) {
     h("td", { class: `number ${failed ? "error" : "mute"}` }, failed), h("td", { class: "number" }, spent(typical)), h("td", { class: "number" }, spent(slow))))));
 }
 
+/** What a new version of the agent changed. Each has the figures from the top of the page, for its own calls. */
+const COMPARED = {
+  "First call": ({ since }) => moment(since, setup.time_zone).split(",")[0],
+  Calls: ({ calls }) => calls.total.toLocaleString("en-US"),
+  "Resolution rate": ({ resolution: { yes, of } }) => percent(yes, of),
+  "Task completed": ({ completed: { yes, of } }) => percent(yes, of),
+  "Positive sentiment": ({ sentiment }) => percent(sentiment.positive, total(sentiment)),
+  "Reply time": ({ first_audio_ms: sound }) => (sound ? seconds(sound.p50) : "–"),
+  "95% within": ({ first_audio_ms: sound }) => (sound ? seconds(sound.p95) : "–"),
+  "Cost of a call": ({ cost }) => (cost.of ? dollars(cost.total / cost.of) : "–"),
+  "Calls with errors": ({ failed, calls }) => percent(failed, calls.total),
+};
+
+function versionTable({ versions }) {
+  return h("table", {}, h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Version"),
+    versions.map(({ version }) => h("th", { scope: "col", class: "number" }, version)))),
+  h("tbody", {}, Object.entries(COMPARED).map(([label, figure]) => h("tr", {}, h("th", { scope: "row" }, label),
+    versions.map((version) => h("td", { class: "number" }, figure(version)))))));
+}
+
 function render() {
   $("#counted").textContent = `Counted at ${new Date(numbers.made_at).toLocaleTimeString("en-US", { timeZone: setup.time_zone, timeStyle: "short" })}`;
   show($("#notes"), notes(numbers), () => notes(numbers).map(([tone, text]) => h("p", { class: `note ${tone}` }, text)));
@@ -159,6 +179,9 @@ function render() {
   show($("#trends"), [numbers.trend, numbers.days], () => drawCharts(numbers));
   show($("#reasons"), numbers.reasons, () => [h("h2", {}, "Why callers needed a person"),
     numbers.reasons.length ? bars(numbers.reasons) : h("p", { class: "empty" }, "Nobody asked for a person.")]);
+  show($("#versions"), [numbers.versions, numbers.versions_are_samples], () => numbers.versions.length > 1 && [
+    h("div", { class: "head" }, h("h2", {}, "The last versions of the agent"), numbers.versions_are_samples && tag(["Sample", ""])),
+    versionTable(numbers), h("p", { class: "mute small" }, "With only a few calls, a difference can be chance.")]);
   const unread = numbers.traces.missing.includes("steps");
   show($("#steps"), [numbers.steps, numbers.steps_are_samples, unread], () => [
     h("div", { class: "head" }, h("h2", {}, "How long each step takes"), numbers.steps_are_samples && tag(["Sample", ""])),
@@ -230,6 +253,7 @@ function renderCall() {
       Started: when(call.started_at), Lasted: !call.live && clock(call.seconds), "Handed over": call.reason && setup.reasons[call.reason],
       Note: details?.handoff?.note, "Reply time": call.first_audio_ms !== null && `${seconds(call.first_audio_ms)} on a typical turn`,
       Interrupted: call.interruptions > 0 && `${counted(call.interruptions, "time")} in ${counted(call.turns, "turn")}`,
+      "Failed answers": call.failed_answers,
       Cost: call.cost !== null && `${dollars(call.cost)}${call.live ? " so far" : ""}`, Tokens: trace?.tokens?.toLocaleString("en-US"),
       "Agent version": trace?.version, "Connection ended": trace?.ended && words(trace.ended), Error: trace?.error,
       "Conversation ID": call.conversation, "Trace ID": call.trace,
