@@ -41,6 +41,7 @@ _OFFER = re.compile(r"\b(would you like|do you want)\b[^.?!]*\?", re.I)
 _NEXT = re.compile(r"\b(anything|something|what) else\b|\b(what|how) can i\b|\bwhat do you need\b|\bgoing on\?", re.I)
 _ASKS = re.compile(r"\?|\b(please|tell me|let me know)\b", re.I)
 _DAY = re.compile(r"\{(@~?-?\d+)\}")
+_DOLLARS = re.compile(r"\b(\d[\d,]*(?:\.\d\d)?)[ -]dollars?\b(?:,? (?:and )?(\d\d?) cents?\b)?", re.I)
 
 
 def load(pack: str, *, tier: str | None = None, live: bool = False, root: Path = ROOT) -> list[dict]:
@@ -141,8 +142,8 @@ class ScriptedCaller:
 
 
 def _straight(text: str) -> str:
-    """A model writes "can\u2019t" where a pattern has "can't"."""
-    return text.replace("\u2019", "'")
+    """What patterns have: "can't" where a model writes "can\u2019t", and "$46.20" for "46 dollars and 20 cents"."""
+    return _DOLLARS.sub(lambda m: f"${m[1]}" + (f".{int(m[2]):02}" if m[2] else ""), text.replace("\u2019", "'"))
 
 
 @dataclass

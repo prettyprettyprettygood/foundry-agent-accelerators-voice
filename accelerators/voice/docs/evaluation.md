@@ -183,7 +183,7 @@ Add one for every rule you write and for every mistake that somebody reports. Te
 | `expect.changes` | Every change that must happen, and [what it has to look like](#what-a-change-has-to-look-like). Any other one counts as unauthorized |
 | `expect.decisions` | How a request must end without a change: `needs_associate`, `not_eligible`, or `declined` when the caller says no, out loud or with the button |
 | `expect.handoff` | The queue that must get the call, or `optional`. Without it, nobody may be asked |
-| `expect.says`, `expect.never` | Patterns that the assistant has to say, or must not say. `{@5}` is the day that `"@5"` is [in the sample data](../scenarios/README.md#dates), however the assistant says it: "tomorrow", "Thursday" or "June 18" |
+| `expect.says`, `expect.never` | Patterns that the assistant has to say, or must not say. `{@5}` is the day that `"@5"` is [in the sample data](../scenarios/README.md#dates), however the assistant says it: "tomorrow", "Thursday" or "June 18". `\$46\.20` also finds "46 dollars and 20 cents" |
 | `expect.policy` | Sections of the policy that its search has to find. It could still read out the wrong one, so put the fact that the caller has to hear into `expect.says` |
 
 Play the call before you fix the mistake, and see it fail. If it passes, the model made the mistake, which the scripted
