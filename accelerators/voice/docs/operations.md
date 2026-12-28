@@ -360,6 +360,24 @@ new version of the agent means for calls that are going on, so choose a quiet mo
 Callbacks can stay open for days. If a release renames a queue or an action, older tickets keep the old name. A request
 for an action that is gone can't be approved any more: start it again from the record.
 
+### Try a new voice agent before callers get it
+
+`azd deploy` creates a new version of the voice agent, and callers get it at once. When only the agent changes, for
+example its voice, or how long it waits for a caller to finish, you can listen to the new version first:
+
+1. In Foundry, open the agent, then **Details**, and set
+   [**Active version**](https://learn.microsoft.com/azure/foundry/agents/how-to/configure-agent) to the version that
+   callers have now. In our test deployment, the setting stayed as it was when we deployed the next version.
+2. Run `azd deploy voice-agent`.
+3. Pick the new version in the playground and talk to it. You hear its voice, its pauses and its answers to questions.
+   There's no keypad for the code, so nothing that needs a verified caller works there. Its tools are the real ones: if
+   you ask for a person, there's a ticket at your desk.
+4. Set **Active version** back to **Always use latest**. Without that, callers never get your next releases.
+
+Whole calls, and everything that changes the API too, such as a new action, rule or policy, need [a second
+environment](deployment.md#more-than-one-environment). That's also the way to begin with a few callers, for example with
+one phone number: Foundry can't give a version to only some of them.
+
 ### Go back
 
 Check out the last commit that worked and deploy it:
@@ -371,6 +389,8 @@ azd deploy
 
 Run `azd up` instead if the release changed settings or infrastructure. Calls, tickets and records stay as they are. The
 agent gets a new version with the old content.
+
+If only the voice agent is the problem, set **Active version** in Foundry to the last good one. The next caller gets it.
 
 ## Capacity
 
