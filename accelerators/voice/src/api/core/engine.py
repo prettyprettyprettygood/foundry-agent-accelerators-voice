@@ -133,7 +133,8 @@ class Engine:
             if found is None:
                 self.calls.log(call["id"], "ai", "record_not_found", record=mask_numbers(str(record_id))[:40])
                 raise Refusal("not_found", "I can't find that number on your account.",
-                              "Ask for it again, or call lookup_records without record_id to list what's there.")
+                              "Say that, and ask for the number again. Don't choose another one for them. If they "
+                              "don't know it, lookup_records without record_id lists what's there.")
             chosen = [found]
         else:
             chosen = _overview(everything)
@@ -147,7 +148,6 @@ class Engine:
                 "records": [{"record_id": r["id"], "kind": r["kind"], "facts": self.pack.facts(r),
                              "summary": self.pack.rules.summarize(r, context)} for r in chosen],
                 "next": "Tell the caller only what they asked about. Say identifiers one character at a time."
-                        + ("" if record_id else " If they gave a number that isn't listed, look it up with record_id.")
                         + (f" {more} more aren't listed. If the caller means another one, ask for its number."
                            if more else "")}
 
