@@ -312,7 +312,8 @@ azd deploy
 
 Then [compare it](evaluation.md#compare-runs) with the model you had. The mini model costs about half as much for a call
 ([numbers](cost.md#what-a-call-costs)), and it may miss an instruction more often. `southcentralus`, `westcentralus`,
-`westus` and `westus3` don't offer it, and Microsoft may process its speech in any region of the world.
+`westus` and `westus3` don't offer it, and Microsoft may process its speech in any region of the world. The older
+`gpt-realtime-mini` isn't good enough: in five of six tries it said "One moment", and then looked nothing up.
 
 `VOICE_MODEL` takes the speech-to-speech models that Foundry manages. They hear the caller directly, so there are fewer
 steps before the answer. [Microsoft recommends

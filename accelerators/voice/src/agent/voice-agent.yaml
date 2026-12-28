@@ -50,6 +50,8 @@ outputModalities:
   - audio
 
 toolChoice: auto
+# One tool at a time. After two at once, Foundry has the model answer twice, and callers can hear a question again.
+parallelToolCalls: false
 maxOutputTokens: 4096  # stops a runaway answer; far above a normal one, because the model's reasoning counts too
 store: false  # true keeps every conversation in Foundry for 60 days, with its audio
 
