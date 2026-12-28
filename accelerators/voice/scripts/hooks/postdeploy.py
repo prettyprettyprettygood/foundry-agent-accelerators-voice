@@ -125,8 +125,8 @@ def main() -> None:
     wait_until_started(values)
     wait_until_answering(url, scenario)
     refuse_forged_sign_in(values, url)
-    score_the_calls(values, scenario)
     print(next_steps(values, url, scenario), flush=True)
+    score_the_calls(values, scenario)  # last, because in a new environment it can take a few minutes
 
 
 if __name__ == "__main__":

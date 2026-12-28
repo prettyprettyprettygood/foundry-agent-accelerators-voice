@@ -26,6 +26,7 @@ from _common import FOUNDRY, NoToken, call, env, log, sign_in, stop
 
 AT_MOST = 100  # calls in one run. If there are more, Foundry picks some at random.
 CHANGING, SCORING = 120, 1800  # seconds to wait for a change to the rule, and for a run
+PERMITTING, NOT_YET = 600, "does not have read access"  # seconds for a new role, and what Foundry says until it works
 RULE, EVALUATIONS = "evaluationrules/score-calls?api-version=v1", "openai/v1/evals"
 SPOKEN = "Foundry only scores calls in which the caller spoke"
 
@@ -94,12 +95,30 @@ def set_up(values: Mapping[str, str], agent: str) -> str:
         return evaluation
     if now and now.get("error"):
         log(f"Foundry had stopped scoring the calls, because: {now['error'].get('message')}")
-    project.send(RULE, rule, "PUT")
+    schedule(project, rule)
     now = settled(project) or {}
     if now.get("provisioningStatus") == "Failed":
         raise ValueError((now.get("error") or {}).get("message") or "Foundry couldn't schedule it")
     log("from now on, Foundry scores the new calls every hour")
     return evaluation
+
+
+def schedule(project: Project, rule: Mapping[str, Any]) -> None:
+    """In a new environment, Azure needs a few minutes until the project may read its traces. Until then, Foundry
+    refuses the rule."""
+    give_up, told = time.monotonic() + PERMITTING, False
+    while True:
+        try:
+            project.send(RULE, rule, "PUT")
+            return
+        except HTTPError as error:
+            if NOT_YET not in str(error) or time.monotonic() >= give_up:
+                raise
+        if not told:
+            log("waiting until Foundry may read the traces, because Azure can take ten minutes for a new role. "
+                "You can already use the call center")
+            told = True
+        time.sleep(15)
 
 
 def turn_off(project: Project) -> None:

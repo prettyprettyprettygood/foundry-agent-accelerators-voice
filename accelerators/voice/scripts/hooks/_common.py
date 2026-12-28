@@ -43,7 +43,9 @@ def call(url: str, headers: Mapping[str, str] | None = None, method: str = "GET"
             return response.headers, response.read()
     except HTTPError as error:
         why = _reason(error.read())
-        if why not in error.msg:  # Foundry says it in the status line as well
+        if error.msg and why.startswith(error.msg):  # Foundry says it in the status line as well, up to 100 characters
+            error.msg = why
+        elif why not in error.msg:
             error.msg += f" ({why})"
         raise
 

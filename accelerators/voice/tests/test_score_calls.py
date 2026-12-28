@@ -24,6 +24,8 @@ from core import traces  # noqa: E402
 VERSIONS, EVALUATIONS = "evaluators/caller_sentiment/versions?api-version=v1", "openai/v1/evals"
 RULE = "evaluationrules/score-calls?api-version=v1"
 SCORED = {"status": "completed", "result_counts": {"total": 12, "passed": 1, "failed": 2, "errored": 1, "skipped": 8}}
+NO_ACCESS = ("Evaluation validation failed: The project managed identity does not have read access to the project's "
+             "Application Insights. Grant the project managed identity a reader role on the resource.")
 
 
 class Foundry:
@@ -33,7 +35,8 @@ class Foundry:
     def __init__(self):
         self.versions, self.evaluations, self.runs, self.changes = [], [], [], []
         self.rule, self.busy, self.fails, self.refuses = None, 0, "", ""
-        self.outspoken = False  # says why in the status line as well
+        self.outspoken = False  # says why in the status line as well, up to 100 characters
+        self.no_access = 0  # refuses this many rules, because the role that lets it read the traces is too new
         self.judge = "deployment_name"  # what a rubric calls the model that it needs
         self.progress = [{"status": "in_progress"}, SCORED]
         self.marks = []  # per call: (status, passed) of every score
@@ -78,6 +81,9 @@ class Foundry:
         if self.busy:
             self.busy -= 1
             return (200, {**self.rule, "provisioningStatus": "Updating"}) if method == "GET" else (409, {})
+        if method == "PUT" and self.no_access:
+            self.no_access -= 1
+            return 400, {"error": {"code": "UserError", "message": NO_ACCESS}}
         if method == "PUT":
             self.rule, self.busy = {**body, "id": "score-calls", "systemData": {}}, 2
             return 201, {**self.rule, "provisioningStatus": "Creating"}
@@ -102,7 +108,7 @@ def foundry(monkeypatch) -> Iterator[Foundry]:
             assert not sent or self.headers["Content-Type"] == "application/json"
             status, body = kept.answer(self.command, self.path.removeprefix("/api/projects/proj/"),
                                        json.loads(sent or "null"))
-            self.send_response(status, body["error"]["message"] if kept.outspoken else None)
+            self.send_response(status, body["error"]["message"][:100] if kept.outspoken and "error" in body else None)
             self.end_headers()
             self.wfile.write(b"" if body is None else json.dumps(body).encode())
 
@@ -193,8 +199,16 @@ def test_a_schedule_that_failed_is_not_taken_for_a_good_one(foundry):
     assert score_calls.set_up(foundry.values, "ava") == "eval_1"
 
 
+def test_a_new_environment_gets_time_until_foundry_may_read_its_traces(foundry, capsys):
+    foundry.no_access, began = 8, foundry.now
+    assert score_calls.set_up(foundry.values, "ava") == "eval_1"
+    assert foundry.rule["enabled"] and foundry.now - began >= 120
+    assert capsys.readouterr().out.count("waiting") == 1
+
+
 @pytest.mark.parametrize(("change", "says"), [
     ({"values": {"SCORING_MODEL_DEPLOYMENT": ""}}, "there's no model to do it yet. Run azd provision"),
+    ({"no_access": 1000, "outspoken": True}, NO_ACCESS),
     ({"refuses": "You need the role Foundry User."}, "HTTP Error 403: Forbidden (You need the role Foundry User.)"),
     ({"refuses": "You need the role Foundry User.", "outspoken": True}, "403: You need the role Foundry User."),
     ({"refuses": "No.", "values": {"SCORE_CALLS": "false"}}, "couldn't check that Foundry has stopped scoring calls"),
@@ -208,7 +222,7 @@ def test_a_deployment_succeeds_without_scores(foundry, capsys, change, says):
     postdeploy.score_the_calls(values, "retail-orders")
     said = capsys.readouterr().out
     assert says in said and "To try again: python scripts/hooks/score_calls.py" in said
-    assert said.count(change.get("refuses", says)) == 1
+    assert said.count(change.get("refuses", says)[:60]) == 1
 
 
 def command(monkeypatch, foundry: Foundry, *options: str) -> None:

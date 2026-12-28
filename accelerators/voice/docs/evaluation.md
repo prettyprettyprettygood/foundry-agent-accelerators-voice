@@ -260,7 +260,10 @@ azd up
 ```
 
 This adds a model to your Foundry account, and a rule that has it read the new calls every hour, from the phone and from
-the web page. Each call gets two scores:
+the web page. In a new environment, `azd up` may wait a few minutes at the end until Foundry has the permission to read
+them. You can use the call center in the meantime.
+
+Each call gets two scores:
 
 | Score | What the model decides | On the admin page |
 |---|---|---|
