@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .actions import NEEDS_PERSON, NOT_ELIGIBLE, Actions
@@ -20,12 +20,14 @@ from .pack import Pack
 from .records import Records
 from .settings import Settings
 from .speech import listed, mask_numbers, phone_number
-from .store import Store
+from .store import Store, StoreError
 
 log = logging.getLogger("voice.engine")
 
 OUTCOMES = ("resolved", "partly_resolved", "not_resolved")
 MOST_RECORDS = 5  # in one answer to the model
+GOODBYE = "Thanks for calling. Goodbye."
+ANSWERED = timedelta(seconds=2)  # from the wrap-up until a caller can have heard the goodbye and answered it
 
 
 class Engine:
@@ -98,14 +100,14 @@ class Engine:
         if call is None or call["status"] == "ended":
             if not self.phone:
                 raise Refusal("unknown_call", "I'm having trouble with this call. Please try again in a moment.",
-                              "Say that now. When they answer, call end_conversation.")
+                              "Say that now. When they answer, call hang_up.")
             call, reference = self.calls.open(PHONE, "foundry")
         if not self.settings.current()["ai_calls"]:
             return {"status": "people_only", "call_ref": reference, "say": "I'll get you to one of our associates.",
                     "next": "Say that, then call request_handoff with reason caller_request."}
         return {"status": "ok", "call_ref": reference, "verified": call["verification"]["status"] == "verified",
                 "next": "Pass call_ref to every other tool, and don't call begin_call again. Continue with what the "
-                        "caller asked. If they only said goodbye, call end_conversation without a word."}
+                        "caller asked. If they only said goodbye, call hang_up without a word."}
 
     def verify_caller(self, call_ref: str, account_number: str, code: str | None = None) -> dict:
         return self.identity.verify(call_ref, account_number, code)
@@ -161,16 +163,16 @@ class Engine:
                         transfer_failed: bool = False) -> dict:
         call = self.calls.resolve(call_ref)
         steps = self.calls.audit(call["id"])
-        last = steps[-1]
+        last = self._last(steps)
         if not call["handoff"] and last["event"] == "wrapped_up" and "asked" not in last["detail"]:
             # When a caller answers the goodbye, the model sometimes asks for a person instead of hanging up. We ask
             # once for each goodbye, so whoever does want a person gets one, even if the model says goodbye again.
             raise Refusal("wrapped_up", "One moment.",
                           "Do they want a person, or is someone in danger? Then call request_handoff again now, and "
-                          "they get one. If they only said goodbye, call end_conversation without a word.")
+                          "they get one. If they only said goodbye, call hang_up without a word.")
         if reason == "policy_review" and not call["handoff"] and not any(
-                step["detail"].get("code") == "explain_first" for step in steps):
-            self.actions.explain_first(call)  # once in a call, so that whoever needs a person gets one
+                step["detail"].get("code") in ("explain_first", "wrapped_up") for step in steps):
+            self.actions.explain_first(call)  # if we haven't asked back yet, so that whoever needs a person gets one
         ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai",
                                phone_number(callback_number or ""), transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
@@ -190,8 +192,10 @@ class Engine:
         return {**result, "say": f"{told} an associate will call you back.",
                 "next": f"Say that. {number} When they need nothing else, call wrap_up."}
 
-    def _last_step(self, call: dict) -> dict:
-        return self.calls.audit(call["id"])[-1]
+    @staticmethod
+    def _last(steps: list[dict]) -> dict:
+        """What happened last. When we only kept the assistant from hanging up, nothing did."""
+        return next(step for step in reversed(steps) if step["detail"].get("tool") != "hang_up")
 
     def _callback_step(self, call: dict, ticket: dict) -> str:
         """Nobody is promised a call that we have no number for."""
@@ -226,16 +230,49 @@ class Engine:
         outcome = outcome if outcome in OUTCOMES else "not_resolved"
         summary = self.actions.masked(call, summary).strip()[:600]
         self._note_refusals(call["id"])
-        last = self._last_step(call)
+        last = self._last(self.calls.audit(call["id"]))
         self.calls.edit(call["id"], lambda c: c.update(outcome=outcome, summary=summary))
         asked = last["detail"].get("code") == "wrapped_up" or "asked" in last["detail"]  # whether they want a person
         self.calls.log(call["id"], "ai", "wrapped_up", outcome=outcome, **{"asked": True} if asked else {})
         if asked or last["event"] == "wrapped_up":
             return {"status": "ok", "say": "Goodbye.",
-                    "next": "Say that, unless they have just answered your goodbye. Then call end_conversation."}
-        return {"status": "ok", "say": "Thanks for calling. Goodbye.",
-                "next": "Say that now, even if they already said goodbye. When they answer it, call end_conversation "
-                        "without a word: only that hangs up."}
+                    "next": "Say that, unless they have just answered your goodbye. Then call hang_up."}
+        return {"status": "ok", "say": GOODBYE,
+                "next": "Say that now, even if they already said goodbye. When they answer it, call hang_up without a "
+                        "word."}
+
+    def hang_up(self, call_ref: str) -> dict:
+        """Only Foundry can close the line. When gpt-realtime-2.1 did that by itself, it was often too early: the
+        caller's "Bye" stopped it, and it didn't try again. Or it hung up without a goodbye."""
+        goodbye = self._goodbye_at(call_ref)
+        if goodbye is None:
+            raise Refusal("not_wrapped_up", "Is there anything else I can help you with?",
+                          "Say that, unless they have just told you there isn't. Then call wrap_up without a word.")
+        if goodbye > self.calls.later(-ANSWERED):
+            raise Refusal("goodbye_first", GOODBYE,
+                          "Say that now, unless you already have. When they answer it, call hang_up again.")
+        return {"status": "ok",
+                "next": "Call end_conversation now, without a word. If they speak before the line closes, it stays "
+                        "open. Then help them, or, after another goodbye, call hang_up again."}
+
+    def _goodbye_at(self, call_ref: str) -> str | None:
+        """When the assistant first got a goodbye to say, unless it has done something else since. A call that we have
+        closed, or can't look up, keeps nobody on the line: its goodbye was long ago."""
+        long_ago, moment = "", None
+        try:
+            call = self.calls.by_reference(call_ref)
+            if call is None or call["status"] == "ended":
+                return long_ago
+            steps = self.calls.audit(call["id"])
+        except StoreError as error:
+            log.warning("can't look up whether the assistant said goodbye (%s)", error)
+            return long_ago
+        for step in reversed(steps):
+            if step["event"] == "wrapped_up":
+                moment = step["at"]
+            elif step["actor"] == "ai":
+                break
+        return moment
 
 
 def _overview(records: Sequence[dict]) -> list[dict]:

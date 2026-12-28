@@ -106,7 +106,7 @@ def test_a_goodbye_brings_nobody_to_the_phone_but_a_request_does(center, reason)
     caller.tool("wrap_up", outcome="resolved", summary="Asked about returns.")
     questioned = caller.tool("request_handoff", reason=reason, summary="Used the wrong tool.")
     assert (questioned["status"], questioned["code"]) == ("refused", "wrapped_up")
-    assert "someone in danger" in questioned["next"] and "call end_conversation" in questioned["next"]
+    assert "someone in danger" in questioned["next"] and "call hang_up" in questioned["next"]
     assert center.desk.queue() == []
     assert caller.tool("request_handoff", reason=reason, summary="Wants a person.")["status"] == "queued"
 
@@ -151,6 +151,15 @@ def test_an_explanation_keeps_nobody_from_a_person(center, reasons):
     assert result["status"] == "queued"
 
 
+def test_whoever_was_asked_back_at_the_goodbye_gets_a_person_the_next_time(center):
+    caller = center.verified_call("AW-20981", "730264")
+    caller.tool("propose_action", action="cancel_order", record_id=BIKE)
+    caller.tool("wrap_up", outcome="not_resolved", summary="Wants to cancel a bike.")
+    first, second = (caller.tool("request_handoff", reason="policy_review", summary="Wants to cancel a bike.")
+                     for _ in range(2))
+    assert (first["code"], second["status"]) == ("wrapped_up", "queued")
+
+
 def test_nothing_has_to_be_explained_about_a_request_that_is_done(center):
     """They agreed with the button, so the API hasn't heard them say anything."""
     caller = center.verified_call()
@@ -159,8 +168,9 @@ def test_nothing_has_to_be_explained_about_a_request_that_is_done(center):
     assert caller.tool("request_handoff", reason="policy_review", summary="Another one.")["status"] == "queued"
 
 
-def test_the_goodbye_is_said_once(center):
-    caller = center.browser_call()
+@pytest.mark.parametrize("channel", ["browser", "phone"])
+def test_the_goodbye_is_said_once(center, channel):
+    caller = center.browser_call() if channel == "browser" else center.phone_call()
     goodbye = caller.tool("wrap_up", outcome="partly_resolved", summary="Asked about returns.")
     for between in ("nothing", "a request for a person that we questioned"):
         if between != "nothing":
@@ -170,6 +180,63 @@ def test_the_goodbye_is_said_once(center):
     assert center.engine.calls.get(caller.id)["outcome"] == "resolved"
     caller.tool("search_policy", question="How much is shipping?")
     assert caller.tool("wrap_up", outcome="resolved", summary="Asked about shipping, too.") == goodbye
+
+
+def wraps_up(caller):
+    return caller.tool("wrap_up", outcome="resolved", summary="Asked about returns.")
+
+
+def test_nobody_is_hung_up_on_without_a_goodbye(center):
+    """By phone, nothing but the assistant ends a call. Left alone, gpt-realtime-2.1 often skipped its goodbye, or hung
+    up during it, and then the caller's "Bye" kept the line open."""
+    caller = center.phone_call()
+    assert caller.tool("hang_up")["code"] == "not_wrapped_up"
+    goodbye = wraps_up(caller)
+    assert "call hang_up" in goodbye["next"]
+    center.clock.tick(seconds=1)
+    early = caller.tool("hang_up")
+    assert (early["code"], early["say"]) == ("goodbye_first", goodbye["say"])
+    center.clock.tick(seconds=2)
+    assert "Call end_conversation" in caller.tool("hang_up")["next"]
+    caller.tool("search_policy", question="How much is shipping?")
+    assert caller.tool("hang_up")["code"] == "not_wrapped_up", "that was a new question"
+
+
+def test_a_goodbye_that_is_said_twice_does_not_delay_the_end(center):
+    caller = center.phone_call()
+    wraps_up(caller)
+    center.clock.tick(seconds=3)
+    assert "call hang_up" in wraps_up(caller)["next"]
+    assert caller.tool("hang_up")["status"] == "ok"
+
+
+def test_an_early_attempt_to_hang_up_changes_nothing_else(center):
+    """The next request for a person is questioned as usual, and only once. The next goodbye is still the short one."""
+    caller = center.phone_call()
+    wraps_up(caller)
+    assert caller.tool("hang_up")["code"] == "goodbye_first"
+    assert wraps_up(caller)["say"] == "Goodbye."
+    asked = []
+    for _ in range(2):
+        caller.tool("hang_up")
+        asked.append(caller.tool("request_handoff", reason="caller_request", summary="Wants a person."))
+    assert (asked[0]["code"], asked[1]["status"]) == ("wrapped_up", "queued")
+
+
+@pytest.mark.parametrize("trouble", ["we have closed the call", "it has no reference", "storage is down"])
+def test_nothing_keeps_a_caller_on_the_line(make_center, trouble):
+    """Two minutes after the goodbye we close the call, and by phone the line may still be open. A refusal would send
+    the assistant to begin_call, which opens a second one."""
+    store = Shaky()
+    center = make_center(store=store)
+    caller = center.phone_call()
+    if trouble == "we have closed the call":
+        center.engine.end_call(caller.id, "wrapped up")
+    store.away = trouble == "storage is down"
+    reference = "none" if trouble == "it has no reference" else caller.ref
+    assert center.tools.call("hang_up", {"call_ref": reference})["status"] == "ok"
+    store.away = False
+    assert len(list(center.engine.calls.recent(1))) == 1
 
 
 def test_a_tool_that_breaks_after_the_goodbye_is_one(center, monkeypatch):
@@ -287,7 +354,7 @@ def test_begin_call_does_not_open_a_second_call(center, channel):
     caller.tool("wrap_up", outcome="resolved", summary="Asked about an order.")
     assert center.tools.call("begin_call", {})["code"] == "invalid_arguments", "it has to look at what it has"
     again = caller.tool("begin_call")
-    assert again["call_ref"] == caller.ref and "call end_conversation" in again["next"]
+    assert again["call_ref"] == caller.ref and "call hang_up" in again["next"]
     assert len(list(center.engine.calls.recent(1))) == 1
 
 

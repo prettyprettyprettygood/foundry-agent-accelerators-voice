@@ -43,6 +43,7 @@ def test_every_scenario_makes_a_complete_assistant(scenario):
     assert agent["audio"]["output"]["voice"]["name"] == voice["name"]
     assert (heard["turnDetection"]["languages"], heard["transcription"]["language"]) == ([voice["language"]], "en-US")
     assert agent["definitionOverlay"]["audio"]["input"]["transcription"]["phrase_list"] == voice["phrases"]
+    assert agent["parallelToolCalls"] is False, "callers would hear a question twice"
     assert re.findall(r"^# (.+)$", agent["instructions"], re.MULTILINE) == list(voice_agent.PROMPT)
 
 

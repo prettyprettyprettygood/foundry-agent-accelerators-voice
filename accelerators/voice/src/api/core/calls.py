@@ -104,7 +104,7 @@ class Calls:
                 self._recent.popleft()
             if len(self._recent) >= NEW_CALLS_PER_MINUTE:
                 raise Refusal("busy", "All our lines are busy right now. Please try again in a minute.",
-                              "Apologize and end the call.")
+                              "Say that now. When they answer, call hang_up.")
             self._recent.append(moment)
 
     def get(self, call_id: str) -> dict:
@@ -125,7 +125,7 @@ class Calls:
         call = self.by_reference(reference)
         if call is None or call["status"] == "ended":
             raise Refusal("unknown_call", "One moment, please.", "Call begin_call and use the call_ref it returns. If "
-                          "that fails too, apologize and end the call.")
+                          "that fails too, apologize, and call hang_up when they answer.")
         return call
 
     def edit(self, call_id: str, change: Callable[[dict], Any]) -> dict:

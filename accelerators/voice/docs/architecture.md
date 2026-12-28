@@ -1,7 +1,7 @@
 # Architecture
 
 A voice agent in Microsoft Foundry talks to the caller. The API in this repository decides what may happen, does it, and
-connects people to the call. The agent reaches the API only through eight tools, so what the API checks holds whatever
+connects people to the call. The agent reaches the API only through nine tools, so what the API checks holds whatever
 the model says.
 
 This page shows what runs where, how calls move through it, what is stored, and what happens when something fails. The
@@ -152,10 +152,10 @@ A trace and a record are the same call if one of these is true:
 A call can also have only one of the two. If somebody hangs up during the greeting on the phone, there's a trace and no
 record. If the assistant is switched off and a web call goes straight to an associate, there's a record and no trace.
 
-In our tests, the agent sometimes used `begin_call` again after the goodbye, instead of hanging up. If it doesn't pass
-the reference that it has, the API can't tell whose call that is, so a phone call gets a second record. The admin page
-still shows one call, because the trace has both references. The supervisor's page doesn't read traces, so it lists the
-second record too, as a call without a result.
+If the agent uses `begin_call` again and doesn't pass the reference that it has, the API can't tell whose call that is,
+so a phone call gets a second record. In our tests, it sometimes did that after the goodbye, until it got `hang_up`. The
+admin page still shows one call, because the trace has both references. The supervisor's page doesn't read traces, so it
+lists the second record too, as a call without a result.
 
 A trace isn't always complete. The entry for the whole conversation has the cost and the tokens, but it sometimes comes
 without them and now and then doesn't come at all. The query then adds up the answers. Where the API counted more turns

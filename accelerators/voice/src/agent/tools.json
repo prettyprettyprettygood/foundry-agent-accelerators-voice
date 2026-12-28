@@ -12,7 +12,8 @@
         "propose_action",
         "confirm_action",
         "request_handoff",
-        "wrap_up"
+        "wrap_up",
+        "hang_up"
       ],
       "require_approval": "never",
       "response_scheduling": "when_idle"
@@ -25,7 +26,7 @@
     {
       "type": "system",
       "name": "end_conversation",
-      "description": "Hang up. Use it as soon as the caller answers your goodbye, with a bye or a thank-you. No other tool ends the call."
+      "description": "Close the line. Use it only when hang_up tells you to."
     }
   ],
   "phone": [

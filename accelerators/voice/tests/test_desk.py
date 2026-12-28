@@ -8,6 +8,7 @@ from conftest import KIM, LEE, SAM
 
 from core.errors import DeskError
 from core.housekeeping import close_quiet_calls
+from core.report import Report
 
 
 def handed_off(center, **options):
@@ -374,6 +375,7 @@ def test_a_second_record_of_a_web_call_does_not_count(center):
     center.engine.end_call(center.phone_call().id, "duplicate")
     assert [call["id"] for call in center.desk.recent_calls(24)] == [caller.id]
     assert center.desk.overview(24)["calls"]["total"] == 1
+    assert len(Report(center.engine, None, None).calls(7, False)["calls"]) == 1
 
 
 def test_a_caller_who_gives_up_early_counts(center):

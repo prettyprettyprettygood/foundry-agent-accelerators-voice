@@ -252,7 +252,7 @@ class Conversation:
             self._goodbye_at, self._over_at, self._parted = None, None, False
             self.note("call", {"status": "open", "next": (
                 "You didn't hang up: the line is still open, and the caller isn't done. Help them with what they say "
-                "next, as in any call. If it's only a goodbye, call end_conversation.")})
+                "next, as in any call. If it's only a goodbye, call hang_up.")})
             self._tell("user", self._wish)
 
     def note(self, event: str, result: dict[str, Any]) -> None:

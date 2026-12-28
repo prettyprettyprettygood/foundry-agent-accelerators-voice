@@ -63,7 +63,7 @@ made up, so its numbers say nothing about how good Ava is.
 </a>
 
 1. **The agent talks and proposes.** It's a Foundry voice agent, which listens, speaks and stops when it's interrupted.
-   It reaches your data through eight tools and nothing else. With them it can look up records and policy, propose a
+   It reaches your data through nine tools and nothing else. With them it can look up records and policy, propose a
    change, and get a person.
 2. **The API decides.** It checks the caller's identity, the rules and the limits, and it words the sentence that the
    caller has to agree to, with every detail that counts. Right before the change it checks the rules again. The model

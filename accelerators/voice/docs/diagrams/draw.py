@@ -252,7 +252,7 @@ def architecture(theme: str) -> str:
     card(526, 300, 156, 260, "Engine", "shield", "blue",
          "Decides every|change: identity,|rules, limits and|consent.||Writes the audit|trail.", strong=True)
     card(708, 300, 150, 260, "MCP tools", "tools", "blue",
-         "The only way in|for the agent.||Eight tools,|none of which|can skip a rule.")
+         "The only way in|for the agent.||Nine tools,|none of which|can skip a rule.")
 
     card(988, 66, 174, 494, "Voice agent", "voice", "violet",
          "Speech in and out,|with interruptions.||A realtime model|that Foundry runs.||"

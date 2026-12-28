@@ -89,6 +89,7 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
               {"outcome": {"type": "string", "enum": list(OUTCOMES)},
                "summary": {"type": "string", "description": "One sentence, without personal details."}},
               ("outcome", "summary")),
+        _tool("hang_up", "Hang up. Use it as soon as the caller answers your goodbye, with a bye or a thank-you.", {}),
     ]
 
 

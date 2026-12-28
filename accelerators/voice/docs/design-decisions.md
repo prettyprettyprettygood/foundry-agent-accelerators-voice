@@ -42,7 +42,7 @@ An associate who doesn't agree with a prepared change discards it and makes the 
 |---|---|---|
 | **1. Who leads the conversation** | A Foundry voice agent. Its model, voice, greeting, turn-taking and tools are in [one definition](../src/agent/voice-agent.yaml), and Foundry runs it. | If your code has to lead every turn, for example because the order of the questions is prescribed. Foundry can keep the speech and [get each answer from your code](https://learn.microsoft.com/azure/foundry/how-to/voice-first-with-hosted-agent). The checks in the API stay the same. |
 | **2. The model** | `gpt-realtime-2.1`. It hears the caller directly, which leaves fewer steps before the answer than a text model between speech recognition and a voice. We haven't compared the two. | A smaller model if your test calls still pass with it. A text model if you need a language or a voice that this one doesn't have, or if you want to check each step on its own when something goes wrong. See [Use another model](customization.md#use-another-model). |
-| **3. One set of instructions** | The whole call uses the same instructions and eight tools, because these calls are short. | If your calls split into separate paths, or the instructions grow until the model mixes up the steps, [split the call into stages](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-subagents) (in preview). Every change of stage adds a wait. A task that takes long can go to a separate text agent, while the voice agent keeps talking. Neither replaces the checks in the API. |
+| **3. One set of instructions** | The whole call uses the same instructions and nine tools, because these calls are short. | If your calls split into separate paths, or the instructions grow until the model mixes up the steps, [split the call into stages](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-subagents) (in preview). Every change of stage adds a wait. A task that takes long can go to a separate text agent, while the voice agent keeps talking. Neither replaces the checks in the API. |
 | **4. How sound travels in web calls** | Through the API, for [four reasons](architecture.md#a-call-in-the-browser). | [WebRTC](https://learn.microsoft.com/azure/foundry/agents/how-to/connect-voice-agent-webrtc) copes better with bad connections. The sound then goes straight to Foundry. The API doesn't hear the caller's yes any more, and an associate can't join the call, so treat these calls like phone calls. |
 | **5. The phone line** | Foundry connects to Twilio or Teams Phone itself, which is [what Microsoft recommends for call centers](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live-telephony). | If your numbers are with another provider, or the API has to hear phone calls too. Then your application has to carry the sound. [Another accelerator](https://github.com/Azure-Samples/call-center-voice-agent-accelerator) shows how, with Azure Communication Services and Voice Live. |
 
@@ -84,7 +84,15 @@ again, talked about hanging up, or asked for an associate, and some callers who 
 Everything else keeps the call open: a word that isn't part of a goodbye, a typed line, the code, or the button for a
 person. The same goes for "Sure, thanks" when the assistant has just asked whether they want an associate.
 
-On the phone, the API doesn't take part in the conversation, so there it's the model that hangs up.
+On the phone, the API doesn't take part in the conversation, so there it's the model that hangs up, with Foundry's
+`end_conversation`. In our tests, it often did that too early. The caller's "bye" then stops it, the model thinks that
+it's done, and 4 of 37 calls stayed open. When we told it to hang up in the same answer as its goodbye, it left out the
+goodbye in 22 of 24.
+
+So now it has to ask the API first, with `hang_up`. The API turns that down until the call is wrapped up, and for two
+seconds after that, because nobody can have heard the goodbye and answered it sooner. After that change, all 29 callers
+who answered the goodbye had heard one, and the line closed about two seconds after their "bye". Callers who say nothing
+at all have to hang up themselves.
 
 ## Who decides
 
