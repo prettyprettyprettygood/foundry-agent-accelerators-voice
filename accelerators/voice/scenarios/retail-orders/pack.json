@@ -7,7 +7,7 @@
   "timeZone": "America/Los_Angeles",
   "assistant": "Ava",
   "agentName": "adventure-works-voice",
-  "greeting": "Hi, this is Ava, the Adventure Works virtual assistant. I can check an order, cancel or redirect it, or start a return. What can I do for you?",
+  "greeting": "Hi, this is Ava, the Adventure Works AI assistant. I can check an order, cancel or redirect it, or start a return. What can I do for you?",
   "account": {
     "label": "Account number",
     "hint": "the account number, which is A W and five digits",

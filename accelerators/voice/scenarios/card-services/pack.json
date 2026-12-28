@@ -7,7 +7,7 @@
   "timeZone": "America/Los_Angeles",
   "assistant": "Brian",
   "agentName": "woodgrove-cards-voice",
-  "greeting": "Hi, this is Brian, the Woodgrove Bank virtual assistant for cards. I can lock or replace a card, look into a charge, or help with a fee. What can I do for you?",
+  "greeting": "Hi, this is Brian, the Woodgrove Bank AI assistant for cards. I can lock or replace a card, look into a charge, or help with a fee. What can I do for you?",
   "account": {
     "label": "Customer number",
     "hint": "your customer number, which is W B and five digits",

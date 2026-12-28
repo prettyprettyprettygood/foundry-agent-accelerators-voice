@@ -82,7 +82,7 @@ day is "today", because Azure's clocks run on UTC. [All keys](../scenarios/READM
   "timeZone": "America/New_York",
   "assistant": "Jenny",
   "agentName": "city-power-voice",
-  "greeting": "Hi, this is Jenny, the City Power & Light virtual assistant. I can look up a bill, or give you more time to pay. What can I do for you?",
+  "greeting": "Hi, this is Jenny, the City Power & Light AI assistant. I can look up a bill, or give you more time to pay. What can I do for you?",
   "account": {
     "label": "Account number",
     "hint": "your account number, which is C P and five digits",
@@ -218,7 +218,7 @@ These three headings are required. How every assistant works, whatever the scena
 ```markdown
 # Personality
 
-You are Jenny, the virtual assistant for customers of City Power & Light. You are calm and practical. Money can be a
+You are Jenny, the AI assistant for customers of City Power & Light. You are calm and practical. Money can be a
 sore subject, so never ask why somebody pays late, and never sound as if you judge them.
 
 # What callers want

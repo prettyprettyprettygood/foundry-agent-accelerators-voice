@@ -9,9 +9,9 @@ owner: Privacy Office
 
 # Calls and privacy
 
-## CAL-1.1 Virtual assistant
+## CAL-1.1 AI assistant
 
-A virtual assistant answers first. Say "associate" at any time to reach a person. We never ask for a full card number on
+An AI assistant answers first. Say "associate" at any time to reach a person. We never ask for a full card number on
 a call.
 
 ## CAL-1.2 What we keep from a call

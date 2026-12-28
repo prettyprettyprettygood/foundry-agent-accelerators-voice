@@ -43,7 +43,7 @@ def loudest(pcm: bytes) -> int:
 async def test_a_caller_cancels_an_order(browser, scheme):
     async with running(sign_in="none") as center, someone(browser, color_scheme=scheme) as page:
         await page.goto(center.base)
-        await expect(page.locator("#disclosure")).to_contain_text("virtual assistant, not a person")
+        await expect(page.locator("#disclosure")).to_contain_text("AI assistant, not a person")
         await accessible(page)
         await page.get_by_role("button", name="Start call").click()
         suggested = page.get_by_role("button", name="My account number is")
@@ -118,7 +118,7 @@ async def test_a_spoken_yes_counts_once_the_page_has_played_the_question(browser
         service.tools_at = center.base
         await page.goto(center.base)
         await page.get_by_role("button", name="Type instead" if begins_by_typing else "Start call").click()
-        await expect(page.locator(".captions")).to_contain_text("virtual assistant")
+        await expect(page.locator(".captions")).to_contain_text("AI assistant")
         if begins_by_typing:
             await page.get_by_role("button", name="Turn on microphone").click()
         await page.get_by_role("button", name="Mute").wait_for()
@@ -208,7 +208,7 @@ async def test_nobody_seems_to_be_talking_after_the_assistant_is_gone(browser, t
         service.tools_at, here = center.base, {"response_id": "r9", "item_id": "a9"}
         await page.goto(center.base)
         await page.get_by_role("button", name="Type instead").click()
-        await expect(page.locator(".captions")).to_contain_text("virtual assistant")
+        await expect(page.locator(".captions")).to_contain_text("AI assistant")
         await service.emit("response.created", response={"id": "r9"})
         await service.emit("response.output_audio_transcript.delta", **here, delta="Your order ships on")
         await expect(page.locator("#state")).to_have_text("Ava is speaking")
@@ -225,7 +225,7 @@ async def test_callers_who_listen_also_hear_what_went_wrong(browser, tmp_path, t
             service.tools_at = center.base
             await page.goto(center.base)
             await page.get_by_role("button", name="Start call" if talks else "Type instead").click()
-            await expect(page.locator(".captions")).to_contain_text("virtual assistant")
+            await expect(page.locator(".captions")).to_contain_text("AI assistant")
             await service.link.close()
             await expect(page.locator(".captions")).to_contain_text("We lost our assistant. Please stay on the line")
             await page.wait_for_timeout(200)
@@ -415,7 +415,7 @@ async def test_what_the_caller_cut_off_is_not_read_aloud(browser):
         await expect(page.locator(".captions")).to_contain_text("(interrupted)")
         await until(page, "said.length", lambda sentences: sentences > 1)
         greeting, answer, *_ = await page.evaluate("said")
-        assert greeting == "Hi, this is Ava, the Adventure Works virtual assistant." and "30 days" in answer
+        assert greeting == "Hi, this is Ava, the Adventure Works AI assistant." and "30 days" in answer
 
 
 async def test_the_page_calls_the_number_what_the_assistant_calls_it(browser):

@@ -81,8 +81,8 @@ def _names(pack: Pack) -> Iterator[str]:
     meta = pack.meta
     if meta["id"] != pack.root.name:
         yield f"pack.json: id {meta['id']!r} must match the folder name {pack.root.name!r}"
-    if "virtual assistant" not in meta["greeting"].lower():
-        yield "pack.json: the greeting must tell callers they are talking to a virtual assistant"
+    if "ai assistant" not in meta["greeting"].lower():
+        yield "pack.json: the greeting must tell callers they are talking to an AI assistant"
     if meta["timeZone"] not in _time_zones():
         yield "pack.json: timeZone must be a name like America/New_York"
     if meta["defaultQueue"] not in pack.queues:

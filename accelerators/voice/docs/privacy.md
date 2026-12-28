@@ -136,10 +136,10 @@ azd up
 
 ## What callers are told
 
-Before a call starts, the web page says that the assistant is virtual, that an associate can join, that a supervisor can
+Before a call starts, the web page says that the assistant is an AI, that an associate can join, that a supervisor can
 read along, and that what is said is kept in writing. With `SCORE_CALLS`, it adds that an AI model can read it later. On
-your machine a script answers and nothing is kept, so there it says "The call isn't recorded." The greeting says
-"virtual assistant" again.
+your machine a script answers and nothing is kept, so there it says "The call isn't recorded." The greeting says "AI
+assistant" again.
 
 **On the phone, callers only hear the greeting.** If you have to tell them more, for example that what they say is kept
 in writing or where to find the privacy notice, put it into `greeting` in the scenario's `pack.json`, or let your phone

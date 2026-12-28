@@ -4,7 +4,7 @@ What this accelerator is for, how it has been tested, and what it gets wrong. Re
 
 ## What is this accelerator?
 
-A sample call center in which a virtual assistant answers first. The assistant is a Microsoft Foundry voice agent. It
+A sample call center in which an AI assistant answers first. The assistant is a Microsoft Foundry voice agent. It
 talks with the caller, looks up records and policy, and proposes changes. An API checks who is calling and what policy
 allows, and only then makes a change. In web calls it also checks that the caller agreed. People take over what the
 assistant can't do or mustn't decide.
@@ -98,7 +98,7 @@ caller's mood with what people think of the same call.
 - Callers can ask for a person at any time. If the assistant fails, web calls stay open and wait for an associate.
 - Supervisors can lower the limits, have a person approve every change, and switch the assistant off for new calls. In
   web calls they can also read along and take over.
-- The web page says that the assistant is virtual before a call starts. The greeting says it again, on the phone too.
+- The web page says that the assistant is an AI before a call starts. The greeting says it again, on the phone too.
 - Every lookup, proposal, decision and change is in an audit trail, with who agreed. The audio isn't kept. What was said
   is, in [Foundry's traces](privacy.md#traces), for 90 days.
 - Foundry's default safety policy filters what the model hears and says.

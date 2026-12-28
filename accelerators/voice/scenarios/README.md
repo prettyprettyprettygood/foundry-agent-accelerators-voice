@@ -55,7 +55,7 @@ Keys in *italics* are optional.
 | `company`, `assistant` | Who answers. The greeting has to name both. |
 | `timeZone` | Where the company is, such as `America/New_York`. That decides which day is "today", and what time it is for the rules. |
 | `agentName` | The voice agent's name in Foundry, unless you set [`VOICE_AGENT_NAME`](../docs/options.md#the-assistant) |
-| `greeting` | The first thing callers hear. It has to say "virtual assistant". |
+| `greeting` | The first thing callers hear. It has to say "AI assistant". |
 | `account` | How callers say who they are. `label` and `example` are what the pages and the model see, and `hint` goes into the question. `pattern` is a regular expression for the number without dashes. |
 | `records` | The kinds of records, such as orders. Each has a `label`, a `plural` and `fields`, the fields that the model gets, with a name for each. Whatever isn't listed, such as `desk_note`, stays with associates. |
 | `actions` | [What can be changed](#actions) |

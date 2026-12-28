@@ -167,7 +167,7 @@ async def call(browser: Browser, center: Running, theme: str) -> None:
     async with window(browser, theme, FILM) as page, window(browser, theme, (FILM[0], FILM[1] + CAPTION)) as stage:
         film = Film(stage, theme)
         await page.goto(center.base)
-        await film.shot(page, "Callers see that Ava is a virtual assistant before the call starts.", 3.5)
+        await film.shot(page, "Callers see that Ava is an AI assistant before the call starts.", 3.5)
         await page.get_by_role("button", name="Start call").click()
         await heard(page, "What can I do for you?")
         await say(page, "Please cancel my helmet order")

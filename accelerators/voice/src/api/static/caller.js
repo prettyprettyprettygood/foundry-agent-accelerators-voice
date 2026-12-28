@@ -359,7 +359,7 @@ async function open() {
   if (phone) Object.assign($("#phone a"), { href: `tel:${phone}`, textContent: phone });
   $("#phone").hidden = !phone;
   $("#disclosure").textContent = [
-    `${assistant} is a virtual assistant, not a person. An associate can join the call, and a supervisor can read along.`,
+    `${assistant} is an AI assistant, not a person. An associate can join the call, and a supervisor can read along.`,
     setup.keeps_words ? "Your voice isn't recorded, but what is said is kept in writing." : "The call isn't recorded.",
     setup.scores_calls && "Later, an AI model can read it to judge how well we helped you.",
   ].filter(Boolean).join(" ");

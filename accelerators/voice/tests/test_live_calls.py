@@ -47,7 +47,7 @@ async def test_a_caller_verifies_agrees_and_hangs_up():
     async with running() as center:
         caller = await center.call()
         call = await caller.until("call")
-        assert "virtual assistant" in await caller.hears()
+        assert "AI assistant" in await caller.hears()
         assert "verify you" in await caller.says("Cancel my helmet order")
         assert "Should I go ahead?" in await caller.verify()
         await caller.send("text", text="Yes, please.")
@@ -177,7 +177,7 @@ async def test_a_caller_does_not_have_to_wait_for_the_assistant_to_pick_up():
         await caller.until("status", stage="waiting", assistant=False)
         picks_up.set()
         await caller.until("status", stage="waiting", assistant=True)
-        assert "virtual assistant" in await caller.hears(), "the greeting is played in full"
+        assert "AI assistant" in await caller.hears(), "the greeting is played in full"
         answer = await caller.hears()
         assert "within 30 days" in answer and "An associate is on the way" in answer
 

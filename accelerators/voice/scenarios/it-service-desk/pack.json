@@ -7,7 +7,7 @@
   "timeZone": "America/Los_Angeles",
   "assistant": "Andrew",
   "agentName": "fabrikam-it-voice",
-  "greeting": "Hi, this is Andrew, the Fabrikam service desk's virtual assistant. I can unlock your account, get you software, or open a ticket. What's going on?",
+  "greeting": "Hi, this is Andrew, the Fabrikam service desk's AI assistant. I can unlock your account, get you software, or open a ticket. What's going on?",
   "account": {
     "label": "Employee number",
     "hint": "your employee number, which is F B and five digits",

@@ -20,7 +20,7 @@ async def test_a_spoken_call_from_greeting_to_goodbye(tmp_path):
         service.tools_at = center.base
         caller = await center.call()
         call = await caller.until("call")
-        assert "virtual assistant" in await caller.hears()
+        assert "AI assistant" in await caller.hears()
 
         request = service.requests[0]
         assert request.headers["authorization"] == "Bearer token for https://ai.azure.com/.default"

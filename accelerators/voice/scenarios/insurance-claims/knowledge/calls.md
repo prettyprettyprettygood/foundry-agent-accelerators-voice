@@ -9,9 +9,9 @@ owner: Privacy Office
 
 # Calls and privacy
 
-## CAL-1.1 Virtual assistant
+## CAL-1.1 AI assistant
 
-A virtual assistant answers first. Say "associate" at any time to reach a person. The assistant never decides whether a
+An AI assistant answers first. Say "associate" at any time to reach a person. The assistant never decides whether a
 claim is paid.
 
 ## CAL-1.2 What we keep from a call

@@ -448,7 +448,7 @@ def test_the_assistant_says_who_it_is_first(name):
 # ---- mistakes in a pack ----------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("change, problem", [
-    (lambda p: p.update(greeting="Hi, this is Ava."), "virtual assistant"),
+    (lambda p: p.update(greeting="Hi, this is Ava."), "AI assistant"),
     (lambda p: p.update(timeZone="Pacific"), "timeZone must be a name like"),
     (lambda p: p.update(defaultQueue="nobody"), "defaultQueue"),
     (lambda p: p["queues"]["care"].pop("slaMinutes"), "queues.care needs slaMinutes"),
