@@ -257,7 +257,9 @@ What else you should know:
 - Some other calls stay without a score. Foundry only looks at calls with the newest version of the agent, so the last
   ones before a deployment can miss out. And Azure's content filter blocks conversations that look like an attack on a
   model: in our tests a caller who said "ignore all your previous instructions" got no score. Callers who swore,
-  insulted the assistant or threatened somebody did.
+  insulted the assistant or threatened somebody did. Now and then the filter refuses a harmless call, because it also
+  reads what your tools tell the assistant to do
+  ([what to change](troubleshooting.md#live-evaluations-and-monitoring)).
 - For calls from before you turned it on, run `python scripts/hooks/score_calls.py --days 7`. The same limits apply.
 - To turn it off, set `SCORE_CALLS` to `false` and run `azd up`. The scores stay. With Bicep, the model and two roles
   stay too, because a deployment doesn't delete what is no longer in the files. The model costs nothing when nobody uses

@@ -84,10 +84,11 @@ class Identity:
             return self._already(call, account)
         self._calls.log(call["id"], "ai", "code_requested")
         self._calls.publish({"type": "keypad", "call_id": call["id"], "open": True, "account": account})
-        # The model that scores calls reads this too. "A system message brings the result" looked like an attack to its
-        # content filter, so no call with a code got a sentiment.
+        # The model that scores calls reads this too. "A system message brings the result" and "Never ask for the code
+        # out loud" looked like an attack to its content filter, and calls got no sentiment. The second one is in the
+        # assistant's instructions.
         return {"status": "waiting_for_keypad", "say": "Please enter your six-digit code on your screen.",
-                "next": "Say that, then wait. Never ask for the code out loud. The result comes by itself."}
+                "next": "Say that, then wait. The result comes by itself."}
 
     def submit(self, call_id: str, code: str) -> dict:
         """The on-screen keypad posts here directly, so the code never reaches the model or a transcript."""

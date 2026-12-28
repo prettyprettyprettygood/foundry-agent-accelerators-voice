@@ -189,7 +189,7 @@ def score_now(values: Mapping[str, str], agent: str, evaluation: str, days: int)
         time.sleep(10)
         run = project.get(f"{runs}/{run['id']}") or {"status": "canceled"}
     counts = run.get("result_counts") or {}
-    total, left_out, failed = (counts.get(name, 0) for name in ("total", "skipped", "errored"))
+    total, left_out = (counts.get(name, 0) for name in ("total", "skipped"))
     why = ""
     if run["status"] != "completed":
         why = (run.get("error") or {}).get("message") or f"the run has the status {run['status']}, and no reason"
@@ -199,6 +199,9 @@ def score_now(values: Mapping[str, str], agent: str, evaluation: str, days: int)
         why = f"{SPOKEN}, and nobody did"
     if why:
         stop(f"Nothing was scored: {why}. See docs/troubleshooting.md.")
+    # Foundry's own count leaves out calls with an error in one score and a bad mark in the other.
+    calls = (project.get(f"{runs}/{run['id']}/output_items?limit={AT_MOST}") or {}).get("data", ())
+    failed = sum(any(score.get("status") == "error" for score in found.get("results") or ()) for found in calls)
     log(f"done: {total - left_out - failed} of {total} calls got all their scores"
         + (f", {left_out} were left out, because {SPOKEN}" if left_out else "")
         + (f", and {failed} had an error" if failed else "")

@@ -23,7 +23,7 @@ from core import traces  # noqa: E402
 
 VERSIONS, EVALUATIONS = "evaluators/caller_sentiment/versions?api-version=v1", "openai/v1/evals"
 RULE = "evaluationrules/score-calls?api-version=v1"
-SCORED = {"status": "completed", "result_counts": {"total": 12, "passed": 2, "failed": 1, "errored": 1, "skipped": 8}}
+SCORED = {"status": "completed", "result_counts": {"total": 12, "passed": 1, "failed": 2, "errored": 1, "skipped": 8}}
 
 
 class Foundry:
@@ -36,6 +36,7 @@ class Foundry:
         self.outspoken = False  # says why in the status line as well
         self.judge = "deployment_name"  # what a rubric calls the model that it needs
         self.progress = [{"status": "in_progress"}, SCORED]
+        self.marks = []  # per call: (status, passed) of every score
         self.now = 1_800_000_000.0
 
     def sleep(self, seconds: float) -> None:
@@ -68,6 +69,9 @@ class Foundry:
             return 201, {"id": "evalrun_1", "status": "queued", "report_url": "https://ai.example/report"}
         if request == f"GET {EVALUATIONS}/eval_1/runs/evalrun_1":
             return 200, {"id": "evalrun_1", **(self.progress.pop(0) if self.progress[1:] else self.progress[0])}
+        if request == f"GET {EVALUATIONS}/eval_1/runs/evalrun_1/output_items?limit=100":
+            return 200, {"data": [{"results": [{"status": status, "passed": passed} for status, passed in marks]}
+                                  for marks in self.marks]}
         return 404, {"error": {"message": "There is no such thing."}}
 
     def schedule(self, method: str, body: Any) -> tuple[int, Any]:
@@ -214,13 +218,16 @@ def command(monkeypatch, foundry: Foundry, *options: str) -> None:
 
 
 def test_calls_from_before_can_be_scored_too(foundry, monkeypatch, capsys):
+    """Foundry's own count says one error, because it counts a call with an error and a bad mark as failed."""
+    good, bad, error = ("completed", True), ("completed", False), ("error", None)
+    foundry.marks = [[good, good], [good, bad], [good, error], [bad, error], *[[("skipped", None)] * 2] * 8]
     command(monkeypatch, foundry, "--days", "7")
     (run,) = foundry.runs
     source, week = run["data_source"]["trace_source"], 7 * 24 * 60 * 60
     assert run["evaluation_level"] == "conversation" and source["agent_name"] == "adventure-works-voice"
     assert source["start_time"] <= foundry.now - week <= foundry.now <= source["end_time"]
     said = capsys.readouterr().out
-    assert "done: 3 of 12 calls got all their scores, 8 were left out" in said and "and 1 had an error" in said
+    assert "done: 2 of 12 calls got all their scores, 8 were left out" in said and "and 2 had an error" in said
 
 
 @pytest.mark.parametrize(("ends", "says"), [
