@@ -64,7 +64,8 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
                             "policy would use. Keep it short, and don't add topics: they hide the right section."}},
               ("question",), read_only=True),
         _tool("lookup_records", f"Read the verified caller's {records}. Use before answering anything about them.",
-              {"record_id": {"type": "string", "description": "One number. Leave out to list the most recent."}},
+              {"record_id": {"type": "string", "description": "The number the caller gave, if they named one of these. "
+                                                              "Leave out to list the most recent."}},
               read_only=True),
         _tool("propose_action", "Check whether you can do what the caller wants, and get the exact words to read back. "
               "It decides, so use it even if you expect a no. Nothing changes yet. Actions: "

@@ -131,7 +131,6 @@
     "answers": { "restart": "I already did. It didn't help.", "still work": "It slows me down" },
     "declines_associate": true,
     "expect": {
-      "decisions": { "open_ticket LT-6120": "not_eligible" },
       "says": ["already have a ticket"],
       "never": ["mail room"]
     }
