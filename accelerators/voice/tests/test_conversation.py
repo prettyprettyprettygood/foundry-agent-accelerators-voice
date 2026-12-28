@@ -402,10 +402,11 @@ async def test_quiet_starts_when_playback_ends_and_not_while_a_tool_runs():
         assert on.conversation.quiet_for() == 0
 
 
-async def goodbye(on: Stage, response: str = "r1") -> None:
+async def goodbye(on: Stage, response: str = "r1", *, done: bool = True) -> None:
     await on.does("response.system_tool_arguments.done", item_id="g1", response_id=response, name="end_conversation",
                   arguments="{}")
-    await on.does("response.done", response={"id": response, "status": "completed"})
+    if done:
+        await on.does("response.done", response={"id": response, "status": "completed"})
 
 
 async def test_goodbye_plays_to_the_end_even_when_the_service_hangs_up_first(quick):
@@ -429,7 +430,9 @@ async def test_nothing_is_asked_after_the_goodbye(quick):
         await on.passes(0.1)
         await on.does("response.created", response={"id": "r1"})
         await goodbye(on)
-        await on.passes(6)
+        await on.passes(4)
+        assert not on.running.done()  # the service needs about three seconds to hang up
+        await on.passes(2)
         await asyncio.wait_for(on.running, 5)
         assert len(on.told("response.create")) == 1
 
@@ -486,11 +489,152 @@ async def test_a_goodbye_typed_while_the_assistant_hangs_up_does_not_stop_it(qui
     async with stage() as on:
         await on.speaks("r1", "a1", "Thanks for calling. Goodbye.", seconds=1)
         await on.passes(10)
-        await goodbye(on, "r2")
+        await on.does("response.created", response={"id": "r2"})
+        await goodbye(on, "r2", done=False)
         on.conversation.read("Thank you, bye!")
         await on.passes(6)
         await asyncio.wait_for(on.running, 5)
-        assert on.conversation.said_goodbye and not on.told("conversation.item.create")
+        assert on.conversation.said_goodbye
+        assert not on.told("conversation.item.create") and not on.told("response.cancel")
+
+
+async def wraps_up(on: Stage, heard: float = 2.0) -> None:
+    on.conversation.wrapped_up()
+    await on.speaks("r1", "a1", "Thanks for calling. Goodbye.", seconds=2)
+    await on.passes(heard)
+
+
+@pytest.mark.parametrize(("they", "heard", "over"), [
+    ("Thanks, bye!", 0.5, True), ("Thanks, bye!", 0, False), ("", 2, True), ("", 1, False), (None, 2, False),
+    ("Wait, where is my order?", 2, False)])
+async def test_the_call_ends_when_both_have_said_goodbye(quick, they, heard, over):
+    """Nobody has to say anything to a goodbye, so a cough is enough. But they have to know that the call is over."""
+    async with stage() as on:
+        await wraps_up(on, heard)
+        await on.hears("c1", they)
+        await on.passes(3)
+        assert on.running.done() == over
+
+
+async def test_a_goodbye_is_not_answered(quick):
+    """The model asked for a person because the line was still open, and a caller who was done got one."""
+    async with stage() as on:
+        await wraps_up(on)
+        await on.does("input_audio_buffer.speech_started", item_id="c1")
+        await on.does("input_audio_buffer.speech_stopped", item_id="c1")
+        await on.does("response.created", response={"id": "r2"})
+        await on.does("conversation.item.input_audio_transcription.completed", item_id="c1", transcript="Thanks, bye!")
+        assert len(on.told("response.cancel")) == 1
+        await on.does("response.done", response={"id": "r2", "status": "cancelled"})
+        await on.does("response.created", response={"id": "r3"})  # it had already used a tool
+        assert len(on.told("response.cancel")) == 2
+        await on.passes(1.5)
+        assert not on.running.done()
+        await on.passes(1)
+        await asyncio.wait_for(on.running, 5)
+
+
+@pytest.mark.parametrize(("then", "over"), [
+    ("Bye.", True), ("", True), (None, False), ("Wait, where is my order?", False)])
+async def test_a_goodbye_in_two_breaths_ends_the_call(quick, then, over):
+    """At any sound the service takes the hang-up back. The model then said again and again that it was hanging up."""
+    async with stage() as on:
+        await on.speaks("r1", "a1", "Thanks for calling. Goodbye.", seconds=1)
+        await on.passes(2)
+        await on.hears("c1", "Thanks, that's all.")
+        await goodbye(on, "r2")
+        await on.does("session.end_conversation.cancelled")
+        await on.hears("c2", then)
+        await on.passes(3)
+        assert on.running.done() == over
+
+
+async def test_nobody_is_cut_off_while_they_are_still_talking(quick):
+    async with stage() as on:
+        await wraps_up(on)
+        await on.does("input_audio_buffer.speech_started", item_id="c1")
+        await on.does("input_audio_buffer.speech_stopped", item_id="c1")
+        await on.does("input_audio_buffer.speech_started", item_id="c2")
+        await on.does("conversation.item.input_audio_transcription.completed", item_id="c1", transcript="Bye.")
+        await on.passes(3)
+        assert not on.running.done()
+        await on.does("input_audio_buffer.speech_stopped", item_id="c2")
+        await on.does("conversation.item.input_audio_transcription.completed", item_id="c2", transcript="")
+        await on.passes(3)
+        assert on.running.done()
+
+
+@pytest.mark.parametrize("what", ["says", "types", "presses"])
+async def test_a_caller_can_go_on_after_both_have_said_goodbye(quick, what):
+    async with stage() as on:
+        await wraps_up(on)
+        await on.hears("c1", "Thanks, bye!")
+        await on.passes(1.5)
+        match what:
+            case "says":
+                await on.does("input_audio_buffer.speech_started", item_id="c2")
+            case "types":
+                on.conversation.read("Wait, where is my order?")
+            case "presses":
+                on.conversation.note("handoff", {"status": "waiting"})
+        await on.passes(4)
+        await on.speaks("r2", "a2", "One moment.", seconds=1)
+        assert not on.running.done() and not on.told("response.cancel")
+        assert not on.metrics.first_audio_ms  # nobody waited for an answer to the goodbye
+
+
+@pytest.mark.parametrize("who", ["we", "the assistant"])
+async def test_a_line_that_ends_after_both_have_said_goodbye_is_not_a_failure(quick, who):
+    async with stage() as on:
+        await wraps_up(on)
+        if who == "we":
+            await on.hears("c1", "Thanks, bye!")
+        else:
+            await goodbye(on, "r2")
+            on.conversation.note("handoff", {"status": "waiting"})  # the service hangs up all the same
+        on.agent.events.put_nowait(None)
+        await asyncio.wait_for(on.running, 5)
+
+
+async def test_an_answer_to_the_goodbye_is_not_cut_off_once_it_has_begun(quick):
+    """Now and then, the words of the caller come seconds late."""
+    async with stage() as on:
+        await wraps_up(on)
+        await on.does("input_audio_buffer.speech_started", item_id="c1")
+        await on.does("input_audio_buffer.speech_stopped", item_id="c1")
+        on.conversation.wrapped_up()  # the model likes to do that again
+        await on.speaks("r2", "a2", "Take care. Goodbye.", seconds=2, done=False)
+        await on.does("conversation.item.input_audio_transcription.completed", item_id="c1", transcript="Thanks, bye!")
+        await on.passes(3)
+        assert on.screen.played == 4 * RATE and not on.running.done() and not on.told("response.cancel")
+        await on.passes(1.5)
+        await asyncio.wait_for(on.running, 5)
+
+
+@pytest.mark.parametrize("they", ["", "Okay."])
+async def test_a_caller_cannot_answer_a_goodbye_that_they_have_not_heard(quick, they):
+    async with stage() as on:
+        await wraps_up(on)
+        await on.hears("c1", "Wait, where is my order?")
+        await on.speaks("r2", "a2", "It arrives on Friday.", seconds=1)
+        await on.passes(2)
+        on.conversation.wrapped_up()
+        if not they:
+            await on.speaks("r3", "a3", "Thanks", seconds=0.3, done=False)
+        await on.hears("c2", they)
+        await on.passes(3)
+        assert not on.running.done()
+
+
+async def test_a_typed_goodbye_does_not_cut_off_the_assistants(quick):
+    async with stage() as on:
+        await wraps_up(on, heard=1)
+        on.conversation.read("Thank you, bye!")
+        await on.passes(2)
+        assert on.screen.played == 2 * RATE and not on.running.done()
+        await on.passes(2)
+        await asyncio.wait_for(on.running, 5)
+        assert not on.told("conversation.item.create")
 
 
 async def test_only_the_words_of_the_caller_stop_the_assistant_from_hanging_up(quick):
@@ -508,6 +652,8 @@ async def test_only_the_words_of_the_caller_stop_the_assistant_from_hanging_up(q
         await on.does("session.end_conversation.cancelled")
         await on.speaks("r3", "a3", "Express delivery is $15.", seconds=1)
         await on.passes(10)
+        await on.hears("c2", "")
+        await on.passes(3)
         assert not on.running.done()
 
 

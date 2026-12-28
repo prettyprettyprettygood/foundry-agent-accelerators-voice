@@ -215,9 +215,13 @@ async def test_we_hang_up_after_a_goodbye_unless_the_caller_goes_on(waits_after_
         assert await ended_because(center, call["id"]) == "finished"
 
 
-async def test_a_caller_who_answers_the_goodbye_gets_to_hang_up_and_not_an_associate(waits_after_goodbye, monkeypatch):
+@pytest.mark.parametrize(("bye", "answered"), [("Thanks, bye", False), ("Until next time, my friend", True)])
+async def test_a_caller_who_answers_the_goodbye_gets_to_hang_up_and_not_an_associate(
+        waits_after_goodbye, monkeypatch, bye, answered):
+    """The model asks for one to hang up. A goodbye that we don't recognize still gets that far, but no further."""
     async def confused(self, said):
         return (await self._tool("request_handoff", reason="caller_request", summary="Said goodbye."))["say"]
+    monkeypatch.setattr(conversation, "PARTING_SECONDS", 0.2)
     async with running(patience=Patience(wrapped_up=0.5)) as center:
         caller = await center.call()
         call = await caller.until("call")
@@ -225,15 +229,15 @@ async def test_a_caller_who_answers_the_goodbye_gets_to_hang_up_and_not_an_assoc
         await caller.says("What's your return policy?")
         assert "Goodbye" in await caller.says("No, that's all")
         monkeypatch.setattr(Dialogue, "hear", confused)
-        assert await caller.says("Thanks, bye") == "One moment."
+        await caller.send("text", text=bye)
         await caller.until("ended", seconds=2)
+        assert ("One moment." in [message.get("text") for message in caller.seen]) == answered
         assert await ended_because(center, call["id"]) == "finished"
         assert await center.ask(KIM, "GET", "/api/desk/queue") == []
 
 
 async def test_a_goodbye_is_not_a_new_wish(waits_after_goodbye, monkeypatch):
-    async def polite(self, said):
-        return "You're welcome."
+    monkeypatch.setattr(conversation, "PARTING_SECONDS", 0.2)
     async with running(patience=Patience(wrapped_up=0.5)) as center:
         caller = await center.call()
         call = await caller.until("call")
@@ -245,8 +249,7 @@ async def test_a_goodbye_is_not_a_new_wish(waits_after_goodbye, monkeypatch):
         with pytest.raises(AssertionError):
             await caller.until("ended", seconds=1)
         assert "Goodbye" in await caller.says("Never mind")
-        monkeypatch.setattr(Dialogue, "hear", polite)
-        assert await caller.says("Thanks, bye") == "You're welcome."
+        await caller.send("text", text="Thanks, bye")
         await caller.until("ended", seconds=2)
         assert await ended_because(center, call["id"]) == "finished"
 

@@ -98,8 +98,7 @@ class CallRelay:
         self._unsure = False  # whether a change was made
         self._wants_person = False  # they pressed the button, so the call goes on when the assistant says goodbye
         self.caller_sound = {"hears": True, "talks": True}  # until their page says otherwise
-        self._wrapped_up_at: int | None = None  # how many wishes they'd had by then, so a new one makes it out of date
-        self._kept_at: int | None = None        # the same, when the assistant wanted to hang up on a new one
+        self._kept_at: int | None = None  # how many wishes they'd had when the assistant wanted to hang up on a new one
         self._nudged_at: int | None = None      # how many turns they'd had, so anything they say resets it
         self._leaving_at: float | None = None
         self._assistant_tells = False  # the assistant is telling them that nobody is free
@@ -438,7 +437,8 @@ class CallRelay:
                 case "refresh" | "look_again":
                     await self._catch_up()
                 case "activity" if "wrapped_up" in (event["event"], event["detail"].get("code")):  # or it was already
-                    self._wrapped_up_at = self.metrics.wishes
+                    if self._conversation:
+                        self._conversation.wrapped_up()
                 case "activity" if event["event"] == "records_read":  # their numbers aren't a secret on this call
                     self.captions.references.update(map(digits, event["detail"]["records"]))
                 case "tool":  # nor is what we told the assistant, such as the tracking number of a parcel
@@ -616,7 +616,7 @@ class CallRelay:
     def _check_silence(self, conversation: Conversation, now: float) -> None:
         patience, quiet = self._patience, conversation.quiet_for()
         enough = patience.keypad if self._keypad_open or not self._sound else patience.quiet
-        finished = self._wrapped_up_at == self.metrics.wishes
+        finished = conversation.finished
         if self._back_at and quiet and now - self._back_at < patience.hello:
             return  # they may speak first, or still have something to listen to
         back, self._back_at = self._back_at is not None and quiet > 0, None
