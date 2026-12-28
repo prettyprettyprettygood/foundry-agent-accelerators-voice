@@ -150,7 +150,11 @@ class Actions:
         last = next(reversed(self.all(call["id"])), None)
         if last is None or last["status"] not in (NEEDS_PERSON, NOT_ELIGIBLE) or self._so_far(call, last):
             return
-        result = self._turned_down(call, self._records.find(call["account"], last["record_id"]), last)
+        try:
+            result = self._turned_down(call, self._records.find(call["account"], last["record_id"]), last)
+        except Exception as error:  # a person matters more than the reason
+            log.warning("call %s: can't look up what to explain (%s)", call["id"], type(error).__name__)
+            return
         raise Refusal("explain_first", result["say"], f"The caller hasn't heard that yet. {result['next']}")
 
     def _meanwhile(self, call: dict, record: dict, decision: dict) -> str | None:

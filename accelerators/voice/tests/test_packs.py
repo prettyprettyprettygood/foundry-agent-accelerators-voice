@@ -83,6 +83,8 @@ RULES = {
         ("request_software", "LT-5582", {"software": "data workbench"}, HUMAN, "SFT-1.2", {}),
         ("request_software", "LT-5582", {"software": "DataWorkbench"}, HUMAN, "SFT-1.2", {}),
         ("request_software", "LT-5582", {"software": "CADSuite"}, HUMAN, "SFT-1.2", {}),
+        ("request_software", "LT-5582", {"software": "DiagramEditor"}, ALLOW, "SFT-1.1", {}),
+        ("request_software", "LT-5582", {"software": "a network benchmark"}, HUMAN, "SFT-1.3", {}),
         ("request_software", "LT-5582", {"software": "ScreenRecorder"}, REFUSE, "SFT-1.1", {}),
         ("request_software", "LT-5582", {"software": "photo editor"}, HUMAN, "SFT-1.3", {}),
         ("request_software", "LT-6120", {"software": "diagram editor"}, REFUSE, "DEV-1.1", {}),

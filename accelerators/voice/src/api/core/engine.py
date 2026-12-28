@@ -160,15 +160,17 @@ class Engine:
     def request_handoff(self, call_ref: str, reason: str, summary: str, callback_number: str | None = None,
                         transfer_failed: bool = False) -> dict:
         call = self.calls.resolve(call_ref)
-        last = self._last_step(call)
+        steps = self.calls.audit(call["id"])
+        last = steps[-1]
         if not call["handoff"] and last["event"] == "wrapped_up" and "asked" not in last["detail"]:
             # When a caller answers the goodbye, the model sometimes asks for a person instead of hanging up. We ask
             # once for each goodbye, so whoever does want a person gets one, even if the model says goodbye again.
             raise Refusal("wrapped_up", "One moment.",
                           "Do they want a person, or is someone in danger? Then call request_handoff again now, and "
                           "they get one. If they only said goodbye, call end_conversation without a word.")
-        if reason == "policy_review" and not call["handoff"] and last["detail"].get("code") != "explain_first":
-            self.actions.explain_first(call)  # once, so that whoever needs a person gets one
+        if reason == "policy_review" and not call["handoff"] and not any(
+                step["detail"].get("code") == "explain_first" for step in steps):
+            self.actions.explain_first(call)  # once in a call, so that whoever needs a person gets one
         ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai",
                                phone_number(callback_number or ""), transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")

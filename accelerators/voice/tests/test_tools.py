@@ -128,11 +128,13 @@ def test_nobody_who_wants_a_person_is_questioned_again_and_again(center):
     assert asks_for_a_person() == "queued"
 
 
-@pytest.mark.parametrize("channel", ["browser", "phone"])
-def test_a_caller_hears_why_they_need_a_person_and_is_asked_first(center, channel):
+@pytest.mark.parametrize(("channel", "asked"), [
+    ("browser", [BIKE]), ("phone", ["SO-47655", BIKE]), ("browser", [BIKE, "SO-47655"])])  # that one has shipped: a no
+def test_a_caller_hears_why_they_need_a_person_and_is_asked_first(center, channel, asked):
     """In 4 of 82 calls, gpt-realtime-2.1 got an associate at once, without a word about the reason."""
     caller = center.verified_call("AW-20981", "730264", channel=channel)
-    decided = caller.tool("propose_action", action="cancel_order", record_id=BIKE)
+    for record in asked:
+        decided = caller.tool("propose_action", action="cancel_order", record_id=record)
     at_once = caller.tool("request_handoff", reason="policy_review", summary="Wants to cancel a bike.")
     assert (at_once["code"], at_once["say"]) == ("explain_first", decided["say"]) and center.desk.queue() == []
     assert caller.accepts_a_person("Wants to cancel a bike.")["status"] == "queued"
@@ -145,6 +147,7 @@ def test_an_explanation_keeps_nobody_from_a_person(center, reasons):
     caller.tool("propose_action", action="cancel_order", record_id=BIKE)
     for reason in reasons:
         result = caller.tool("request_handoff", reason=reason, summary="Wants to cancel a bike.")
+        caller.tool("lookup_records")  # whatever the assistant does in between
     assert result["status"] == "queued"
 
 

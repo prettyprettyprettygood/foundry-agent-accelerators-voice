@@ -333,6 +333,15 @@ def test_a_caller_gets_a_person_while_your_own_system_is_away(center, monkeypatc
     assert "call_ended" in caller.audit()
 
 
+def test_a_reason_that_cannot_be_looked_up_keeps_nobody_from_a_person(center, monkeypatch):
+    caller = center.verified_call("AW-20981", "730264")
+    caller.tool("propose_action", action="cancel_order", record_id="SO-48102")
+    for method in ("account", "all", "find"):
+        monkeypatch.setattr(center.engine.records, method, away)
+    told = caller.tool("request_handoff", reason="policy_review", summary="Wants to cancel a bike.")
+    assert told["status"] == "queued"
+
+
 def test_a_change_whose_answer_got_lost_is_known_once_your_own_system_is_back(center, monkeypatch):
     caller, records = asked(center), center.engine.records
 
