@@ -44,6 +44,7 @@ _NOW = {
 @dataclass
 class Turn:
     started: float                # when the caller began to speak, or when the assistant's audio begins to play
+    stopped: float | None = None  # when the caller had finished speaking
     seconds: float = 0.0          # length of the assistant's audio so far
     heard: float = 0.0            # how much of that the caller's page has played
     text: str | None = None       # what was said. Still None once it's settled: nobody could make it out
@@ -63,6 +64,10 @@ class Turn:
         if reply and reply.typed:
             return self.finished and reply.saw is not None and (self.settled or 0) <= reply.saw
         return self.finished and not self.cut_short
+
+    def said_since(self, moment: float) -> bool:
+        """At least the end of it. If they began before that and are still talking, nobody can have reacted yet."""
+        return self.started >= moment or self.stopped is not None and self.stopped >= moment
 
 
 @dataclass(frozen=True)
@@ -154,6 +159,10 @@ class Witness:
             self._report()
             return turn
 
+    def caller_stops(self, turn: Turn) -> None:
+        with self._changed:
+            turn.stopped = self._clock()
+
     def caller_typed(self, text: str, seen: Any = None) -> None:
         """`seen` is the ID of the assistant's last line that was complete on their screen when they began to type. It's
         what their page says, so it can be anything."""
@@ -161,7 +170,7 @@ class Witness:
             now = self._clock()
             self._cut_short()
             saw = next((turn.settled for turn in self._assistant if seen and turn.line == seen), None)
-            self._caller.append(Turn(now, text=text.strip(), settled=now, typed=True, saw=saw))
+            self._caller.append(Turn(now, now, text=text.strip(), settled=now, typed=True, saw=saw))
             self._report()
 
     def _cut_short(self) -> None:
@@ -173,6 +182,7 @@ class Witness:
         is False when the assistant was cut off."""
         with self._changed:
             turn.text, turn.settled, turn.finished = text and text.strip(), self._clock(), finished
+            turn.stopped = turn.stopped or turn.settled
             self._report()
 
     def discard(self, turn: Turn) -> None:
@@ -194,14 +204,15 @@ class Witness:
 
     def so_far(self, proposal_id: str) -> str | None:
         """The caller's answer by now, or None if they haven't said a word since. While we don't know what they said
-        last, it counts as a yes, because the assistant can be about to report one."""
+        last, it counts as a yes, because the assistant can be about to report one. What they were still saying when the
+        assistant got the read-back can't be a yes, but it's news: "No, wait, to my home"."""
         with self._changed:
             request = self._requests.get(proposal_id)
-            said = [turn for turn in self._caller if request and turn.started >= request.since]
+            said = [turn for turn in self._caller if request and turn.said_since(request.since)]
             if request and not said:
                 return None
             if said and said[-1].settled is None:
-                return YES
+                return YES if said[-1].started >= request.since else UNCLEAR
         return self.agreement(proposal_id, timeout=0).verdict
 
     def refusal(self, proposal_id: str) -> Agreement | None:

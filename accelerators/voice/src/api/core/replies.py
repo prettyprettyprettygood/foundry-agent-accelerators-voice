@@ -70,10 +70,13 @@ _GOODBYE = re.compile(
     r"(you )?(have|enjoy) (yourself )?(a |the |your )?((very|really) )?"
     r"(good|great|nice|lovely|wonderful|fantastic|blessed|rest of)?"
     r"( (rest of )?(your |the )?(one|day|evening|night|weekend|week|afternoon|morning|holidays?))?)\b", re.I)
-_NOTHING_NEW = frozenset(
-    "a ah alright all and awesome brilliant cool excellent fantastic fine for good grand great hey hm hmm lovely lot "
-    "ma'am mate mm much nice no nope now oh ok okay perfect really right righto sir so sounds stuff super sure sweet "
-    "that's then today too uh um very well wonderful yeah yep yes you".split())
+_ACCEPTS = frozenset(
+    "alright awesome brilliant cool excellent fantastic fine good grand great lovely mm nice ok okay perfect right "
+    "righto sounds super sure sweet too very wonderful you".split())
+_NOTHING_NEW = _ACCEPTS | frozenset(
+    "a ah all and for hey hm hmm lot ma'am mate much no nope now oh really sir so stuff that's then today uh um well "
+    "yeah yep yes".split())
+_GOES_ON = re.compile(r"\b(a|and|for|hey|(?<!mm[- ])hm+|oh|so|that's|uh|um+|(?<!very )well)\W*$", re.I)
 
 
 def classify(text: str, about: str = "") -> str:
@@ -93,11 +96,13 @@ def classify(text: str, about: str = "") -> str:
 
 
 def says_goodbye(text: str) -> bool:
-    """ "Okay, thanks, bye", and nothing that anybody would have to answer. A mere yes or no may well be an answer."""
-    text = text.replace("\u2019", "'").strip()
-    rest = re.findall(r"[^\W\d_]+(?:'[a-z]+)?|\d+", _GOODBYE.sub(" ", text).lower())
-    answers = re.fullmatch(r"\W*(yes|yeah|yep|no|nope)\W*", text, re.I)
-    return bool(text) and "?" not in text and not answers and all(word in _NOTHING_NEW for word in rest)
+    """ "Okay, thanks, bye", and nothing that anybody would have to answer. A mere yes or no may well be an answer, and
+    after "Oh, and" there's more to come. If we miss a goodbye, the assistant answers it. If we hear one that wasn't,
+    we hang up on somebody."""
+    rest, goodbyes = _GOODBYE.subn(" ", text := text.replace("\u2019", "'"))
+    words = set(re.findall(r"[^\W\d_]+(?:'[a-z]+)?|\d+", rest.lower()))
+    done = bool(goodbyes or words & _ACCEPTS) and words <= _NOTHING_NEW
+    return done and "?" not in text and not _GOES_ON.search(text)
 
 
 def _asks_for_it(text: str, about: str) -> bool:

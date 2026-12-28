@@ -298,6 +298,40 @@ async def test_a_caller_who_asks_for_a_person_after_the_goodbye_gets_one(waits_a
             await caller.until("ended", seconds=1)
 
 
+async def test_a_caller_who_accepts_a_person_after_the_goodbye_gets_one(waits_after_goodbye, monkeypatch):
+    """We ask the model if they really want one, and it asks them. "Sure, thank you" is no goodbye then."""
+    async def careful(self, said):
+        result = await self._tool("request_handoff", reason="caller_request", summary="Wants somebody to look at it.")
+        return "Would you like me to get an associate?" if result.get("code") else result["say"]
+    monkeypatch.setattr(conversation, "PARTING_SECONDS", 0.2)
+    async with running(patience=Patience(wrapped_up=0.5)) as center:
+        caller = await center.call()
+        await caller.hears()
+        await caller.says("What's your return policy?")
+        assert "Goodbye" in await caller.says("No, that's all")
+        monkeypatch.setattr(Dialogue, "hear", careful)
+        assert "Would you like" in await caller.says("Could somebody look at my account?")
+        with pytest.raises(AssertionError):
+            await caller.until("ended", seconds=1)
+        assert "associate" in await caller.says("Sure, thank you.")
+        assert len(await center.ask(KIM, "GET", "/api/desk/queue")) == 1
+
+
+async def test_a_code_after_the_goodbye_keeps_the_line_open(waits_after_goodbye):
+    async with running(patience=Patience(wrapped_up=0.5)) as center:
+        caller, call = await on_a_call(center)
+        await caller.says("Cancel my helmet order")
+        await caller.send("text", text="AW-10427")
+        await caller.until("keypad", open=True)
+        await caller.hears()
+        center.engine.calls.log(call.id, "ai", "wrapped_up", outcome="not_resolved")
+        await caller.send("code", code="482915")
+        await caller.until("keypad", open=False)
+        await caller.hears()
+        with pytest.raises(AssertionError):
+            await caller.until("ended", seconds=1)
+
+
 @pytest.mark.parametrize("saved", [True, False])
 async def test_a_goodbye_does_not_cut_off_a_caller_who_has_just_asked_for_a_person(saved):
     go_on = threading.Event()
@@ -966,21 +1000,29 @@ async def test_an_associate_knows_when_the_caller_is_away_and_what_they_type_wai
 
 
 @pytest.mark.parametrize("changes", [
-    {"key": "guessed"}, {"key": "schl\u00fcssel"}, {"key": None}, {"id": "260101-NOBODY"}, {"type": "hang_up"}, None])
-async def test_nobody_else_gets_into_a_call(monkeypatch, changes):
-    monkeypatch.setattr(switchboard, "WHO", 0.2)
+    {"key": "guessed"}, {"key": "schl\u00fcssel"}, {"key": None}, {"id": "260101-NOBODY"}, {"type": "hang_up"}])
+async def test_nobody_else_gets_into_a_call(changes):
     async with running() as center:
         page, call = await on_a_call(center)
         stranger = copy(page)
-        if changes:
-            answer = await center.again(stranger, **changes)
-        else:  # they don't say what they want
-            stranger.connection = await center.opened("call/again", center.headers(None))
-            answer = await stranger.connection.receive_json()
+        answer = await center.again(stranger, **changes)
         assert answer == {"type": "ended", "text": switchboard.LOST, "call_back": False}
         assert await stranger.closed() == 1000
         assert "30 days" in await page.says("What's your return policy?")
         assert "reconnected" not in await audit(center, call.id)
+
+
+async def test_a_page_whose_first_message_gets_stuck_tries_again(monkeypatch):
+    """Its call is still there, so it must not hear that it's over."""
+    monkeypatch.setattr(switchboard, "WHO", 0.2)
+    async with running() as center:
+        page, call = await on_a_call(center)
+        await cut_off(center, call)
+        stuck = await center.opened("call/again", center.headers(None))
+        message = await stuck.receive(5)
+        assert (message.type, message.data) == (aiohttp.WSMsgType.CLOSE, CONNECT_AGAIN)
+        assert (await center.again(page))["type"] == "back"
+        assert "30 days" in await page.says("What's your return policy?")
 
 
 @pytest.mark.parametrize(("missed", "answer"), [(1, "back"), (2, "ended"), (-1, "ended")])

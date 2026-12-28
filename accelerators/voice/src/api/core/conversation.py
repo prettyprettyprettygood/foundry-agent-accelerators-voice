@@ -15,6 +15,7 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
@@ -39,6 +40,7 @@ STARTUP_SECONDS = 15.0
 TOOLS_SECONDS = 8.0        # after this, talk even if the service never said that its tools are ready
 GOODBYE_SECONDS = 5.0      # the service hangs up after end_conversation; if it doesn't, we do
 PARTING_SECONDS = 2.0      # after both have said goodbye, in case they think of something else
+UNANSWERED_SECONDS = 2.0   # after an answer without words. Often it still goes on by itself, so we don't ask at once
 AUDIO_BACKLOG = 500        # messages waiting for the voice agent, about ten seconds
 AUDIO_HEAD_START = 5.0     # seconds of audio a page may send ahead of real time
 TICK = 0.25                # seconds
@@ -104,10 +106,13 @@ class Conversation:
         self._session = self._tools_ready = self._working = False
         self._wrapped_up_at: int | None = None      # how many wishes they'd had when the assistant wrapped up the call
         self._farewell: Turn | None = None          # and what it said then
+        self._asked_back = False                    # it asked for a person after that, and we asked if they want one
         self._over_at: int | None = None            # how many when there was nothing left to say
         self._goodbye_at: float | None = None       # when the assistant decided to hang up, or we did
         self._parted = False                        # we did, because both had said goodbye
         self._wish: str | None = None               # what the caller has just said, if it was more than a goodbye
+        self._unanswered = False                    # and the assistant hasn't said a word since
+        self._spoke_at = -math.inf                  # when it last began to say something
         self._answered_at: float | None = None      # when the caller's turn ended, until we hear the reply
         self._audio_seconds = 0.0
         self._scope = anyio.CancelScope()
@@ -201,6 +206,9 @@ class Conversation:
     def _move_on(self) -> None:
         """Ask for an answer when it's time to, and show the caller whether one is on its way."""
         if not self.said_goodbye:
+            if self._unanswered and self.quiet_for() > UNANSWERED_SECONDS:
+                self._unanswered = False
+                self.floor.came_to_nothing()
             if self.floor.ask():
                 self._send("response.create")
             self.metrics.failed_answers = self.floor.missed
@@ -241,17 +249,20 @@ class Conversation:
     def stay_on(self) -> None:
         """The assistant is hanging up on somebody who has just said something new. Only words of theirs stop that."""
         if self._wish:
-            self._goodbye_at = self._over_at = None
+            self._goodbye_at, self._over_at, self._parted = None, None, False
             self.note("call", {"status": "open", "next": (
                 "You didn't hang up: the line is still open, and the caller isn't done. Help them with what they say "
                 "next, as in any call. If it's only a goodbye, call end_conversation.")})
             self._tell("user", self._wish)
 
     def note(self, event: str, result: dict[str, Any]) -> None:
-        """Tell the model what happened on the caller's screen, in the same shape as a tool result."""
+        """Tell the model what happened on the caller's screen, in the same shape as a tool result. If the caller did
+        that after the goodbye, the call isn't over yet. A note about the call itself is only for the model."""
         if result.get("status") == "verified":
             self.floor.needs_more()  # they called about something else
-        self._go_on()
+        if event != "call":
+            self._go_on()
+            self._wrapped_up_at = self._over_at = None
         self._tell("system", json.dumps({"event": event, **result}, ensure_ascii=False))
 
     def hush(self) -> None:
@@ -307,6 +318,8 @@ class Conversation:
             case "input_audio_buffer.speech_stopped":
                 self.floor.speech_stopped()
                 self._last = self._answered_at = self._clock()
+                if turn := self._caller.get(event["item_id"]):
+                    self._witness.caller_stops(turn)
             case "conversation.item.input_audio_transcription.completed":
                 self._transcribed(event["item_id"], event["transcript"])
             case "conversation.item.input_audio_transcription.failed":
@@ -363,7 +376,9 @@ class Conversation:
             self.floor.acts()
             turn = self._witness.assistant_starts(max(self._clock(), self._playback.until), item_id)
             self._spoken[item_id] = Spoken(event.get("response_id"), turn)
-            self._farewell = self._farewell or turn
+            self._spoke_at, self._unanswered = self._clock(), False
+            if not self._asked_back:
+                self._farewell = self._farewell or turn
         return self._spoken[item_id]
 
     def _audio(self, event: Mapping[str, Any]) -> None:
@@ -397,8 +412,10 @@ class Conversation:
 
     def _response_done(self, response: Mapping[str, Any]) -> None:
         self._last, status = self._clock(), response["status"]
-        self.floor.response_ended(status, any("?" in spoken.text for spoken in self._spoken.values()
-                                              if spoken.response == response["id"]))
+        asks = any("?" in spoken.text for spoken in self._spoken.values() if spoken.response == response["id"])
+        self.floor.response_ended(status, asks)
+        if asks and self._asked_back:  # so they have to answer that first
+            self._wrapped_up_at = None
         for item_id, spoken in self._spoken.items():
             if spoken.response == response["id"] and spoken.turn.settled is None:
                 self._settle(item_id, spoken, finished=status == "completed" and not spoken.dropped)
@@ -446,7 +463,7 @@ class Conversation:
         turn, noise = self._caller.pop(item_id, None), text is not None and not text.strip()
         if turn and not noise:
             self._witness.settle(turn, text)
-            self._count_turn(text)
+            self._count_turn(text, answered=self._spoke_at >= turn.started)  # their words can come after the answer
         elif turn:
             self._witness.discard(turn)
             self.floor.only_noise()
@@ -454,12 +471,13 @@ class Conversation:
         if self._over(noise):
             self._part()
 
-    def _count_turn(self, text: str | None) -> None:
+    def _count_turn(self, text: str | None, answered: bool = False) -> None:
         self.metrics.turns += 1
-        self._wish = None
         if text is None or not says_goodbye(text):
             self.metrics.wishes += 1
-            self._wish = text
+            self._wish, self._unanswered = text, not answered
+        elif not self._unanswered:
+            self._wish = None
 
     def _interrupt(self) -> bool:
         """Silence the page, and tell the model how much of its answer was heard. False when it wasn't speaking."""
@@ -480,10 +498,12 @@ class Conversation:
 
     # ---- goodbye ---------------------------------------------------------------------------------------------------
 
-    def wrapped_up(self) -> None:
-        """The assistant wrote down how the call went, so what it says next is its goodbye."""
-        if not self.finished:
+    def wrapped_up(self, asked_back: bool = False) -> None:
+        """The assistant wrote down how the call went, so what it says next is its goodbye. If we `asked_back` whether
+        they want a person, it may ask them instead, and then their "Sure, thanks" isn't a goodbye either."""
+        if not self.finished and not self.floor.waiting:
             self._wrapped_up_at, self._farewell = self.metrics.wishes, None
+        self._asked_back = asked_back
 
     @property
     def finished(self) -> bool:

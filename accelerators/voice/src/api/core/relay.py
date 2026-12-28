@@ -438,7 +438,7 @@ class CallRelay:
                     await self._catch_up()
                 case "activity" if "wrapped_up" in (event["event"], event["detail"].get("code")):  # or it was already
                     if self._conversation:
-                        self._conversation.wrapped_up()
+                        self._conversation.wrapped_up(asked_back=event["event"] != "wrapped_up")
                 case "activity" if event["event"] == "records_read":  # their numbers aren't a secret on this call
                     self.captions.references.update(map(digits, event["detail"]["records"]))
                 case "tool":  # nor is what we told the assistant, such as the tracking number of a parcel

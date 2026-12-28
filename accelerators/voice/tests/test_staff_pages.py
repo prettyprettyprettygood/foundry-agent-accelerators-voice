@@ -436,6 +436,25 @@ async def test_an_associate_can_read_on_while_they_take_a_call(browser):
         assert seen and not [text for text in seen if "Unknown caller" not in text or "this page isn't" in text]
 
 
+async def test_an_associate_who_opens_a_call_again_while_they_take_it_gets_the_whole_page(browser):
+    async with running() as center, someone(browser, KIM) as desk:
+        caller = await center.call()
+        await caller.send("person")
+        await desk.goto(f"{center.base}/desk")
+        await desk.locator(".ticket").click()
+        await expect(desk.locator("#caller")).to_contain_text("Unknown caller")
+        async with held(desk, "**/api/desk/tickets/*"):
+            async with held(desk, "**/api/desk/tickets/*/claim") as taken:
+                await desk.get_by_role("button", name="Take this call").click()
+                await taken.wait()
+                await desk.locator(".ticket").click()
+            await expect(desk.locator("#caller")).to_contain_text("Unknown caller")
+            await expect(desk.get_by_role("button", name="Finish")).to_be_visible()
+        await expect(desk.get_by_role("button", name="Finish")).to_be_visible()
+        await say(desk, "Hi, I'm Kim.")
+        await caller.until("caption", speaker="associate", text="Hi, I'm Kim.")
+
+
 async def test_a_message_right_after_a_reconnect_waits_until_somebody_can_read_it(browser, monkeypatch):
     async with running() as center, someone(browser, KIM) as desk:
         caller, look_up, back = await center.call(), center.engine.handoffs.get, threading.Event()

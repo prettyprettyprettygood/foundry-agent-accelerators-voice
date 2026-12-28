@@ -81,7 +81,8 @@ def test_a_longer_word_is_another_word():
     "Bye.", "Thank you, bye bye.", "No, that's all. Thanks. Bye.", "Okay, thanks.", "Okay.", "No, thank you.",
     "You too!", "That was it, thanks.", "I\u2019m good, thanks.", "Great, thanks for all your help. Have a nice day!",
     "Cheers, mate.", "Nope, that's everything I needed.", "Perfect, much appreciated.", "All sorted, ta.",
-    "Alright, take care now.",
+    "Alright, take care now.", "Hey, thanks!", "Very well.", "Okay then.", "Bye now.", "Mm-hmm, thanks.", "So long!",
+    "Oh, thank you so much.", "Well, thanks. Bye!", "Sure.", "Thank you very much, sir.",
 ])
 def test_only_a_goodbye(said):
     assert says_goodbye(said)
@@ -91,6 +92,9 @@ def test_only_a_goodbye(said):
     "", "Yes.", "No.", "Hello?", "Hold on.", "That's it?", "Bye, but my battery is smoking.", "Thanks for nothing.",
     "Thanks, can you also check my order", "That's all wrong.", "No, that's not all.", "Sorry, what did you say?",
     "Okay, get me a person.", "You're not very helpful.", "Good, and the other one?", "Adi\u00f3s.", "482915",
+    # they've only just begun
+    "Oh, and\u2026", "Okay, and\u2026", "Thanks, that's\u2026", "Okay, um\u2026", "Great, thanks for\u2026",
+    "Well\u2026", "Thanks. Oh!", "Bye. Hey!", "Oh no.", "No, no, no!", "Oh, really.", "Uh, yeah.",
 ])
 def test_somebody_has_to_react_to_this(said):
     assert not says_goodbye(said)

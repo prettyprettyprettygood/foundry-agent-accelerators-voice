@@ -476,7 +476,8 @@ back. [`line.js`](../src/api/static/line.js) does that for our page, and yours c
 1. From the beginning of the call, keep the JSON messages that you send, except `played`. Count the messages that you
    get, sound included, but without `alive` and `back`.
 2. After a break, open a WebSocket to `/ws/call/again`. Your first message is `again`, with the `id` and the `key` of
-   the call and your count as `got`. Send nothing else yet, and no sound either.
+   the call and your count as `got`. Send nothing else yet, and no sound either. If the message takes longer than five
+   seconds to arrive, the API closes the connection with the code 4000. Then open another.
 3. The API answers with `back`. Its `got` is how many of your messages it has: send all that came after those, and your
    last `played`. Its `count` is your count from now on. It's higher than yours if an associate said something while you
    were gone, because the API doesn't repeat what people say.

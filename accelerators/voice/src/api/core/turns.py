@@ -71,6 +71,11 @@ class Floor:
                 or self._clock() < self._hold_until)
 
     @property
+    def waiting(self) -> bool:
+        """There's something that the assistant hasn't read yet."""
+        return bool(self._unseen)
+
+    @property
     def problem(self) -> str | None:
         """Why the caller can't go on with this assistant."""
         now = self._clock()
@@ -88,7 +93,7 @@ class Floor:
         if self.responding or self.caller_talking or self._using_tools:
             return False
         if self._due is not None and now >= self._due:
-            self._came_to_nothing()
+            self.came_to_nothing()
         if not (self._unseen or self._again or self._halfway) or self._asking or now < self._hold_until or self.problem:
             return False
         if self._halfway:
@@ -97,7 +102,7 @@ class Floor:
         self._due = min(self._due or math.inf, now + NO_REPLY)
         return True
 
-    def _came_to_nothing(self) -> None:
+    def came_to_nothing(self) -> None:
         self._missed += 1
         self.missed += 1
         self._again, self._asking, self._due = True, False, None
@@ -146,13 +151,13 @@ class Floor:
         self._something, self._due, self._hold_until = True, None, 0.0
 
     def response_ended(self, status: str = "completed", asks: bool = False) -> None:
-        """An answer without words is right after a noise. After a question it isn't, and we only ask with one. An
-        incomplete one was stopped, so the caller got half a sentence at best. `asks`: it asked them something."""
+        """An answer without words is right after a noise, and wrong when we had asked for it. An incomplete one was
+        stopped, so the caller got half a sentence at best. `asks`: it asked them something."""
         self.responding = False
         if self._due is not None:  # a tool has finished meanwhile, and the answer to that begins now
             self._due = max(self._due, self._clock() + NO_REPLY)
         if status in ("failed", "incomplete") or status == "completed" and self._ours and not self._something:
-            self._came_to_nothing()
+            self.came_to_nothing()
             self._hold(RETRY)
         elif status != "cancelled":
             self._missed = 0

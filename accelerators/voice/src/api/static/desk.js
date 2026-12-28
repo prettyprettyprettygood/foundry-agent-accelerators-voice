@@ -100,7 +100,7 @@ async function take(ticket) {
     throw error;
   }
   if (sound) join(ticket, sound);
-  if (selected !== id) return choose(id);
+  if (selected !== id || !brief) return choose(id);
   update({ ...brief, ticket: await newestBrief(claimed) });  // so that they can read on until the rest is there
   briefSoon(0);
 }

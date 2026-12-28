@@ -56,6 +56,8 @@ class Switchboard:
                 call = self.calls.get(call_id)
                 if call and await call.again(line, key, got):
                     return
+            case None:  # this connection doesn't work either, but their call is still there
+                return line.hang_up(CONNECT_AGAIN)
         line.send("ended", text=LOST, call_back=False)
 
     def live(self) -> list[dict[str, Any]]:

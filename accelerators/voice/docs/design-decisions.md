@@ -79,8 +79,10 @@ that today.
 
 In web calls, the API hangs up two seconds after the caller has answered the assistant's goodbye, and the model doesn't
 get to say anything to that. It hung up by itself in only about half of our test calls. In the others, it said goodbye
-again, talked about hanging up, or asked for an associate, and some callers who were done got one. If the caller goes on
-within the two seconds, the assistant answers as usual.
+again, talked about hanging up, or asked for an associate, and some callers who were done got one.
+
+Everything else keeps the call open: a word that isn't part of a goodbye, a typed line, the code, or the button for a
+person. The same goes for "Sure, thanks" when the assistant has just asked whether they want an associate.
 
 On the phone, the API doesn't take part in the conversation, so there it's the model that hangs up.
 

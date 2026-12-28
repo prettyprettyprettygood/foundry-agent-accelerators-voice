@@ -1,6 +1,7 @@
 """The assistant proposes, the API decides, and every change happens exactly once."""
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
 import pytest
 from conftest import KIM
@@ -287,6 +288,14 @@ def test_of_two_requests_at_once_the_second_waits_for_the_answer_to_the_first(ma
     assert set(caller.doc["proposals"]) == {"P1", "P2"}, "nobody was asked anything twice"
 
 
+def test_two_wishes_for_the_same_thing_are_still_two(make_center):
+    caller = make_center("it-service-desk").verified_call("FB-48125", "628493")
+    first, second = (caller.tool("propose_action", action="request_software", record_id="LT-7043",
+                                 details={"software": software}) for software in ("diagram editor", "screen recorder"))
+    assert (second["code"], second["say"]) == ("one_at_a_time", first["read_back"])
+    assert caller.agrees_to(first)["status"] == "done"
+
+
 @pytest.mark.parametrize("known", [True, False])
 def test_a_yes_stays_good_while_the_assistant_already_asks_for_the_next_thing(make_center, known):
     """It can report the yes and propose the next change at the same moment, and even before we know their words."""
@@ -315,6 +324,21 @@ def test_any_other_answer_makes_room_for_the_next_request(make_center, answer):
         caller.mumbles()
     assert dispute(caller)["status"] == "needs_confirmation"
     assert caller.proposal("P1")["status"] == "superseded"
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("instead", ["cancel_order", "change_address"])
+def test_a_caller_can_correct_themselves_before_they_hear_the_question(center, instead, known):
+    """The assistant already asks for the first thing while they go on: "Send it to my office. No wait, to my cabin"."""
+    caller = center.verified_call("AW-31556", "615839")
+    words = caller.witness.caller_starts()
+    propose = partial(caller.tool, "propose_action", record_id="48377")
+    assert propose(action="change_address", details={"saved_address": "work"})["status"] == "needs_confirmation"
+    caller.witness.caller_stops(words)
+    if known:
+        caller.witness.settle(words, "No wait.")
+    second = propose(action=instead, details={"saved_address": "cabin"} if instead == "change_address" else {})
+    assert (second["status"], caller.proposal("P1")["status"]) == ("needs_confirmation", "superseded")
 
 
 def test_on_the_phone_a_request_waits_as_long_as_it_takes_to_say_the_first(make_center):

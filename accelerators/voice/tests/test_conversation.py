@@ -304,6 +304,25 @@ async def test_a_no_that_was_said_out_loud_is_a_no():
         assert (answer.verdict, answer.caller_said) == ("no", "No, leave it as it is.")
 
 
+@pytest.mark.parametrize("goes_on,unknown,known", [(False, None, None), (True, "unclear", "not_read")])
+async def test_words_that_led_to_a_question_are_no_answer_to_it(goes_on, unknown, known):
+    """Only when they went on after it: "Send it to my office. No, wait". What they said is often known much later."""
+    async with stage() as on:
+        await on.does("input_audio_buffer.speech_started", item_id="c1")
+        on.time.now += 1
+        if goes_on:
+            on.witness.ask("P1", QUESTION)
+            assert on.witness.so_far("P1") is None
+            on.time.now += 1
+        await on.does("input_audio_buffer.speech_stopped", item_id="c1")
+        on.time.now += 0.1
+        on.witness.ask("P1", QUESTION)
+        assert on.witness.so_far("P1") == unknown
+        on.time.now += 1
+        await on.does("conversation.item.input_audio_transcription.completed", item_id="c1", transcript="No, wait.")
+        assert on.witness.so_far("P1") == known
+
+
 async def test_what_nobody_could_make_out_may_have_been_a_no():
     for sound, verdict in ((" ", "yes"), (None, "unclear")):  # a cough, or words that the service couldn't transcribe
         async with stage() as on:
@@ -657,6 +676,77 @@ async def test_only_the_words_of_the_caller_stop_the_assistant_from_hanging_up(q
         assert not on.running.done()
 
 
+@pytest.mark.parametrize(("asks", "time_to_think"), [("Would you like me to get an associate?", True),
+                                                     ("One moment.", False)])
+async def test_yes_to_the_offer_of_a_person_is_not_a_goodbye(quick, asks, time_to_think):
+    """After the goodbye we ask the model if they really want one, so it may ask them. We hung up on their yes."""
+    async with stage() as on:
+        await wraps_up(on)
+        await on.hears("c1", "Could somebody look into that?")
+        on.conversation.wrapped_up(asked_back=True)
+        await on.speaks("r2", "a2", asks, seconds=2)
+        await on.passes(2.5)
+        assert on.conversation.finished != time_to_think
+        await on.hears("c2", "Sure, thank you.")
+        await on.speaks("r3", "a3", "I'm getting an associate for you now.", seconds=1)
+        await on.passes(3)
+        assert not on.running.done() and not on.told("response.cancel")
+
+
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.parametrize("what", ["types", "presses"])
+async def test_what_a_caller_does_while_the_assistant_wraps_up_keeps_the_line_open(quick, what, before):
+    async with stage() as on:
+        await on.does("response.created", response={"id": "r1"})
+        await on.does("response.mcp_call.in_progress", item_id="t1")
+        if not before:
+            on.conversation.wrapped_up()
+        if what == "types":
+            on.conversation.read("Wait, where is my order?")
+        else:
+            on.conversation.note("keypad", {"status": "verified"})
+        if before:
+            on.conversation.wrapped_up()
+        await on.does("response.mcp_call.completed", item_id="t1")
+        await on.does("response.done", response={"id": "r1", "status": "completed"})
+        await on.speaks("r2", "a2", "Thanks for calling. Goodbye.", seconds=1)
+        await on.passes(2)
+        assert not on.conversation.finished
+        await on.hears("c1", "Okay, thanks.")
+        await on.passes(3)
+        assert not on.running.done()
+
+
+async def test_a_note_about_the_call_itself_does_not_keep_the_line_open(quick):
+    async with stage() as on:
+        await wraps_up(on)
+        await on.hears("c1", "Thanks, bye!")
+        on.conversation.note("call", {"status": "ok", "next": "Use this call_ref with every tool."})
+        await on.passes(3)
+        await asyncio.wait_for(on.running, 5)
+
+
+async def test_a_thank_you_does_not_take_back_what_they_asked_before(quick):
+    async with stage() as on:
+        await on.speaks("r1", "a1", "Thanks for calling. Goodbye.", seconds=1)
+        await on.passes(10)
+        await on.hears("c1", "Wait, how much is express delivery?")
+        await on.passes(0.5)
+        await on.hears("c2", "Thanks.")
+        await goodbye(on, "r2")
+        on.conversation.stay_on()
+        await on.passes(0.3)
+        words = on.told("conversation.item.create")[-1]["item"]
+        assert (words["role"], words["content"][0]["text"]) == ("user", "Wait, how much is express delivery?")
+        await on.does("session.end_conversation.cancelled")
+        await on.speaks("r3", "a3", "Express delivery is $15.", seconds=1)
+        await on.passes(2)
+        await on.hears("c3", "Thanks.")
+        await goodbye(on, "r4")
+        on.conversation.stay_on()
+        assert on.conversation.said_goodbye  # they had their answer, so this time it's right
+
+
 ANSWER = {"id": "r1", "output": []}
 RATE_LIMIT = {"type": "error", "error": {"code": "rate_limit_exceeded", "message": "Try again in 20 seconds."}}
 
@@ -717,6 +807,47 @@ async def test_an_empty_answer_has_only_failed_if_nothing_follows(quick, then, f
             await on.does("response.done", response={"id": "r2", "status": "completed"})
         await on.passes(3)
         assert on.metrics.failed_answers == failed and len(on.told("response.create")) == 1 + failed
+
+
+@pytest.mark.parametrize(("said", "asked"), [(None, 1), ("I'll take the late fee off. Should I go ahead?", 0)])
+async def test_a_caller_who_got_no_words_at_all_is_answered_after_all(quick, said, asked):
+    """The service answers speech by itself. If it stops without a word, it may be right, but not when they wait."""
+    async with stage() as on:
+        await on.hears("c1", "Waive the fee, and dispute the charge.")
+        if said:
+            await on.speaks("r1", "a1", said, seconds=1)
+        await on.does("response.created", response={"id": "r2"})
+        await on.does("response.done", response={"id": "r2", "status": "completed"})
+        await on.passes(1.5)
+        assert not on.told("response.create")
+        await on.passes(2.5)
+        assert len(on.told("response.create")) == on.metrics.failed_answers == asked
+
+
+async def test_an_assistant_without_words_goes_to_a_person_after_the_second_try(quick):
+    async with stage() as on:
+        on.agent.when_asked = [{"type": "response.created", "response": ANSWER},
+                               {"type": "response.done", "response": {**ANSWER, "status": "completed"}}]
+        await on.hears("c1", None)
+        await on.does("response.created", response={"id": "r0"})
+        await on.does("response.done", response={"id": "r0", "status": "completed"})
+        with pytest.raises(LinkError, match="twice in a row"):
+            await on.passes(6)
+            await asyncio.wait_for(on.running, 5)
+
+
+async def test_words_that_come_after_their_answer_do_not_need_another(quick):
+    """The transcript once took three seconds."""
+    async with stage() as on:
+        await on.does("input_audio_buffer.speech_started", item_id="c1")
+        await on.passes(1)
+        await on.does("input_audio_buffer.speech_stopped", item_id="c1")
+        await on.passes(0.5)
+        await on.speaks("r1", "a1", "It arrives on Friday.", seconds=1)
+        await on.does("conversation.item.input_audio_transcription.completed", item_id="c1",
+                      transcript="Where is my order?")
+        await on.passes(6)
+        assert not on.told("response.create")
 
 
 FILTERED = {"status": "incomplete", "status_details": {"type": "incomplete", "reason": "content_filter"}}
