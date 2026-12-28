@@ -28,19 +28,34 @@ export async function api(method, path, body) {
 }
 
 const LATE = 96 * 1024;  // two seconds of audio still waiting to be sent: after that, new audio is dropped
+const SILENT = 8000;     // ms without a message. The call center sends one every three seconds, so the connection is dead
+const HUNG_UP = 1000, DEAD = 4001, BROKEN = 1006;
 
-/** Opens a socket. JSON messages go to `on[type]`, audio to `on.audio`, and `on.closed(code)` is called once at the end. */
+/** Opens a socket. JSON messages go to `on[type]`, audio to `on.audio`, and `on.closed(code)` is called once at the end.
+ * Before each of them, `on.any(type)` is told what came. */
 export function connect(path, on) {
   const url = new URL(`/ws${path}`, location.href);
   url.protocol = url.protocol.replace("http", "ws");
   const socket = new WebSocket(url);
+  let heard = Date.now();
+  const closed = (code) => {
+    clearInterval(watch);
+    socket.onopen = socket.onclose = socket.onmessage = null;
+    on.closed?.(code);
+  };
+  const watch = setInterval(() => {  // a browser can take minutes to notice that a connection is dead
+    if (Date.now() - heard < SILENT) return;
+    socket.close(DEAD);
+    closed(BROKEN);
+  }, 1000);
   socket.binaryType = "arraybuffer";
   socket.onopen = () => on.opened?.();
-  socket.onclose = ({ code }) => on.closed?.(code);
+  socket.onclose = ({ code }) => closed(code);
   socket.onmessage = ({ data }) => {
-    if (typeof data !== "string") return on.audio?.(data);
-    const { type, ...message } = JSON.parse(data);
-    on[type]?.(message);
+    heard = Date.now();
+    const { type, ...message } = typeof data === "string" ? JSON.parse(data) : { type: "audio" };
+    on.any?.(type);
+    on[type]?.(type === "audio" ? data : message);
   };
   const ready = () => socket.readyState === WebSocket.OPEN;
   return {
@@ -51,6 +66,6 @@ export function connect(path, on) {
     },
     audio: (pcm) => ready() && socket.bufferedAmount < LATE && socket.send(pcm),
     ready,
-    close: () => socket.close(),
+    close: () => socket.close(HUNG_UP),
   };
 }

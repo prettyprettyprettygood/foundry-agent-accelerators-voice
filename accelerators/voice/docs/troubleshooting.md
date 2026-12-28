@@ -62,7 +62,8 @@ center that worked before.
 | It reads the same sentence out again | The API didn't take the yes. It came before the end, there was something else in it, something else was said in between, or the assistant hadn't read the sentence word for word. **Behind the call** says which. It's only there in demo mode; otherwise a supervisor selects the call and finds the reason under **What happened**. | Listen to the end, or press the button, which always works. If it happens often, the workbook counts [how often and why](operations.md#the-assistant-reads-the-same-thing-out-again). |
 | "All our lines are busy right now." | Someone has two calls open already, `MAX_LIVE_CALLS` is reached, or there were 60 new calls in a minute | Close other tabs with a call. For more calls, see [capacity](operations.md#capacity). |
 | Every call goes straight to an associate | **Ava answers calls** is turned off, or the assistant can't be reached | Look at **Controls** on the supervisor page. If it's on, [find out why the assistant is lost](operations.md#callers-lose-the-assistant). |
-| The call ends by itself | Nobody said anything for a minute, or the API was restarted | The page says which. |
+| "The connection was lost. We're trying to get you back." | The caller's network is gone for a moment, for example between Wi-Fi and mobile data | Wait. The call goes on once the page has connected again. |
+| The call ends by itself | Nobody said anything for a minute, the caller's connection was gone for 30 seconds, or the API was restarted | The page says which. |
 
 ## At the desk
 

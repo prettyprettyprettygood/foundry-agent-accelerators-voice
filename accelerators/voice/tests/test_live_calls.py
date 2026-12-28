@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from copy import copy
 from functools import partial
 
 import aiohttp
@@ -563,7 +564,7 @@ async def test_an_associate_who_comes_while_we_give_up_keeps_the_caller(monkeypa
 
 async def test_only_an_open_desk_counts_as_someone_who_can_answer():
     async with running() as center:
-        overview = await center.http.ws_connect(f"{center.base}/ws/desk?at_desk=false", headers=center.headers(SAM))
+        overview = await center.opened("desk?at_desk=false", center.headers(SAM))
         await overview.send_json({"type": "leave"})
         desks = [await center.desk(KIM), await center.desk(KIM), await center.desk(LEE)]
         await eventually(lambda: len(+center.center.board.associates) == 2)
@@ -885,3 +886,177 @@ async def test_a_page_that_floods_us_is_disconnected():
             except aiohttp.ClientConnectionResetError:
                 break
         assert await caller.closed() == 1008
+
+
+# ---- a caller's connection that breaks -------------------------------------------------------------------------------
+
+LOST_YOU = "Sorry, I lost you for a moment."
+
+
+async def on_a_call(center) -> tuple:
+    """A caller's page, and the call as the server has it."""
+    page = await center.call()
+    call = center.center.board.calls[(await page.until("call"))["id"]]
+    await page.hears()
+    return page, call
+
+
+async def cut_off(center, call) -> None:
+    center.cut("/ws/call")
+    await eventually(lambda: call.away)
+
+
+async def answered(call, times: int) -> None:
+    """The call has the answer, whether or not the page has got it."""
+    lines = call.captions._lines
+    await eventually(lambda: call.metrics.turns == times and "30 days" in [*lines.values()][-1]["text"])
+
+
+def said(page) -> list[str]:
+    return [m["text"] for m in page.seen if m["type"] == "caption" and m["speaker"] == "assistant" and m["final"]]
+
+
+@pytest.mark.parametrize("noticed", [True, False])
+async def test_a_caller_whose_connection_breaks_comes_back_to_the_same_call(noticed):
+    """The old connection can look fine from our side for a while. Either way, they get what they missed, once."""
+    async with running() as center:
+        page, call = await on_a_call(center)
+        old = page.connection
+        for times in (1, 2):
+            await page.send("text", text="What's your return policy?")
+            await answered(call, times)
+            if noticed:
+                await cut_off(center, call)
+            assert (await center.again(page))["got"] == times
+            assert "30 days" in await page.hears()
+        if not noticed:
+            assert await type(page)(old).closed() == CONNECT_AGAIN
+        assert "30 days" in await page.says("What's your return policy?")
+        assert ["30 days" in text for text in said(page)] == [False, True, True, True], "the greeting, then each answer"
+        assert (await audit(center, call.id)).count("reconnected") == 2
+
+
+async def test_an_associate_knows_when_the_caller_is_away_and_what_they_type_waits_for_them():
+    async with running() as center:
+        (page, call), desk = await on_a_call(center), await center.desk(KIM)
+        await page.send("person")
+        await page.until("status", stage="waiting")
+        await desk.send("join", ticket=(await claimed(center))["id"])
+        assert (await desk.until("joined"))["away"] is False
+        await page.until("status", on_the_line=True)
+        for line in ("Hi, this is Kim.", "Take your time."):
+            await desk.connection.send_bytes(SILENCE)
+            await page.audio()
+            await cut_off(center, call)
+            await desk.until("caller_away", call_id=call.id, away=True)
+            await desk.connection.send_bytes(SILENCE)  # nobody hears that, now or later
+            await desk.send("text", text=line)
+            await desk.until("caption", text=line)
+            another = await center.desk(KIM)
+            await another.send("join", ticket=call.ticket)
+            assert (await another.until("joined"))["away"] is True
+            samples, desk = page.samples, another
+            await center.again(page)
+            await page.until("caption", speaker="associate", text=line)
+            await desk.until("caller_away", away=False)
+            assert page.samples == samples
+
+
+@pytest.mark.parametrize("changes", [
+    {"key": "guessed"}, {"key": "schl\u00fcssel"}, {"key": None}, {"id": "260101-NOBODY"}, {"type": "hang_up"}, None])
+async def test_nobody_else_gets_into_a_call(monkeypatch, changes):
+    monkeypatch.setattr(switchboard, "WHO", 0.2)
+    async with running() as center:
+        page, call = await on_a_call(center)
+        stranger = copy(page)
+        if changes:
+            answer = await center.again(stranger, **changes)
+        else:  # they don't say what they want
+            stranger.connection = await center.opened("call/again", center.headers(None))
+            answer = await stranger.connection.receive_json()
+        assert answer == {"type": "ended", "text": switchboard.LOST, "call_back": False}
+        assert await stranger.closed() == 1000
+        assert "30 days" in await page.says("What's your return policy?")
+        assert "reconnected" not in await audit(center, call.id)
+
+
+@pytest.mark.parametrize(("missed", "answer"), [(1, "back"), (2, "ended"), (-1, "ended")])
+async def test_a_caller_who_missed_too_much_does_not_get_half_a_call(monkeypatch, missed, answer):
+    monkeypatch.setattr("core.line.KEEP", 1)
+    async with running() as center:
+        page, call = await on_a_call(center)
+        assert (await center.again(page, got=call._line._sent - missed))["type"] == answer
+        if answer == "ended":
+            await eventually(lambda: center.engine.calls.get(call.id)["status"] == "ended")
+            assert await ended_because(center, call.id) == "connection lost"
+
+
+async def test_a_caller_who_does_not_come_back_has_hung_up():
+    async with running(patience=Patience(away=0.3)) as center:
+        page, call = await on_a_call(center)
+        await cut_off(center, call)
+        await eventually(lambda: center.engine.calls.get(call.id)["status"] == "ended")
+        assert await ended_because(center, call.id) == "connection lost"
+        assert (await center.again(page))["text"] == switchboard.LOST
+
+
+@pytest.mark.parametrize("code", [1000, 1001])
+async def test_a_caller_who_closes_the_page_is_not_waited_for(code):
+    async with running() as center:
+        page, call = await on_a_call(center)
+        await page.connection.close(code=code)
+        await eventually(lambda: center.engine.calls.get(call.id)["status"] == "ended", seconds=2)
+        assert await ended_because(center, call.id) == "caller hung up"
+
+
+async def test_a_quiet_line_still_shows_that_it_works(monkeypatch):
+    monkeypatch.setattr("core.line.ALIVE", 0.1)
+    async with running() as center:
+        page, call = await on_a_call(center)
+        for _ in range(3):
+            await page.until("alive")
+        await cut_off(center, call)
+        assert (await center.again(page))["type"] == "back", "and those don't count"
+
+
+@pytest.mark.parametrize(("what", "sorry"), [
+    ("they talked", True), ("they talked, and go on", False), ("it was only a blink", False), ("they type", False)])
+async def test_the_assistant_asks_again_for_what_a_caller_said_meanwhile(monkeypatch, what, sorry):
+    monkeypatch.setattr(relay, "A_WORD", 60 if what == "it was only a blink" else 0.1)
+    async with running(patience=Patience(hello=0.7)) as center:
+        page, call = await on_a_call(center)
+        await page.send("sound", on=what != "they type")
+        await page.connection.send_bytes(SILENCE)
+        await eventually(lambda: call._heard_at)
+        await cut_off(center, call)
+        await asyncio.sleep(0.2)
+        await center.again(page)
+        if sorry:
+            assert await page.hears() == LOST_YOU
+        else:
+            await asyncio.sleep(0.4)
+            if what == "they talked, and go on":
+                await page.says("What's your return policy?")
+            await asyncio.sleep(0.6)
+        await page.says("Thanks")
+        assert said(page).count(LOST_YOU) == int(sorry)
+
+
+async def test_nobody_is_hung_up_on_for_being_silent_while_they_are_away():
+    async with running(patience=Patience(quiet=0.4, keypad=0.4, hello=0.1)) as center:
+        page, call = await on_a_call(center)
+        still_there = await page.hears()
+        await cut_off(center, call)
+        await asyncio.sleep(1)
+        assert (await center.again(page))["type"] == "back"
+        assert await page.hears() == still_there, "they get as long as before to answer that"
+
+
+async def test_a_restart_ends_a_call_whose_caller_is_away():
+    async with running() as center:
+        _, call = await on_a_call(center)
+        await cut_off(center, call)
+        center.server.config.timeout_graceful_shutdown = 0.2
+        await center.stop()
+        await eventually(lambda: center.engine.calls.get(call.id)["status"] == "ended")
+        assert center.engine.calls.get(call.id)["ended_because"] == "service stopped"

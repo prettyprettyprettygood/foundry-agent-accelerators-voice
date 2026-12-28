@@ -250,6 +250,10 @@ from its own pages, which also may not be embedded elsewhere and only load their
 size, live connections in how many messages they may send, and an unexpected error gives the caller an ID instead of
 details.
 
+A caller's page that loses its connection can come back to its call. For that, it gets a random key when the call
+begins. The key is only in the memory of the page and of the API, in no address, log or record, and is worth nothing
+once the call is over.
+
 ## Data
 
 [Privacy](privacy.md) lists what is stored, where, for how long, and who can see it. The sample customers are made up.

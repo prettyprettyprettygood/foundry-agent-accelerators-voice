@@ -26,7 +26,7 @@ from core.decisions import HUMAN, Context, human
 from core.errors import Refusal
 from core.line import MAX_AUDIO, MESSAGES
 from core.records import Records, with_dates
-from core.relay import MAX_TYPED
+from core.relay import MAX_TYPED, Patience
 
 ADAPT = "adapt-to-your-scenario.md"
 
@@ -112,15 +112,17 @@ def test_the_messages_of_a_page_are_all_explained():
     page = section("customization.md", "Write your own page for callers")
     _, theirs, ours = page.split("\n| `type` |")
     source = {name: (ROOT / "src/api/core" / f"{name}.py").read_text(encoding="utf-8")
-              for name in ("relay", "conversation", "playback", "captions")}
-    understood = set(re.findall(r'case \{"type": "(\w+)"', source["relay"]))
-    sent = {kind for text in source.values() for kind in re.findall(r'(?:_line|reader)\.send\("(\w+)"', text)}
+              for name in ("relay", "conversation", "playback", "captions", "line")}
+    understood = set(re.findall(r'case \{"type": "(\w+)"', source["relay"])) | {"again"}  # that one opens a connection
+    sent = {kind for text in source.values()
+            for kind in re.findall(r'(?:(?:line|reader)\.send|_packed)\("(\w+)"', text)}
 
     def explained(table: str) -> set[str]:
         return {name for row in re.findall(r"^\| (`.+?`) \|", table, re.M) for name in re.findall(r"`(\w+)`", row)}
     assert explained(theirs) == understood and "played" in understood
-    assert explained(ours) == sent and "flush" in sent
-    for limit in (f"{MAX_AUDIO:,} bytes", f"{MAX_TYPED} characters", f"more than {MESSAGES} messages"):
+    assert explained(ours) == sent and {"flush", "alive", "back"} <= sent
+    for limit in (f"{MAX_AUDIO:,} bytes", f"{MAX_TYPED} characters", f"more than {MESSAGES} messages",
+                  f"waits {Patience.away:.0f} seconds"):
         assert limit in page
 
 

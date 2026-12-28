@@ -1,14 +1,16 @@
 /** The caller's page: start a call, talk or type, enter the code, agree to changes, and read what everyone says. */
 
-import { api, connect } from "./api.js";
+import { api } from "./api.js";
 import { microphoneButton, Sound } from "./audio.js";
 import { Captions, YOU } from "./captions.js";
 import { Keypad, question, receipt } from "./cards.js";
 import { $, attempt, button, clock, grouped, h, icon, pageLinks } from "./dom.js";
+import { CallersLine } from "./line.js";
 import { Orb } from "./orb.js";
 import { Reader } from "./reader.js";
 import { Steps } from "./steps.js";
 
+const UNNOTICED = 2000;  // ms: most breaks of the connection are over by then, so nobody needs to hear of them
 const page = $("main");
 const precise = matchMedia("(pointer: fine)");  // a mouse, so there's most likely a keyboard as well
 
@@ -18,7 +20,7 @@ let call = null;
 
 class Call {
   status = { stage: "connecting", associate: null, on_the_line: false, assistant: false };
-  sound = new Sound((pcm) => this.line?.audio(pcm), () => this.report(), (samples) => this.line?.send("played", { samples }));
+  sound = new Sound((pcm) => this.line.audio(pcm), () => this.report(), (samples) => this.line.send("played", { samples }));
   writing = false;    // the simulator is in the middle of a line
   shown = null;       // the assistant's last line that's complete
   working = false;    // an answer is on its way
@@ -27,8 +29,28 @@ class Call {
   requests = new Map();  // the status we last heard of
   receipts = new Map();
   question = null;
-  early = [];         // what the caller did before the line was open
   startedAt = Date.now();
+  line = new CallersLine({
+    audio: (pcm) => this.sound.play(pcm, this.status.stage === "associate"),
+    flush: () => this.hush(),
+    away: (away) => this.lost(away),
+    closed: async () => {
+      if (!this.line.call) await api("GET", "/config").catch(() => {});  // goes to the sign-in page if that's why
+      this.finish("The connection was lost.", true);
+    },
+    ended: ({ text, aloud }) => this.finish(text, aloud),
+    call: ({ started_at: started }) => { this.steps.started = started; },
+    status: (status) => this.change(status),
+    working: ({ on }) => { this.working = on; },
+    caption: (line) => this.caption(line),
+    notice: ({ text, aloud }) => {
+      this.pressed.clear();
+      this.note(text, aloud);
+    },
+    keypad: (keypad) => this.enter(keypad),
+    proposal: ({ proposal }) => this.decide(proposal),
+    behind: ({ event }) => this.explain(event),
+  });
 
   /** `aloud` is the simulator's voice, which is the browser's own. */
   constructor(aloud) {
@@ -50,33 +72,8 @@ class Call {
     this.keepAwake();
     if (talking) await opening;
     if (this.over) return;
-    let opened = false;
-    this.line = connect("/call", {
-      opened: () => {
-        opened = true;
-        this.report();
-        this.early.splice(0).forEach((message) => this.send(...message));
-      },
-      audio: (pcm) => this.sound.play(pcm, this.status.stage === "associate"),
-      flush: () => this.hush(),
-      closed: async () => {
-        if (!opened) await api("GET", "/config").catch(() => {});  // goes to the sign-in page if that's why
-        this.finish("The connection was lost.", true);
-      },
-      ended: ({ text, aloud }) => this.finish(text, aloud),
-      call: ({ started_at: started }) => { this.steps.started = started; },
-      status: (status) => this.change(status),
-      working: ({ on }) => { this.working = on; },
-      caption: (line) => this.caption(line),
-      notice: ({ text, aloud }) => {
-        this.pressed.clear();
-        if (aloud && this.read(text)) this.captions.insert(h("p", { class: "event" }, text));  // a screen reader needn't say it as well
-        else this.captions.note(text);
-      },
-      keypad: (keypad) => this.enter(keypad),
-      proposal: ({ proposal }) => this.decide(proposal),
-      behind: ({ event }) => this.explain(event),
-    });
+    this.line.open();
+    this.report();
   }
 
   /** Whether to play the assistant. Not to callers who type, as long as they don't turn on the microphone. */
@@ -87,7 +84,7 @@ class Call {
   /** The call center needs to know what works here, and so does the associate: nobody should talk to someone who can't hear them. */
   report() {
     this.captions.announce = !this.audible;
-    this.line?.send("sound", { on: this.audible, hears: this.sound.speaker !== null, talks: this.sound.microphone !== null });
+    if (this.line.began) this.line.send("sound", { on: this.audible, hears: this.sound.speaker !== null, talks: this.sound.microphone !== null });
   }
 
   /** The browser lets go of this whenever the page isn't visible. */
@@ -99,21 +96,18 @@ class Call {
   finish(text, aloud = false) {
     if (this.over) return;
     this.over = true;
+    clearTimeout(this.worry);
     this.hush();
     if (aloud) this.read(text);
     this.keypad.hide();  // with whatever was typed into it
     this.sound.close();
     this.awake?.release();
-    this.line?.close();
+    this.line.close();
     this.duration = (Date.now() - this.startedAt) / 1000;
     showEnd(text, [...this.receipts.values()]);
   }
 
   // ---- what the caller does --------------------------------------------------------------------------------------------
-
-  send(type, fields) {
-    if (!this.line?.send(type, fields)) this.early.push([type, fields]);
-  }
 
   /** For buttons. The same again within two seconds is a double click, unless a notice said meanwhile that it didn't work. */
   press(type, fields) {
@@ -121,12 +115,12 @@ class Call {
     if (this.pressed.has(what)) return;
     this.pressed.add(what);
     setTimeout(() => this.pressed.delete(what), 2000);
-    this.send(type, fields);
+    this.line.send(type, fields);
   }
 
   hangUp() {
-    this.send("hang_up");
-    setTimeout(() => this.finish("The call has ended."), this.line ? 2000 : 0);  // in case nobody answers
+    this.line.send("hang_up");
+    setTimeout(() => this.finish("The call has ended."), this.line.began ? 2000 : 0);  // in case nobody answers
   }
 
   async toggleMicrophone() {
@@ -154,12 +148,32 @@ class Call {
     this.reader?.follow(line);
   }
 
+  /** The connection broke, or it's back. */
+  lost(away) {
+    clearTimeout(this.worry);
+    if (away) this.worry = setTimeout(() => {
+      this.worried = true;
+      this.note("The connection was lost. We're trying to get you back.", true);
+    }, UNNOTICED);
+    else if (this.worried) {
+      this.worried = false;
+      Reader.stop();  // from here on, the assistant talks again
+      this.note("You're connected again.");
+    }
+  }
+
   hush() {
     this.sound.flush();
     Reader.stop();
   }
 
-  /** Says what nobody on the line can say, to callers who listen: they may not be looking. Returns whether it could. */
+  /** `aloud` is for what nobody on the line can say. */
+  note(text, aloud = false) {
+    if (aloud && this.read(text)) this.captions.insert(h("p", { class: "event" }, text));  // a screen reader needn't say it as well
+    else this.captions.note(text);
+  }
+
+  /** For callers who listen: they may not be looking. Returns whether it could. */
   read(text) {
     return (this.reader !== null || this.audible) && Reader.say(text);
   }
@@ -221,12 +235,13 @@ class Call {
   /** The orb's color, and the words under it. */
   floor() {
     const { stage, associate, on_the_line: here } = this.status;
+    if (this.line.away) return ["think", "Reconnecting"];
     if (stage === "associate") return here ? ["person", `You're talking with ${associate}`] : ["wait", `${associate} is joining the call`];
     if (this.speaking) return ["speak", `${setup.assistant} is speaking`];
     if (this.working) return ["think", "One moment"];
     if (this.keypad.open) return ["listen", "Enter your code"];
     if (stage === "waiting") return ["wait", "An associate is on the way"];
-    if (stage === "connecting") return ["think", this.line ? "Connecting" : "Allow the microphone to start"];
+    if (stage === "connecting") return ["think", this.line.began ? "Connecting" : "Allow the microphone to start"];
     if (!this.sound.microphone) return ["listen", "Your turn"];
     return ["listen", this.sound.muted ? "You're muted" : "Listening"];
   }
@@ -296,7 +311,7 @@ function showEnd(text, receipts) {
 
 /** `seen` is the last line that this can be an answer to. A yes doesn't count for anything that came later. */
 function say(text, seen) {
-  if (text.trim()) call.send("text", { text: text.trim(), seen });
+  if (text.trim()) call.line.send("text", { text: text.trim(), seen });
 }
 
 /** In demos, one click says something worth trying as this customer. */
@@ -416,5 +431,6 @@ document.addEventListener("click", (event) => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && call && !call.over) call.keepAwake();
 });
+addEventListener("pagehide", () => call?.finish("The call has ended."));  // or the call center would wait for this page to come back
 setInterval(refresh, 150);
 open();

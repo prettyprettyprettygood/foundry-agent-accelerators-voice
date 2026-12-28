@@ -20,7 +20,9 @@ log = logging.getLogger("voice.switchboard")
 
 CALLS_PER_CALLER = 2
 RENEW = 15 * 60  # seconds until a page for staff has to connect again
+WHO = 5          # seconds for a page to say which call it wants back
 BUSY = "All our lines are busy right now. Please try again in a minute."
+LOST = "Your connection was lost, and the call has ended."
 
 
 class Switchboard:
@@ -46,6 +48,15 @@ class Switchboard:
             self.calls.pop(call.id, None)
             self._callers[who] -= 1
             self._callers += Counter()  # drops the zeros
+
+    async def again(self, line: Line) -> None:
+        """A caller's page lost its connection and wants its call back. It doesn't count as a new call."""
+        match await line.first(WHO):
+            case {"type": "again", "id": str(call_id), "key": str(key), "got": int(got)}:
+                call = self.calls.get(call_id)
+                if call and await call.again(line, key, got):
+                    return
+        line.send("ended", text=LOST, call_back=False)
 
     def live(self) -> list[dict[str, Any]]:
         now = time.monotonic()
@@ -139,7 +150,7 @@ class Headset:
             return
         self._leave()
         self._call = call
-        self._line.send("joined", ticket=ticket_id, call_id=call.id, caller=call.caller_sound,
+        self._line.send("joined", ticket=ticket_id, call_id=call.id, caller=call.caller_sound, away=call.away,
                         captions=call.join(self._line, ticket_id, self._user.name))
 
     async def _watch(self, call_id: str) -> None:

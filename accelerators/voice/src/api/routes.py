@@ -166,6 +166,12 @@ async def call_socket(socket: WebSocket, here: Here, who: CallerId) -> None:
         await here.board.answer(line, who)
 
 
+@sockets.websocket("/call/again", dependencies=[Depends(_caller)])
+async def call_again_socket(socket: WebSocket, here: Here) -> None:
+    async with Line(socket).open() as line:
+        await here.board.again(line)
+
+
 # ---- the desk --------------------------------------------------------------------------------------------------------
 
 class Body(BaseModel):

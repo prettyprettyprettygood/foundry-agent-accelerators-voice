@@ -55,6 +55,12 @@ The page also gets the captions, the sentence that the caller has to agree to, a
 Akers joined the call". Callers can type instead of talking, at any point. The page then says which line was the last
 one on the screen when they began to type, so a typed "yes" can't count for a question that came after that.
 
+A phone that changes from Wi-Fi to mobile data loses its connection, but not the call. The page connects again, and each
+side sends what the other one hasn't got yet. So whatever the caller typed arrives once, and the agent's voice goes on
+where it stopped. If the caller may have said something that nobody heard, and is quiet now, the agent says "Sorry, I
+lost you for a moment." and asks its question again. The API waits 30 seconds for the page, and then the call is over.
+[What a page does to come back](customization.md#when-the-connection-breaks).
+
 ## A call on the phone
 
 Twilio or Teams Phone connects the caller to the voice agent, and the API isn't part of that connection. It hears about
@@ -178,7 +184,7 @@ kinds of events as Foundry and calls the same tools, so only the model and the s
 | The API, during an update | Web calls end. In a phone call, a tool can fail for a moment. | Calls are closed properly. Callers who were waiting for a person get a callback, if there's a number to call. |
 | The associate's page | "Kim Akers had to leave the call. Another associate will be with you soon." | After 15 seconds without the page, the call goes back to the queue. |
 | Nobody picks up for 10 minutes | Once a minute, that they should stay on the line. Then "Nobody is free right now. We'll call you back at the number on your account." Without a number, it ends with "Please try again later." | The request becomes a callback, or is closed if there's no number to call. If that happens to more than two callers in half an hour, there's an alert. |
-| The caller's connection | The call is over | Without a yes, nothing has changed. |
+| The caller's connection | "The connection was lost. We're trying to get you back." The page shows it after two seconds, and reads it out. | The page connects again and [the call goes on](#a-call-in-the-browser). After 30 seconds without the page, the call is over. Without a yes, nothing has changed. Callers who were waiting for a person get a callback, if there's a number to call. |
 
 [Operations](operations.md#alerts) says what to do about each alert.
 

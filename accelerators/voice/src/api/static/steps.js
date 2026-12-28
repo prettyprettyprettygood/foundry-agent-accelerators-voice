@@ -48,6 +48,7 @@ const EVENTS = {
   ticket_resolved: (d, names) => [`Finished: ${names.resolution(d.resolution)}`, d.note, "ok"],
   call_watched: () => ["Started reading along"],
   stray_call_closed: () => ["Closed a duplicate call record"],
+  reconnected: (d) => ["The caller's connection broke", `They were back ${d.seconds > 1 ? `after ${d.seconds} seconds` : "at once"}.`, "warn"],
   wrapped_up: (d, names) => [`${names.assistant} wrapped up`, words(d.outcome), "ai"],
   call_ended: (d) => ["Call ended", words(d.reason)],
   tool_refused: (d) => [`Refused ${d.tool}`, words(d.code), "warn"],

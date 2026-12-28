@@ -44,6 +44,7 @@ class Page:
         self.seen: list[dict[str, Any]] = []
         self.plays = True  # whatever arrives, at once
         self.samples = 0
+        self.got = self.sent = 0  # messages, which both sides compare when this page comes back to its call
 
     async def send(self, kind: str, **fields: Any) -> None:
         """Typed text comes with the last line it can answer, which here is the last one that arrived."""
@@ -52,24 +53,27 @@ class Page:
             shown = [message["id"] for message in self.seen if _matches(message, whole)]
             fields = {"seen": shown[-1] if shown else None, **fields}
         await self.connection.send_json({"type": kind, **fields})
+        self.sent += kind not in ("played", "again")
 
-    async def _play(self, pcm: bytes) -> bytes:
-        self.samples += len(pcm) // 2
-        if self.plays:
-            await self.send("played", samples=self.samples)
-        return pcm
+    async def _take(self, message: aiohttp.WSMessage) -> dict[str, Any] | bytes:
+        if message.type is aiohttp.WSMsgType.BINARY:
+            self.got += 1
+            self.samples += len(message.data) // 2
+            if self.plays:
+                await self.send("played", samples=self.samples)
+            return message.data
+        self.seen.append(json.loads(message.data))
+        self.got += self.seen[-1]["type"] not in ("alive", "back")
+        return self.seen[-1]
 
     async def until(self, kind: str, *, seconds: float = 5, **expected: Any) -> dict[str, Any]:
         """The next message of this kind with these fields. `proposal__status="executed"` looks one level down."""
         try:
             async with asyncio.timeout(seconds):
                 async for message in self.connection:
-                    if message.type is aiohttp.WSMsgType.BINARY:
-                        await self._play(message.data)
-                        continue
-                    self.seen.append(json.loads(message.data))
-                    if self.seen[-1]["type"] == kind and _matches(self.seen[-1], expected):
-                        return self.seen[-1]
+                    came = await self._take(message)
+                    if isinstance(came, dict) and came["type"] == kind and _matches(came, expected):
+                        return came
         except TimeoutError:
             pass
         raise AssertionError(f"no {kind} with {expected}. Received: {[m['type'] for m in self.seen]}")
@@ -77,8 +81,8 @@ class Page:
     async def audio(self, seconds: float = 5) -> bytes:
         async with asyncio.timeout(seconds):
             async for message in self.connection:
-                if message.type is aiohttp.WSMsgType.BINARY:
-                    return await self._play(message.data)
+                if isinstance(came := await self._take(message), bytes):
+                    return came
         raise AssertionError("the page closed without any audio")
 
     async def hears(self, **options: Any) -> str:
@@ -124,6 +128,7 @@ def _matches(message: dict[str, Any], expected: dict[str, Any]) -> bool:
 class Running:
     def __init__(self, app: Any, server: uvicorn.Server, http: aiohttp.ClientSession, base: str):
         self.app, self.server, self.http, self.base = app, server, http, base
+        self.pages: list[aiohttp.ClientWebSocketResponse] = []
         self.port = int(base.rsplit(":", 1)[1])
         self.center = app.state.center
         self.engine = self.center.engine
@@ -132,11 +137,36 @@ class Running:
         return {"origin": self.base, "x-voice-page": "1", **signed_in_as(user), **extra}
 
     async def call(self, *, user: User | None = None, address: str = "198.51.100.7") -> Page:
-        return Page(await self.http.ws_connect(
-            f"{self.base}/ws/call", headers=self.headers(user, **{"x-forwarded-for": address}), max_msg_size=0))
+        return Page(await self.opened("call", self.headers(user, **{"x-forwarded-for": address})))
+
+    async def again(self, page: Page, **changes: Any) -> dict[str, Any]:
+        """A caller's page connects once more and asks for its call, as the real one does when its connection breaks."""
+        call = next(message for message in page.seen if message["type"] == "call")
+        page.connection = await self.opened("call/again", self.headers(None))
+        await page.send("again", **{"id": call["id"], "key": call["key"], "got": page.got, **changes})
+        async with asyncio.timeout(5):
+            answer = await page.connection.receive_json()
+        if answer["type"] == "back":
+            assert answer["got"] == page.sent
+            page.got = answer["count"]
+        return answer
+
+    def cut(self, path: str = "/ws/") -> None:
+        """Every connection to this path breaks. Nobody gets to say goodbye."""
+        for connection in list(self.server.server_state.connections):
+            if (connection.scope or {}).get("path", "").startswith(path):
+                connection.transport.abort()
 
     async def desk(self, user: User) -> Page:
-        return Page(await self.http.ws_connect(f"{self.base}/ws/desk", headers=self.headers(user)))
+        return Page(await self.opened("desk", self.headers(user)))
+
+    async def opened(self, socket: str, headers: dict[str, str]) -> aiohttp.ClientWebSocketResponse:
+        self.pages.append(await self.http.ws_connect(f"{self.base}/ws/{socket}", headers=headers, max_msg_size=0))
+        return self.pages[-1]
+
+    async def leave(self) -> None:
+        """Everybody closes their pages. Browsers say so to the server, which doesn't wait for them any longer then."""
+        await asyncio.gather(*(page.close(code=1001) for page in self.pages))
 
     async def api(self, user: User | None, method: str, path: str, body: Any = None) -> tuple[int, Any]:
         data = {} if method == "GET" else {"json": {} if body is None else body}
@@ -177,7 +207,9 @@ async def running(*, backend: Any = None, patience: Patience | None = None, scen
         await asyncio.sleep(0.01)
     try:
         async with aiohttp.ClientSession() as http:
-            yield Running(app, server, http, f"http://127.0.0.1:{listener.getsockname()[1]}")
+            center = Running(app, server, http, f"http://127.0.0.1:{listener.getsockname()[1]}")
+            yield center
+            await center.leave()
     finally:
         server.should_exit = True
         await task

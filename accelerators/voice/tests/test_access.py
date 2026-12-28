@@ -66,10 +66,11 @@ FOR_STAFF = ("/api/desk", "/ws/desk", *FOR_SUPERVISORS)
 STAFF = [(method, path) for method, path in _endpoints() if path.startswith(FOR_STAFF)]
 OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/healthz", "/readyz",
                                         "/api/config")}
+CALLS = ("/ws/call", "/ws/call/again")
 
 
 def test_every_route_is_either_known_to_be_open_or_checked_below():
-    assert set(_endpoints()) - set(STAFF) == OPEN | {("WEBSOCKET", "/ws/call")}
+    assert set(_endpoints()) - set(STAFF) == OPEN | {("WEBSOCKET", path) for path in CALLS}
 
 
 @pytest.mark.parametrize(("method", "path"), STAFF)
@@ -117,6 +118,10 @@ def test_pages_send_people_to_sign_in_or_tell_them_they_lack_a_role(site):
 def test_who_may_call_from_the_browser(site, access, signed_in_user, status):
     with site(caller_access=access) as client:
         assert client.get("/api/config", headers=signed_in_as(signed_in_user)).status_code == status
+        for path in CALLS:
+            with (nullcontext() if status == 200 else pytest.raises(WebSocketDisconnect),
+                  client.websocket_connect(path, headers={**OURS, **signed_in_as(signed_in_user)})):
+                pass
 
 
 def test_sample_data_and_codes_are_only_there_in_demo_mode(site):

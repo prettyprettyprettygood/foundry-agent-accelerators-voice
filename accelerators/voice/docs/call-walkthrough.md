@@ -119,6 +119,7 @@ happened**:
 | The agent said something else before the yes | [`judge`](../src/api/core/consent.py) | Nothing changes, and the agent has to say the whole sentence again. Nobody can tell what the yes was about. |
 | The record changes before the yes | [`Actions.execute`](../src/api/core/actions.py) | The rules decide again, and the sentence is written again. If either comes out different, nothing changes. The agent explains why, or reads out the new sentence. |
 | The caller hangs up | [`Engine.end_call`](../src/api/core/engine.py) | Without a yes, nothing has changed. If they were waiting for a person, [`Handoffs.caller_left`](../src/api/core/handoff.py) turns the request into a callback, or closes it if there's no number to call. |
+| The caller's connection breaks | [`CallRelay.again`](../src/api/core/relay.py) | The call waits 30 seconds for the page to connect again, and then goes on where it was. |
 | The voice agent stops working | [`CallRelay`](../src/api/core/relay.py) | The caller stays on the line and goes to the queue. |
 | The call comes by phone | [`Engine.begin_call`](../src/api/core/engine.py) | The API can't hear the call, so it has to believe the agent about the yes. Changes that the scenario marks as risky wait for an associate. |
 

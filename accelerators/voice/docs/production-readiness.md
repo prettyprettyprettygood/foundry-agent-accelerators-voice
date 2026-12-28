@@ -50,7 +50,7 @@ Azure Front Door, or a proxy of your own, can keep out bots and limit requests. 
 | What | Why | What to do |
 |---|---|---|
 | The host name | The API accepts live calls and changes only from its own pages, so `Origin` and `Host` must be the same. With another name the page opens, but every call ends at once with "The connection was lost." | Give the container app the address that visitors see, as described above, and let the proxy pass on the original `Host`. |
-| Long connections | Calls, the desk and the supervisor page use WebSockets. [Front Door supports them](https://learn.microsoft.com/azure/frontdoor/standard-premium/websocket), but doesn't promise to keep one open. | Nothing, but know what happens: the pages for staff connect again by themselves, and a web call that loses its connection is over. If the caller was waiting for a person and there's a number to call, the request becomes a callback. |
+| Long connections | Calls, the desk and the supervisor page use WebSockets. [Front Door supports them](https://learn.microsoft.com/azure/frontdoor/standard-premium/websocket), but doesn't promise to keep one open. | Nothing. When a connection breaks, the page connects again by itself, and a call [goes on where it was](architecture.md#a-call-in-the-browser). |
 | The caller's address | Callers who don't sign in get two calls at a time for each address. Behind a proxy, all of them seem to come from the same one. | Change `_caller` in `src/api/routes.py` so that it reads the address from the proxy's header. Front Door sends it as [`X-Azure-SocketIP`](https://learn.microsoft.com/azure/frontdoor/front-door-http-headers-protocol). |
 | The way around it | The container app still answers on its own address. The voice agent needs that for its tools. | To send everybody else through Front Door, refuse requests in `src/api/guards.py` that don't have the [ID of your Front Door](https://learn.microsoft.com/azure/frontdoor/origin-security) in `X-Azure-FDID`. Leave out `/mcp`, which has its own check, and `/healthz` and `/readyz`. |
 
@@ -65,7 +65,7 @@ A second replica doesn't work without changes, because these live in the memory 
 
 | What | Where | With two replicas |
 |---|---|---|
-| The live web calls, with their audio and captions | `switchboard.py`, `relay.py` | An associate on the other replica can't join: the desk says that the caller has left |
+| The live web calls, with their audio and captions | `switchboard.py`, `relay.py` | An associate on the other replica can't join: the desk says that the caller has left. If a caller's connection breaks, the page may come back to the other replica, and then the call is over |
 | What was said, to check the caller's yes | `consent.py`, through `Calls.witness` | The assistant's tool calls can arrive at the other replica, which heard nothing and accepts no yes |
 | Events for the pages, such as "open the keypad" and "a new ticket" | `events.py` | Pages miss what happens on the other replica |
 | The limits on calls | `switchboard.py`, `calls.py` | Each replica counts for itself |

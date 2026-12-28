@@ -39,6 +39,11 @@ def loudest(pcm: bytes) -> int:
     return max(map(abs, array.array("h", pcm)), default=0)
 
 
+def microphone(service) -> list[bytes]:
+    """What the voice service has heard so far."""
+    return [base64.b64decode(e["audio"]) for e in service.received if e["type"] == "input_audio_buffer.append"]
+
+
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 async def test_a_caller_cancels_an_order(browser, scheme):
     async with running(sign_in="none") as center, someone(browser, color_scheme=scheme) as page:
@@ -89,13 +94,10 @@ async def test_sound_goes_both_ways_and_stops_when_the_caller_talks(browser, tmp
                 someone(browser, script=LISTEN) as page):
         service.tools_at = center.base
 
-        def microphone():
-            return [base64.b64decode(e["audio"]) for e in service.received if e["type"] == "input_audio_buffer.append"]
-
         await page.goto(center.base)
         await page.get_by_role("button", name="Start call").click()
         await until(page, "volume()", lambda level: level > 0.1)
-        await eventually(lambda: loudest(b"".join(microphone())) > 1000)
+        await eventually(lambda: loudest(b"".join(microphone(service))) > 1000)
 
         await service.emit("input_audio_buffer.speech_started", item_id="item_1", audio_start_ms=0)
         await until(page, "volume()", lambda level: level < 0.001, seconds=0.5)
@@ -104,9 +106,9 @@ async def test_sound_goes_both_ways_and_stops_when_the_caller_talks(browser, tmp
         await page.get_by_role("button", name="Mute").click()
         await expect(page.locator("#state")).to_have_text("You're muted")
         await asyncio.sleep(0.3)
-        heard = len(microphone())
-        await eventually(lambda: len(microphone()) > heard + 60)
-        assert loudest(b"".join(microphone()[heard:])) == 0, "the line stays open, but nobody hears anything"
+        heard = len(microphone(service))
+        await eventually(lambda: len(microphone(service)) > heard + 60)
+        assert loudest(b"".join(microphone(service)[heard:])) == 0, "the line stays open, but nobody hears anything"
 
 
 @pytest.mark.parametrize("begins_by_typing", [False, True])
@@ -471,3 +473,192 @@ async def test_nothing_is_cut_off_on_a_small_screen(browser, width, height):
         await page.get_by_role("button", name="Submit").click()
         await page.locator(".card.ask").wait_for()
         assert await out_of_reach() == []
+
+
+# ---- a connection that breaks ----------------------------------------------------------------------------------------
+
+BROKE = "The connection was lost. We're trying to get you back."
+
+
+class WayBack:
+    """What a page goes through to get back to its call. It can't connect before this is `open`. While it's `slow`, the
+    call center's answer is still on its way."""
+
+    def __init__(self):
+        self.open = self.slow = False
+        self.held, self.page = [], None
+
+    async def connect(self, socket) -> None:
+        if not self.open:
+            await socket.close(code=1011)
+            return
+
+        def answers(message) -> None:
+            if socket is self.page:
+                (self.held.append if self.slow else socket.send)(message)
+
+        self.page = socket
+        socket.connect_to_server().on_message(answers)
+
+    async def breaks(self) -> None:
+        """Only the page notices. A proxy in between can keep the other half open for a while."""
+        page, self.page = self.page, None
+        await page.close(code=1011)
+
+    async def is_answered(self) -> bool:
+        return bool(self.held)
+
+    def arrives(self) -> None:
+        self.slow = False
+        while self.held:
+            self.page.send(self.held.pop(0))
+
+
+async def way_back(page) -> WayBack:
+    way = WayBack()
+    await page.route_web_socket("**/ws/call/again", way.connect)
+    return way
+
+
+async def test_what_callers_type_is_answered_once_however_often_the_connection_breaks(browser):
+    """They type before the page has noticed, while it can't connect, and before the call center has answered it."""
+    async with running(sign_in="none") as center, someone(browser, expected="WebSocket connection") as page:
+        way, asked = await way_back(page), []
+        captions, state, steps = (page.locator(which) for which in (".captions", "#state", "#steps"))
+
+        async def ask() -> None:
+            asked.append(f"What's your return policy for {('boots', 'helmets', 'tents', 'skis')[len(asked) % 4]}?")
+            await say(page, asked[-1])
+
+        async def time_passes(until) -> None:
+            """In this window, time only goes on here, so a slow computer doesn't make a short break a long one."""
+            async with asyncio.timeout(10):
+                while not await until():
+                    await page.clock.run_for(25)
+                    await asyncio.sleep(0.025)  # the call center's clock goes on by itself
+
+        async def is_noticed() -> bool:
+            return await state.text_content() == "Reconnecting"
+
+        async def is_helped() -> bool:
+            return await steps.get_by_text("Looked up the policy").count() == len(asked) and not await is_noticed()
+
+        await page.clock.install()
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await expect(captions).to_contain_text("What can I do for you?")
+        await page.clock.pause_at(await page.evaluate("Date.now() / 1000 + 1"))
+        await ask()
+        await time_passes(is_helped)
+        [call] = center.center.board.calls.values()
+        for only_the_page_notices in (False, True, False):
+            way.open = False
+            if only_the_page_notices:
+                await way.breaks()
+                for _ in range(200):  # what an associate says now is lost, but the call center has counted it
+                    call._line.audio(b"\0\0", live=True)
+                    await asyncio.sleep(0.001)
+            else:
+                center.cut("/ws/call")
+            await ask()
+            await time_passes(is_noticed)
+            await ask()
+            way.open = way.slow = True
+            await time_passes(way.is_answered)
+            await ask()
+            way.arrives()
+            await time_passes(is_helped)
+        await page.clock.run_for(3000)
+        assert await captions.locator("[data-speaker=caller] p").all_inner_texts() == asked
+        await expect(steps.get_by_text("Looked up the policy")).to_have_count(len(asked))
+        await expect(steps.get_by_text("The caller's connection broke")).to_have_count(3)
+        await expect(captions).not_to_contain_text("onnect")
+
+
+async def test_a_caller_hears_of_a_longer_break_and_when_we_give_up(browser):
+    async with (running(sign_in="none") as center,
+                someone(browser, script=VOICE, expected="WebSocket connection") as page):
+        way, captions, state = await way_back(page), page.locator(".captions"), page.locator("#state")
+        await page.clock.install()
+        await page.goto(center.base)
+        await page.get_by_label("Read replies aloud").check()
+        await page.get_by_role("button", name="Start call").click()
+        await expect(captions).to_contain_text("What can I do for you?")
+
+        center.cut("/ws/call")
+        await expect(state).to_have_text("Reconnecting")
+        await accessible(page)
+        await page.clock.fast_forward(2000)
+        await expect(captions).to_contain_text(BROKE)
+        await until(page, "said.at(-1)", lambda sentence: sentence == BROKE)
+        way.open = True
+        await expect(captions).to_contain_text("You're connected again.")
+        await say(page, "What's your return policy?")
+        await expect(captions).to_contain_text("30 days")
+
+        way.open = False
+        center.cut("/ws/call")
+        await expect(state).to_have_text("Reconnecting")
+        await page.clock.fast_forward(31_000)
+        await expect(page.locator("#ended")).to_contain_text("The connection was lost.")
+        await until(page, "said.at(-1)", lambda sentence: sentence == "The connection was lost.")
+
+
+async def test_a_dead_connection_is_replaced_and_a_quiet_one_is_not(browser, monkeypatch):
+    monkeypatch.setattr("core.line.ALIVE", 0.1)
+    async with running(sign_in="none") as center, someone(browser) as page:
+        opened, frames = [], []
+        page.on("websocket", lambda s: (opened.append(s.url), s.on("framereceived", frames.append)))
+        await page.clock.install()
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await expect(page.locator(".captions")).to_contain_text("What can I do for you?")
+        for _ in range(5):  # the call center says every three seconds that it's still there
+            await page.clock.fast_forward(3500)
+            heard = len(frames)
+            await eventually(lambda heard=heard: len(frames) > heard)
+        assert len(opened) == 1
+
+        monkeypatch.setattr("core.line.ALIVE", 60)
+        await asyncio.sleep(0.2)
+        await page.clock.fast_forward(9000)
+        await eventually(lambda: len(opened) == 2)
+        await say(page, "What's your return policy?")
+        await expect(page.locator(".captions")).to_contain_text("30 days")
+
+
+async def test_a_conversation_goes_on_after_a_break(browser, tmp_path):
+    """The page has up to three seconds of the assistant's voice in hand, and plays them. The rest follows later."""
+    async with (voice_service(tmp_path, TONE) as (service, backend),
+                running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
+                someone(browser, script=LISTEN, expected="WebSocket connection") as page):
+        service.tools_at, way, got = center.base, await way_back(page), []
+        page.on("websocket", lambda socket: socket.on("framereceived", got.append))
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await until(page, "volume()", lambda level: level > 0.1)
+        [call] = center.center.board.calls.values()
+        voice = call._conversation._playback
+
+        await eventually(lambda: voice._played and
+                         sum(len(frame) for frame in got if isinstance(frame, bytes)) == 2 * voice._sent)
+        center.cut("/ws/call")
+        await until(page, "volume()", lambda level: level < 0.001)
+        assert voice.position < voice.given
+        heard, way.open = len(microphone(service)), True
+        await until(page, "volume()", lambda level: level > 0.1)
+        await eventually(lambda: voice.position == voice.given)
+        await eventually(lambda: loudest(b"".join(microphone(service)[heard:])) > 1000)
+
+
+@pytest.mark.parametrize("leave", ["reload", "close"])
+async def test_nobody_waits_for_a_caller_who_leaves_the_page(browser, leave):
+    async with running(sign_in="none") as center, someone(browser) as page:
+        await page.goto(center.base)
+        await page.get_by_role("button", name="Start call").click()
+        await expect(page.locator(".captions")).to_contain_text("What can I do for you?")
+        [call] = center.center.board.calls.values()
+        await getattr(page, leave)()
+        ended = await eventually(lambda: center.engine.calls.get(call.id).get("ended_because"), seconds=2)
+        assert ended == "caller hung up"
+        assert call._line.current.closed_with == 1000, "the page says goodbye itself, because not every browser does"

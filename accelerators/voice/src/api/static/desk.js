@@ -160,6 +160,11 @@ function aboutCaller({ hears, talks }) {
         : "The caller has no sound and no microphone, so write to each other.");
 }
 
+function aboutLine(away) {
+  captions.note(away ? "The caller's connection broke. If they don't come back soon, the call ends."
+    : "The caller is connected again. They may have missed what you said in between.");
+}
+
 const FROM_DESK = {
   opened: () => {
     if (talking()) askToJoin();  // first of all, so that nothing we write or say gets lost
@@ -167,15 +172,17 @@ const FROM_DESK = {
   },
   audio: (pcm) => talk?.sound?.play(pcm, true),
   caption: (line) => captions.show(line),
-  joined: ({ call_id: call, captions: lines, caller }) => {
+  joined: ({ call_id: call, captions: lines, caller, away }) => {
     if (talk?.call !== call) return;  // put back meanwhile
     Object.assign(talk, { asked: false, joined: true });
     captions.replace(lines);
     render();
     if (!talk.sound) captions.note("Turn on the sound first. Until then, you and the caller can't hear each other.");
     if (!caller.hears || !caller.talks) aboutCaller(caller);
+    if (away) aboutLine(away);
   },
   caller_sound: aboutCaller,
+  caller_away: ({ call_id: call, away }) => talk?.call === call && aboutLine(away),
   released: ({ call_id: call }) => talk?.call === call && leave(),
   caller_left: ({ call_id: call, reason }) => {
     if (talk?.call !== call) return;

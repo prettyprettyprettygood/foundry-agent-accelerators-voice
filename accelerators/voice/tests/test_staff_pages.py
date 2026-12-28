@@ -184,6 +184,22 @@ async def test_a_page_stays_open_until_the_role_is_taken_away(browser, monkeypat
         await expect(sam.get_by_role("heading", name="You don't have access to this page")).to_be_visible()
 
 
+async def test_the_desk_says_when_the_callers_connection_breaks(browser):
+    async with running() as center, someone(browser, KIM) as desk:
+        caller, talk = await center.call(), desk.locator("#conversation")
+        await caller.until("call")
+        await caller.send("person")
+        await take_call(desk, center.base)
+        center.cut("/ws/call")
+        await expect(talk).to_contain_text("The caller's connection broke.")
+        await say(desk, "Are you still there?")
+        await desk.reload()
+        await expect(talk).to_contain_text("The caller's connection broke.")
+        await center.again(caller)
+        await expect(talk).to_contain_text("The caller is connected again.")
+        await caller.until("caption", speaker="associate", text="Are you still there?")
+
+
 async def test_a_second_window_leaves_the_call_alone(browser, monkeypatch):
     """A page that isn't on a call connects again every 15 minutes, and here every half second."""
     monkeypatch.setattr(switchboard, "RENEW", 0.5)

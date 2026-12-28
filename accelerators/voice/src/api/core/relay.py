@@ -6,7 +6,8 @@
 
 The assistant stays with the caller while they wait. As soon as an associate claims the ticket, the assistant's session
 closes and this module connects the two people directly. When anything breaks, the caller stays on the line and a
-person is asked to take over.
+person is asked to take over. When the caller's own connection breaks, the call waits for a moment, and their page can
+come back to it.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
@@ -32,7 +34,7 @@ from .engine import Engine
 from .errors import DeskError, Refusal
 from .events import Hub, Subscription
 from .handoff import ACTIVE, CALLBACK, KEEP_TALKING, ON_THE_WAY, RESOLVED, WAITING
-from .line import RESTARTING, Line
+from .line import OVER, RESTARTING, CallersLine, Line
 from .links import Backend, LinkError
 from .speech import digits, long_numbers
 
@@ -43,6 +45,7 @@ STAY = "Please stay on the line. An associate will be with you as soon as one is
 MAX_TYPED = 500
 FAREWELL_SECONDS = 25.0
 CLOSING_SECONDS = 3.0
+A_WORD = 1.0  # second without the caller's microphone: long enough to miss a "yes"
 
 RunInThread = Callable[..., Awaitable[Any]]
 
@@ -57,6 +60,8 @@ class Patience:
     person: float = 600.0     # in the queue
     associate: float = 15.0   # with a claimed ticket, but no associate's page on the line
     reminder: float = 60.0    # without a word in the queue, until the caller hears that we haven't forgotten them
+    away: float = 30.0        # without the caller's page, after their connection broke
+    hello: float = 1.5        # after they're back, until the assistant speaks if they don't
     assistant: float = 1200.0
     again: float = 3.0        # before we try once more what failed, because storage didn't answer for example
 
@@ -77,7 +82,7 @@ class Services:
 
 class CallRelay:
     def __init__(self, services: Services, line: Line):
-        self._services, self._line, self._engine = services, line, services.engine
+        self._services, self._line, self._engine = services, CallersLine(line), services.engine
         self._in_thread, self._patience = services.in_thread, services.patience
         self.id = self._reference = self._started_at = ""
         self.stage, self.ticket, self.associate = CONNECTING, None, None
@@ -99,6 +104,10 @@ class CallRelay:
         self._leaving_at: float | None = None
         self._assistant_tells = False  # the assistant is telling them that nobody is free
         self._reminded_at = 0.0
+        self._away_since: float | None = None  # their connection broke
+        self._back_at: float | None = None     # and since then, nobody has said a word
+        self._heard_at: float | None = None    # when their microphone last sent something, be it silence
+        self._missed_words = False
         self._over: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self._tasks: TaskGroup | None = None
 
@@ -116,10 +125,10 @@ class CallRelay:
             with self._services.hub.subscribe(self._concerns_us) as events:
                 async with anyio.create_task_group() as tasks:
                     self._tasks = tasks
-                    self._line.send("call", id=self.id, started_at=self._started_at)
+                    self._line.send("call", id=self.id, key=self._line.key, started_at=self._started_at)
                     self.captions.join(self._line)
                     tasks.start_soon(self._follow, events)
-                    tasks.start_soon(self._listen)
+                    tasks.start_soon(self._listen, self._line.current)
                     tasks.start_soon(self._watch)
                     tasks.start_soon(self._begin)
                     reason = await self._over
@@ -128,6 +137,8 @@ class CallRelay:
             log.exception("call %s failed", self.id)
             reason = "error"
         finally:
+            self.finish(reason)
+            self._tasks = None
             with anyio.CancelScope(shield=True):
                 await self._close(reason)
 
@@ -151,6 +162,7 @@ class CallRelay:
         told = reason == "nobody was free" and self._assistant_tells
         self._line.send("ended", text=_goodbye(reason, call_back), call_back=call_back,
                         aloud=reason in _LAST_WORDS and not told)
+        self._line.hang_up()
         if self._headset:
             self._headset.send("caller_left", call_id=self.id, reason=reason)
 
@@ -234,17 +246,56 @@ class CallRelay:
 
     # ---- the caller's page -----------------------------------------------------------------------------------------
 
-    async def _listen(self) -> None:
-        async for message in self._line.read():
+    async def _listen(self, line: Line) -> None:
+        async for message in self._line.read(line):
+            if self._over.done():
+                continue  # the last words are on their way
             if isinstance(message, dict):
                 if message["type"] != "played":  # which the page does by itself
-                    self._nudged_at = None
+                    self._nudged_at = self._back_at = None
                 self._from_page(message)
-            elif self._headset:
+                continue
+            self._heard_at = time.monotonic()
+            if self._headset:
                 self._headset.audio(message, live=True)
             elif self._conversation:  # until then it's dropped, or an early "hello?" would cut off the greeting
                 self._conversation.hear(message)
-        self.finish("service stopped" if self._line.closed_with == RESTARTING else "caller hung up")
+        if self._over.done() or line is not self._line.current:
+            return
+        if line.closed_with == RESTARTING:
+            self.finish("service stopped")
+        elif line.closed_with in OVER:
+            self.finish("caller hung up")
+        else:
+            self._set_away(time.monotonic())
+
+    @property
+    def away(self) -> bool:
+        """Whether the caller's connection broke, and they aren't back yet."""
+        return self._away_since is not None
+
+    def _set_away(self, since: float | None) -> None:
+        self._away_since = since
+        if self._headset:
+            self._headset.send("caller_away", call_id=self.id, away=self.away)
+
+    async def again(self, line: Line, key: str, got: int) -> bool:
+        """The caller's page has connected again, maybe before we noticed that it was gone. This runs for as long as the
+        new connection lasts. It returns false if the page can't have its call back."""
+        if not secrets.compare_digest(key.encode(), self._line.key.encode()):
+            return False
+        if not self._line.back(line, got):
+            self.finish("connection lost")
+            return False
+        now = time.monotonic()
+        heard_at = self._heard_at if self.caller_sound["talks"] else None
+        gap = now - (heard_at or self._away_since or now)
+        self._back_at, self._missed_words = now, heard_at is not None and gap > A_WORD
+        self._nudged_at = None
+        self._set_away(None)
+        self._save(lambda: self._engine.calls.log(self.id, "system", "reconnected", seconds=round(gap)))
+        await self._listen(line)
+        return True
 
     def _from_page(self, message: dict[str, Any]) -> None:
         match message:
@@ -520,7 +571,9 @@ class CallRelay:
 
     async def _check_time(self, now: float) -> None:
         """What's due is only crossed off once it's done. If it fails, it's due again."""
-        if self._leaving_at and (now > self._leaving_at or self._heard_everything()):
+        if self._away_since and now - self._away_since > self._patience.away:
+            self.finish("connection lost")
+        elif self._leaving_at and (now > self._leaving_at or self._heard_everything()):
             self.finish("nobody was free")
         elif self.stage == ASSOCIATE and self._alone_since and now - self._alone_since > self._patience.associate:
             since = self._alone_since
@@ -532,10 +585,10 @@ class CallRelay:
         elif self.stage == WAITING and not self._leaving_at:
             if now - self._entered > self._patience.person:
                 await self._nobody_free()
-            elif self._sound:  # those who type can see that they're waiting
+            elif self._sound and not self.away:  # those who type can see that they're waiting
                 self._remind(now)
         if self._conversation:
-            await self._check_assistant(self._conversation)
+            await self._check_assistant(self._conversation, now)
 
     def _remind(self, now: float) -> None:
         """Nobody waits in silence for long, or they think we've forgotten them."""
@@ -546,28 +599,36 @@ class CallRelay:
             self._reminded_at = now
             self._notice(STAY)
 
-    async def _check_assistant(self, conversation: Conversation) -> None:
-        if time.monotonic() - self.started > self._patience.assistant:
+    async def _check_assistant(self, conversation: Conversation, now: float) -> None:
+        if now - self.started > self._patience.assistant:
             await self._request_person("technical_problem", "The call reached the assistant's time limit.")
             if self._conversation is conversation:
                 conversation.stop()
                 self._assistant_left()
                 self._notice("Our assistant can't stay on the line any longer, so an associate will take it from here.")
-        elif self.stage == ASSISTANT:
-            self._check_silence(conversation)
+        elif self.stage == ASSISTANT and not self.away:
+            self._check_silence(conversation, now)
 
     def _heard_everything(self) -> bool:
-        return self._conversation is not None and self._conversation.quiet_for() > self._patience.wrapped_up
+        return (self._conversation is not None and not self.away
+                and self._conversation.quiet_for() > self._patience.wrapped_up)
 
-    def _check_silence(self, conversation: Conversation) -> None:
+    def _check_silence(self, conversation: Conversation, now: float) -> None:
         patience, quiet = self._patience, conversation.quiet_for()
         enough = patience.keypad if self._keypad_open or not self._sound else patience.quiet
         finished = self._wrapped_up_at == self.metrics.wishes
+        if self._back_at and quiet and now - self._back_at < patience.hello:
+            return  # they may speak first, or still have something to listen to
+        back, self._back_at = self._back_at is not None and quiet > 0, None
         if finished and self._heard_everything():
             self.finish("finished")
         elif conversation.said_goodbye and not finished and self._kept_at != self.metrics.wishes:
             self._kept_at = self.metrics.wishes  # if it hangs up again, it's right: they said goodbye in other words
             conversation.stay_on()
+        elif back and self._missed_words and not finished:
+            conversation.note("connection", {
+                "status": "back", "say": "Sorry, I lost you for a moment.",
+                "next": "Say that. If they owe you an answer, ask for it again, because you missed it. Then wait."})
         elif quiet > enough:
             if self._nudged_at == self.metrics.turns:
                 self.finish("no answer from the caller")

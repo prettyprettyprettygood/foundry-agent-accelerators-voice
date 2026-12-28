@@ -414,8 +414,9 @@ Calls, tickets, the audit trail and the count of failed attempts stay in the cal
 You can replace our page with your own, for example in the design of your website. The API only talks to pages that it
 serves itself, so put yours into `src/api/static/` too.
 
-A call begins when the page opens a WebSocket to `/ws/call`, and lasts as long as that connection. Sound goes both ways
-as binary messages: PCM16, 24 kHz, mono, and from the page at most 9,600 bytes in each. Everything else is JSON with a
+A call begins when the page opens a WebSocket to `/ws/call`, and it's over when either side closes that with the code
+1000. If the connection [just breaks](#when-the-connection-breaks), the page can come back. Sound goes both ways as
+binary messages: PCM16, 24 kHz, mono, and from the page at most 9,600 bytes in each. Everything else is JSON with a
 `type`. This is what the page sends:
 
 | `type` | With | When |
@@ -428,12 +429,13 @@ as binary messages: PCM16, 24 kHz, mono, and from the page at most 9,600 bytes i
 | `confirm`, `decline` | `proposal_id` | The caller pressed the button for yes or no |
 | `person` | | The caller wants to talk to a person |
 | `hang_up` | | The caller wants to end the call |
+| `again` | `id`, `key`, `got` | Only [after the connection broke](#when-the-connection-breaks) |
 
 And this is what it gets:
 
 | `type` | With | What to do with it |
 |---|---|---|
-| `call` | `id`, `started_at` | |
+| `call` | `id`, `key`, `started_at` | Keep the first two, in case [the connection breaks](#when-the-connection-breaks). Whoever has the key can take over the call, so don't save it. |
 | `status` | `stage` (`connecting`, `assistant`, `waiting`, `associate`), `associate`, `on_the_line`, `assistant` | Show who the caller is talking to |
 | `working` | `on` | Show that an answer is on its way |
 | `caption` | `id`, `speaker`, `text`, `final`, `cut`, and the associate's `name` | Add this line, or replace the one with the same `id`. If it's `final` without a `text`, remove it. |
@@ -443,8 +445,27 @@ And this is what it gets:
 | `notice` | `text`, `aloud` | Show it. With `aloud`, nobody on the line can say it, so read it out if the caller has sound. |
 | `behind` | `event` | Only in `DEMO_MODE`: what the assistant and the API do behind the call |
 | `ended` | `text`, `call_back`, `aloud` | Say goodbye with this text. `aloud` means the same as with a `notice`. |
+| `alive` | | Nothing. It comes after three seconds without any other message. If you hear nothing at all for eight seconds, the connection is dead, even if the browser hasn't noticed. |
+| `back` | `got`, `count` | Go on with the call, [as described below](#when-the-connection-breaks) |
 
 The API hangs up on a page that sends more than 40 messages in ten seconds. Sound and `played` don't count.
+
+### When the connection breaks
+
+A phone that changes from Wi-Fi to mobile data loses its connection. The API waits 30 seconds for the page to come
+back. [`line.js`](../src/api/static/line.js) does that for our page, and yours can import it. If you write your own:
+
+1. From the beginning of the call, keep the JSON messages that you send, except `played`. Count the messages that you
+   get, sound included, but without `alive` and `back`.
+2. After a break, open a WebSocket to `/ws/call/again`. Your first message is `again`, with the `id` and the `key` of
+   the call and your count as `got`. Send nothing else yet, and no sound either.
+3. The API answers with `back`. Its `got` is how many of your messages it has: send all that came after those, and your
+   last `played`. Its `count` is your count from now on. It's higher than yours if an associate said something while you
+   were gone, because the API doesn't repeat what people say.
+4. The messages that you've missed follow, and the call goes on. If it's over, you get `ended` in place of `back`.
+
+When the caller leaves your page, close the WebSocket with the code 1000. Otherwise it looks like a broken connection,
+and the API keeps the line open for 30 seconds.
 
 ## Switch to another scenario
 
