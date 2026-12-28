@@ -46,6 +46,11 @@ CUT_OFF = 2.0              # seconds without any audio, not even silence, in the
 KEEP_ALIVE = 60.0          # and in any call: Foundry ends a session that got nothing from us for six minutes
 SAMPLES = 200
 HARMLESS = ("response_cancel_not_active",)
+STOPPED = ("The safety filter stopped what the caller just said, or your answer to it, so you can't read it. Say "
+           "that you didn't get that, that they should call their emergency number if anyone is in danger, and that "
+           "they can say it in other words.")
+STOPPED_AGAIN = ("The safety filter stopped something again, so the caller can't get on with you. Call request_handoff "
+                 "with the reason technical_problem, and say in the summary that it was the safety filter.")
 
 
 @dataclass
@@ -89,6 +94,9 @@ class Conversation:
         self._held: list[dict[str, Any]] = []       # text that waits until the tools are ready
         self._spoken: dict[str, Spoken] = {}
         self._caller: dict[str, Turn] = {}
+        self._said: list[str] = []                  # by the caller, since the last answer began
+        self._about: list[str] = []                 # and what that answer is about
+        self._stopped = False                       # by the safety filter, before
         self._response: str | None = None
         self._started_at = self._last = self._heard_at = self._fed_at = clock()
         self._session = self._tools_ready = self._working = False
@@ -248,6 +256,8 @@ class Conversation:
         self._last = self._clock()
         item = {"id": f"item_{random_id(20)}", "type": "message", "role": role,
                 "content": [{"type": "input_text", "text": text}]}
+        if role == "user":
+            self._said.append(item["id"])
         self._held.append(item)
         if self._tools_ready:
             self._release_held()
@@ -330,6 +340,8 @@ class Conversation:
     def _response_started(self, response_id: str) -> None:
         self.floor.response_started()
         self._response = response_id
+        self._about += self._said
+        self._said.clear()
         self._spoken = {item_id: spoken for item_id, spoken in self._spoken.items()
                         if spoken.turn.settled is None or spoken.turn.left > 0 and not spoken.dropped}
 
@@ -379,6 +391,21 @@ class Conversation:
             if spoken.response == response["id"] and spoken.turn.settled is None:
                 self._settle(item_id, spoken, finished=status == "completed" and not spoken.dropped)
         self._count(response.get("usage") or {})
+        if (response.get("status_details") or {}).get("reason") == "content_filter":
+            self._filtered()
+        elif status == "completed":
+            self._about.clear()
+
+    def _filtered(self) -> None:
+        """The safety filter stopped what the caller said, or the answer to it, and Foundry doesn't say which. It only
+        checks what is new. So if we just asked again, the assistant would answer what the filter had stopped."""
+        log.warning("the safety filter stopped what the caller said, or the answer to it")
+        self._interrupt()
+        for item_id in self._about:
+            self._send("conversation.item.delete", item_id=item_id)
+        self._about.clear()
+        self.note("safety_filter", {"status": "stopped", "next": STOPPED_AGAIN if self._stopped else STOPPED})
+        self._stopped = True
 
     def _settle(self, item_id: str, spoken: Spoken, *, finished: bool) -> None:
         self._witness.settle(spoken.turn, spoken.text, finished=finished)
@@ -395,6 +422,7 @@ class Conversation:
 
     def _speech_started(self, item_id: str) -> None:
         self.floor.speech_started()
+        self._said.append(item_id)
         self._caller[item_id] = self._witness.caller_starts()
         if self._interrupt():
             self.metrics.interruptions += 1

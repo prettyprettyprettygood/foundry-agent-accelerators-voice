@@ -542,6 +542,51 @@ async def test_one_missed_answer_is_asked_for_again(quick):
         assert not on.running.done()
 
 
+FILTERED = {"status": "incomplete", "status_details": {"type": "incomplete", "reason": "content_filter"}}
+
+
+@pytest.mark.parametrize("how", ["typed", "spoken"])
+async def test_what_the_safety_filter_stopped_is_not_asked_again(quick, how):
+    """The filter only checks what is new. Asking again would get an answer to the very words it had stopped."""
+    async with stage() as on:
+        for turn in ("1", "2"):
+            if how == "typed":
+                on.conversation.read("Something the filter doesn't like")
+            else:
+                await on.hears(f"c{turn}", "Something the filter doesn't like")
+            await on.passes(0.3)
+            asked = len(on.told("response.create"))
+            said = on.told("conversation.item.create")[-1]["item"]["id"] if how == "typed" else f"c{turn}"
+            await on.does("response.created", response={"id": f"r{turn}"})
+            await on.does("response.done", response={"id": f"r{turn}", **FILTERED})
+            assert on.told("conversation.item.delete")[-1]["item_id"] == said
+            note = json.loads(on.told("conversation.item.create")[-1]["item"]["content"][0]["text"])
+            assert note["event"] == "safety_filter" and ("request_handoff" in note["next"]) == (turn == "2")
+            assert len(on.told("response.create")) == asked
+            await on.passes(1.5)
+            assert len(on.told("response.create")) == asked + 1
+            await on.speaks(f"a{turn}", f"a{turn}", "Sorry, I didn't get that.", seconds=1)
+            await on.passes(3)
+        assert len(on.told("conversation.item.delete")) == 2 and not on.running.done()
+
+
+async def test_the_rest_of_an_answer_the_safety_filter_stopped_is_not_played(quick):
+    async with stage() as on:
+        await on.hears("c1", "What does my claim say?")
+        await on.does("response.created", response={"id": "r1"})
+        await on.does("response.mcp_call.in_progress", item_id="t1")
+        await on.does("response.mcp_call.completed", item_id="t1")
+        await on.does("response.done", response={"id": "r1", "status": "completed"})
+        await on.speaks("r2", "a2", "Your claim says that the dog", seconds=3, done=False)
+        await on.passes(1)
+        await on.does("response.done", response={"id": "r2", **FILTERED})
+        assert {"type": "flush"} in on.screen.received
+        assert [cut["audio_end_ms"] for cut in on.told("conversation.item.truncate")] == [1000]
+        assert not on.told("conversation.item.delete")  # the filter had let the question through
+        await on.passes(1.5)
+        assert len(on.told("response.create")) == 1
+
+
 VERIFIED = {"status": "verified", "say": "Thanks, Casey. You're verified."}
 
 

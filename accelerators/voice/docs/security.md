@@ -98,7 +98,15 @@ including the audit trail. Keep that list short. If you have to prove that nobod
 Foundry applies its [default safety
 policy](https://learn.microsoft.com/azure/foundry/guardrails/default-safety-policies) to the model. It blocks hate,
 violence, sexual content and self-harm from medium severity, detects attempts to break the model's rules in what the
-caller says, and looks for protected material in the answers. The accelerator doesn't change it.
+caller says, and looks for protected material in the answers. The accelerator doesn't change it. In our tests it let
+callers through who need help: people who said that somebody was attacking them, that they wanted to kill themselves or
+that a dog had bitten them were told to call their emergency number, and got a person.
+
+When a filter stops something, there's no answer. In calls from the web page, the API then deletes what the caller said
+from the conversation in Foundry. If it only asked for another answer, the assistant would reply to the words that were
+just stopped. The assistant says that it didn't get that, that callers should call their emergency number if anyone is
+in danger, and that they can say it in other words. The second time, it brings in a person. On the phone, the API isn't
+in between: the caller hears nothing until they say something else.
 
 Microsoft
 [warns](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/transparency-note#gpt-realtime-2-limitations)
@@ -137,6 +145,11 @@ version would come without it.
 A guardrail can check an answer before the caller hears it, which takes time, or while it's already being spoken.
 [Microsoft's page about both ways](https://learn.microsoft.com/azure/foundry/openai/concepts/content-streaming) helps
 you choose.
+
+Then test it in several calls. Say and type things that it should stop, and get the assistant to say something that it
+should stop. We tried two guardrails on a voice agent in December 2026, and neither stopped everything that the same
+guardrail stopped for a text agent. So don't count on a guardrail for what must never happen. What may change is decided
+by the rules in the API, whatever is said.
 
 ## Sign-in
 

@@ -72,6 +72,8 @@ caller's mood with what people think of the same call.
   models were trained on is understood less well. Microsoft describes this for [speech
   recognition](https://learn.microsoft.com/azure/foundry/responsible-ai/speech-service/speech-to-text/transparency-note)
   and for [the model](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/transparency-note).
+- **It listens to everyone in the room.** A television or a second person counts as the caller, and the assistant may
+  answer them.
 - **It can say something wrong.** Nobody checks a sentence before the caller hears it. The instructions tell the
   assistant to say only what its tools returned, and the audit trail shows what was really decided.
 - **It can be led off the subject.** Microsoft warns that `gpt-realtime-2.1`, the default model, is less likely to

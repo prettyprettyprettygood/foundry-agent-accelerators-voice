@@ -55,7 +55,8 @@ center that worked before.
 | "The browser is blocking the microphone." | You or a policy said no when the browser asked | Allow it next to the page's address. On a Mac, the browser also needs permission under **System Settings** > **Privacy & Security** > **Microphone**. |
 | "Another app is using the microphone." | A video call, for example | Close the other program. |
 | You hear the assistant, but it doesn't hear you | The browser uses another microphone | Choose the right one in the browser's settings for this page. |
-| The assistant stops in the middle of a sentence | It took a noise for the caller, or its own voice from the loudspeaker | Use a headset. To make it less sensitive for everybody, raise `threshold` in `src/agent/voice-agent.yaml` and run `azd deploy`. |
+| The assistant stops in the middle of a sentence, and then says it again | It took a noise for the caller, or its own voice from the loudspeaker. In our tests, laughing, humming and voices in the background did that. Coughs, sneezes, a barking dog and a slammed door didn't. | Use a headset. To make it less sensitive for everybody, raise `threshold` in `src/agent/voice-agent.yaml` and run `azd deploy`. |
+| It answers something that the caller didn't say | It heard a television, or somebody else in the room. Every voice counts as the caller's. | Use a headset, or type. |
 | It asks for the code again, although the caller said it | In web calls, codes that are spoken never count | Type it on the page's keypad. |
 | It asks "Just to be sure, should I go ahead?" | The answer wasn't a clear yes, or had something else in it | Say "yes, go ahead", or press the button. Only English is understood. [Other languages](customization.md#other-languages) need a change in the code. |
 | It reads the same sentence out again | The API didn't take the yes. It came before the end, there was something else in it, something else was said in between, or the assistant hadn't read the sentence word for word. **Behind the call** says which. It's only there in demo mode; otherwise a supervisor selects the call and finds the reason under **What happened**. | Listen to the end, or press the button, which always works. If it happens often, the workbook counts [how often and why](operations.md#the-assistant-reads-the-same-thing-out-again). |
@@ -80,6 +81,7 @@ center that worked before.
 | It hands over what it could do itself | A supervisor lowered a limit or turned something off, or the scenario leaves this action to people on the phone | The desk shows the reason next to the request. The rules and limits are explained in [customization.md](customization.md). |
 | It doesn't follow your new instructions | They're part of the voice agent, and a restart of the API doesn't change that | Run `azd deploy`, and make a new call. |
 | It gets a name wrong | Speech recognition doesn't know the word | Add it to `phrases` in `pack.json`, and run `azd deploy`. |
+| It says that it didn't get that, although the page shows what the caller said | The safety filter stopped it. The API's log has a warning for each time. | If your callers often have to talk about such things, [choose another guardrail](security.md#content-safety). |
 
 ## Live evaluations and monitoring
 

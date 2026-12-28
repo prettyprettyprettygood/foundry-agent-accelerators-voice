@@ -5,8 +5,8 @@ what happened on the caller's screen, until we do. Asking while someone is talki
 them or fail, so `Floor` waits for the right moment.
 
 A voice agent can also stay connected and say nothing, for example when its model is overloaded. So `Floor` knows by
-when an answer must have begun. If none has, or if it comes to nothing, we ask once more. If that doesn't help either,
-there's a `problem`, and a person takes over.
+when an answer must have begun. If none has, if it comes to nothing or if the safety filter stops it halfway, we ask
+once more. If that doesn't help either, there's a `problem`, and a person takes over.
 
 It can also stop too early. After the right code it sometimes says "You're verified" and nothing else, while the caller
 waits for the rest. So `needs_more` says that there's something left to do. If it then stops without using a tool or
@@ -39,6 +39,7 @@ class Floor:
         self._due: float | None = None        # when the next answer must have begun
         self._again = False                   # the last one came to nothing
         self._missed = 0                      # how many in a row did
+        self.missed = 0                       # and how many on the whole call
         self._ours = self._something = False  # the answer under way: did we ask for it, and is there anything in it?
         self._more = self._halfway = False    # there's something left to do, and it stopped before that
         self._tools: dict[str, float] = {}
@@ -98,6 +99,7 @@ class Floor:
 
     def _came_to_nothing(self) -> None:
         self._missed += 1
+        self.missed += 1
         self._again, self._asking, self._due = True, False, None
 
     # ---- what we sent ----------------------------------------------------------------------------------------------
@@ -142,13 +144,12 @@ class Floor:
         self._something, self._due, self._hold_until = True, None, 0.0
 
     def response_ended(self, status: str = "completed", asks: bool = False) -> None:
-        """An answer without words is right after a noise. After a question it isn't, and we only ask with one.
-        `asks`: it asked the caller something."""
+        """An answer without words is right after a noise. After a question it isn't, and we only ask with one. An
+        incomplete one was stopped, so the caller got half a sentence at best. `asks`: it asked them something."""
         self.responding = False
         if self._due is not None:  # a tool has finished meanwhile, and the answer to that begins now
             self._due = max(self._due, self._clock() + NO_REPLY)
-        empty = not self._something and (status == "incomplete" or status == "completed" and self._ours)
-        if status == "failed" or empty:
+        if status in ("failed", "incomplete") or status == "completed" and self._ours and not self._something:
             self._came_to_nothing()
             self._hold(RETRY)
         elif status != "cancelled":
