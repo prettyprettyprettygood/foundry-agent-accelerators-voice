@@ -8,11 +8,11 @@ param redirectUri string
 param identityPrincipalId string
 param principalId string
 param serviceManagementReference string
+param azureCli string
 
 var uniqueName = 'call-center-${name}-${token}'
 var displayName = 'Call center (${name})'
 var reference = empty(serviceManagementReference) ? null : serviceManagementReference
-var azureCli = '04b07795-8ddb-461a-bbee-02f9e1bf7b46' // azd signs in with the same client
 var supervisor = guid(uniqueName, 'Supervisor')
 var scopeId = guid(uniqueName, 'access_as_user')
 

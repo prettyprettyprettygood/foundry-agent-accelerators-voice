@@ -187,7 +187,12 @@ resource "azapi_resource" "sign_in" {
             clientSecretSettingName = "override-use-mi-fic-assertion-client-id"
             openIdIssuer            = local.issuer
           }
-          validation = { allowedAudiences = ["api://${local.client_id}"] }
+          validation = {
+            allowedAudiences = ["api://${local.client_id}"]
+            # Test calls bring a token that azd or the pipeline got. Azure refuses a pipeline's with an empty 403 if it
+            # isn't on this list. What the token's owner may do is still up to the API.
+            defaultAuthorizationPolicy = { allowedApplications = compact([local.client_id, local.azure_cli, var.pipeline_client_id]) }
+          }
         }
       }
       # Roles are read at sign-in, so somebody who loses one keeps it until the sign-in runs out.

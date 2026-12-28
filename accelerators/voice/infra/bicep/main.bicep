@@ -59,6 +59,9 @@ param existingEntraClientId string = ''
 @description('Service management reference for the app registration, for tenants that require one.')
 param serviceManagementReference string = ''
 
+@description('Client id of the pipeline that deploys, if one does, so that its test calls get past sign-in. The workflow sets AZURE_CLIENT_ID.')
+param pipelineClientId string = ''
+
 @description('Name of the voice agent in Foundry. Empty = the name in the active scenario.')
 param voiceAgentName string = ''
 
@@ -186,6 +189,7 @@ module api 'modules/app.bicep' = {
     principalId: principalId
     existingEntraClientId: existingEntraClientId
     serviceManagementReference: serviceManagementReference
+    pipelineClientId: pipelineClientId
     voiceAgentName: voiceAgentName
     callerAccess: callerAccess
     demoMode: demoMode

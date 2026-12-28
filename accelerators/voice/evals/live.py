@@ -99,6 +99,9 @@ async def _ask(http: aiohttp.ClientSession, method: str, url: str, **options: An
             text = await response.text()
     except LOST as error:
         raise NotReady(f"Nothing answers at {url} ({type(error).__name__}).") from error
+    if response.status == 403 and not text:  # the API always says why
+        raise NotReady(f"Azure turned us away at {url} (403), and the API never saw the request. The token has to come "
+                       "from an application on the list in docs/security.md#programs-that-call-the-api.")
     if response.status in (301, 302, 401, 403):
         raise NotReady(f"{url} turned us away ({response.status}). Test calls need a token for someone with the "
                        "Supervisor role: sign in with `azd auth login`, or set EVAL_TOKEN.")

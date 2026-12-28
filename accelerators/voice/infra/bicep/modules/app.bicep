@@ -19,6 +19,7 @@ param projectPrincipalId string
 param principalId string
 param existingEntraClientId string
 param serviceManagementReference string
+param pipelineClientId string
 param voiceAgentName string
 param callerAccess string
 param demoMode bool
@@ -34,6 +35,7 @@ param transferTo string
 var appName = length(name) <= 25 ? 'ca-${name}-api' : 'ca-${token}-api' // 32 characters at most
 var signInPath = '/.auth/login/aad/callback'
 var issuer = '${environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0'
+var azureCli = '04b07795-8ddb-461a-bbee-02f9e1bf7b46' // azd signs in with the same client
 var roles = {
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
   tableContributor: '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
@@ -127,6 +129,7 @@ module registration 'registration.bicep' = if (empty(existingEntraClientId)) {
     identityPrincipalId: identity.properties.principalId
     principalId: principalId
     serviceManagementReference: serviceManagementReference
+    azureCli: azureCli
   }
 }
 
@@ -207,7 +210,12 @@ resource signIn 'Microsoft.App/containerApps/authConfigs@2025-07-01' = {
       azureActiveDirectory: {
         enabled: true
         registration: { clientId: clientId, clientSecretSettingName: 'override-use-mi-fic-assertion-client-id', openIdIssuer: issuer }
-        validation: { allowedAudiences: [ 'api://${clientId}' ] }
+        validation: {
+          allowedAudiences: [ 'api://${clientId}' ]
+          // Test calls bring a token that azd or the pipeline got. Azure refuses a pipeline's with an empty 403 if it
+          // isn't on this list. What the token's owner may do is still up to the API.
+          defaultAuthorizationPolicy: { allowedApplications: filter([ clientId, azureCli, pipelineClientId ], id => !empty(id)) }
+        }
       }
     }
     // Roles are read at sign-in, so somebody who loses one keeps it until the sign-in runs out.

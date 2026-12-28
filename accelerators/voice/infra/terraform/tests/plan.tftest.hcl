@@ -106,6 +106,10 @@ run "a_new_environment" {
     error_message = "Foundry asks for the kind of token that the API accepts."
   }
   assert {
+    condition     = azapi_resource.sign_in.body.properties.identityProviders.azureActiveDirectory.validation.defaultAuthorizationPolicy.allowedApplications == tolist(["55555555-5555-5555-5555-555555555555", local.azure_cli])
+    error_message = "People sign in through our own registration, and test calls through azd."
+  }
+  assert {
     condition     = azurerm_container_app.api.template[0].min_replicas == 1 && azurerm_container_app.api.template[0].max_replicas == 1
     error_message = "Live calls share the memory of one replica."
   }
@@ -131,6 +135,7 @@ run "a_shared_resource_group_and_difficult_values" {
     location                  = "westus3"
     existing_resource_group   = "shared-rg"
     existing_entra_client_id  = "22222222-2222-2222-2222-222222222222"
+    pipeline_client_id        = "33333333-3333-3333-3333-333333333333"
     resource_tags             = "Owner=me, CostCenter=12=3"
     demo_mode                 = false
     retention_days            = 10
@@ -148,6 +153,10 @@ run "a_shared_resource_group_and_difficult_values" {
   assert {
     condition     = length(azurerm_resource_group.rg) == 0 && length(azapi_resource_action.purge) == 0 && length(azuread_application.api) == 0
     error_message = "A shared resource group and your own app registration aren't ours to create or delete."
+  }
+  assert {
+    condition     = azapi_resource.sign_in.body.properties.identityProviders.azureActiveDirectory.validation.defaultAuthorizationPolicy.allowedApplications == tolist([var.existing_entra_client_id, local.azure_cli, var.pipeline_client_id])
+    error_message = "Azure refuses the pipeline's test calls if the pipeline isn't on this list."
   }
   assert {
     condition     = azurerm_container_app.api.tags.CostCenter == "12=3" && azurerm_container_app.api.tags["azd-service-name"] == "api"

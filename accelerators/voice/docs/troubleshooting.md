@@ -63,6 +63,7 @@ center that worked before.
 | "All our lines are busy right now." | Someone has two calls open already, `MAX_LIVE_CALLS` is reached, or there were 60 new calls in a minute | Close other tabs with a call. For more calls, see [capacity](operations.md#capacity). |
 | Every call goes straight to an associate | **Ava answers calls** is turned off, or the assistant can't be reached | Look at **Controls** on the supervisor page. If it's on, [find out why the assistant is lost](operations.md#callers-lose-the-assistant). |
 | "The connection was lost. We're trying to get you back." | The caller's network is gone for a moment, for example between Wi-Fi and mobile data | Wait. The call goes on once the page has connected again. |
+| The browser's console says that the WebSocket failed with error 500, and the API's log has no error | The API refused the connection, usually because the sign-in has ended. Azure's sign-in turns every refusal of a WebSocket into a 500. | Load the page again. For any other reason, look for `/ws/` in the API's log, which has the real number. |
 | The call ends by itself | Nobody said anything for a minute, the caller's connection was gone for 30 seconds, or the API was restarted | The page says which. |
 
 ## At the desk
@@ -90,6 +91,7 @@ center that worked before.
 | What you see | Why | What to do |
 |---|---|---|
 | "… turned us away (403)" | You aren't a supervisor, or azd's token is older than your role | `azd auth logout`, then `azd auth login`. For a pipeline, see [its permissions](deployment.md#deploy-from-a-pipeline). |
+| "Azure turned us away at …" | The token in `EVAL_TOKEN` comes from an application that isn't on the list | [Add it to the list](security.md#programs-that-call-the-api), and run `azd provision`. A pipeline that deploys with `voice-deploy.yml` is on it already. |
 | "No test call matches.", although there are some | `DEMO_MODE` is off, and these need a sample customer or an associate | Run them against [another environment](deployment.md#more-than-one-environment), or write a test call [that needs neither](evaluation.md#with-real-customers). |
 | The workbook is empty | Measurements take a few minutes to arrive, or you may not read them | Make a call and wait five minutes. You need the role **Log Analytics Reader**. |
 | The admin page has a call, but not its cost and steps | An answer is in the traces about half a minute after it's over, and now and then Azure needs longer | Wait a minute and select **Refresh**. If no call ever has them, the Foundry project isn't connected to Application Insights. `azd provision --no-state` connects it again. |

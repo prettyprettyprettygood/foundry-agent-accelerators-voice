@@ -13,6 +13,7 @@
     "apiExists": { "value": "${SERVICE_API_RESOURCE_EXISTS=false}" },
     "existingEntraClientId": { "value": "${EXISTING_ENTRA_CLIENT_ID=}" },
     "serviceManagementReference": { "value": "${SERVICE_MANAGEMENT_REFERENCE=}" },
+    "pipelineClientId": { "value": "${AZURE_CLIENT_ID=}" },
     "voiceAgentName": { "value": "${VOICE_AGENT_NAME=}" },
     "callerAccess": { "value": "${CALLER_ACCESS=authenticated}" },
     "demoMode": { "value": "${DEMO_MODE=true}" },

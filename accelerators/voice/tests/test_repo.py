@@ -19,8 +19,8 @@ sys.path[:0] = [str(ROOT / "scripts" / "hooks"), str(ROOT / "docs" / "diagrams")
 import draw  # noqa: E402
 import voice_agent  # noqa: E402
 
-BY_AZD = {"AZURE_ENV_NAME", "AZURE_LOCATION", "AZURE_PRINCIPAL_ID", "AZURE_PRINCIPAL_TYPE",
-          "SERVICE_API_RESOURCE_EXISTS"}
+BY_AZD = {"AZURE_CLIENT_ID", "AZURE_ENV_NAME", "AZURE_LOCATION", "AZURE_PRINCIPAL_ID", "AZURE_PRINCIPAL_TYPE",
+          "SERVICE_API_RESOURCE_EXISTS"}  # the first only in a pipeline
 BY_HOOKS = {"VOICE_MODEL", "TELEPHONY_CONNECTION"}  # used for the assistant only, so the infrastructure never sees them
 REPOSITORY = ROOT.parents[1]  # what GitHub, coding agents and Codespaces look for is only found there
 DEPLOY = REPOSITORY / ".github/workflows/voice-deploy.yml"
@@ -97,6 +97,12 @@ def test_no_keys_are_read_or_accepted():
                             if path.suffix in (".bicep", ".tf"))
         assert not re.search(r"listKeys\(|primary_access_key|primary_shared_key|admin_password|ApiKey", written), folder
         assert all(line in written for line in off), folder
+
+
+def test_test_calls_get_past_sign_in():
+    """Azure refuses the token of an application that isn't on the list. Terraform's own tests check the same for it."""
+    listed = re.search(r"allowedApplications: filter\(\[ (.+?) \]", text("infra/bicep/modules/app.bicep"))
+    assert listed and listed[1].split(", ") == ["clientId", "azureCli", "pipelineClientId"]
 
 
 def test_terraform_keeps_its_state_where_azd_expects_it():

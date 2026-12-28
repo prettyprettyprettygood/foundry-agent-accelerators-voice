@@ -58,7 +58,8 @@ Live runs need:
   first, so **don't use one that people work with**. With `DEMO_MODE` off, [fewer calls](#with-real-customers) are made,
 - the role **Supervisor**. You have it if you deployed. A pipeline [needs the application
   permission](deployment.md#deploy-from-a-pipeline),
-- a sign-in with `azd auth login`, or a token in `EVAL_TOKEN`.
+- a sign-in with `azd auth login`, or a token in `EVAL_TOKEN` from [an application that Azure lets
+  in](security.md#programs-that-call-the-api).
 
 They use the voice model, so they cost money, like calls of the same length. `--repeat 3` plays every call three times,
 which tells you more about a model than one run. `--url http://localhost:8000` plays them against the [local

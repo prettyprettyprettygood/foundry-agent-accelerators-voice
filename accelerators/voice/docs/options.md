@@ -76,7 +76,8 @@ azd asks for the subscription and the region (`AZURE_LOCATION`) the first time y
 can't be changed later. [Which regions work](deployment.md#regions).
 
 azd also sets `AZURE_ENV_NAME`, `AZURE_PRINCIPAL_ID`, `AZURE_PRINCIPAL_TYPE`, `SERVICE_API_IMAGE_NAME` and
-`SERVICE_API_RESOURCE_EXISTS`. Leave those alone.
+`SERVICE_API_RESOURCE_EXISTS`. Leave those alone. In a pipeline, `AZURE_CLIENT_ID` is the pipeline's identity, and the
+deployment [lets its test calls in](security.md#programs-that-call-the-api).
 
 ## Choices that aren't environment values
 

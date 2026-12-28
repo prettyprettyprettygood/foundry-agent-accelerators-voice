@@ -17,6 +17,8 @@ import offline
 import pytest
 import run_evals
 import trend
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from calls import Evidence, ScriptedCaller, _repeats, load, score
 from conftest import PACKS, ROOT
 from running import running
@@ -653,6 +655,18 @@ async def test_live_evals_say_what_is_missing():
     async with running() as center:
         with pytest.raises(live.NotReady, match="Supervisor role"):
             async with live.call_center(center.base):
+                pass
+
+
+async def test_live_evals_say_when_azure_doesnt_know_the_application():
+    async def refuse(_request: web.Request) -> web.Response:
+        return web.Response(status=403)
+
+    site = web.Application()
+    site.router.add_get("/{path:.*}", refuse)
+    async with TestServer(site) as azure:
+        with pytest.raises(live.NotReady, match="Azure turned us away.*programs-that-call-the-api"):
+            async with live.call_center(str(azure.make_url("")).rstrip("/")):
                 pass
 
 

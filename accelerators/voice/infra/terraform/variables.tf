@@ -92,6 +92,12 @@ variable "service_management_reference" {
   description = "Service management reference for the app registration, for tenants that require one."
 }
 
+variable "pipeline_client_id" {
+  type        = string
+  default     = ""
+  description = "Client id of the pipeline that deploys, if one does, so that its test calls get past sign-in. The workflow sets AZURE_CLIENT_ID."
+}
+
 variable "voice_agent_name" {
   type        = string
   default     = ""
