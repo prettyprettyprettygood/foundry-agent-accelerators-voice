@@ -110,6 +110,23 @@ def test_a_goodbye_brings_nobody_to_the_phone_but_a_request_does(center, reason)
     assert caller.tool("request_handoff", reason=reason, summary="Wants a person.")["status"] == "queued"
 
 
+def test_nobody_who_wants_a_person_is_questioned_again_and_again(center):
+    """Instead of asking again, the model can say goodbye again. After something new, it's another goodbye."""
+    caller = center.phone_call()
+
+    def asks_for_a_person():
+        return caller.tool("request_handoff", reason="urgent", summary="Smells gas.")["status"]
+
+    caller.tool("wrap_up", outcome="resolved", summary="Asked about returns.")
+    assert asks_for_a_person() == "refused"
+    caller.tool("search_policy", question="How much is shipping?")
+    caller.tool("wrap_up", outcome="resolved", summary="Asked about shipping, too.")
+    assert asks_for_a_person() == "refused"
+    for _ in range(2):
+        caller.tool("wrap_up", outcome="resolved", summary="Said goodbye.")
+    assert asks_for_a_person() == "queued"
+
+
 def test_the_goodbye_is_said_once(center):
     caller = center.browser_call()
     goodbye = caller.tool("wrap_up", outcome="partly_resolved", summary="Asked about returns.")

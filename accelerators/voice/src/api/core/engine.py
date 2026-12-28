@@ -158,8 +158,10 @@ class Engine:
     def request_handoff(self, call_ref: str, reason: str, summary: str, callback_number: str | None = None,
                         transfer_failed: bool = False) -> dict:
         call = self.calls.resolve(call_ref)
-        if not call["handoff"] and self._last_step(call)["event"] == "wrapped_up":
-            # When a caller answers the goodbye, the model sometimes asks for a person instead of hanging up.
+        last = self._last_step(call)
+        if not call["handoff"] and last["event"] == "wrapped_up" and "asked" not in last["detail"]:
+            # When a caller answers the goodbye, the model sometimes asks for a person instead of hanging up. We ask
+            # once for each goodbye, so whoever does want a person gets one, even if the model says goodbye again.
             raise Refusal("wrapped_up", "One moment.",
                           "Do they want a person, or is someone in danger? Then call request_handoff again now, and "
                           "they get one. If they only said goodbye, call end_conversation without a word.")
@@ -219,8 +221,9 @@ class Engine:
         self._note_refusals(call["id"])
         last = self._last_step(call)
         self.calls.edit(call["id"], lambda c: c.update(outcome=outcome, summary=summary))
-        self.calls.log(call["id"], "ai", "wrapped_up", outcome=outcome)
-        if "wrapped_up" in (last["event"], last["detail"].get("code")):  # or we asked whether they want a person
+        asked = last["detail"].get("code") == "wrapped_up" or "asked" in last["detail"]  # whether they want a person
+        self.calls.log(call["id"], "ai", "wrapped_up", outcome=outcome, **{"asked": True} if asked else {})
+        if asked or last["event"] == "wrapped_up":
             return {"status": "ok", "say": "Goodbye.",
                     "next": "Say that, unless they have just answered your goodbye. Then call end_conversation."}
         return {"status": "ok", "say": "Thanks for calling. Goodbye.",
