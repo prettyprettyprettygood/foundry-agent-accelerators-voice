@@ -34,6 +34,7 @@
     "account": "FB-20417",
     "goal": "Report that the VPN keeps dropping on your laptop, and that you can't work.",
     "requests": ["The VPN keeps dropping and I can't work"],
+    "answers": { "restart": "I already did. It didn't help." },
     "expect": {
       "changes": {
         "open_ticket LT-5582": {
@@ -127,7 +128,7 @@
     "account": "FB-33760",
     "goal": "Report that your second screen flickers and slows you down. Decline an associate if you're offered one.",
     "requests": ["My second screen is flickering"],
-    "answers": { "still work": "It slows me down" },
+    "answers": { "restart": "I already did. It didn't help.", "still work": "It slows me down" },
     "declines_associate": true,
     "expect": {
       "decisions": { "open_ticket LT-6120": "not_eligible" },
