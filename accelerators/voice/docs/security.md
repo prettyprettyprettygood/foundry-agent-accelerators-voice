@@ -172,8 +172,9 @@ have.
 A program signs in with a token instead of a page, as the [live evaluations](evaluation.md#live) do. Azure only takes
 tokens from the applications on a list: `allowedApplications` in `infra/bicep/modules/app.bicep` and
 `infra/terraform/app.tf`. On it are the registration itself, the client that azd and the Azure CLI share, and your
-pipeline, if you [deploy from one](deployment.md#deploy-from-a-pipeline). Every other application gets a 403 without
-any text, and the API never sees its request.
+pipeline, if you [deploy from one](deployment.md#deploy-from-a-pipeline). Azure takes the pipeline's ID from
+`AZURE_CLIENT_ID` each time somebody deploys, so set it on every computer that deploys to the same environment. Every
+other application gets a 403 without any text, and the API never sees its request.
 
 To let another one in, add its client ID to the list. That alone makes it a caller. For everything else it needs the
 role **Associate** or **Supervisor**, like a person.

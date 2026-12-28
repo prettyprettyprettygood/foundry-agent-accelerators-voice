@@ -86,9 +86,10 @@ class Score:
     person: bool = False
 
     @property
-    def weight(self) -> tuple[bool, str]:
-        """A person knows better than the model, and a newer score replaces an older one."""
-        return self.person, self.at
+    def weight(self) -> tuple[bool, bool, str]:
+        """A person knows better than the model, and a newer score replaces an older one. When the model couldn't score
+        a call, that says nothing about the call, so it never hides a score."""
+        return self.value is not None or self.passed is not None, self.person, self.at
 
 
 @dataclass(frozen=True)

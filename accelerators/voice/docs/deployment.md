@@ -253,6 +253,13 @@ With Bicep:
      environment, and so without its approval. If you run `azd pipeline config` again, it creates them again.
    - Let the pipeline make test calls. Under **API permissions**, add **Call center (contoso-calls)** > **Application
      permissions** > **Supervisor**, and grant admin consent.
+   - Copy its **Application (client) ID** from the **Overview** page, and tell your own environment about it. Otherwise
+     the next deployment from your computer takes the pipeline off [the list of applications that may call the
+     API](security.md#programs-that-call-the-api), and its test calls fail:
+
+     ```bash
+     azd env set AZURE_CLIENT_ID <the pipeline's client ID>
+     ```
 
 5. Under **Settings** > **Secrets and variables** > **Actions** > **Variables**, where azd put your settings, add
    `VOICE_DEPLOY_ENABLED` with the value `true`. Then start **Voice deploy** on the **Actions** page.

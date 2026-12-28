@@ -212,10 +212,12 @@ raise `MAX_AI_MINUTES`.
 
 On the phone, callers talk to Foundry without the API in between. If the assistant fails them, nobody takes over, and
 the API has no log of it. That's why the alert also counts the conversations that Foundry's traces mark as failed, and
-the ones that Foundry ended because nothing had come from the caller for minutes (`idle_timeout`). Two things to know
+the ones that Foundry ended because nothing had come from the caller for minutes (`idle_timeout`). Three things to know
 about that:
 
 - Microsoft doesn't describe these marks. We know them from web calls and haven't had a real phone line to try them on.
+- A conversation is in the traces only when it's over, under the time at which it began. That's why the alert looks two
+  hours back for the ones that ended in the last 15 minutes.
 - A call that never got as far as the assistant has no trace. Foundry [keeps a record of each phone
   call](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#inspect-call-records-and-conversations)
   and can list the ones with the status `failed`. If you take calls on the phone, look at that list, and set up an alert
@@ -269,9 +271,9 @@ The alert reads two times from Foundry's traces, for web and phone calls alike:
 
 - How long each tool takes. The caller has to wait for it.
 - How long it takes from the moment the assistant notices that the caller has finished to the first sound of the answer.
-  "Let me check." is already a sound, so a slow tool doesn't show up in this one. The answers to a spoken account number
-  are missing, because Foundry writes no time for an answer that starts with `digit_recognition`. In our test deployment
-  they took 1.0 to 2.4 seconds.
+  "Let me check." is already a sound, so a slow tool doesn't show up in this one. Typed lines don't count. The answers to
+  a spoken account number are missing, because Foundry writes no time for an answer that starts with
+  `digit_recognition`. In our test deployment they took 1.0 to 2.4 seconds.
 
 It counts the slow ones, because an average can look fine while one caller in ten waits for five seconds. "Reply time"
 in the workbook shows when it began.

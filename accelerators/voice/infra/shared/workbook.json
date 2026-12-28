@@ -100,7 +100,7 @@
       "content": {
         "version": "KqlItem/1.0",
         "title": "Reply time, in ms: half of the answers came within the typical time, 95 of 100 within the slow one",
-        "query": "requests\n| where name startswith \"invoke_agent \"\n| project operation_Id, at = timestamp, over = timestamp + duration * 1ms, waited = todouble(customDimensions[\"microsoft.foundry.voice.turn.ttfa_ms\"])\n| order by operation_Id asc, at asc\n| extend same = prev(operation_Id) == operation_Id\n| extend turn = row_cumsum(iff(same and at - prev(over) < 250ms, 0, 1), not(same))\n| summarize waited = min(waited), at = min(at) by operation_Id, turn\n| where isnotnull(waited)\n| summarize typical = percentile(waited, 50), slow = percentile(waited, 95) by timestamp = bin(at, {TimeRange:grain})",
+        "query": "requests\n| where name startswith \"invoke_agent \"\n| project operation_Id, at = timestamp, over = timestamp + duration * 1ms, waited = iff(todouble(customDimensions[\"microsoft.foundry.voice.turn.usage.input_token_details.audio_tokens\"]) > 0, todouble(customDimensions[\"microsoft.foundry.voice.turn.ttfa_ms\"]), real(null))\n| order by operation_Id asc, at asc\n| extend same = prev(operation_Id) == operation_Id\n| extend turn = row_cumsum(iff(same and at - prev(over) < 250ms, 0, 1), not(same))\n| summarize waited = min(waited), at = min(at) by operation_Id, turn\n| where isnotnull(waited)\n| summarize typical = percentile(waited, 50), slow = percentile(waited, 95) by timestamp = bin(at, {TimeRange:grain})",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
         "resourceType": "microsoft.insights/components",

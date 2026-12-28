@@ -157,6 +157,15 @@ def test_a_person_overrules_the_model(center):
     assert [score["at"][11:13] for score in listed] == ["14", "13"], "the one that counts comes first"
 
 
+def test_a_score_stays_when_scoring_the_call_again_fails(center):
+    """Scoring by hand reads the calls of the last days again, and the judge's content filter can refuse one."""
+    call = trace(conversation="conv_1")
+    scores = [Score(call.id, "", SENTIMENT, 4, True, "2026-06-15T13:00:00.000+00:00"),
+              Score(call.id, "", SENTIMENT, None, None, "2026-06-15T14:00:00.000+00:00")]
+    found, = rows(center, call, scores=scores)
+    assert (found["sentiment"], found["mood"]) == (4, "positive")
+
+
 def test_a_call_without_a_cost_is_not_a_free_call(center):
     traces = [trace(cost=.10, first_audio_ms=(900, 1100)), trace(cost=.20), trace(failed_tools=("lookup_records",))]
     found = Report(center.engine, Traced(traces), None).numbers(7, False)
