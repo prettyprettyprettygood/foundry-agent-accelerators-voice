@@ -10,10 +10,10 @@ need an edit are in [options.md](options.md). For a call center about something 
 
 | To change | Edit | Good to know |
 |---|---|---|
-| Name, greeting, voice, time zone | `<pack>/pack.json` | The greeting has to say "AI assistant". `phrases` lists words that speech recognition tends to get wrong. |
+| Name, greeting, voice, time zone | `<pack>/pack.json` | The greeting has to say "AI assistant". `phrases` lists words that speech recognition tends to get wrong, and `pronounce` says how names sound that the voice gets wrong. |
 | Personality, and what the assistant knows about your business | `<pack>/instructions.md` | It has three headings, and all three have to stay. |
-| How every assistant works, whatever the scenario | `src/agent/base_instructions.md` | The order of work, the tone and the guardrails. |
-| When it answers, how it treats noise, and what callers hear during a long pause | `src/agent/voice-agent.yaml` | Each setting has a comment. [What to try for phone calls](telephony.md#tune-it-for-the-phone). |
+| How every assistant works, whatever the scenario | `src/agent/base_instructions.md` | The order of work, the tone, the guardrails, and what callers hear before a tool runs. |
+| When it answers, and how it treats noise | `src/agent/voice-agent.yaml` | Each setting has a comment. [What to try for phone calls](telephony.md#tune-it-for-the-phone). |
 | What it may do | `<pack>/rules.py`, and `limits` in `pack.json` | [Rules and limits](#change-a-rule-or-a-limit) |
 | What it knows about your policy | `<pack>/knowledge/*.md` | [Policy](#change-the-policy) |
 | What it can do | the pack, or `src/api/core/` | [An action](#add-an-action) changes a record. [A tool](#add-a-tool) does something else. |
@@ -297,12 +297,13 @@ Then [compare it](evaluation.md#compare-runs) with the model you had. The mini m
 ([numbers](cost.md#what-a-call-costs)), and it may miss an instruction more often. `southcentralus`, `westcentralus`,
 `westus` and `westus3` don't offer it, and Microsoft may process its speech in any region of the world.
 
-`VOICE_MODEL` takes the speech-to-speech models that Foundry manages. They hear the caller directly and answer the
-soonest. [Microsoft recommends
+`VOICE_MODEL` takes the speech-to-speech models that Foundry manages. They hear the caller directly, so there are fewer
+steps before the answer. [Microsoft recommends
 them](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-best-practice) for conversations.
 
 **A text model** makes sense if you need a voice, a language or a model that the others don't offer. Foundry then turns
-speech into text before the model, and text into speech after it. That takes longer. In this project:
+speech into text before the model, and text into speech after it. Two more steps take time, but you can check each one
+on its own when something goes wrong: what was heard, what the model wrote, and what was said. In this project:
 
 1. In `scripts/hooks/voice_agent.py`, take out the check for "realtime" in the function `model`.
 2. Remove `digit_recognition` from `src/agent/tools.json`, and from step 3 of the goal in
@@ -521,4 +522,8 @@ This is what to translate for one other language:
 Take the most time for `replies.py`, with somebody who speaks the language. It decides whether a caller agreed to a
 change. Translate `tests/test_replies.py` first.
 
-A pack has one language. For two, use two packs and two environments, each with its own address or phone number.
+A pack has one language. For two, use two packs and two environments, each with its own address or phone number. Foundry
+also has [a tool that changes the
+language](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-system-tools#choose-the-tools) in the
+middle of a call. It isn't used here, because the API would go on in English: it couldn't word its questions in the
+other language or recognize a yes.

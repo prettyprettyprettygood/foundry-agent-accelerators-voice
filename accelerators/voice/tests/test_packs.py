@@ -471,6 +471,7 @@ def test_the_assistant_says_who_it_is_first(name):
     (lambda p: p["voice"].update(speed=1.2), "voice has an unknown key speed"),
     (lambda p: p["voice"].update(language="English"), "must look like en-US"),
     (lambda p: p["voice"]["phrases"].append("helmets, gloves"), "without commas"),
+    (lambda p: p["voice"].update(pronounce={"Kiruna": " "}), "each with how to say it"),
 ])
 def test_a_mistake_is_found_when_the_app_starts(tmp_path, change, problem):
     file = a_copy(tmp_path) / "pack.json"

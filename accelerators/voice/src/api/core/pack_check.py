@@ -33,7 +33,7 @@ SECTIONS = {
 PARAMETER = ({"type", "description", "ask"},
              {*CHECKS, "earliest", "latest", "explain", "required", "note"} - {"type"})
 ACCOUNT = ({"label", "hint", "example", "pattern"}, set())
-VOICE = ({"name", "language", "phrases"}, set())
+VOICE = ({"name", "language", "phrases"}, {"pronounce"})
 DEMO = ({"callers", "suggestions", "intents"}, set())
 CALLER = ({"account", "about", "try"}, set())
 LEADS_TO = {"action", "lookup", "policy", "handoff", "tool"}
@@ -133,6 +133,9 @@ def _voice(pack: Pack) -> Iterator[str]:
         yield "pack.json: voice.language must look like en-US"
     if len(voice["phrases"]) > 200 or any("," in p or not 0 < len(p.strip()) <= 50 for p in voice["phrases"]):
         yield "pack.json: voice.phrases can have 200 phrases of up to 50 characters, without commas"
+    names = voice.get("pronounce", {})
+    if len(names) > 200 or any(not 0 < len(text.strip()) <= 50 for pair in names.items() for text in pair):
+        yield "pack.json: voice.pronounce can have 200 names, each with how to say it, of up to 50 characters"
 
 
 def _functions(pack: Pack) -> Iterator[str]:

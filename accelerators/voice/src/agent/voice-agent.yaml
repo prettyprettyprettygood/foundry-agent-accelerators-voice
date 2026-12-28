@@ -63,3 +63,4 @@ definitionOverlay:
         phrase_list: ${phrases}
     output:
       voice_temperature: 0.7  # steadier than the default of 1, for amounts and dates
+      custom_lexicon_url: ${lexicon}  # "pronounce" in pack.json. Without one, the script leaves this line out

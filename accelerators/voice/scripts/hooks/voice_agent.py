@@ -14,10 +14,12 @@ import argparse
 import json
 import re
 import sys
+from base64 import b64encode
 from collections.abc import Mapping
 from string import Template
 from textwrap import indent
 from typing import Any
+from xml.sax.saxutils import escape
 
 from _common import ROOT, env, log, stop
 
@@ -55,9 +57,21 @@ def agent_name(scenario: str, values: Mapping[str, str]) -> str:
 
 
 def settings(voice: Mapping[str, Any], model_name: str) -> str:
-    text = Template((AGENT / "voice-agent.yaml").read_text(encoding="utf-8"))
-    return text.substitute(model=_json(model_name), voice=_json(voice["name"]), phrases=_json(voice["phrases"]),
-                           language=_json(voice["language"]), languages=_json([voice["language"]]))
+    text = (AGENT / "voice-agent.yaml").read_text(encoding="utf-8")
+    if not voice.get("pronounce"):  # Foundry refuses an empty address
+        text = re.sub(r"^.*\$\{lexicon\}.*\n", "", text, flags=re.MULTILINE)
+    return Template(text).substitute(
+        model=_json(model_name), voice=_json(voice["name"]), phrases=_json(voice["phrases"]),
+        language=_json(voice["language"]), languages=_json([voice["language"]]), lexicon=_json(lexicon(voice)))
+
+
+def lexicon(voice: Mapping[str, Any]) -> str:
+    """A pronunciation list for Azure Speech, with the whole file in its address, so that nobody has to host it."""
+    names = "".join(f"<lexeme><grapheme>{escape(name)}</grapheme><alias>{escape(said)}</alias></lexeme>"
+                    for name, said in voice.get("pronounce", {}).items())
+    file = ('<lexicon version="1.0" xmlns="http://www.w3.org/2005/01/pronunciation-lexicon" alphabet="ipa" '
+            f'xml:lang="{voice["language"]}">{names}</lexicon>')
+    return f"data:application/pls+xml;base64,{b64encode(file.encode()).decode()}"
 
 
 def model(values: Mapping[str, str]) -> str:

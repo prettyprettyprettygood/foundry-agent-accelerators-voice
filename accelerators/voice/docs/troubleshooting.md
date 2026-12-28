@@ -82,6 +82,7 @@ center that worked before.
 | It hands over what it could do itself | A supervisor lowered a limit or turned something off, or the scenario leaves this action to people on the phone | The desk shows the reason next to the request. The rules and limits are explained in [customization.md](customization.md). |
 | It doesn't follow your new instructions | They're part of the voice agent, and a restart of the API doesn't change that | Run `azd deploy`, and make a new call. |
 | It gets a name wrong | Speech recognition doesn't know the word | Add it to `phrases` in `pack.json`, and run `azd deploy`. |
+| It says a name wrong | The voice doesn't know how the name is spoken | Add it to `pronounce` in `pack.json` with how it sounds, such as `"Kiruna": "kee roo nah"`, and run `azd deploy`. The page still shows the name the way it's written. The local simulator speaks with your browser's voice, which doesn't use this list. |
 | It says that it didn't get that, although the page shows what the caller said | The safety filter stopped it. The API's log has a warning for each time. | If your callers often have to talk about such things, [choose another guardrail](security.md#content-safety). |
 
 ## Live evaluations and monitoring

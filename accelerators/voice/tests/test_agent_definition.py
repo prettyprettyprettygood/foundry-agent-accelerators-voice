@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 import sys
+from base64 import b64decode
+from xml.etree import ElementTree
 
 import pytest
 import yaml
@@ -109,6 +111,19 @@ def test_the_model_is_one_that_the_region_offers(region, model):
 def test_an_environment_can_have_its_own_name_and_model():
     agent = built({**BROWSER, "VOICE_AGENT_NAME": "staging-voice", "VOICE_MODEL": "gpt-realtime-2.1-mini"})
     assert (agent["name"], agent["model"]["id"]) == ("staging-voice", "gpt-realtime-2.1-mini")
+
+
+def test_the_scenario_says_how_names_are_pronounced():
+    voice = {"name": "a voice", "language": "en-US", "phrases": [],
+             "pronounce": {"Fjällräven": "fyell raven", "A&B": "ay and bee"}}
+
+    def spoken(voice):
+        return yaml.safe_load(voice_agent.settings(voice, "a model"))["definitionOverlay"]["audio"]["output"]
+
+    kind, file = spoken(voice)["custom_lexicon_url"].split(",")
+    names = {name.text: said.text for name, said in ElementTree.fromstring(b64decode(file))}
+    assert (kind, names) == ("data:application/pls+xml;base64", voice["pronounce"])
+    assert "custom_lexicon_url" not in spoken({**voice, "pronounce": {}}), "Foundry refuses an empty one"
 
 
 @pytest.mark.parametrize("persona", [

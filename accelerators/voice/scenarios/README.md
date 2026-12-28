@@ -62,7 +62,7 @@ Keys in *italics* are optional.
 | *`limits`* | Numbers that supervisors can change during operation, up to `max`. Each has a `label`, a `value` to start with and a *`unit`*, such as `USD` or `days`. `rules.py` reads them from `context.limits`. |
 | `queues`, `defaultQueue` | The teams that callers can be passed on to. Each has a `label` and `slaMinutes`, the time in which somebody should pick up. |
 | *`reasons`* | [Why a caller needs a person](#reasons), in addition to the ones that every scenario has |
-| `voice` | `name` is one of the [voices in Azure](https://learn.microsoft.com/azure/ai-services/speech-service/language-support?tabs=tts), `language` looks like `en-US`, and `phrases` lists words that speech recognition should expect, such as product names. |
+| `voice` | `name` is one of the [voices in Azure](https://learn.microsoft.com/azure/ai-services/speech-service/language-support?tabs=tts), `language` looks like `en-US`, and `phrases` lists words that speech recognition should expect, such as product names. *`pronounce`* is for names that the voice says wrong, with how they sound: `{"Kiruna": "kee roo nah"}`. Upper and lower case count. "Kiruna's" is covered, but a plural needs an entry of its own. |
 
 ### Actions
 
