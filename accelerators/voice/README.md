@@ -121,8 +121,8 @@ works](docs/deployment.md#check-that-it-works) has a first call to try, and show
 phone number, see [telephony](docs/telephony.md). [Take it down](docs/deployment.md#take-it-down) shows how to remove it
 all again.
 
-This version hasn't been deployed to Azure yet, so expect to fix something the first time. [What has been
-tested](docs/deployment.md#what-has-been-tested) lists what was checked instead.
+We deployed it to Azure in December 2026 and made all 70 test calls there, typed and by voice. Terraform, phone calls
+and the app registration that `azd up` creates [haven't been tried there yet](docs/deployment.md#what-has-been-tested).
 
 **What it costs.** At list prices in East US 2, the deployment costs about **$37 a month when nobody calls**, mostly for
 the API, which has to run all the time. Each **minute of a call costs about $0.07**, or about half of that with the

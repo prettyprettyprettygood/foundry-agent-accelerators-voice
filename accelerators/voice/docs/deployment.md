@@ -108,26 +108,28 @@ steps.
 
 ## What has been tested
 
-Nobody has deployed this version to Azure yet. This is what was checked, and how:
+In December 2026, we deployed this version to Azure and called it on two days. That's the test deployment that the
+other pages mention: Bicep, East US 2, `gpt-realtime-2.1`, and azd 1.40.1 with version 1.2.0 of its `azure.ai.agents`
+extension.
 
-| Part | How it was checked |
-|---|---|
-| API, pages and rules | Automated tests, some of them in a browser, against the simulator and against a local stand-in for Foundry that speaks its protocol |
-| Container image | Built and run on Linux, with up to 100 calls at once |
-| Bicep and Terraform | Both compile. Evaluated without Azure, they give the same resources and settings |
-| Definition of the assistant | Accepted by the checks in azd's own extension, for every scenario |
-| Instructions and tools | The five smoke test calls of the retail scenario, and a call with sound, with `gpt-realtime-2.1` over the Voice Live API. The API ran on a laptop |
-| Storage | The tests also run against Azurite, Microsoft's storage emulator |
-| Alerts and workbook | Every query ran in the Kusto emulator, with made-up telemetry |
-| Admin page | Tested in a browser with made-up calls. Its queries, and the page on a laptop, also ran on the real traces of three other voice agents in Foundry, the largest with 153 calls |
-| Scores for real calls | Only against a stand-in for Foundry |
-| Pipeline | Checked with a linter, and its steps tried one by one without Azure |
-| Hooks | Each one started by azd 1.40.1, without Azure. What they send to Foundry was only tested against a stand-in |
-| Dev container | Built on a Mac, and every check in the [contribution guide](contributing.md) run in it. Not tried in a codespace |
+Our tenant doesn't let `azd up` register an application, so we gave it the client ID of a managed identity. People can't
+sign in with that. The test calls used a token of the identity, and we opened the pages through a tunnel into the
+container.
 
-Only a real deployment can show whether Azure accepts the templates, how long callers wait for an answer, and whether
-phone calls work. How well the assistant follows its instructions in the other scenarios is also still open. Expect to
-fix something the first time.
+| Part | Tried in Azure | Not tried in Azure |
+|---|---|---|
+| Deployment | A new environment, more than 30 updates, every hook, and all four scenarios | [Terraform](#bicep-or-terraform), which has only passed its own tests. Newer versions of the azd extension |
+| Sign-in | Roles, made-up headers, broken tokens, and a program with its own token | The app registration that `azd up` creates, and people who sign in with a browser |
+| Web calls | All 70 test calls, [typed and by voice](evaluation.md#what-our-test-deployment-scored). Broken connections, ten minutes in the queue, and 10 calls at once | More calls at once. On Linux without Azure, the container managed 100 |
+| Phone calls | Nothing | Twilio, Teams Phone, transfers, and codes typed on a phone |
+| Speech | Synthetic voices, also with background noise | Real callers, strong accents, bad lines, other languages |
+| Pages | Chromium on a Mac | Safari, Firefox and phones |
+| Admin page, alerts and workbook | Every query, on the traces of more than 3,000 sessions. Two of the six alerts went off | The other four alerts going off |
+| Scores for real calls | The spoken test calls of all four scenarios, every hour and on request | Whether [the scores](evaluation.md#score-real-calls) match what people think |
+| Pipeline | Its test calls, made with the pipeline's rights | The workflow in GitHub Actions |
+| Dev container | Nothing | A codespace. Built on a Mac, it passes every check in the [contribution guide](contributing.md) |
+
+Expect to fix something in the parts that nobody has tried.
 
 ## Use an existing resource group
 

@@ -56,7 +56,7 @@ every call, and [an alert](operations.md#answers-are-slow) watches it.
 | What happens | How long it took in our test deployment | What it depends on |
 |---|---|---|
 | The assistant listens to some silence, to be sure that the caller has finished. This isn't part of the reply time. | 0.6 seconds | `silenceDurationMs` in [`voice-agent.yaml`](../src/agent/voice-agent.yaml). With less, it interrupts people who think while they speak. |
-| The model starts to answer, and the voice to speak. | Typically 0.9 to 1.0 seconds when callers type, and 1.3 when they speak. 95 of 100 answers came within 1.6 to 2.4 seconds. | The model, and how far away it is |
+| The model starts to answer, and the voice to speak. | Typically 1.0 to 1.2 seconds when callers type, and 1.3 to 1.5 when they speak. 95 of 100 answers came within 1.9 to 3.0 seconds. | The model, and how far away it is |
 | A tool looks something up or makes a change. | Typically 0.05 to 0.2 seconds, and 95 of 100 times under 0.9 | The API and its storage, or [your own system](customization.md#connect-your-own-system) |
 
 A tool comes on top, and so does the answer that the model gives afterwards. Before a tool that takes a moment, the
