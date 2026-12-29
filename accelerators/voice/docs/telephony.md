@@ -106,6 +106,7 @@ doesn't use.
 | Getting a person | An associate joins the same call | A transfer or a callback |
 | Supervisor | Can read along and take over | Sees the steps and decisions. The conversation itself doesn't pass through the API |
 | A caller who says nothing | The assistant asks "Are you still there?" after 30 seconds, and hangs up after 30 more | Nobody asks, and nobody hangs up, not even after the goodbye. The line stays open until the caller hangs up, or until the 60 minutes below are over |
+| A caller who didn't catch the goodbye | Hears it again | Usually hears it again. In our tests, the assistant [hung up on 11 of 70](design-decisions.md#when-both-have-said-goodbye) |
 | When the assistant fails | The caller waits for an associate, who takes over | It's up to Foundry what the caller hears, and [nobody takes over](operations.md#phone-calls-that-fail) |
 | Limits | `MAX_LIVE_CALLS`, `MAX_AI_MINUTES`, and 60 new calls a minute | Your [Foundry quota](operations.md#capacity), 60 minutes for each call, and the same 60 new calls a minute, web and phone together |
 | An update of the API | Ends the call | The call goes on. A tool that's called in that moment fails, and the assistant tries again |

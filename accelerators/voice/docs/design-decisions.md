@@ -90,10 +90,13 @@ it's done, and 4 of 37 calls stayed open. When we told it to hang up in the same
 goodbye in 22 of 24.
 
 So now it has to ask the API first, with `hang_up`. The API turns that down until the call is wrapped up, and for two
-seconds after that, because nobody can have heard the goodbye and answered it sooner. After that change, all 29 callers
-who answered the goodbye had heard one, and the line closed about two seconds after their "bye". Callers who say nothing
-at all have to hang up themselves. In web calls, the API hears the assistant say goodbye, so `hang_up` doesn't have to
-wait there.
+seconds after that, because nobody can have heard the goodbye and answered it sooner. After that change, all 65 callers
+who answered the goodbye had heard one, and the line closed about two seconds after their "bye". In web calls, the API
+hears the assistant say goodbye, so `hang_up` doesn't have to wait there.
+
+Two things remain on the phone, because the API can't hear the caller there. Whoever says nothing at all has to hang up
+themselves. And of 70 callers who hadn't caught the goodbye ("Pardon?"), 59 heard it again, but the assistant hung up on
+the other 11. All 69 who came back with another request, or needed a person, got help.
 
 ## Who decides
 
