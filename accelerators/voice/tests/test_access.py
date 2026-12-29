@@ -21,6 +21,7 @@ import routes
 from app import create_app
 from config import AUTHENTICATED, CONTAINER_APPS, OFF, PUBLIC, Config
 from core.auth import NotAllowed, signed_in
+from core.pack import load
 from core.people import User
 from core.records import Records
 from core.store import MemoryStore
@@ -64,8 +65,8 @@ WHO = {"/api/supervisor/reset": {SAM, ALLAN}, "/api/supervisor": {SAM}, "/api/ad
        "/api/assistant": {SAM, ALLAN}, "/api/customers": {ALLAN}, "/api/desk": {KIM, SAM},
        "/ws/desk": {KIM, SAM}}  # the first that fits counts
 STAFF = [(method, path) for method, path in _endpoints() if path.startswith(tuple(WHO))]
-OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/customers", "/assistant", "/start",
-                                   "/healthz", "/readyz", "/api/config", "/api/start")}
+OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/customers", "/assistant", "/staff",
+                                   "/start", "/healthz", "/readyz", "/api/config", "/api/companies", "/api/staff")}
 CALLS = ("/ws/call", "/ws/call/again")
 
 
@@ -115,7 +116,20 @@ def test_pages_send_people_to_sign_in_or_tell_them_they_lack_a_role(site):
                 answer = client.get(path, headers=signed_in_as(user))
                 assert answer.status_code == (200 if user in allowed else 403), (path, user)
                 assert ("You don't have access" in answer.text) == (user not in allowed)
-        assert client.get("/").headers["location"] == "/.auth/login/aad?post_login_redirect_uri=/"
+
+
+@pytest.mark.parametrize("scenarios", [["retail-orders"], ["retail-orders", "card-services"]])
+@pytest.mark.parametrize(("access", "leads_to", "answer"), [
+    (AUTHENTICATED, "/.auth/login/aad?post_login_redirect_uri=/", 401), (PUBLIC, None, 200), (OFF, "/staff", 403)])
+def test_only_the_callers_entrance_can_be_open_to_everybody(access, leads_to, answer, scenarios):
+    app = create_app(Config(sign_in=CONTAINER_APPS, caller_access=access), packs=[load(name) for name in scenarios])
+    with TestClient(app, base_url=HERE, follow_redirects=False) as client:
+        assert client.get("/").headers.get("location") == leads_to
+        assert client.get("/api/companies").status_code == answer
+        assert client.get("/staff").headers["location"] == "/.auth/login/aad?post_login_redirect_uri=/staff"
+        assert client.get("/api/staff").status_code == 401
+        assert client.get("/staff", headers=signed_in_as(PAT)).status_code == 200
+        assert client.get("/start?as=alex").headers["location"] == "/staff?as=alex"  # where it used to be
 
 
 @pytest.mark.parametrize(("access", "signed_in_user", "status"), [

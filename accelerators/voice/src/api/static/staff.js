@@ -3,7 +3,8 @@
 import { api, connect } from "./api.js";
 import { readable } from "./captions.js";
 import { $, ask, clock, grouped, h, toast, words } from "./dom.js";
-import { PAGE, pageLinks } from "./places.js";
+import { pageLinks } from "./pages.js";
+import { PAGE } from "./places.js";
 
 const CONNECT_AGAIN = 4000;  // the API checks our role again now and then, which isn't worth a warning
 

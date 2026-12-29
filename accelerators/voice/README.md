@@ -105,12 +105,13 @@ sign-in, and everything is gone when you stop the app.
 
 ### The pages
 
-<http://localhost:8000/start> links to all of them. In a demo it also has four test users, so that you can see what each
-role is for:
+Callers and staff come in through different doors. Callers open <http://localhost:8000>, and nothing there leads any
+further. Staff open <http://localhost:8000/staff>, which has the pages that their role opens. In a demo it also has four
+test users, so that you can see what each role is for:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/start-dark.png">
-  <img alt="The start page. At the top you choose who you are: yourself, Alex Wilber the associate, Miriam Graham the supervisor, Irvin Sayers the admin, or Patti Fernandez without a role. Below are four call centers, each with a button to call its assistant and links to the pages that Miriam can open. The customers page has a lock, because it's for admins." src="docs/media/start-light.png" width="100%">
+  <img alt="The start page for staff. On the left you choose who you are: yourself, Alex Wilber the associate, Miriam Graham the supervisor, Irvin Sayers the admin, or Patti Fernandez without a role. On the right are four call centers with five pages each. Miriam can open all but the customers page, which has a lock, because it's for admins." src="docs/media/start-light.png" width="100%">
 </picture>
 
 | Page | Open it as | What to try |
@@ -140,9 +141,9 @@ azd env new contoso-calls
 azd up
 ```
 
-Open the start page that azd prints, sign in and talk to Ava. [Check that it
-works](docs/deployment.md#check-that-it-works) has a first call to try, and shows how to let colleagues in. To connect a
-phone number, see [telephony](docs/telephony.md). [Take it down](docs/deployment.md#take-it-down) shows how to remove it
+azd prints two addresses, one for callers and one for staff. Open the first, sign in and talk to Ava. [Check that it
+works](docs/deployment.md#check-that-it-works) has a first round to try, and shows how to let colleagues in. To connect
+a phone number, see [telephony](docs/telephony.md). [Take it down](docs/deployment.md#take-it-down) shows how to remove it
 all again.
 
 We deployed it to Azure in December 2026 and made all 70 test calls there, typed and by voice. Terraform, a real phone

@@ -65,7 +65,9 @@ async def test_a_caller_cancels_an_order(browser, scheme):
         await accessible(page)
         await page.get_by_role("button", name="Yes, go ahead").click()
         await expect(page.locator(".receipt")).to_contain_text("SO-48215, reference")
-        await expect(page.locator("#steps")).to_contain_text("Done: Cancel order")
+        await expect(page.locator("#behind")).to_be_hidden()  # the page is a caller's until somebody asks for more
+        await page.get_by_role("button", name="Behind the call").click()
+        await expect(page.locator("#steps")).to_contain_text("Done: Cancel order", use_inner_text=True)
         await expect(page.locator("#chips")).to_be_visible()
         await expect(suggested).to_have_count(0)
         assert SAMPLE not in await page.inner_text("body")

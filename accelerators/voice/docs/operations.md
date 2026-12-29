@@ -10,8 +10,7 @@ group=$(azd env get-value AZURE_RESOURCE_GROUP)
 
 The addresses of the pages are for a deployment with one scenario. With [several
 scenarios](customization.md#run-another-scenario-or-several), each has its own pages under its name, such as
-`/card-services/supervisor`, and its own calls, tickets, limits and customers. The start page, `/start`, has links to
-all of them.
+`/card-services/supervisor`, and its own calls, tickets, limits and customers. Staff find all of them at `/staff`.
 
 ## Where to look
 

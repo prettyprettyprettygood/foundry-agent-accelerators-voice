@@ -411,7 +411,7 @@ function idle(next) {
   }
   if (elsewhere()) return h("div", { class: "empty" }, h("p", {}, elsewhere()), button("Show all queues", () => filterBy("")));
   return h("div", { class: "empty" }, h("p", {}, "Nobody needs you right now."),
-    setup.demo && h("p", {}, "To see how this works, ", link(address("/"), {}, "call the assistant"), " and ask for a person."));
+    setup.demo && h("p", {}, "To see how this works, ", link(address("/", ""), {}, "call as a customer"), " in another tab and ask for a person."));
 }
 
 /** On a call, the conversation doesn't wait for the ticket's details: the caller is already on the line. */

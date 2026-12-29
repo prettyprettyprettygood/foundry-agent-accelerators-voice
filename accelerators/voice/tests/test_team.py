@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from running import running, signed_in_as
 
 from app import create_app
-from config import AUTHENTICATED, CONTAINER_APPS, OFF, PUBLIC, Config
+from config import AUTHENTICATED, CONTAINER_APPS, Config
 from core.pack import PackError
 from core.people import ADMIN, SUPERVISOR, TESTER, User
 from core.team import load_team
@@ -85,37 +85,22 @@ async def test_calls_count_for_the_person_and_not_for_the_test_user():
         assert "busy" in (await third.receive_json())["text"]
 
 
-# ---- the start page --------------------------------------------------------------------------------------------------
+# ---- the staff's start page ------------------------------------------------------------------------------------------
 
 def test_the_start_page_offers_test_users_only_to_testers(site):
-    def start(client: TestClient, person: User | None) -> dict:
-        return client.get("/api/start", headers=signed_in_as(person)).json()
+    def start(client: TestClient, person: User) -> dict:
+        return client.get("/api/staff", headers=signed_in_as(person)).json()
 
     with site() as client:
         mine = start(client, DEBRA)
         assert mine["user"]["name"] == "Debra Berger" and mine["signs_in"] and mine["takes_calls"]
         assert [(m["id"], m["roles"]) for m in mine["team"]] == [
             ("alex", ["Associate"]), ("miriam", ["Supervisor"]), ("irvin", ["Admin"]), ("patti", [])]
-        assert mine["scenarios"][0].keys() == {"path", "company", "industry", "title", "summary", "assistant"}
+        assert mine["scenarios"] == [
+            {"path": "", "company": "Adventure Works", "industry": "Retail", "assistant": "Ava"}]
         assert start(client, ALLAN)["team"] == start(client, PAT)["team"] == []
     with site(demo=False) as client:
         assert start(client, DEBRA)["team"] == []
-
-
-@pytest.mark.parametrize(("access", "page", "answer"), [
-    (AUTHENTICATED, 302, 401), (OFF, 302, 401), (PUBLIC, 200, 200)])
-def test_the_start_page_needs_a_sign_in_unless_anybody_may_call(site, access, page, answer):
-    with site(caller_access=access) as client:
-        assert (client.get("/start").status_code, client.get("/api/start").status_code) == (page, answer)
-        assert client.get("/start", headers=signed_in_as(PAT)).status_code == 200
-
-
-def test_a_caller_hears_as_whom_they_can_answer_their_own_call(site):
-    with site() as client:
-        for person, member, expected in ((DEBRA, "", "alex"), (DEBRA, "?as=patti", "alex"), (DEBRA, "?as=miriam", ""),
-                                         (KIM, "", ""), (PAT, "", None), (ALLAN, "", None)):
-            setup = client.get(f"/api/config{member}", headers=signed_in_as(person)).json()
-            assert setup["demo"]["desk_as"] == expected, (person, member)
 
 
 # ---- scenarios/team.py -----------------------------------------------------------------------------------------------

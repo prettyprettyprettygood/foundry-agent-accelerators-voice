@@ -67,22 +67,25 @@ Storage keeps (`STORAGE_SKU`). For everything else, see [options](options.md).
 
 ## Check that it works
 
-Open the start page that azd printed, and sign in. In the retail scenario, a first round takes about ten minutes:
+azd printed two addresses, one for callers and one for staff. In the retail scenario, a first round takes about ten
+minutes:
 
-1. Choose **Call Ava**. Under **Call as a sample customer**, pick Casey Jensen.
+1. Open the address for callers and sign in. Under **Call as a sample customer**, pick Casey Jensen.
 2. Choose **Start call** and allow the microphone, or choose **Type instead**.
 3. Say "Cancel my helmet order". Give the account number that the page shows, and type the code on the keypad.
 4. Listen to what Ava reads back, and say yes. Then ask for a person, and stay on the line.
-5. Back on the start page, pick **Alex Wilber** and open **Desk**. Choose **Take this call**. You're now talking to
-   yourself, as an associate. Finish the call.
-6. Pick **Miriam Graham** and open **Supervisor**. It has the call, what was decided and why, and the limits.
+5. Open the address for staff in another tab. Pick **Alex Wilber** and open **Desk**. Choose **Take this call**. You're
+   now talking to yourself, as an associate. Finish the call.
+6. Back on the start page, pick **Miriam Graham** and open **Supervisor**. It has the call, what was decided and why,
+   and the limits.
 7. Pick **Irvin Sayers** and open **Customers**. Add somebody with an order, and note the code that you get. Then call
    as that customer.
 8. Pick **Patti Fernandez** and open **Desk**. She has no role, so the page says who to ask for one.
 9. Five minutes later, open **Admin** as Irvin or Miriam. Your calls are in the list, with the time that each step took
    and what they cost. To see the page with more in it, turn on **Sample calls**.
 
-`azd env get-value API_URL` prints the address again. The start page is at `/start`.
+`azd env get-value API_URL` prints the address for callers again. The one for staff is the same with `/staff` at the
+end.
 
 The deployment gave you the roles **Supervisor**, **Admin** and **Tester**, so you can also open every page as yourself.
 To check the model as well, let a script make a few calls:
@@ -97,7 +100,7 @@ what you changed by hand. [Evaluation](evaluation.md) explains the results.
 
 ### Let colleagues in
 
-Everyone in your tenant can sign in and make calls. The other pages need a role:
+Everyone in your tenant can sign in and make calls. The pages for staff need a role:
 
 | Role | Opens |
 |---|---|

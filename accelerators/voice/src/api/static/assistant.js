@@ -3,7 +3,8 @@
 
 import { api } from "./api.js";
 import { $, attempt, button, h, show, words } from "./dom.js";
-import { address, link, staffPages } from "./places.js";
+import { staffPages } from "./pages.js";
+import { address, link } from "./places.js";
 import { amount, counted, date, introduce, known, MODES } from "./staff.js";
 
 let setup;

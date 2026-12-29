@@ -3,23 +3,29 @@
 from __future__ import annotations
 
 import pytest
-from browsing import SAMPLE, say, someone, take_call, too_wide
+from browsing import SAMPLE, out_of_line, say, someone, take_call, too_wide
 from playwright.async_api import expect
 from running import running
 
-SHOWS = {"start": "Where do you want to go?", "": "Start call", "desk": "1 waiting", "supervisor": "On the line now",
-         "admin": "The last versions of the agent", "customers": "Casey Jensen", "assistant": "A person takes over"}
+SHOWS = {"/": "Call Emma", "/staff": "Contoso Insurance", "": "Start call", "desk": "1 waiting",
+         "supervisor": "On the line now", "admin": "The last versions of the agent", "customers": "Casey Jensen",
+         "assistant": "A person takes over"}
+OTHERS = ["insurance-claims", "card-services", "it-service-desk"]
 
 
 @pytest.mark.parametrize("name", SHOWS)
 @pytest.mark.parametrize("browser", ["chromium", "firefox", "webkit"], indirect=True)
-async def test_nothing_is_cut_off_at_any_width(browser, name):
-    async with running(sign_in="none") as center, someone(browser) as page:
+async def test_nothing_is_cut_off_or_out_of_line_at_any_width(browser, name):
+    others = () if name in ("desk", "supervisor", "admin", "customers", "assistant") else OTHERS
+    async with running(sign_in="none", others=others) as center, someone(browser) as page:
         caller = await center.call()
         await caller.verify()
         await caller.send("person")
-        await page.goto(f"{center.base}/{name}")
+        await page.goto(center.origin + name if name.startswith("/") else f"{center.base}/{name}")
         await expect(page.locator("body")).to_contain_text(SHOWS[name])
+        if name == "":
+            assert await out_of_line(page) == []
+            await page.get_by_role("button", name="Behind the call").click()
         if name == "desk":
             await page.locator(".ticket").click()
             await expect(page.locator("#details")).to_contain_text("What happened")
@@ -27,7 +33,7 @@ async def test_nothing_is_cut_off_at_any_width(browser, name):
             await page.evaluate("document.querySelector('#expired').hidden = false")
         for width in range(375, 1500, 15):
             await page.set_viewport_size({"width": width, "height": 900})
-            assert await too_wide(page) == [], width
+            assert (await too_wide(page), await out_of_line(page)) == ([], []), width
 
 
 @pytest.mark.parametrize("browser", ["firefox", "webkit"], indirect=True)

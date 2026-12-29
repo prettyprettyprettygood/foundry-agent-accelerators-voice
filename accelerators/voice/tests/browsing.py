@@ -94,6 +94,23 @@ async def too_wide(page: Page) -> list[str]:
       }""")
 
 
+async def out_of_line(page: Page) -> list[str]:
+    """Where the top bar's edges aren't those of the page below it, and cards side by side whose links aren't level."""
+    return await page.evaluate("""() => {
+        const box = (it) => it.getBoundingClientRect(), far = (a, b) => Math.abs(a - b) > 1, wrong = [], rows = {};
+        const all = (what) => [...document.querySelectorAll(what)].filter((it) => it.checkVisibility());
+        const parts = all("main > *").map(box), bar = box(document.querySelector("header .group"));
+        if (far(box(document.querySelector("h1")).left, Math.min(...parts.map((it) => it.left)))) wrong.push("left");
+        // On narrow screens, the top bar has more than one line
+        if (innerWidth > 760 && far(bar.right, Math.max(...parts.map((it) => it.right)))) wrong.push("right");
+        for (const card of all(".center")) {
+          (rows[box(card).top] ??= []).push([...card.querySelectorAll("a")].map((it) => box(it).top));
+        }
+        const level = ([first, ...rest]) => rest.every((tops) => tops.every((top, n) => !far(top, first[n])));
+        return Object.values(rows).every(level) ? wrong : [...wrong, "links"];
+      }""")
+
+
 async def follow(page: Page, link: Locator) -> Page:
     """Our links open in a tab of their own."""
     async with page.expect_popup() as popup:

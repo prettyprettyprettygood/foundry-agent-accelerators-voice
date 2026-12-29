@@ -1,17 +1,33 @@
-/* The start page: who to be, and where to go. */
-main { display: grid; gap: 30px; max-width: 1180px; margin: 0 auto; padding: 26px 18px 40px; }
-main > * { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+/* Where people come in: staff at /staff, and callers at / when they can choose between several businesses. */
+:root { --width: 1180px; }
+main { display: grid; gap: 28px; max-width: var(--width); margin: 0 auto; padding: 26px var(--gutter) 40px; }
+main > * { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 14px; min-width: 0; margin: 0; padding: 0; border: 0; }
 main h2, legend { padding: 0; font-size: 19px; font-weight: 600; }
-#people div, #centers { display: grid; gap: 12px; margin-top: 10px; }
+legend { margin-bottom: 14px; }
+#people div, #centers { display: grid; gap: 12px; }
 #people div { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
-#centers { grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); }
-#hint:empty { display: none; }
+#centers { grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); }
 
-.center { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; }
+.center { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; }
 .center .top { display: flex; align-items: center; gap: 10px; }
 .center h3 { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; }
 .center p { flex: 1; color: var(--txt2); }
-.center > .row { gap: 10px; margin-top: 6px; }
-.center .btn { margin-right: auto; text-decoration: none; }
-.pill.locked { color: var(--mute); background: none; }
+.center .btn { align-self: start; margin-top: 4px; text-decoration: none; }
+main p.panel { padding: 16px 18px; color: var(--txt2); }
+
+/* One row for every page, so that all cards have the same rows at the same height. */
+.center ul { margin: 0 -18px -16px; }
+.way { display: grid; grid-template-columns: 82px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 42px; padding: 8px 18px;
+  border-top: 1px solid var(--line2); color: var(--txt2); font-size: 13px; text-decoration: none; }
+.way b { color: var(--link); font-size: 14px; font-weight: 600; }
+.way .icon { width: 16px; height: 16px; color: var(--mute); }
+.way:hover { background: var(--hover); }
+.way:focus-visible { outline-offset: -2px; }
+.way.locked, .way.locked b { color: var(--mute); font-weight: 400; }
+li:last-child > .way { border-radius: 0 0 11px 11px; }
+
+@media (min-width: 1001px) {
+  main:has(> #people:not([hidden])) { grid-template-columns: 296px minmax(0, 1fr); }
+  #people div { grid-template-columns: minmax(0, 1fr); }
+}
 .broken { justify-items: center; gap: 14px; padding: 60px 20px; }

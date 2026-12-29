@@ -124,7 +124,8 @@ def next_steps(values: Mapping[str, str], url: str, scenarios: list[str]) -> str
     return f"""
 The call center is running: {', '.join(scenarios)}
 
-  Start page    {url}/start
+  For callers   {url}
+  For staff     {url}/staff
   Phone number  {phone[line and line["provider"]]}
 
 Check it with a few real calls: python evals/run_evals.py --live --tier smoke

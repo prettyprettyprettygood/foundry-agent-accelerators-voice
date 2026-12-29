@@ -1,5 +1,5 @@
-"""Test users for demos, the same for every scenario. Whoever has the Tester role picks one on the start page and then
-sees and does what that person can.
+"""Test users for demos, the same for every scenario. Whoever has the Tester role picks one at /staff and then sees and
+does what that person can.
 
 They have no password and can't sign in, and they only exist in demo mode. Change them or add your own.
 """

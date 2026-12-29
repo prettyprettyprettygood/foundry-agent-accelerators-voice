@@ -344,7 +344,7 @@ async def admin_page(browser: Browser, center: Running, theme: str) -> None:
 
 async def start_page(browser: Browser, center: Running, theme: str) -> None:
     async with window(browser, theme, (1280, 750), DEBRA) as page:
-        await page.goto(center.origin + "/start?as=miriam")
+        await page.goto(center.origin + "/staff?as=miriam")
         await expect(page.get_by_role("radio", name="Miriam Graham")).to_be_checked()
         await expect(page.locator(".center")).to_have_count(1 + len(OTHERS))
         await still(page, "start", theme)

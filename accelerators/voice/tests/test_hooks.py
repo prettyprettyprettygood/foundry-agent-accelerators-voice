@@ -104,7 +104,7 @@ def test_a_deployment_is_done_when_the_new_version_answers(monkeypatch, capsys, 
     postdeploy.main()
     said = capsys.readouterr().out
     assert "v2 hasn't started" in said
-    assert 0 < said.find(f"the others of {runs}") < said.find("https://api.example/start") < said.find("scoring")
+    assert 0 < said.find(f"the others of {runs}") < said.find("https://api.example/staff") < said.find("scoring")
 
 
 @pytest.mark.parametrize(("revisions", "answers", "says"), [

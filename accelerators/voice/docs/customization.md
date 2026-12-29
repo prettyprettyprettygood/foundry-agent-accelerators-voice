@@ -502,7 +502,7 @@ azd deploy
 
 Each scenario has a voice agent of its own in your Foundry project, with the name that's in its pack. If you run more
 than one, each has its own pages too: `/insurance-claims/` for callers, `/insurance-claims/desk` for associates, and so
-on. The [start page](../README.md#the-pages) at `/start` links to all of them.
+on. Callers choose at `/` whom to call. Staff find [all their pages](../README.md#the-pages) at `/staff`.
 
 | The scenarios share | Each has its own |
 |---|---|

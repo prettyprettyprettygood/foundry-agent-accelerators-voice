@@ -3,8 +3,11 @@
 Routes for people are plain functions, so FastAPI runs them on worker threads while they wait for storage. Anything
 that touches live calls runs on the event loop instead.
 
+Callers and staff have separate entrances: callers come in at /, and staff at /staff, which always needs a sign-in.
+Nothing that a caller gets to see leads to the other side.
+
 With one scenario its pages are at /, /desk and so on. With several, each has all of them under its own name, as in
-/<scenario>/desk, and / is the start page that leads to them.
+/<scenario>/desk, and at / a caller chooses whom to call.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import HTTPConnection
 
-from config import AUTHENTICATED, FOUNDRY, OFF, PUBLIC, Config
+from config import AUTHENTICATED, FOUNDRY, OFF, Config
 from core.auth import LOCAL_USER, signed_in
 from core.customers import Customers
 from core.desk import RESOLUTIONS, Desk
@@ -36,6 +39,7 @@ from core.switchboard import Headset, Switchboard
 
 STATIC = Path(__file__).parent / "static"
 SIGN_IN = "/.auth/login/aad?post_login_redirect_uri="
+STAFF = "/staff"
 
 pages, api, sockets = APIRouter(), APIRouter(prefix="/api"), APIRouter(prefix="/ws")  # every scenario has these
 shared = APIRouter()  # and these are there once
@@ -116,12 +120,8 @@ Hours = Annotated[int, Query(ge=1, le=168)]
 # ---- pages -----------------------------------------------------------------------------------------------------------
 
 @pages.get("/")
-def caller_page(request: Request, here: Here) -> Response:
-    if here.config.caller_access == OFF:
-        return RedirectResponse(_address(request, f"{here.path}/desk"), 302)
-    if here.config.caller_access == AUTHENTICATED and person(request) is None:
-        return _sign_in(request)
-    return FileResponse(STATIC / "index.html")
+def caller_page(request: Request) -> Response:
+    return _callers_page(request, "index.html")
 
 
 @pages.get("/desk")
@@ -149,6 +149,15 @@ def assistant_page(request: Request) -> Response:
     return _staff_page(request, "assistant.html", {SUPERVISOR, ADMIN})
 
 
+def _callers_page(request: Request, name: str) -> Response:
+    access = request.app.state.config.caller_access
+    if access == OFF:
+        return RedirectResponse(_address(request, STAFF), 302)
+    if access == AUTHENTICATED and person(request) is None:
+        return _sign_in(request)
+    return FileResponse(STATIC / name)
+
+
 def _staff_page(request: Request, name: str, roles: set[str]) -> Response:
     user = visitor(request)
     if user is None:
@@ -171,26 +180,43 @@ def _sign_in(request: Request) -> Response:
 
 # ---- what is there once ----------------------------------------------------------------------------------------------
 
-@shared.get("/")  # with a single scenario, its page for callers comes first
-@shared.get("/start")
+@shared.get("/")  # with a single scenario, its own page for callers comes first
+def choose_page(request: Request) -> Response:
+    return _callers_page(request, "choose.html")
+
+
+@shared.get("/api/companies", dependencies=[Depends(_caller)])
+def companies(every: Everywhere) -> list[dict[str, str]]:
+    """Whom a caller can call here."""
+    return [_company(here, "title", "summary") for here in every.values()]
+
+
+def _company(here: Center, *more: str) -> dict[str, str]:
+    return {"path": here.path, **{k: here.engine.pack.meta[k] for k in ("company", "industry", "assistant", *more)}}
+
+
+@shared.get(STAFF)
 def start_page(request: Request) -> Response:
-    if request.app.state.config.caller_access != PUBLIC and person(request) is None:
-        return _sign_in(request)
-    return FileResponse(STATIC / "start.html")
+    return FileResponse(STATIC / "start.html") if person(request) else _sign_in(request)
 
 
-@shared.get("/api/start")
-def start(request: Request, every: Everywhere) -> dict[str, Any]:
+@shared.get("/start")
+def moved(request: Request) -> Response:
+    """Where the entrance for staff used to be."""
+    return RedirectResponse(_address(request, STAFF), 302)
+
+
+@shared.get("/api/staff")
+def staff(request: Request, every: Everywhere) -> dict[str, Any]:
     """Who signed in, the scenarios that run here, and in a demo the test users for those who may be one."""
     user, config = person(request), request.app.state.config
-    if config.caller_access != PUBLIC and user is None:
+    if user is None:
         raise HTTPException(401, "Sign in to continue.")
-    team = request.app.state.team.values() if user and TESTER in user.roles else ()
+    team = request.app.state.team.values() if TESTER in user.roles else ()
     return {
         "user": _person(user), "signs_in": not config.local, "takes_calls": config.caller_access != OFF,
         "team": [{"id": m.id, "name": m.name, "roles": m.roles, "about": m.about} for m in team],
-        "scenarios": [{"path": here.path, **{k: here.engine.pack.meta[k] for k in (
-            "company", "industry", "title", "summary", "assistant")}} for here in every.values()],
+        "scenarios": [_company(here) for here in every.values()],
     }
 
 
@@ -215,8 +241,8 @@ def ready(request: Request, every: Everywhere) -> dict[str, Any]:
 # ---- the caller's page -----------------------------------------------------------------------------------------------
 
 @api.get("/config")
-def config(request: Request, here: Here, who: CallerId) -> dict[str, Any]:
-    pack, user = here.engine.pack, visitor(request)
+def config(here: Here, who: CallerId) -> dict[str, Any]:
+    pack = here.engine.pack
     meta, foundry = pack.meta, here.config.backend == FOUNDRY
     return {
         **{k: meta[k] for k in ("company", "assistant", "title", "industry", "summary", "greeting")},
@@ -226,8 +252,7 @@ def config(request: Request, here: Here, who: CallerId) -> dict[str, Any]:
         # Foundry's traces contain what was said, whatever the settings say (docs/privacy.md).
         "keeps_words": foundry or here.config.transcript_days > 0,
         "scores_calls": foundry and here.config.scores_calls,
-        "user": _person(user),
-        "demo": _demo(here.engine) | {"desk_as": _desk_as(request, user)} if here.config.demo else None,
+        "demo": _demo(here.engine) if here.config.demo else None,
     }
 
 
@@ -242,15 +267,6 @@ def _demo(engine: Engine) -> dict[str, Any]:
     return {"suggestions": pack.demo["suggestions"], "reasons": _labels(pack.reasons), "resolutions": RESOLUTIONS,
             "callers": [{"id": account["id"], "name": account["name"], "code": codes[account["id"]],
                          "about": caller["about"], "try": caller["try"]} for caller, account in callers if account]}
-
-
-def _desk_as(request: Request, user: User | None) -> str | None:
-    """Who can answer their own call at the desk: "" is as they are now, None is nobody, and the rest are test users."""
-    answers = {ASSOCIATE, SUPERVISOR}.intersection
-    if user and answers(user.roles):
-        return ""
-    team = request.app.state.team.values() if user and TESTER in user.person.roles else ()
-    return next((member.id for member in team if answers(member.roles)), None)
 
 
 @sockets.websocket("/call")
@@ -300,9 +316,9 @@ class Act(Body):
     note: str = Field("", max_length=1000)
 
 
-def _person(user: User | None) -> dict[str, Any] | None:
-    return user and {"id": user.id, "name": user.name, "supervisor": user.is_supervisor, "roles": sorted(user.roles),
-                     "tester": user.tester.name if user.tester else None}
+def _person(user: User) -> dict[str, Any]:
+    return {"id": user.id, "name": user.name, "supervisor": user.is_supervisor, "roles": sorted(user.roles),
+            "tester": user.tester.name if user.tester else None}
 
 
 @api.get("/desk")

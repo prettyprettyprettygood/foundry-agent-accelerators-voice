@@ -1,4 +1,7 @@
 /* The pages for staff: dense, and laid out like the other accelerators' consoles. */
+:root { --gutter: 12px; }
+.broad { --width: 1640px; }
+@media (max-width: 760px) { :root { --gutter: 10px; } }
 .head, .top { display: flex; align-items: center; gap: 8px; }
 .tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .small { font-size: 12px; }
@@ -30,7 +33,7 @@ details.item { display: block; }
 .facts dd { overflow-wrap: anywhere; }
 
 /* ---- the desk ---- */
-#desk { display: grid; grid-template: minmax(0, 1fr) / 272px minmax(0, 1fr) 372px; gap: 12px; padding: 12px; height: calc(100dvh - 58px); min-height: 480px; }
+#desk { display: grid; grid-template: minmax(0, 1fr) / 272px minmax(0, 1fr) 372px; gap: 12px; padding: 12px var(--gutter); height: calc(100dvh - 58px); min-height: 480px; }
 #desk:has(#details[hidden]) { grid-template-columns: 272px minmax(0, 1fr); }
 #queue { display: flex; flex-direction: column; gap: 10px; padding: 14px 12px; min-height: 0; }
 #queue .head { justify-content: space-between; font-size: 12.5px; }
@@ -86,7 +89,7 @@ details.item { display: block; }
 }
 
 /* ---- the supervisor's page ---- */
-#floor { display: grid; grid-template: auto auto 1fr / minmax(0, 1fr) 348px; gap: 12px; padding: 12px; align-items: start; }
+#floor { display: grid; grid-template: auto auto 1fr / minmax(0, 1fr) 348px; gap: 12px; padding: 12px var(--gutter); align-items: start; }
 #floor > .panel { display: grid; gap: 12px; padding: 14px 16px; }
 #floor > .empty { padding: 60px 20px; display: grid; gap: 12px; justify-items: center; grid-column: 1 / -1; }
 .head { justify-content: space-between; flex-wrap: wrap; }
@@ -155,7 +158,7 @@ details.item { display: block; }
   .setting { grid-template-columns: minmax(0, 1fr) 132px; }
 }
 @media (max-width: 760px) {
-  #floor { padding: 10px; gap: 10px; }
+  #floor { gap: 10px; }
   #floor > #controls { grid-template-columns: minmax(0, 1fr); }
   #tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #calls { grid-template-columns: minmax(0, 1fr) max-content; }
@@ -172,7 +175,7 @@ details.item { display: block; }
 }
 
 /* ---- the admin page ---- */
-#report { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 12px; max-width: 1640px; margin: 0 auto; padding: 12px; align-items: start; }
+#report { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 12px; max-width: var(--width); margin: 0 auto; padding: 12px var(--gutter); align-items: start; }
 #report > *, #side { min-width: 0; }
 #options, #notes, #figures, #trends { grid-column: 1 / -1; }
 #report .panel { display: grid; gap: 12px; padding: 14px 16px; }
@@ -268,7 +271,7 @@ details.item { display: block; }
   .wide { margin: 0 -5px; }
 }
 @media (max-width: 760px) {
-  #report { padding: 10px; gap: 10px; }
+  #report { gap: 10px; }
   #side { grid-template-columns: minmax(0, 1fr); }
   #filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #filters input { grid-column: 1 / -1; }
@@ -280,7 +283,7 @@ details.item { display: block; }
 }
 
 /* ---- the customers page ---- */
-#book { display: grid; grid-template: minmax(0, 1fr) / 320px minmax(0, 1fr); gap: 12px; padding: 12px; height: calc(100dvh - 58px); min-height: 480px; }
+#book { display: grid; grid-template: minmax(0, 1fr) / 320px minmax(0, 1fr); gap: 12px; padding: 12px var(--gutter); height: calc(100dvh - 58px); min-height: 480px; }
 #book > .empty { padding: 60px 20px; display: grid; gap: 12px; justify-items: center; align-content: start; grid-column: 1 / -1; }
 #finder { display: flex; flex-direction: column; gap: 10px; padding: 14px 12px; min-height: 0; }
 #people { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 7px; margin: 0 -4px; padding: 0 4px 4px; }
@@ -318,7 +321,7 @@ fieldset.field { min-width: 0; margin: 0; padding: 0; border: 0; }
 
 /* ---- what the assistant can do ---- */
 /* Only what has columns is a grid here: Safari's work grows with every grid inside another one, and eight of them froze it. */
-#map { max-width: 1640px; margin: 0 auto; padding: 14px 12px; }
+#map { max-width: var(--width); margin: 0 auto; padding: 14px var(--gutter); }
 #map > .empty { padding: 60px 20px; display: grid; gap: 12px; justify-items: center; }
 #map > * + * { margin-top: 14px; }
 #map > p { padding: 0 2px; }

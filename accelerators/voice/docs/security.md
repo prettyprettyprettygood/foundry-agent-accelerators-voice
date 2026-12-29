@@ -24,20 +24,34 @@ The API checks the role on every request. `tests/test_access.py` goes through th
 without a check fails the tests. Somebody can have several roles. With [several
 scenarios](customization.md#run-another-scenario-or-several), a role counts for all of them.
 
+### Callers and staff
+
+Both use the same address, but they come in through different doors:
+
+| | Callers | Staff |
+|---|---|---|
+| Start at | `/`, or `/card-services/` with [several scenarios](customization.md#run-another-scenario-or-several) | `/staff` |
+| Need | What [`CALLER_ACCESS`](options.md#people) asks for: a sign-in to your tenant, or nothing | A sign-in to your tenant and a role |
+| Get | The page to call from | The pages that their role opens |
+
+The callers' page has no link to a page for staff, and loads none of their code. A role changes nothing there: an
+associate who calls is a caller like everybody else. Whoever types the address of the desk without the role gets a page
+that says whom to ask, and the API turns down every request behind it.
+
 ### Test users
 
 To see what an associate, a supervisor or an admin can do, you'd need an account for each of them. In demo mode you
 don't: whoever has the role **Tester** can work as one of four made-up people. They're in
 [`scenarios/team.py`](../scenarios/team.py), where you can change them.
 
-They aren't accounts. They have no password, nobody can sign in as one, and Microsoft Entra ID doesn't know them.
-A tester signs in as usual and picks one on the start page, which adds the name to the address, such as
-`/desk?as=alex`. You can send somebody a link like that, and it only works for testers. While they work as Alex, they
-have Alex's roles and none of their own. The audit trail names both: "Alex Wilber, tested by Kim Akers".
+They aren't accounts. They have no password, nobody can sign in as one, and Microsoft Entra ID doesn't know them. A
+tester signs in as usual and picks one at `/staff`, which adds the name to the address, such as `/desk?as=alex`. You can
+send somebody a link like that, and it only works for testers. While they work as Alex, they have Alex's roles and none
+of their own. The audit trail names both: "Alex Wilber, tested by Kim Akers".
 
-Without the role, the start page has no test users, and `?as=` does nothing. That's on purpose: everyone in your tenant
-can sign in, and as a test user they could read the calls of all the others. With `DEMO_MODE` off there are no test
-users for anyone.
+Without the role, `/staff` has no test users, and `?as=` does nothing. That's on purpose: everyone in your tenant can
+sign in, and as a test user they could read the calls of all the others. With `DEMO_MODE` off there are no test users
+for anyone.
 
 ### How long a role lasts
 

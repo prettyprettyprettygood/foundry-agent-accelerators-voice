@@ -1,9 +1,10 @@
 /* The caller's page. `data-view` on <main> is idle, call or ended, and decides which parts of the card show. */
-body { display: flex; flex-direction: column; height: 100dvh; }
-main { flex: 1; min-height: 0; width: 100%; max-width: 1320px; margin: 0 auto; padding: 14px; display: grid; gap: 14px;
+:root { --gutter: 14px; }
+body { --width: 800px; display: flex; flex-direction: column; height: 100dvh; }
+body[data-behind] { --width: 1320px; }
+main { flex: 1; min-height: 0; width: 100%; max-width: var(--width); margin: 0 auto; padding: var(--gutter); display: grid; gap: 14px;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-main[data-demo] { grid-template-columns: minmax(0, 1fr) 372px; }
-main:not([data-demo]) { max-width: 800px; }
+[data-behind] main { grid-template-columns: minmax(0, 1fr) 372px; }
 main[data-view="loading"] > * { visibility: hidden; }
 .broken { place-self: center; padding: 28px; display: grid; gap: 16px; justify-items: center; }
 
@@ -91,7 +92,9 @@ form.card .error:empty { display: none; }
 }
 @media (max-width: 1000px) {
   body { height: auto; min-height: 100dvh; }
-  main, main[data-demo] { grid-template: auto / minmax(0, 1fr); max-width: 800px; padding: 10px; gap: 10px; }
+  :root { --gutter: 10px; }
+  body[data-behind] { --width: 800px; }
+  main, [data-behind] main { grid-template: auto / minmax(0, 1fr); gap: 10px; }
   #call { min-height: calc(100dvh - 74px); }
   main:not([data-view="idle"]) #call { height: calc(100dvh - 74px); min-height: 520px; }
   #behind { max-height: 70dvh; }

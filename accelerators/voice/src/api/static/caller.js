@@ -7,7 +7,6 @@ import { Keypad, question, receipt } from "./cards.js";
 import { $, attempt, button, clock, grouped, h, icon } from "./dom.js";
 import { CallersLine } from "./line.js";
 import { Orb } from "./orb.js";
-import { address, link, pageLinks } from "./places.js";
 import { Reader } from "./reader.js";
 import { Steps } from "./steps.js";
 
@@ -136,9 +135,6 @@ class Call {
     this.status = status;
     if (status.stage === "associate" && before.stage !== "associate") this.hush();
     if (status.on_the_line && !before.on_the_line) this.captions.note(`${status.associate} joined the call.`);
-    if (status.stage === "waiting" && before.stage !== "waiting" && typeof setup.demo?.desk_as === "string") this.captions.note(
-      "This is a demo, so you can be the associate too. ", link(address("/desk", setup.demo.desk_as || undefined), {}, "Open the desk"),
-      " and take this call. Wear headphones, or the two pages will hear each other.");
   }
 
   caption(line) {
@@ -288,7 +284,7 @@ function clear() {
 async function begin(talking) {
   clear();
   call = new Call(!setup.speaks && $("#aloud input").checked);
-  page.dataset.view = "call";
+  view("call");
   $("#microphone").disabled = false;  // the browser may still be asking about the last call's
   fillChips();
   refresh();
@@ -296,16 +292,22 @@ async function begin(talking) {
   if (!call.over) focusOnTalking();
 }
 
+/** Where several businesses take calls, a link leads to the others, except during a call: leaving the page would end it. */
+function view(name) {
+  page.dataset.view = name;
+  $("#others").hidden = name === "call" || location.pathname === "/";
+}
+
 function showIdle() {
   clear();
   call = null;
-  page.dataset.view = "idle";
+  view("idle");
   $("#state").textContent = `Talk to ${setup.assistant}`;
   $("#steps").replaceChildren(story);
 }
 
 function showEnd(text, receipts) {
-  page.dataset.view = "ended";
+  view("ended");
   $("#ended").replaceChildren(h("p", {}, text), ...receipts.map(receipt), h("div", { class: "row" },
     button("Call again", () => begin(call.talking), { look: "primary", shape: "phone" }),
     button("Back", () => {
@@ -372,7 +374,7 @@ async function open() {
     page.dataset.view = "broken";
     return;
   }
-  const { company, title, assistant, summary, speaks, demo, phone_number: phone, user } = setup;
+  const { company, title, assistant, summary, speaks, demo, phone_number: phone } = setup;
   document.title = `${company}: talk to ${assistant}`;
   $("#company").textContent = company;
   $("#title").textContent = title;
@@ -395,9 +397,7 @@ async function open() {
   window.speechSynthesis?.addEventListener("voiceschanged", offer);
   offer();  // browsers only load their voices once somebody asks for them
   if (demo) offerCustomers(demo.callers);
-  page.toggleAttribute("data-demo", demo !== null);
-  $("#behind").hidden = demo === null;
-  pageLinks(user?.roles ?? [], demo !== null);
+  $("#to-behind").hidden = !demo;
   showIdle();
 }
 
@@ -409,6 +409,13 @@ function offerCustomers(callers) {
     h("b", {}, each.name), h("span", { class: "mute" }, each.id), h("span", {}, each.about))));
 }
 
+/** What the assistant and the API do meanwhile. It's only there in demos, and only for those who ask, so the page stays a caller's. */
+$("#to-behind").onclick = () => {
+  const opens = $("#behind").hidden;
+  $("#behind").hidden = !opens;
+  $("#to-behind").setAttribute("aria-expanded", opens);
+  document.body.toggleAttribute("data-behind", opens);
+};
 const story = $("#story");
 const orb = new Orb($("#orb"), () => (call && !call.over ? call.level() : 0));
 $("#start").onclick = () => begin(setup.speaks);

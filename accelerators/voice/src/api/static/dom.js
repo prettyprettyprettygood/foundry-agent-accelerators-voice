@@ -31,6 +31,7 @@ const SHAPES = {
   close: "M6 6l12 12M18 6L6 18",
   home: "M3.5 11.5L12 4l8.5 7.5M6 9.5V20h12V9.5M10 20v-5.5h4V20",
   lock: "M8 11V8a4 4 0 0 1 8 0v3M6 11h12v9H6z",
+  next: "M9 5l7 7-7 7",
 };
 
 /** Like `h`, for pictures. Drawings are only for the eyes, so whoever draws one says the same thing in text. */

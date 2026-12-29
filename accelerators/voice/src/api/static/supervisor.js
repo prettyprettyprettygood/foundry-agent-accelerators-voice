@@ -87,7 +87,7 @@ function renderLive() {
   const shown = live.calls.map(({ id, stage: where, associate }) => [id, where, associate, account(id)]);
   show($("#live"), [shown, phone.map((call) => call.id)], () => {
     if (!shown.length && !phone.length) {
-      return h("li", { class: "empty" }, "Nobody is on the line. ", setup.demo && link(address("/"), {}, "Call the assistant"));
+      return h("li", { class: "empty" }, "Nobody is on the line. ", setup.demo && link(address("/", ""), {}, "Call as a customer"));
     }
     return [...live.calls.map((call) => {
       const [where, tone] = stage(call);

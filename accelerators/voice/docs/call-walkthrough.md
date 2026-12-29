@@ -10,7 +10,7 @@ there.
 </picture>
 
 You can make this call yourself. [Run the app](../README.md#run-it-locally), pick Casey Jensen and choose "Cancel my
-helmet order". The panel **Behind the call** lists the tool calls and decisions as they happen.
+helmet order". Choose **Behind the call** to see the tool calls and decisions as they happen.
 
 ## The call
 

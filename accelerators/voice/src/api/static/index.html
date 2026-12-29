@@ -14,7 +14,10 @@
 <body>
   <header>
     <div class="brand"><h1 id="company">Call center</h1><p class="sub" id="title"></p></div>
-    <div class="group"><nav id="links" aria-label="Pages"></nav></div>
+    <div class="group">
+      <button id="to-behind" type="button" class="pill" aria-controls="behind" aria-expanded="false" hidden>Behind the call</button>
+      <a id="others" class="pill" href="/" hidden>Call someone else</a>
+    </div>
   </header>
   <main data-view="loading">
     <section id="call" class="panel" aria-labelledby="state">
