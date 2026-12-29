@@ -126,7 +126,7 @@ number and the app registration that `azd up` creates [haven't been tried there
 yet](docs/deployment.md#what-has-been-tested).
 
 **What it costs.** At list prices in East US 2, the deployment costs about **$37 a month when nobody calls**, mostly for
-the API, which has to run all the time. Each **minute of a call costs about $0.07**, or about half of that with the
+the API, which has to run all the time. Each **minute of a call costs about $0.07**, or less than half of that with the
 smaller model. A day of trying it out, with ten calls of three minutes, comes to about $4. Phone companies charge extra.
 See [Cost](docs/cost.md) for how this was measured and calculated.
 

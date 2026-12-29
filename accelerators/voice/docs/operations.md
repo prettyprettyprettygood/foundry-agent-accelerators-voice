@@ -38,7 +38,7 @@ The page explains each number under "What these numbers mean". These are easy to
   all calls that are over. A call that waits for an associate counts once somebody has closed its ticket. A caller who
   hung up early counts as not resolved.
 - **Cost**: Foundry's estimate for what the voice agent used. The phone line and the hosting aren't in it. In our test
-  it was a tenth lower than [the list prices](cost.md#what-a-call-costs).
+  it was 5% lower than [the list prices](cost.md#what-a-call-costs).
 - **Sentiment**: only calls in which the caller spoke have one. Foundry doesn't score a call that was typed.
 - **Calls with errors**: a tool that failed counts if the last try in that call failed too. The table with the steps
   counts every failed try.

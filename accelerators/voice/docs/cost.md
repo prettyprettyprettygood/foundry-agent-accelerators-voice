@@ -3,16 +3,17 @@
 You pay for two things: a small set of resources that run all the time, and speech by the minute.
 
 - About **$37 a month** when nobody calls.
-- About **$0.07 for each minute of a call** with the default model, and about half of that with `gpt-realtime-2.1-mini`.
+- About **$0.07 for each minute of a call** with the default model, and less than half of that with
+  `gpt-realtime-2.1-mini`.
 
-A month with 1,000 calls of three minutes and associates at their desks during working hours comes to about $270. A day
+A month with 1,000 calls of three minutes and associates at their desks during working hours comes to about $260. A day
 of trying it out, with ten such calls, costs about $4.
 
-The first number is an estimate. The second one comes from [test calls](#what-a-call-costs) in Azure. Both use the
-public list prices for East US 2 in US dollars, from December 2026, and nobody has compared them with a bill yet. They
-leave out taxes, discounts, free amounts, your phone provider and plans that cover the whole subscription, such as
-Microsoft Defender for Cloud. For your own numbers, use the [Azure pricing
-calculator](https://azure.microsoft.com/pricing/calculator/) and [measure real calls](#measure-your-own-calls).
+The first number is an estimate. The second one comes from [test calls](#what-a-call-costs) in Azure and matches the
+bill. Both use the public list prices for East US 2 in US dollars, from December 2026. They leave out taxes, discounts,
+free amounts, your phone provider and plans that cover the whole subscription, such as Microsoft Defender for Cloud. For
+your own numbers, use the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculator/) and [measure real
+calls](#measure-your-own-calls).
 
 ## What runs all the time
 
@@ -26,10 +27,14 @@ calculator](https://azure.microsoft.com/pricing/calculator/) and [measure real c
 | Foundry account and project, voice agent, workbook | Free while nobody calls | $0 |
 | **Total** | | **about $37** |
 
-The idle rate applies while the API handles no request and uses less than 1% of a core. At rest it uses about a quarter
-of that. An open desk or supervisor page keeps a connection open, so expect the active rate, $0.108 an hour, for as long
-as one is open. Eight hours on 22 days add about $13. If a page is open day and night, the API costs $79 a month and not
-$24. The admin page keeps no connection. It asks for new numbers every two minutes, and its queries are free.
+Azure [charges the idle rate](https://learn.microsoft.com/azure/container-apps/billing#consumption-plan) while the API
+handles no request, uses less than 1% of a core and receives less than 1,000 bytes a second. At rest, it uses about 0.4%
+and receives about 250 bytes. The short breaks between calls count too: on an evening with 1,400 test calls, Azure still
+charged the idle rate for 43% of the time.
+
+An open desk or supervisor page keeps a connection open, so expect the active rate, $0.108 an hour, for as long as one
+is open. Eight hours on 22 days add about $13. If a page is open day and night, the API costs $79 a month and not $24.
+The admin page keeps no connection. It asks for new numbers every two minutes, and its queries are free.
 
 ## What a call costs
 
@@ -44,19 +49,22 @@ call took 63 seconds. The assistant talked for 40 of them, and the model wrote t
 |---|---|---|---|
 | The assistant's voice | 800 | $31 | $0.025 |
 | The model listens to the caller | 320 | $32 | $0.010 |
-| The caller's words are transcribed | 320 | $17 | $0.005 |
 | The model writes answers and tool calls | 430 | $24 | $0.010 |
 | The model reads something for the first time: instructions, tools, results and answers | 3,900 | $4 | $0.016 |
 | The model reads everything again before each answer, from its cache | 28,500 | $0.40 | $0.011 |
-| **Total** | | | **$0.078** |
+| **Total** | | | **$0.072** |
 
-That's $0.074 a minute. With `gpt-realtime-2.1-mini`, the same call would cost about $0.04. Longer calls may cost more
+That's $0.069 a minute. With `gpt-realtime-2.1-mini`, the same call would cost about $0.03. Longer calls may cost more
 per minute, because the model has more to read again before each answer. We haven't measured any.
 
-Foundry's own estimate for these calls, which the [admin page](operations.md#the-admin-page) shows, is lower: $0.069. It
-leaves out the transcription, because Microsoft doesn't say whether that costs extra. And it counts what the model
-writes at $16 per million tokens, although the [price list](https://azure.microsoft.com/pricing/details/speech/) says
-$24 for this model.
+These tokens come from the traces. We added up all 1,400 test calls of that day and compared them with their part of the
+bill: at list prices, it was 2% higher. The bill has no line for writing down what callers say, and neither does
+Microsoft's [example for this
+setup](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live#example-pricing-scenarios).
+
+Foundry's own estimate for these calls, which the [admin page](operations.md#the-admin-page) shows, is 5% lower: $0.069.
+It counts what the model writes at $16 per million tokens. For this model, the [price
+list](https://azure.microsoft.com/pricing/details/speech/) and the bill have a line of their own, at $24.
 
 **Phone calls** also cost what Twilio or your phone company charges. With Teams Phone, Azure Communication Services
 [charges by the
@@ -90,7 +98,8 @@ phones never stop.
    browser, and the average. For the tokens, open the workbook in the Azure portal: Application Insights, **Workbooks**,
    **Call center operations**. "Model tokens" shows what the calls from the browser used, by kind.
 3. After a day, compare that with the bill. In **Cost Management**, filter by the resource group, or by the tag
-   `azd-env-name` if you share the group. Costs show up 8 to 24 hours after use.
+   `azd-env-name` if you share the group. Grouped by meter, the lines for calls start with `Voice Live API`. Costs show
+   up 8 to 24 hours after use.
 
 Write down the model, the scenario and the date with every number, or nobody can compare it later.
 
