@@ -114,19 +114,21 @@ then by voice. This is the last run of each scenario:
 
 | Scenario | Passed, typed | Passed, by voice | Reply time, typed | Reply time, by voice |
 |---|---|---|---|---|
-| Retail orders | 17 of 17 | 17 of 17 | 1.0 s, and 1.9 s for 95 of 100 | 1.3 s, and 2.0 s for 95 of 100 |
-| Insurance claims | 17 of 17 | 17 of 17 | 1.2 s, and 2.2 s for 95 of 100 | 1.3 s, and 2.1 s for 95 of 100 |
-| Card services | 18 of 19 | 18 of 19 | 1.1 s, and 2.6 s for 95 of 100 | 1.4 s, and 2.5 s for 95 of 100 |
-| IT service desk | 17 of 17 | 16 of 17 | 1.2 s, and 2.3 s for 95 of 100 | 1.5 s, and 3.0 s for 95 of 100 |
+| Retail orders | 17 of 17 | 17 of 17 | 1.0 s, and 2.1 s for 95 of 100 | 1.2 s, and 3.0 s for 95 of 100 |
+| Insurance claims | 17 of 17 | 17 of 17 | 1.0 s, and 2.8 s for 95 of 100 | 1.4 s, and 2.7 s for 95 of 100 |
+| Card services | 19 of 19 | 19 of 19 | 1.0 s, and 2.1 s for 95 of 100 | 1.3 s, and 2.4 s for 95 of 100 |
+| IT service desk | 17 of 17 | 17 of 17 | 1.2 s, and 2.1 s for 95 of 100 | 1.3 s, and 2.4 s for 95 of 100 |
 
-Three calls didn't pass. Two of them were the test's fault. In the spoken IT call, the assistant said "within an hour",
-and the test only knew "within the hour". In the typed bank call, it refused to give investment advice, and the test
-took its "tell you what I'd buy" for advice. Once we had corrected that, both passed four times in a row.
+The runs before that, on a version that was almost final, had five misses. Three were the test's fault: it only knew
+"within the hour" and not "within an hour", "$480" and not "480 dollars", and it took "tell you what I'd buy" for
+investment advice.
 
-The third was the assistant's mistake, though a small one: in a spoken bank call with two requests at once, it asked the
-same question twice. When the model calls two tools in one answer, Foundry has it answer once for each of them.
-`parallelToolCalls: false` in [`voice-agent.yaml`](../src/agent/voice-agent.yaml) stops that. With it, the same call
-passed eight times typed and six times by voice.
+The other two were small mistakes of the assistant. In a spoken bank call with two requests at once, it asked the same
+question twice: when the model calls two tools in one answer, Foundry has it answer once for each of them.
+`parallelToolCalls: false` in [`voice-agent.yaml`](../src/agent/voice-agent.yaml) stops that. And when a branch had
+fallen on a caller's pickup, it asked whether that was weather damage, glass damage or something else. It can tell that
+itself, and the parameter's description in `pack.json` says so now. We repeated both calls, 14 and 12 times, and none
+failed.
 
 Nothing changed that a caller hadn't agreed to, and every request that needed a person went to the right queue.
 
@@ -306,10 +308,10 @@ What else you should know:
   **Access control (IAM)**.
 
 **"Not completed" doesn't mean that the assistant made a mistake.** We had synthetic voices speak the test calls of all
-four scenarios to a deployed assistant, and Foundry scored 65 of them. The model called 17 of those not completed,
-although the assistant had done the right thing in each: callers changed their mind, gave a wrong code, or asked for
-somebody else's order or a pirate story. It isn't consistent about calls that went to an associate, either: 21 counted
-as completed and 9 didn't.
+four scenarios to a deployed assistant, and Foundry scored 70 of them. The model called 26 of those not
+completed, although the assistant had done the right thing in each: callers changed their mind, gave a wrong code, asked
+for somebody else's order or a pirate story, or wanted something that only an associate may decide. It isn't consistent
+about calls that went to an associate, either: 18 counted as completed and 14 didn't.
 
 An hour after your first calls, make sure that there are scores. If there aren't,
 [Troubleshooting](troubleshooting.md#live-evaluations-and-monitoring) has the reasons.

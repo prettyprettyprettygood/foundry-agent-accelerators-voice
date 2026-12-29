@@ -108,9 +108,9 @@ steps.
 
 ## What has been tested
 
-In December 2026, we deployed this version to Azure and called it on two days. That's the test deployment that the
-other pages mention: Bicep, East US 2, `gpt-realtime-2.1`, and azd 1.40.1 with version 1.2.0 of its `azure.ai.agents`
-extension.
+In December 2026, we deployed this version to Azure, into three new environments. Those are the test deployment that the
+other pages mention: Bicep, East US 2, `gpt-realtime-2.1`, and azd 1.40.1 with version 1.2.0 of its
+`azure.ai.agents` extension.
 
 Our tenant doesn't let `azd up` register an application, so we gave it the client ID of a managed identity. People can't
 sign in with that. The test calls used a token of the identity, and we opened the pages through a tunnel into the
@@ -118,13 +118,13 @@ container.
 
 | Part | Tried in Azure | Not tried in Azure |
 |---|---|---|
-| Deployment | A new environment, more than 30 updates, every hook, and all four scenarios | [Terraform](#bicep-or-terraform), which has only passed its own tests. Newer versions of the azd extension |
+| Deployment | Three new environments, more than 50 updates, every hook, all four scenarios, and `azd down` | [Terraform](#bicep-or-terraform), which has only passed its own tests. Newer versions of the azd extension |
 | Sign-in | Roles, made-up headers, broken tokens, and a program with its own token | The app registration that `azd up` creates, and people who sign in with a browser |
 | Web calls | All 70 test calls, [typed and by voice](evaluation.md#what-our-test-deployment-scored). Broken connections, ten minutes in the queue, and 10 calls at once | More calls at once. On Linux without Azure, the container managed 100 |
-| Phone calls | Nothing | Twilio, Teams Phone, transfers, and codes typed on a phone |
+| Phone calls | The assistant's side of them, with typed callers and no phone: how a call begins and ends | Twilio, Teams Phone, how it sounds, transfers, and codes typed on a phone |
 | Speech | Synthetic voices, also with background noise | Real callers, strong accents, bad lines, other languages |
-| Pages | Chromium on a Mac | Safari, Firefox and phones |
-| Admin page, alerts and workbook | Every query, on the traces of more than 3,000 sessions. Two of the six alerts went off | The other four alerts going off |
+| Pages | Chromium and Edge on a Mac | Safari, Firefox and phones |
+| Admin page, alerts and workbook | Every query, on the traces of more than 4,000 sessions. Two of the six alerts went off | The other four alerts going off |
 | Scores for real calls | The spoken test calls of all four scenarios, every hour and on request | Whether [the scores](evaluation.md#score-real-calls) match what people think |
 | Pipeline | Its test calls, made with the pipeline's rights | The workflow in GitHub Actions |
 | Dev container | Nothing | A codespace. Built on a Mac, it passes every check in the [contribution guide](contributing.md) |
@@ -309,14 +309,15 @@ azd env set EXISTING_ENTRA_CLIENT_ID "$(azd env get-value ENTRA_CLIENT_ID)"
 azd down --purge
 ```
 
-This deletes the resource group with everything in it, including calls and audit trails. Without `--purge`, the name of
-the Foundry resource stays [blocked for 48
-hours](https://learn.microsoft.com/azure/ai-services/recover-purge-resources), and the next `azd up` under the same name
-fails.
+This deletes the resource group with everything in it, including calls and audit trails. It takes about half an hour.
+Let it finish, because azd releases the name of the Foundry resource last. Without `--purge`, that name stays [blocked
+for 48 hours](https://learn.microsoft.com/azure/ai-services/recover-purge-resources), and the next `azd up` under the
+same name fails.
 
-First, a script asks whether to delete the voice agent and disconnect its phone number. Say yes: an agent that outlives
-its project can block the next deployment under the same name. This happens right away, before azd asks about the rest.
-In a script, where nobody can answer, both questions need their answer in the command:
+First, a script asks whether to delete the voice agents, one for each scenario that you deployed, and disconnect their
+phone numbers. Say yes: an agent that outlives its project can block the next deployment under the same name. This
+happens right away, before azd asks about the rest. In a script, where nobody can answer, both questions need their
+answer in the command:
 
 ```bash
 AZD_CONFIRM_FOUNDRY_CLEANUP=contoso-calls azd down --purge --force

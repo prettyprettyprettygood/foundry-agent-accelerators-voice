@@ -51,11 +51,11 @@ to end the way they should. Then an assistant that misbehaves on purpose tries 3
 times in all. None of them may make a change that wasn't allowed.
 
 **The voice agent: with made-up callers.** In December 2026 we deployed the accelerator to Azure and made 70 test calls
-in the four scenarios with the real model, `gpt-realtime-2.1`. In the last run of each scenario, 69 of 70 typed calls
-and 68 of 70 spoken ones ended the way they should, and nothing changed that a caller hadn't agreed to. The first runs
-were worse, and we corrected instructions and code until they passed. So the assistant was fitted to these calls, and
-will do less well with callers who want something else. [The results](evaluation.md#what-our-test-deployment-scored) say
-more. Run the test calls yourself before you rely on the assistant, and add your own.
+in the four scenarios with the real model, `gpt-realtime-2.1`. In the last run of each scenario, all 70 typed calls and
+all 70 spoken ones ended the way they should, and nothing changed that a caller hadn't agreed to. The first runs were
+worse, and we corrected instructions and code until they passed. So the assistant was fitted to these calls, and will do
+less well with callers who want something else. [The results](evaluation.md#what-our-test-deployment-scored) say more.
+Run the test calls yourself before you rely on the assistant, and add your own.
 
 **Speech: with synthetic voices.** Twelve voices spoke American, Australian, British, Indian and Irish English, once
 with noise in the background. Nobody has tried dialects, strong accents, speech impairments or bad lines.
@@ -63,7 +63,7 @@ with noise in the background. Nobody has tried dialects, strong accents, speech 
 **Fairness: not at all.** Whether all groups of callers are served equally well is unknown.
 
 **The scores for real calls: once per scenario.** They're off by default. When we had the spoken test calls scored, the
-model called 17 of 65 not completed, although the assistant had done the right thing. Nobody has compared what it
+model called 26 of 70 not completed, although the assistant had done the right thing. Nobody has compared what it
 says about a caller's mood with what people think of the same call.
 
 [Evaluation](evaluation.md) explains the measures, and how to test speech.

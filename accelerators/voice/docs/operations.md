@@ -203,7 +203,7 @@ assistant. Please stay on the line while we get an associate." [On the phone](#p
 | `The voice agent couldn't answer twice in a row.` | The API asked twice, and no answer came, or an empty one. If Foundry said why, it's in the lines above that begin with "the voice agent reported". If it didn't, Foundry is slow or down: look at Azure Service Health for your region. |
 | `The voice agent stopped in the middle of an answer.` | Nothing came for 15 seconds, though the connection was still there. One is no reason to worry. For many, look at Azure Service Health. |
 | `The voice agent didn't notice that the caller had stopped talking.` | It took two minutes for one sentence of the caller. Often that's a loud room or a television. |
-| `The realtime connection was closed abnormally (code … 1006).`, `The voice agent connection was lost while sending.`, `The session ended without a goodbye.` | The connection to Foundry broke. In our test deployment that happened once in more than 3,000 sessions, and Foundry's trace didn't show it: there, the session went on for minutes. One is no reason to worry. For many, look at the trace of [one of the calls](#find-one-call). |
+| `The realtime connection was closed abnormally (code … 1006).`, `The voice agent connection was lost while sending.`, `The session ended without a goodbye.` | The connection to Foundry broke. In our test deployment that happened once in more than 4,000 sessions, and Foundry's trace didn't show it: there, the session went on for minutes. One is no reason to worry. For many, look at the trace of [one of the calls](#find-one-call). |
 
 A ticket that says "The call reached the assistant's time limit." counts here too. If your calls really take that long,
 raise `MAX_AI_MINUTES`.
