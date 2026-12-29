@@ -23,6 +23,7 @@ function columns(layers, sums, top) {
 /** A line through all parts that have a value from 0 to 1. The others are left out, because nothing isn't the same as 0. */
 function line(values) {
   const points = values.flatMap((value, part) => (value === null ? [] : `${part + 0.5} ${100 - 100 * value}`));
+  if (!points.length) return [];
   return [svg("path", { class: "line", d: `M${points.join("L")}` }),
     svg("path", { class: "dots", d: points.map((point) => `M${point}h0`).join("") })];
 }

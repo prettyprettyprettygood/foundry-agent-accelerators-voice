@@ -214,8 +214,8 @@ python scripts/select_scenario.py --check
 az bicep build --file infra/bicep/main.bicep --stdout > /dev/null
 ```
 
-None of these needs Azure. The browser tests are skipped until you run `playwright install chromium`, and the storage
-tests until [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) is running. For Terraform,
+None of these needs Azure. The browser tests are skipped until you run `playwright install chromium firefox webkit`, and
+the storage tests until [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) is running. For Terraform,
 run `terraform init -backend=false` and `terraform test` in `infra/terraform`.
 
 `azd provision --preview` shows what Bicep would change, except for the app registration: previews [don't cover

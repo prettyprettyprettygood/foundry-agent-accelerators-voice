@@ -60,17 +60,18 @@ def store(request):
 
 
 @pytest.fixture
-async def browser():
-    """Chromium, for the tests of the pages."""
+async def browser(request):
+    """For the tests of the pages: Chromium, or the engine that a test asks for."""
     from browsing import FLAGS
     from playwright.async_api import Error, async_playwright
 
+    engine = getattr(request, "param", "chromium")
     async with async_playwright() as playwright:
         try:
-            chromium = await playwright.chromium.launch(args=FLAGS)
+            started = await getattr(playwright, engine).launch(args=FLAGS if engine == "chromium" else [])
         except Error as error:
             if "Executable doesn't exist" in str(error) and not os.environ.get("CI"):
-                pytest.skip("Run `playwright install chromium` to test the pages.")
+                pytest.skip(f"Run `playwright install {engine}` to test the pages.")
             raise
-        yield chromium
-        await chromium.close()
+        yield started
+        await started.close()

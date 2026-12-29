@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
 import { chart } from "./charts.js";
 import { $, attempt, button, clock, h, icon, open, show, words } from "./dom.js";
-import { bars, counted, dollars, introduce, known, moment, newest, percent, requests, seconds, tiles } from "./staff.js";
+import { bars, counted, day, dollars, introduce, known, moment, newest, percent, requests, seconds, tiles, time } from "./staff.js";
 import { Steps } from "./steps.js";
 
 const EVERY = 120_000;  // the page counts again by itself
@@ -154,7 +154,7 @@ function stepTable({ steps: all }) {
 
 /** What a new version of the agent changed. Each has the figures from the top of the page, for its own calls. */
 const COMPARED = {
-  "First call": ({ since }) => moment(since, setup.time_zone).split(",")[0],
+  "First call": ({ since }) => day(since, setup.time_zone),
   Calls: ({ calls }) => calls.total.toLocaleString("en-US"),
   "Resolution rate": ({ resolution: { yes, of } }) => percent(yes, of),
   "Task completed": ({ completed: { yes, of } }) => percent(yes, of),
@@ -173,7 +173,7 @@ function versionTable({ versions }) {
 }
 
 function render() {
-  $("#counted").textContent = `Counted at ${new Date(numbers.made_at).toLocaleTimeString("en-US", { timeZone: setup.time_zone, timeStyle: "short" })}`;
+  $("#counted").textContent = `Counted at ${time(numbers.made_at, setup.time_zone)}`;
   show($("#notes"), notes(numbers), () => notes(numbers).map(([tone, text]) => h("p", { class: `note ${tone}` }, text)));
   show($("#tiles"), [figures(numbers)], () => tiles(figures(numbers)));
   show($("#trends"), [numbers.trend, numbers.days], () => drawCharts(numbers));

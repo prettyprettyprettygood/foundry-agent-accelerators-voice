@@ -10,7 +10,7 @@ You need Python 3.11 or later. Run everything from `accelerators/voice`.
 python3 -m venv .venv                    # on Windows: python -m venv .venv
 source .venv/bin/activate                # on Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-python -m playwright install chromium    # the browser for the tests of the pages
+python -m playwright install chromium firefox webkit    # the browsers for the tests of the pages
 ```
 
 Or use the [dev container](../../../.devcontainer/voice/devcontainer.json). It has all of this, and also azd, the Azure

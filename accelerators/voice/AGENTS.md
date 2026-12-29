@@ -51,7 +51,7 @@ Run them from this folder. None needs Azure.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate    # Windows: python -m venv .venv, then .venv\Scripts\activate
 pip install -r requirements-dev.txt
-python -m playwright install chromium                 # the browser tests are skipped without it
+python -m playwright install chromium firefox webkit  # the browser tests are skipped without them
 
 python -m pytest -q                                   # all tests, about seven minutes
 python evals/run_evals.py                             # the test calls and over 400 attacks, about 20 seconds

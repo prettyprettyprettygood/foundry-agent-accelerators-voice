@@ -123,9 +123,11 @@ dialog .row { justify-content: flex-end; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important;
     scroll-behavior: auto !important; }
 }
-@media (max-width: 640px) {
-  header { padding: 8px 12px; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  header, header .group { flex-wrap: wrap; }
   header .brand { flex-basis: auto; }
-  header .group { flex-wrap: wrap; }
   header nav { display: contents; }
+}
+@media (max-width: 640px) {
+  header { padding: 8px 12px; }
 }

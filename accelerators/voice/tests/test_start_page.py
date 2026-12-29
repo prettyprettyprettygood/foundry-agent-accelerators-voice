@@ -32,9 +32,10 @@ async def test_a_tester_plays_both_sides_of_a_call(browser, scheme):
         await expect(start.get_by_role("radio", name="Debra Berger")).to_be_checked()
         bank = start.locator(".center", has_text="Woodgrove Bank")
         await expect(bank.get_by_role("link")).to_have_text(["Call Brian"])
-        await start.keyboard.press("Tab")
-        while not await start.evaluate("document.activeElement.type === 'radio'"):
+        for _ in range(5):
             await start.keyboard.press("Tab")
+            if await start.evaluate("document.activeElement.type === 'radio'"):
+                break
         await start.keyboard.press("ArrowDown")
         await expect(start.get_by_role("radio", name="Alex Wilber")).to_be_checked()
         await expect(bank.get_by_role("link")).to_have_text(

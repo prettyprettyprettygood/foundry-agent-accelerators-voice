@@ -72,6 +72,12 @@ document.addEventListener("keydown", (event) => {
   if (event.repeat && event.key === "Enter" && !event.target.matches("textarea")) event.preventDefault();
 }, true);
 
+/** Safari gives the focus to what's around a button that's clicked, and not to the button. Then the keyboard would lose its place. */
+document.addEventListener("click", ({ target }) => {
+  const clicked = target.closest("button");
+  if (document.activeElement?.contains(clicked)) clicked.focus({ preventScroll: true });
+}, true);
+
 export function toast(text, tone = "") {
   const note = h("div", { class: `toast ${tone}` }, text), toasts = $("#toasts");
   [...toasts.children].find((other) => other.textContent === text)?.remove();

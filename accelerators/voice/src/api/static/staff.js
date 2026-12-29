@@ -90,8 +90,10 @@ setInterval(() => document.querySelectorAll("[data-since]").forEach(count), 1000
 export const percent = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : "–");
 export const counted = (number, thing) => `${number.toLocaleString("en-US")} ${thing}${number === 1 ? "" : "s"}`;
 export const seconds = (milliseconds) => `${(milliseconds / 1000).toFixed(1)} s`;
-export const moment = (iso, timeZone) => new Date(iso).toLocaleString("en-US",
-  { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone });
+export const day = (iso, timeZone) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone });
+export const time = (iso, timeZone) => new Date(iso).toLocaleTimeString("en-US", { timeStyle: "short", timeZone });
+/** In two parts, because browsers disagree on what comes between them: a comma, or "at". */
+export const moment = (iso, timeZone) => `${day(iso, timeZone)}, ${time(iso, timeZone)}`;
 
 /** Numbers at a glance: `[label, value, notes]`. Notes that don't apply are false. */
 export const tiles = (all) => all.map(([label, value, notes]) => h("div", {}, h("dt", {}, label), h("dd", {}, value),
@@ -111,7 +113,7 @@ export const known = (all) => h("dl", { class: "facts" }, Object.entries(all).fi
 export const MONEY = " in dollars";
 export const dollars = (amount) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
 export const date = (iso) => new Date(`${iso}T00:00`).toLocaleDateString("en-US", { dateStyle: "medium" });
-export const dateAndTime = (iso) => new Date(iso).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+export const dateAndTime = (iso) => `${date(iso.slice(0, 10))}, ${time(iso)}`;
 
 function readableFact(label, value) {
   if (Array.isArray(value)) return value.map((each) => (each.name ? `${each.name} (${dollars(each.price)})` : words(each))).join(", ") || "None";

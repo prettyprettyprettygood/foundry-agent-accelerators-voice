@@ -70,7 +70,7 @@ jobs:
             accelerators/voice/src/api/requirements.txt
       - run: pip install -r requirements-dev.txt
         if: needs.changes.outputs.run != 'false'
-      - run: python -m playwright install --with-deps chromium
+      - run: python -m playwright install --with-deps chromium firefox webkit
         if: needs.changes.outputs.run != 'false'
       - name: Start the storage emulator for tests/test_store.py
         if: needs.changes.outputs.run != 'false'

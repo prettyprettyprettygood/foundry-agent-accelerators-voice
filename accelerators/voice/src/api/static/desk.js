@@ -518,7 +518,7 @@ async function start() {
   const { user, assistant, queues } = setup;
   introduce(setup);
   $("#expired a").href = signInPage(address("/desk"));
-  $("#ring").append(icon("bell"), "Ring for new calls");
+  $("#ring").append(icon("bell"), h("span", {}, "Ring for new calls"));
   $("#send").append(icon("send"));
   $("#filter").append(...Object.entries({ "": "All queues", ...queues }).map(([value, label]) => h("option", { value }, label)));
   $("#filter").value = localStorage.getItem("desk-queue") in queues ? localStorage.getItem("desk-queue") : "";
