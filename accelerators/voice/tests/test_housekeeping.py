@@ -61,6 +61,27 @@ def test_a_live_browser_call_is_left_alone(center):
     assert close_quiet_calls(center.engine) == 0 and caller.doc["status"] == "active"
 
 
+def test_a_quiet_minute_reads_nothing_about_calls_that_are_over(center, monkeypatch):
+    """It once read all calls of two days: 3 MB a minute after 2,400 calls, and more with each new one."""
+    for _ in range(3):
+        center.engine.end_call(center.browser_call().id, "caller hung up")
+    center.clock.tick(minutes=3)
+    read, document = [], center.store._read
+    monkeypatch.setattr(center.store, "_read", lambda row: read.append(row) or document(row))
+    assert close_quiet_calls(center.engine) == mend_tickets(center.engine) == 0 and read == []
+
+
+def test_a_call_that_begins_while_housekeeping_looks_can_go_on(center, monkeypatch):
+    insert = center.store.insert
+
+    def slowly(partition, *document):
+        if partition.startswith("call:"):
+            close_quiet_calls(center.engine)
+        return insert(partition, *document)
+    monkeypatch.setattr(center.store, "insert", slowly)
+    assert center.phone_call().tool("verify_caller", account_number="AW-10427")["status"] != "refused"
+
+
 def test_everything_about_an_old_call_is_deleted(center):
     caller = center.verified_call()
     caller.tool("propose_action", action="cancel_order", record_id="48215")
@@ -90,7 +111,7 @@ def test_a_shorter_period_applies_to_what_is_already_there(center):
     assert today.doc["status"] == "active" and calls.transcript(today.id)
 
 
-@pytest.mark.parametrize("step", ["commit", "delete"])
+@pytest.mark.parametrize("step", ["commit", "insert"])
 def test_a_storage_error_while_a_call_ends_is_repaired(center, monkeypatch, step):
     caller = center.verified_call()
     caller.tool("request_handoff", reason="caller_request", summary="Asked for a person.")
@@ -102,7 +123,7 @@ def test_a_storage_error_while_a_call_ends_is_repaired(center, monkeypatch, step
         with pytest.raises(ConnectionError):
             center.engine.end_call(caller.id, "caller hung up")
     assert center.desk.queue()[0]["status"] == "waiting"
-    assert mend_tickets(center.engine) == 0, "the call may be about to end by itself"
+    assert close_quiet_calls(center.engine) == mend_tickets(center.engine) == 0, "it may be about to end by itself"
     center.clock.tick(minutes=3)
     close_quiet_calls(center.engine)
     mend_tickets(center.engine)
@@ -132,6 +153,12 @@ def test_a_call_from_another_scenario_cannot_go_on(center, make_center):
     cards = make_center("card-services", clock=center.clock, store=center.store)
     assert cards.tools.call("lookup_records", {"call_ref": caller.ref})["code"] == "unknown_call"
     assert cards.tools.call("begin_call", {"call_ref": caller.ref})["call_ref"] != caller.ref
+    center.clock.tick(hours=1)
+    assert close_quiet_calls(cards.engine) == 1 and caller.doc["status"] == "active", "each closes its own"
+    assert close_quiet_calls(center.engine) == 1 and caller.doc["status"] == "ended"
+    cut_off = center.phone_call()
+    center.clock.tick(days=32)
+    assert delete_old(cards.engine, 30, 0)["calls"] == 3 and cut_off.id not in repr(center.store._rows)
 
 
 def test_who_changed_the_settings_is_kept_as_long_as_calls(center):
@@ -190,7 +217,7 @@ async def test_calls_from_before_a_long_stop_are_closed(center, monkeypatch):
 def test_one_call_that_fails_does_not_keep_the_others_waiting(center, monkeypatch):
     calls, end = [center.phone_call() for _ in range(3)], center.engine.end_call
     center.clock.tick(hours=1)
-    first = next(center.engine.calls.recent(48))["id"]
+    first = next(center.engine.calls.unfinished())["id"]
 
     def fails_for_the_first(call_id, *arguments, **options):
         if call_id == first:

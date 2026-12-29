@@ -7,7 +7,6 @@ they are still deleted on time.
 from __future__ import annotations
 
 import hashlib
-import logging
 import secrets
 import threading
 import time
@@ -18,9 +17,7 @@ from typing import Any
 
 from .consent import Witness
 from .errors import DeskError, Refusal
-from .store import Store, StoreError, content, update
-
-log = logging.getLogger("voice.calls")
+from .store import Store, content, update
 
 NEW_CALLS_PER_MINUTE = 60
 TURNS = 64  # as many as there are worker threads
@@ -54,6 +51,7 @@ def call_seconds(call: dict) -> float:
 class Calls:
     def __init__(self, scenario: str, store: Store, clock: Callable[[], datetime], publish: Callable[[dict], None]):
         self._scenario, self._store, self.clock, self.publish = scenario, store, clock, publish
+        self._references = f"reference:{scenario}"
         self._witnesses: dict[str, Witness] = {}
         self._recent: deque[float] = deque()
         self._counting = threading.Lock()
@@ -90,8 +88,8 @@ class Calls:
             "proposals": {}, "handoff": None, "outcome": None, "summary": None, "policy": [], "records": [],
             "metrics": {}, "conversation_id": None,
         }
+        self._store.insert(self._references, call["key"], {"call_id": call_id})  # first, or `unfinished` could miss it
         self._store.insert(self._partition(call_id), call_id, call)
-        self._store.insert("reference", call["key"], {"call_id": call_id})
         if channel == BROWSER:
             self._witnesses[call_id] = Witness()
         self.log(call_id, "system", "call_started", channel=channel, backend=backend)
@@ -118,7 +116,7 @@ class Calls:
         return call if call and call["scenario"] == self._scenario else None
 
     def by_reference(self, reference: str | None) -> dict | None:
-        link = self._store.get("reference", self._key(reference or ""))
+        link = self._store.get(self._references, self._key(reference or ""))
         return self.find(link["call_id"]) if link else None
 
     def resolve(self, reference: str | None) -> dict:
@@ -135,7 +133,7 @@ class Calls:
         return update(self._store, self._partition(call_id), call_id, touch)
 
     def close(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None) -> dict | None:
-        """Mark a call as over. Returns it, unless it already was. `closing` stays on it until the rest is done too."""
+        """Mark a call as over. Returns it, unless it already was. `closing` is how its audit trail ends."""
         ours = []
 
         def finish(call: dict) -> None:
@@ -148,13 +146,21 @@ class Calls:
             call = self.edit(call_id, finish)
         finally:
             self._witnesses.pop(call_id, None)  # if storage failed, housekeeping sees that nobody is on this call
-        if not ours[0]:
-            return None
-        try:
-            self._store.delete("reference", call["key"])
-        except StoreError as error:  # it opens nothing anymore, and is deleted with the call
-            log.warning("call %s: its reference is still stored (%s)", call_id, error)
-        return call
+        return call if ours[0] else None
+
+    def forget_reference(self, call: dict) -> None:
+        """Nothing is left to do for this call."""
+        self._store.delete(f"reference:{call['scenario']}", call["key"])
+
+    def unfinished(self) -> Iterator[dict]:
+        """Calls that still have a reference: they go on, or something is left to do. Housekeeping asks every minute, so
+        this doesn't read any others."""
+        yesterday = f"{self.clock() - timedelta(days=1):%y%m%d}"
+        for key, link in self._store.query(self._references).items():
+            if call := self.find(link["call_id"]):
+                yield call
+            elif link["call_id"] < yesterday:  # its call isn't about to be saved: storage failed in between
+                self._store.delete(self._references, key)
 
     def turn(self, number: str) -> threading.RLock:
         """Held while a request or the ticket of a call changes, so that a yes and a no at the same moment can't both
@@ -188,7 +194,7 @@ class Calls:
             for key in self._store.query(partition):
                 self._store.delete(partition, key)
         self._store.delete(f"ticket:{call['scenario']}", ticket_number(call["id"]))
-        self._store.delete("reference", call["key"])
+        self.forget_reference(call)
         self._store.delete(self._partition(call["id"]), call["id"])
 
     # ---- evidence --------------------------------------------------------------------------------------------------

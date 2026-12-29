@@ -14,6 +14,7 @@ from shaky import FAILURES, Shaky
 
 from core.actions import WAITING as AWAITS_YES
 from core.actions import _brief
+from core.calls import PHONE
 from core.handoff import RESOLVED, _summary
 from core.housekeeping import close_quiet_calls, mend_tickets
 from core.store import StoreError
@@ -279,7 +280,7 @@ def everything_agrees(center: Center, caller) -> None:
         assert stored["status"] != RESOLVED and call["handoff"] == _summary(stored)
         assert call["status"] == "active" or stored["status"] != "waiting"
     if call["status"] == "ended":
-        assert "closing" not in call and caller.audit().count("call_ended") == 1
+        assert caller.audit().count("call_ended") == 1 and not list(center.engine.calls.unfinished())
 
 
 @pytest.mark.parametrize("how", FAILURES)
@@ -295,6 +296,18 @@ def test_housekeeping_finishes_what_nobody_tries_again(make_center, name, how):
         everything_agrees(center, caller)
         assert caller.doc["status"] == "ended"
         assert tidy_up(center) == 0, "then there's nothing left to do"
+
+
+@pytest.mark.parametrize("how", FAILURES)
+def test_a_call_that_could_not_start_leaves_nothing_behind(make_center, how):
+    def start(center, _):
+        center.engine.calls.open(PHONE, "foundry")
+    for center, _, interrupted in failures(make_center, lambda _: None, start, how):
+        center.clock.tick(minutes=31)
+        tidy_up(center)
+        assert not [call for call in center.engine.calls.recent(1) if call["status"] == "active"]
+        center.clock.tick(days=2)
+        assert tidy_up(center) == 0 and not center.store.keys("reference:", "reference;"), interrupted
 
 
 def tidy_up(center: Center) -> int:

@@ -79,7 +79,10 @@ class Engine:
         self.handoffs.caller_left(call, has_number=self.can_call_back(call) is not False)
         if any(p.get("begun") for p in self.actions.settle(call)):
             return False  # we still don't know whether a change was made
-        self.calls.edit(call["id"], lambda c: c.pop("closing", None))
+        try:
+            self.calls.forget_reference(call)
+        except StoreError as error:  # it opens nothing anymore, and housekeeping sees it
+            log.warning("call %s: its reference is still stored (%s)", call["id"], error)
         return True
 
     def can_call_back(self, call: dict) -> bool | None:

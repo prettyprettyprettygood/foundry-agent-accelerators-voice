@@ -18,7 +18,6 @@ log = logging.getLogger("voice.housekeeping")
 WRAPPED_UP = timedelta(minutes=2)
 QUIET = timedelta(minutes=30)
 FORGET_ATTEMPTS = timedelta(days=1)
-RECENT = 48  # hours
 TOO_MANY = 10  # errors: then the reason isn't one of the calls
 
 
@@ -34,10 +33,8 @@ async def run(engine: Engine, in_thread: Callable[..., Awaitable[Any]], *, reten
         return True
 
     rest = 0  # minutes until old data is deleted again
-    hours = 24 * (retention_days + 1)  # at the start: nobody may have looked after these calls for a long time
     while True:
-        if await works(close_quiet_calls, hours):
-            hours = RECENT
+        await works(close_quiet_calls)
         await works(mend_tickets)
         if rest:
             rest -= 1
@@ -61,7 +58,7 @@ def _each(items: Iterable[dict], work: Callable[[dict], bool | None]) -> int:
     return done
 
 
-def close_quiet_calls(engine: Engine, hours: int = RECENT) -> int:
+def close_quiet_calls(engine: Engine) -> int:
     """Foundry doesn't tell us when a phone call ends. A browser call without a witness lost its relay in a restart.
     After an error, there can also be something left to do for a call that is over."""
     calls, before = engine.calls, engine.calls.later(-WRAPPED_UP)
@@ -70,7 +67,7 @@ def close_quiet_calls(engine: Engine, hours: int = RECENT) -> int:
         if calls.witness(call["id"]):
             return False
         if call["status"] == "ended":
-            return "closing" in call and call["closing"]["at"] < before and engine.after_call(call)
+            return call["closing"]["at"] < before and engine.after_call(call)
         lost = call["channel"] != PHONE
         over = lost or call["outcome"] and engine.parting_since(call["id"])  # by phone, it can go on after a goodbye
         if call["last_activity"] >= calls.later(-(WRAPPED_UP if over else QUIET)):
@@ -78,7 +75,7 @@ def close_quiet_calls(engine: Engine, hours: int = RECENT) -> int:
         reason = "wrapped up" if call["outcome"] else "connection lost" if lost else "no activity"
         engine.end_call(call["id"], reason, at=call["last_activity"])
         return True
-    return _each(calls.recent(hours), close)
+    return _each(calls.unfinished(), close)
 
 
 def mend_tickets(engine: Engine) -> int:
