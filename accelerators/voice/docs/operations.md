@@ -20,6 +20,7 @@ all of them.
 | Is it up? | `/readyz` on the address of the call center. It says `ready` when the API runs and can read its storage, and lists the scenarios. `/healthz` only says that the process is alive. |
 | Who is on the line now, and what happened in a call? | The supervisor page, `/supervisor`. |
 | Do calls go well? | The [admin page](#the-admin-page), `/admin`. It has every call of the last 30 days, the resolution rate, how callers felt, times and cost. |
+| What can the assistant do right now, and what needs a person? | The [assistant page](#the-assistant-page), `/assistant`. |
 | Is something slow or failing? | The workbook **Call center operations**: open Application Insights in the Azure portal, then **Workbooks**. |
 | What did the model do, and how long did each step take? | Select a call on the admin page. The agent's traces in the Foundry portal have the same steps, and its **Monitor** tab, in preview, has charts for latency, tokens and connections. |
 | What did the API log? | `az containerapp logs show --name $app --resource-group $group --tail 100`. Older lines are in Log Analytics, in the table `ContainerAppConsoleLogs`. |
@@ -116,6 +117,21 @@ A job that runs without you needs [an identity of its own](security.md#programs-
 
 If another system stays in charge of the customers, don't copy them here every night. [Connect
 it](customization.md#connect-your-own-system), so that the assistant and the rules always see what's true now.
+
+### The assistant page
+
+`/assistant` shows on one page what the assistant can do, in the order of a call: how callers reach it, how they prove
+who they are, what it answers, looks up and changes, and when a person takes over. It needs the role **Supervisor** or
+**Admin**. The page is for people who have to know this without reading the scenario's files, such as new colleagues or
+somebody from compliance.
+
+Everything on it is what the API goes by at that moment. If a supervisor has just lowered a limit or turned something
+off, the page shows it. Next to each step are numbers from the last 7 days, such as how many callers were verified and
+who made the changes, the assistant or people.
+
+You can't change anything here. Supervisors have [their own page](#switch-the-assistant-off-or-hold-it-back) for the
+switches and limits. The rest is in [the scenario's files](customization.md), where a change is reviewed and tested
+before callers get it.
 
 ### Traces on your machine
 

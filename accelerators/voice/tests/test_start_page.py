@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 
 import pytest
-from browsing import accessible, say, someone, too_wide
+from browsing import accessible, follow, say, someone, too_wide
 from conftest import ALLAN, KIM
-from playwright.async_api import Page, expect
+from playwright.async_api import expect
 from running import running
 
 from core.people import TESTER, User
@@ -16,12 +16,6 @@ BANK = "card-services"
 DEBRA = User("debra", "Debra Berger", frozenset({TESTER}))
 PAT = User("pat", "Pat Doe", frozenset())
 CODE = "463829"  # Adele Vance, WB-61204
-
-
-async def follow(page: Page, link) -> Page:
-    async with page.expect_popup() as popup:
-        await link.click()
-    return await popup.value
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -38,8 +32,8 @@ async def test_a_tester_plays_both_sides_of_a_call(browser, scheme):
                 break
         await start.keyboard.press("ArrowDown")
         await expect(start.get_by_role("radio", name="Alex Wilber")).to_be_checked()
-        await expect(bank.get_by_role("link")).to_have_text(
-            ["Call Brian", "Desk", "Supervisor, no access", "Admin, no access", "Customers, no access"])
+        await expect(bank.get_by_role("link")).to_have_text(["Call Brian", "Desk", *(
+            f"{page}, no access" for page in ("Supervisor", "Admin", "Customers", "Assistant"))])
         await accessible(start)
         await start.reload()  # the choice is in the address, so it survives
         await expect(start.get_by_role("radio", name="Alex Wilber")).to_be_checked()
@@ -91,7 +85,7 @@ async def test_a_test_user_without_a_role_can_go_back_and_be_somebody_else(brows
 
 @pytest.mark.parametrize(("person", "settings", "links", "hint"), [
     (KIM, {}, ["Call Ava", "Desk"], ""),
-    (ALLAN, {"caller_access": "off"}, ["Admin", "Customers"], ""),
+    (ALLAN, {"caller_access": "off"}, ["Admin", "Customers", "Assistant"], ""),
     (PAT, {}, ["Call Ava"], "You can call. The pages for staff need a role"),
     (None, {}, ["Call Ava"], "")])
 async def test_everybody_only_gets_links_that_work_for_them(browser, person, settings, links, hint):

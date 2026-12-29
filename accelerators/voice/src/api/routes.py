@@ -30,6 +30,7 @@ from core.line import Line
 from core.mcp import McpEndpoint
 from core.pack import ASSIST
 from core.people import ADMIN, ASSOCIATE, SUPERVISOR, TESTER, User
+from core.profile import profile
 from core.report import Report
 from core.switchboard import Headset, Switchboard
 
@@ -141,6 +142,11 @@ def admin_page(request: Request) -> Response:
 @pages.get("/customers")
 def customers_page(request: Request) -> Response:
     return _staff_page(request, "customers.html", {ADMIN})
+
+
+@pages.get("/assistant")
+def assistant_page(request: Request) -> Response:
+    return _staff_page(request, "assistant.html", {SUPERVISOR, ADMIN})
 
 
 def _staff_page(request: Request, name: str, roles: set[str]) -> Response:
@@ -471,6 +477,14 @@ def every_call(body: CallList, here: Here, user: SupervisorOrAdmin) -> dict[str,
 @api.get("/admin/traces/{trace_id}")
 def trace(trace_id: str, here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
     return here.report.trace(trace_id)
+
+
+@api.get("/assistant")
+def what_it_can_do(here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
+    meta, config = here.engine.pack.meta, here.config
+    return {"user": _person(user), "company": meta["company"], "assistant": meta["assistant"],
+            "web_calls": config.caller_access, "phone": config.phone, "phone_number": config.phone_number,
+            **profile(here.engine)}
 
 
 # ---- customers and their records -------------------------------------------------------------------------------------

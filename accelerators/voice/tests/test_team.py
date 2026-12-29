@@ -27,12 +27,12 @@ def site():
 
 
 @pytest.mark.parametrize(("member", "opens"), [
-    ("alex", {"/desk"}), ("miriam", {"/desk", "/supervisor", "/admin"}), ("irvin", {"/admin", "/customers"}),
-    ("patti", set())])
+    ("alex", {"/desk"}), ("miriam", {"/desk", "/supervisor", "/admin", "/assistant"}),
+    ("irvin", {"/admin", "/customers", "/assistant"}), ("patti", set())])
 def test_a_tester_sees_what_the_test_user_sees_and_no_more(site, member, opens):
     everything = User("debra", "Debra Berger", frozenset({TESTER, SUPERVISOR, ADMIN}))
     with site() as client:
-        for path in ("/desk", "/supervisor", "/admin", "/customers"):
+        for path in ("/desk", "/supervisor", "/admin", "/customers", "/assistant"):
             for person in (DEBRA, everything):
                 for place in (path, f"/api{path}"):
                     status = client.get(f"{place}?as={member}", headers=signed_in_as(person)).status_code

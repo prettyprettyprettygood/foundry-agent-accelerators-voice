@@ -35,6 +35,7 @@ voice agent, so everything but the model runs without Azure.
 | [`people.py`](src/api/core/people.py), [`auth.py`](src/api/core/auth.py), [`team.py`](src/api/core/team.py) | Who works here, with which roles, how the API finds that out, and the test users that a tester can work as |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
 | [`report.py`](src/api/core/report.py), with [`traces.py`](src/api/core/traces.py) and [`samples.py`](src/api/core/samples.py) | What the admin page counts. It gets the calls from Foundry's traces, or makes up sample calls. |
+| [`profile.py`](src/api/core/profile.py) | What the assistant can do, for people who don't read the scenario's files |
 | [`src/api/static/`](src/api/static) | The pages, in plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`. |
 | [`infra/`](infra) | The same Azure resources twice, in `bicep/` and `terraform/`. Alerts and the workbook are in `shared/`. |
 | [`scripts/hooks/`](scripts/hooks) | What azd runs before and after a deployment. `score_calls.py` has Foundry score the calls, if `SCORE_CALLS` is on. |
@@ -67,7 +68,7 @@ Run the small test first, and everything before you finish.
 | a scenario | `pytest -q tests/test_packs.py tests/test_agent_definition.py` and `python evals/run_evals.py --pack <pack> --show` |
 | `src/agent/`, `scripts/hooks/` | `pytest -q tests/test_agent_definition.py tests/test_hooks.py tests/test_score_calls.py` |
 | `src/api/` | the test file of the same name, if there is one, then `pytest -q tests/test_live_calls.py tests/test_access.py` and `python evals/run_evals.py` |
-| `src/api/static/` | `pytest -q tests/test_caller_page.py tests/test_staff_pages.py tests/test_admin_page.py tests/test_customers_page.py` |
+| `src/api/static/` | `pytest -q tests -k "page or engines"`, which includes Firefox's and Safari's engine |
 | `infra/`, `azure.yaml`, or a setting | `pytest -q tests/test_repo.py`, then [Bicep and Terraform](docs/contributing.md#before-you-open-a-pull-request) |
 | `docs/`, or code that the docs quote | `pytest -q tests/test_repo.py tests/test_guides.py` |
 
@@ -132,5 +133,7 @@ them by themselves when you open the repository.
   `infra/bicep/`, and don't write `backend "` in a `.tf` file unless you set up remote state.
 - The pages have a strict content security policy: no inline script or style, and nothing from other websites. In
   Playwright, wait with `expect` or `evaluate`, because `wait_for_function` is blocked.
+- Use a CSS grid only where a page has columns. Safari's work multiplies with every grid inside another one, and eight
+  of them froze it, while Chrome and Firefox noticed nothing.
 - In tests and offline evaluations it's Monday, June 15, 2026, at noon UTC. `day(5)` in `samples.py` and `"@5"` in
   `calls.json` are five days later.

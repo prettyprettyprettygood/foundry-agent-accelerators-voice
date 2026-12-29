@@ -102,8 +102,8 @@ Everyone in your tenant can sign in and make calls. The other pages need a role:
 | Role | Opens |
 |---|---|
 | **Associate** | The desk |
-| **Supervisor** | The desk, the supervisor page and the admin page |
-| **Admin** | The customers page and the admin page |
+| **Supervisor** | The desk, the supervisor page, the admin page and the assistant page |
+| **Admin** | The customers page, the admin page and the assistant page |
 | **Tester** | In demo mode, all pages as one of the [test users](security.md#test-users). That's the one for colleagues who want to look around. |
 
 1. In the [Microsoft Entra admin center](https://entra.microsoft.com), open **Enterprise applications** and find **Call

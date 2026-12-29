@@ -119,6 +119,7 @@ role is for:
 | Supervisor page, `/supervisor` | Miriam Graham, Supervisor | Read along in a call, lower a limit, or switch Ava off |
 | Admin page, `/admin` | Miriam Graham, or Irvin Sayers, Admin | See how many calls were resolved, how long they took and what they cost. It starts with a month of made-up ones |
 | Customers page, `/customers` | Irvin Sayers | Add a customer with a code and an order, then call as that customer |
+| Assistant page, `/assistant` | Miriam Graham, or Irvin Sayers | See everything that Ava can answer, look up and change, and when a person takes over |
 | Any of these | Patti Fernandez, who has no role | See what somebody gets who isn't allowed in |
 
 A test user can't sign in. In Azure you sign in as yourself, and [whoever has the role

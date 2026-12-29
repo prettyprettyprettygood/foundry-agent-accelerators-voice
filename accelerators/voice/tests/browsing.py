@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from axe_playwright_python.async_playwright import Axe
-from playwright.async_api import Browser, Page, Route, expect
+from playwright.async_api import Browser, Locator, Page, Route, expect
 from running import signed_in_as
 
 from core.people import User
@@ -92,6 +92,13 @@ async def too_wide(page: Page) -> list[str]:
           return Math.max(...[it, ...words].map(right)) > Math.min(right(panel(it.parentElement)), innerWidth) + 1;
         }).map((it) => it.id || it.className || it.tagName);
       }""")
+
+
+async def follow(page: Page, link: Locator) -> Page:
+    """Our links open in a tab of their own."""
+    async with page.expect_popup() as popup:
+        await link.click()
+    return await popup.value
 
 
 async def say(page: Page, text: str) -> None:

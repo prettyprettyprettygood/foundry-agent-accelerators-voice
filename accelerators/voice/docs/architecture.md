@@ -25,6 +25,7 @@ decisions](design-decisions.md) gives the reasons.
 | Desk | The API | `desk.py`, `switchboard.py`, and the pages in `static/` | The queue, what associates and supervisors may do, and the live view. |
 | Customers page | The API | `customers.py`, `models.py` | Lets an admin [look after the customers and their records](operations.md#the-customers-page). |
 | Admin page | The API | `report.py`, with `traces.py` and `samples.py` | [Counts all calls](#how-calls-get-onto-the-admin-page): how many were resolved, how callers felt, how long things took, and what they cost. |
+| Assistant page | The API | `profile.py` | Shows [what the assistant can do right now](operations.md#the-assistant-page). |
 | Data | Azure Table Storage | `store.py`, `records.py`, `calls.py` | Customers, records, calls, requests and the audit trail. |
 | Sign-in | Microsoft Entra ID, with Container Apps in front of the API | `auth.py`, `routes.py`, and `team.py` for the [test users](security.md#test-users) | Says who a person is. The API looks at their role for every request. |
 | Monitoring | Log Analytics and Application Insights | `telemetry.py`, `infra/shared/` | Metrics, traces, a workbook and six alerts. |

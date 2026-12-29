@@ -61,10 +61,11 @@ def _endpoints():
 
 
 WHO = {"/api/supervisor/reset": {SAM, ALLAN}, "/api/supervisor": {SAM}, "/api/admin": {SAM, ALLAN},
-       "/api/customers": {ALLAN}, "/api/desk": {KIM, SAM}, "/ws/desk": {KIM, SAM}}  # the first that fits counts
+       "/api/assistant": {SAM, ALLAN}, "/api/customers": {ALLAN}, "/api/desk": {KIM, SAM},
+       "/ws/desk": {KIM, SAM}}  # the first that fits counts
 STAFF = [(method, path) for method, path in _endpoints() if path.startswith(tuple(WHO))]
-OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/customers", "/start", "/healthz",
-                                   "/readyz", "/api/config", "/api/start")}
+OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/customers", "/assistant", "/start",
+                                   "/healthz", "/readyz", "/api/config", "/api/start")}
 CALLS = ("/ws/call", "/ws/call/again")
 
 
@@ -108,7 +109,7 @@ async def test_paths_that_need_no_sign_in_lead_nowhere_else():
 def test_pages_send_people_to_sign_in_or_tell_them_they_lack_a_role(site):
     with site() as client:
         for path, allowed in {"/desk": {KIM, SAM}, "/supervisor": {SAM}, "/admin": {SAM, ALLAN},
-                              "/customers": {ALLAN}}.items():
+                              "/customers": {ALLAN}, "/assistant": {SAM, ALLAN}}.items():
             assert client.get(path).headers["location"] == f"/.auth/login/aad?post_login_redirect_uri={path}"
             for user in (PAT, KIM, SAM, ALLAN):
                 answer = client.get(path, headers=signed_in_as(user))

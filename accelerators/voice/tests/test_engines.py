@@ -8,7 +8,7 @@ from playwright.async_api import expect
 from running import running
 
 SHOWS = {"start": "Where do you want to go?", "": "Start call", "desk": "1 waiting", "supervisor": "On the line now",
-         "admin": "The last versions of the agent", "customers": "Casey Jensen"}
+         "admin": "The last versions of the agent", "customers": "Casey Jensen", "assistant": "A person takes over"}
 
 
 @pytest.mark.parametrize("name", SHOWS)

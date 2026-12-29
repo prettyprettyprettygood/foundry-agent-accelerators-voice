@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
 import { chart } from "./charts.js";
 import { $, attempt, button, clock, h, icon, open, show, words } from "./dom.js";
+import { address, link } from "./places.js";
 import { bars, counted, day, dollars, introduce, known, moment, newest, percent, requests, seconds, tiles, time } from "./staff.js";
 import { Steps } from "./steps.js";
 
@@ -366,6 +367,7 @@ async function start() {
   $("#days").append(...periods.map((days) => h("option", { value: days, selected: days === periods.at(-1) }, period(days))));
   $("#made-up").hidden = !setup.samples;
   $("#samples").checked = setup.samples_first;
+  $("#made-up").after(link(address("/assistant"), { class: "btn small" }, `Everything ${assistant} can do`));
   buildFilters();
   attempt(load);
   setInterval(() => document.hidden || load().catch(() => {}), EVERY);

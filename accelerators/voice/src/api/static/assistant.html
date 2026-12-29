@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Assistant</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/staff.css">
+  <script src="/static/theme.js"></script>
+  <script type="module" src="/static/assistant.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><h1>Assistant</h1><p class="sub" id="who"></p></div>
+    <div class="group"><nav id="links" aria-label="Pages"></nav></div>
+  </header>
+  <main id="map">
+    <p id="intro"></p>
+    <ol id="stages" hidden>
+      <li><h2>A call comes in</h2><ul id="arriving"></ul></li>
+      <li><h2>Who's calling?</h2><ul id="verifying"></ul></li>
+      <li>
+        <h2 id="doing"></h2>
+        <div id="skills">
+          <div>
+            <h3>Answers</h3>
+            <p class="mute small">From your policy, and only what's in force today.</p>
+            <ul id="answers"></ul>
+            <h3>Looks up</h3>
+            <p class="mute small">Once the caller is verified, and only on their own account.</p>
+            <ul id="lookups"></ul>
+          </div>
+          <div>
+            <h3>Changes</h3>
+            <p class="mute small">Your rules decide what's allowed, and nothing happens before the caller's clear yes.</p>
+            <ul id="changes"></ul>
+            <h3>Limits</h3>
+            <p id="above" class="mute small">Anything above goes to a person.</p>
+            <ul id="ceilings"></ul>
+          </div>
+        </div>
+      </li>
+      <li>
+        <h2>A person takes over</h2>
+        <p class="mute small">How soon an associate should be there, why it happens, and how often it did.</p>
+        <ul id="taking-over"></ul>
+      </li>
+    </ol>
+    <section id="changing" class="panel" aria-labelledby="changing-title" hidden>
+      <h2 id="changing-title">Who can change this</h2>
+      <p id="by-supervisors"></p>
+      <p>Everything else is in the files of the scenario, such as the policy, the rules and the queues. A change there is reviewed and tested before
+        any caller gets it.</p>
+    </section>
+  </main>
+  <div id="toasts" role="status"></div>
+</body>
+</html>

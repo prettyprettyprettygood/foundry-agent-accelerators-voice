@@ -16,6 +16,7 @@ const PAGES = [  // for staff, with the roles that may open them
   ["/supervisor", "Supervisor", "Supervisor"],
   ["/admin", "Admin", "Supervisor", "Admin"],
   ["/customers", "Customers", "Admin"],
+  ["/assistant", "Assistant", "Supervisor", "Admin"],
 ];
 
 /** The address of a page or an API route of this scenario, for the same person. */
@@ -37,9 +38,11 @@ export const link = (url, props, ...children) =>
 export const staffPages = (roles) => PAGES.map(([path, name, ...needed]) => (
   { path, name, allowed: needed.some((role) => roles.includes(role)) }));
 
-/** Links to the pages that this person may open, and to the start page. The customers of a single call center see none. */
+/** Links to the pages that this person may open, and to the start page. The customers of a single call center see none. The top bar of the desk
+ * has no room for all of them, so the supervisor's and the admin's page have a link of their own to what the assistant can do. */
 export function pageLinks(roles, demo = false) {
-  const staff = staffPages(roles).filter((page) => page.allowed), pages = staff.length ? [{ path: "/", name: "Caller" }, ...staff] : [];
+  const staff = staffPages(roles).filter(({ path, allowed }) => allowed && (path === PAGE || path !== "/assistant"));
+  const pages = staff.length ? [{ path: "/", name: "Caller" }, ...staff] : [];
   const start = link(address("/start", AS, ""), { class: "pill", target: "voice/start", title: "Start page", "aria-label": "Start page" }, icon("home"));
   $("#links").replaceChildren(...(BASE || demo || staff.length ? [start] : []), ...pages.map(({ path, name }) => (
     link(address(path), { class: "pill", ...(path === PAGE && { target: "", "aria-current": "page" }) }, name))));

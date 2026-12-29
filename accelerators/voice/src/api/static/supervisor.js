@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
 import { $, attempt, button, clock, h, icon, open, show, toast, words } from "./dom.js";
 import { address, link } from "./places.js";
-import { ago, bars, counted, dollars, introduce, known, moment, newest, percent, requests, resetSamples, seconds, soon, stayConnected, tiles } from "./staff.js";
+import { ago, amount, bars, counted, introduce, known, MODES, moment, newest, percent, requests, resetSamples, seconds, soon, stayConnected, tiles } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
@@ -256,9 +256,6 @@ function renderSaid(reading, watchable, transcript) {
 
 // ---- controls --------------------------------------------------------------------------------------------------------
 
-const MODES = { autonomous: "On its own", assist: "With approval" };
-const amount = (value, unit) => (unit === "USD" ? dollars(value) : `${value} ${unit ?? ""}`.trim());
-
 /** Refreshes and changes can cross on the way. The newest settings win. */
 function accept(fresh) {
   if ((fresh.updated_at ?? "") < (settings?.updated_at ?? "")) return;
@@ -325,6 +322,7 @@ function buildControls() {
   $("#modes").append(...Object.entries(actions).map(mode));
   $("#limits").append(...Object.entries(limits).map(limit));
   $("#limits").hidden = !Object.keys(limits).length;
+  $("#everything").append(link(address("/assistant"), {}, `Everything ${assistant} can do`));
   $("#reset").hidden = !setup.demo;
 }
 

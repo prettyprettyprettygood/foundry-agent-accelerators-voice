@@ -112,6 +112,9 @@ export const known = (all) => h("dl", { class: "facts" }, Object.entries(all).fi
 
 export const MONEY = " in dollars";
 export const dollars = (amount) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
+export const amount = (value, unit) => (unit === "USD" ? dollars(value) : `${value} ${unit ?? ""}`.trim());
+/** Who decides about a change that the assistant wants to make. */
+export const MODES = { autonomous: "On its own", assist: "With approval" };
 export const date = (iso) => new Date(`${iso}T00:00`).toLocaleDateString("en-US", { dateStyle: "medium" });
 export const dateAndTime = (iso) => `${date(iso.slice(0, 10))}, ${time(iso)}`;
 

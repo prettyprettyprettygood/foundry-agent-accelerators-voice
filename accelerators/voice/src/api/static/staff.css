@@ -314,6 +314,40 @@ fieldset.field { min-width: 0; margin: 0; padding: 0; border: 0; }
   #one { scroll-margin-top: 12px; }
 }
 
+/* ---- what the assistant can do ---- */
+/* Only what has columns is a grid here: Safari's work grows with every grid inside another one, and eight of them froze it. */
+#map { max-width: 1640px; margin: 0 auto; padding: 14px 12px; }
+#map > .empty { padding: 60px 20px; display: grid; gap: 12px; justify-items: center; }
+#map > * + * { margin-top: 14px; }
+#map > p { padding: 0 2px; }
+#stages { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2.3fr) minmax(0, 1.1fr); gap: 12px; align-items: start; }
+#stages h2 + * { margin-top: 12px; }
+#stages ul > * + *, #stages > li > p + ul, #skills p + ul { margin-top: 8px; }
+#stages h2 { padding: 9px 26px 9px 14px; border-radius: 9px 0 0 9px; background: var(--acc-strong); color: var(--on-acc); font-size: 14px;
+  clip-path: polygon(0 0, calc(100% - 13px) 0, 100% 50%, calc(100% - 13px) 100%, 0 100%); }
+#stages > li:last-child h2 { border-radius: 9px; clip-path: none; }
+#skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; align-items: start; }
+#skills h3 + p { margin-top: 7px; }
+#skills ul + h3 { margin-top: 16px; }
+.pairs > * { display: flex; justify-content: space-between; gap: 12px; }
+#stages ul.pairs > * + * { margin-top: 5px; }
+.pairs b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.passage { margin-top: 11px; }
+.passage p { margin-top: 4px; }
+#changing { padding: 14px 16px; }
+#changing p { margin-top: 8px; }
+
+@media (max-width: 1240px) {
+  #stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #stages > li:nth-child(n + 3) { grid-column: 1 / -1; }
+  #taking-over { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 8px; align-items: start; }
+  #stages #taking-over > * { margin-top: 0; }
+}
+@media (max-width: 760px) {
+  #stages, #skills { grid-template-columns: minmax(0, 1fr); }
+  #stages h2 { border-radius: 9px; clip-path: none; }
+}
+
 /* ---- signed in without a role ---- */
 #denied { display: grid; gap: 14px; max-width: 600px; margin: 9vh auto 0; padding: 26px 30px; }
 #denied h2 { font-size: 19px; color: var(--txt); text-transform: none; letter-spacing: 0; }
