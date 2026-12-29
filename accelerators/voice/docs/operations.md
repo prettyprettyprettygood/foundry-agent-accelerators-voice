@@ -376,7 +376,7 @@ The alert reads two times from Foundry's traces, for web and phone calls alike:
 - How long it takes from the moment the assistant notices that the caller has finished to the first sound of the answer.
   "Let me check." is already a sound, so a slow tool doesn't show up in this one. Typed lines don't count. The answers
   to a spoken account number are missing, because Foundry writes no time for an answer that starts with
-  `digit_recognition`. In our test deployment they took 1.0 to 2.4 seconds.
+  `digit_recognition`. In our test deployment they typically took 1.7 seconds, and 9 of 10 came within 3.
 
 It counts the slow ones, because an average can look fine while one caller in ten waits for five seconds. "Reply time"
 in the workbook shows when it began.
@@ -389,6 +389,10 @@ in the workbook shows when it began.
 3. If it's the model, try `gpt-realtime-2.1-mini` in a second environment and [compare the
    runs](evaluation.md#compare-runs). Four regions don't have it, and Microsoft may process its speech anywhere in the
    world: see [`VOICE_MODEL`](options.md). A region closer to your callers may help too.
+4. Less thinking, with `reasoning.effort`, [didn't make our calls faster](design-decisions.md#how-long-callers-wait). If
+   you want to try it in the agent's definition, note that it's a preview field. Foundry then refuses every connection
+   without the header `Foundry-Features: VoiceAgents=V1Preview`, and [`foundry.py`](../src/api/core/links/foundry.py)
+   doesn't send that. Make a phone call afterwards too, because Foundry opens those connections itself.
 
 Voice agents have a setting for this, `interim_response`: after a while without an answer, the service says something
 like "One moment, please." We tried it and took it out. While it's on, the answer after a quick tool waits until that

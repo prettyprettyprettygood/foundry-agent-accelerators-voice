@@ -56,14 +56,27 @@ every call, and [an alert](operations.md#answers-are-slow) watches it.
 | What happens | How long it took in our test deployment | What it depends on |
 |---|---|---|
 | The assistant listens to some silence, to be sure that the caller has finished. This isn't part of the reply time. | 0.6 seconds | `silenceDurationMs` in [`voice-agent.yaml`](../src/agent/voice-agent.yaml). With less, it interrupts people who think while they speak. |
-| The model starts to answer, and the voice to speak. | Typically 1.0 to 1.2 seconds when callers type, and 1.2 to 1.4 when they speak. 95 of 100 answers came within 2.1 to 3.0 seconds. | The model, and how far away it is |
+| The model starts to answer, and the voice to speak. | Typically 1.0 to 1.3 seconds when callers type, and 1.3 to 1.4 when they speak. 95 of 100 answers came within 2.2 to 3.3 seconds. | The model, and how far away it is |
 | A tool looks something up or makes a change. | Typically 0.05 to 0.2 seconds, and 95 of 100 times under 0.9 | The API and its storage, or [your own system](customization.md#connect-your-own-system) |
 
 A tool comes on top, and so does the answer that the model gives afterwards. Before a tool that takes a moment, the
 assistant says "Let me check.", so the caller hears something within the reply time and then waits once more.
 
-After a spoken account number, the answer takes about 0.6 seconds longer. The assistant first gets the digits from the
-transcript, with `digit_recognition`, because a wrong digit would cost the caller a lot more time than that.
+The slow answers are mostly those where the model uses a tool before it says a word. That's about every second answer:
+before some tools, such as a handoff, it's supposed to say nothing, and before others it sometimes forgets its "Let me
+check." These answers typically took 1.6 seconds, and 95 of 100 came within 2.8. All others typically took 0.9 seconds,
+and 95 of 100 came within 1.8.
+
+A spoken account number is such a case. The assistant first gets the digits from the transcript, with
+`digit_recognition`, because a wrong digit would cost the caller a lot more time. An answer that starts with this check
+typically took 1.7 seconds, and 9 of 10 came within 3, because the model often thinks for a second before it. It left
+the check out for 54 of the 288 account numbers in our spoken test calls, and had heard all 54 right.
+
+How much the model thinks is a setting, `reasoning.effort`. We leave it at its default, `low`, which [OpenAI recommends
+for customer support](https://developers.openai.com/api/docs/guides/voice-prompting#set-reasoning-effort). We compared
+it with `minimal` in more than 25 short calls each. The first answer came 0.2 to 0.8 seconds sooner, but the one after a
+spoken account number 0.2 to 0.8 seconds later. Telling the model to check the number without thinking first didn't get
+rid of the slow answers either.
 
 ### When the caller interrupts
 

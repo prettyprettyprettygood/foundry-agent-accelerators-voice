@@ -126,14 +126,19 @@ then by voice. This is the last run of each scenario:
 
 | Scenario | Passed, typed | Passed, by voice | Reply time, typed | Reply time, by voice |
 |---|---|---|---|---|
-| Retail orders | 17 of 17 | 17 of 17 | 1.0 s, and 2.1 s for 95 of 100 | 1.2 s, and 3.0 s for 95 of 100 |
-| Insurance claims | 17 of 17 | 17 of 17 | 1.0 s, and 2.8 s for 95 of 100 | 1.4 s, and 2.7 s for 95 of 100 |
-| Card services | 19 of 19 | 19 of 19 | 1.0 s, and 2.1 s for 95 of 100 | 1.3 s, and 2.4 s for 95 of 100 |
-| IT service desk | 17 of 17 | 17 of 17 | 1.2 s, and 2.1 s for 95 of 100 | 1.3 s, and 2.4 s for 95 of 100 |
+| Retail orders | 17 of 17 | 17 of 17 | 1.0 s, and 2.7 s for 95 of 100 | 1.4 s, and 2.5 s for 95 of 100 |
+| Insurance claims | 17 of 17 | 17 of 17 | 1.3 s, and 2.2 s for 95 of 100 | 1.3 s, and 2.6 s for 95 of 100 |
+| Card services | 19 of 19 | 19 of 19 | 1.2 s, and 2.7 s for 95 of 100 | 1.4 s, and 3.3 s for 95 of 100 |
+| IT service desk | 17 of 17 | 17 of 17 | 1.3 s, and 2.3 s for 95 of 100 | 1.3 s, and 2.7 s for 95 of 100 |
 
-The runs before that, on a version that was almost final, had five misses. Three were the test's fault: it only knew
-"within the hour" and not "within an hour", "$480" and not "480 dollars", and it took "tell you what I'd buy" for
-investment advice.
+By voice, 4 of the bank's 56 answers took longer than 3 seconds, so that run missed its target for 95 of 100 answers.
+Over all of the bank's calls that day, typed and spoken, it was 2.7 seconds. [How long callers
+wait](design-decisions.md#how-long-callers-wait) says where the time goes.
+
+The runs before that, on versions that were almost final, had seven misses. Five were the test's fault. It only knew
+"within the hour" and not "within an hour", and "$480" and not "480 dollars". It took "tell you what I'd buy" for
+investment advice. One of its callers knew the word "hurt", but not "injured". And one said goodbye when the assistant
+offered to connect them to an associate, because that offer wasn't a question.
 
 The other two were small mistakes of the assistant. In a spoken bank call with two requests at once, it asked the same
 question twice: when the model calls two tools in one answer, Foundry has it answer once for each of them.
