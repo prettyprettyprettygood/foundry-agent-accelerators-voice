@@ -100,6 +100,8 @@ def test_a_document_has_what_was_filled_in_and_nothing_else():
     ({"account": "AW-10427"}, "Account isn't a field here."),
     ({"kind": "order"}, "Kind can be visit."),
     ({"desk_note": "x" * 1001}, "Desk note can have up to 1000 characters."),
+    ({"tools": ["hammer", "saw\ndrill"]}, "Tools, no. 2 has to be on one line."),
+    ({"doors": {"back": "the red\u2028one"}}, "Doors, Back has to be on one line."),
 ])
 def test_a_mistake_is_explained_in_words(fields, sentence):
     labels = {"van": "Van number"}  # the page passes on what it calls the fields
@@ -108,6 +110,13 @@ def test_a_mistake_is_explained_in_words(fields, sentence):
 
 def test_every_mistake_is_named_at_once():
     assert refused(Customer, id="AW-1", phone="call me") == ["Name is missing.", "Phone isn't a phone number."]
+    assert refused(Customer, id="AW-1", name="Joni\nSherman", phone="+1 555\r\n0163") == [
+        "Name has to be on one line.", "Phone has to be on one line."]
+
+
+def test_a_note_can_have_several_lines():
+    note = "Has a dog.\nCall first."
+    assert document(Visit.model_validate({**VISIT, "desk_note": note}))["desk_note"] == note
 
 
 def test_a_form_asks_for_everything_that_a_class_needs():

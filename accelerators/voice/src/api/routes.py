@@ -238,7 +238,7 @@ def _labels(entries: dict[str, dict[str, Any]]) -> dict[str, str]:
 def _demo(engine: Engine) -> dict[str, Any]:
     pack = engine.pack
     codes = {account["id"]: account.get("code") for account in pack.seed()[0]}
-    callers = [(caller, engine.records.account(caller["account"])) for caller in pack.demo["callers"]]
+    callers = [(caller, engine.demo.customer(caller["account"])) for caller in pack.demo["callers"]]
     return {"suggestions": pack.demo["suggestions"], "reasons": _labels(pack.reasons), "resolutions": RESOLUTIONS,
             "callers": [{"id": account["id"], "name": account["name"], "code": codes[account["id"]],
                          "about": caller["about"], "try": caller["try"]} for caller, account in callers if account]}

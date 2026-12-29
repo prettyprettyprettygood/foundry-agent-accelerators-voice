@@ -10,9 +10,9 @@ from datetime import date
 
 from .models import Sample, document
 from .pack import Pack
-from .records import LEDGER, SAMPLE, UNTOUCHED, Records
+from .records import LEDGER, SAMPLE, UNTOUCHED, Records, hidden
 from .speech import identifier
-from .store import ConflictError, Store, in_pieces, tries
+from .store import Store, in_pieces, tries
 
 
 class DemoData:
@@ -20,9 +20,10 @@ class DemoData:
         self._pack, self._store, self._records = pack, store, records
         self._day: date | None = None
 
-    def has(self, number: str) -> bool:
-        """Whether it's one of them, and not a real customer who has the same number."""
-        return SAMPLE in (self._store.get(self._records.accounts, identifier(number)) or {})
+    def customer(self, number: str) -> dict | None:
+        """One of them. A real customer can have the same number, and isn't."""
+        found = self._store.get(self._records.accounts, identifier(number)) or {}
+        return self._records.public(found) if SAMPLE in found else None
 
     def keep_fresh(self) -> bool:
         """For every minute: there's only something to do on a new day."""
@@ -49,23 +50,24 @@ class DemoData:
         self._day = None
 
     def _refresh(self, number: str, sample: Sample, reset: bool) -> None:
-        for _ in tries():
-            try:
+        for attempt in tries():
+            with attempt:  # a call can be faster
                 account = self._store.get(self._records.accounts, number)
                 if account is None:
                     self._records.add({**document(sample.customer), SAMPLE: UNTOUCHED}, sample.code)
                 elif SAMPLE not in account:
                     return  # a real customer has this number
-                elif reset or account[SAMPLE] == UNTOUCHED:
-                    self._refresh_account(number, account, sample)
+                else:
+                    self._refresh_account(number, account, sample, reset)
                 return self._refresh_records(number, sample, reset)
-            except ConflictError:  # a call was faster
-                continue
-        raise ConflictError("The account stayed contended.")
 
-    def _refresh_account(self, number: str, account: dict, sample: Sample) -> None:
-        kept = {name: value for name, value in account.items() if name.startswith("code_") or name == "_etag"}
-        fresh = {**document(sample.customer), **kept, SAMPLE: UNTOUCHED}
+    def _refresh_account(self, number: str, account: dict, sample: Sample, reset: bool) -> None:
+        fresh = account
+        if reset or account[SAMPLE] == UNTOUCHED:
+            kept = {name: value for name, value in account.items() if name.startswith(("code_", "_"))}
+            fresh = {**document(sample.customer), **kept, SAMPLE: UNTOUCHED}
+        if sample.code and not self._records.check_code(number, sample.code):  # changed, or never saved
+            fresh = {**fresh, **hidden(sample.code)}
         if fresh != account:
             self._store.commit(self._records.accounts, {number: fresh})
 

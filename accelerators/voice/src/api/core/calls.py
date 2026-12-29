@@ -17,7 +17,7 @@ from typing import Any
 
 from .consent import Witness
 from .errors import DeskError, Refusal
-from .store import Store, content, update
+from .store import Store, content, delete_older, tries, update
 
 NEW_CALLS_PER_MINUTE = 60
 TURNS = 64  # as many as there are worker threads
@@ -225,18 +225,18 @@ class Calls:
 
     def note_change(self, to: str, actor: str, event: str, **detail: Any) -> None:
         """What people do outside of calls has a trail too: the settings, the customers, and the test calls."""
-        self._append(f"{to}:{self._scenario}", self.entry(actor, event, **detail))
+        line = self.entry(actor, event, **detail)
+        for attempt in tries():
+            with attempt:
+                self._append(f"{to}:{self._scenario}", line)
+                return
 
     def changes(self, to: str, most: int) -> list[dict]:
         """The last ones, newest first."""
         return self.audit(f"{to}:{self._scenario}")[:-most - 1:-1]
 
     def forget_changes(self, to: str, before: str) -> int:
-        trail = f"audit:{to}:{self._scenario}"
-        old = [key for key, entry in self._store.query(trail).items() if entry["at"] < before]
-        for key in old:
-            self._store.delete(trail, key)
-        return len(old)
+        return delete_older(self._store, f"audit:{to}", before)
 
     def keep_line(self, call_id: str, speaker: str, text: str, name: str | None = None) -> None:
         line = {"at": self.now(), "speaker": speaker, "text": text[:4000]}

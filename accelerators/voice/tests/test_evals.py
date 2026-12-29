@@ -594,6 +594,18 @@ def test_a_business_that_got_worse_is_noticed_among_the_others(tmp_path, capsys)
     assert "WORSE than the baseline: card-services: task_success went from 0.95 to 0.85" in capsys.readouterr().out
 
 
+def test_a_few_calls_need_not_be_from_every_business(tmp_path, capsys):
+    paths = {"results": tmp_path, "baseline": tmp_path / "accepted.json"}
+    both = "retail-orders, card-services"
+    _ran(tmp_path, "20260101T000000", scenario=both, each={"retail-orders": {}, "card-services": {}})
+    assert trend.main(["--save"], **paths) == 0
+    _ran(tmp_path, "20260102T000000", scenario=both, full=False, each={"retail-orders": {}})
+    assert trend.main(["--check"], **paths) == 0
+    _ran(tmp_path, "20260103T000000", scenario=both, each={"retail-orders": {}})
+    assert trend.main(["--check"], **paths) == 1
+    assert "card-services: task_success wasn't measured" in capsys.readouterr().out
+
+
 def test_other_calls_are_not_compared(tmp_path, capsys):
     paths = {"results": tmp_path, "baseline": tmp_path / "accepted.json"}
     _ran(tmp_path, "20260101T000000")

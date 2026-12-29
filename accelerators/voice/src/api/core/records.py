@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable
 from .decisions import Change
 from .errors import Refusal
 from .speech import identifier
-from .store import IN_ONE_GO, ConflictError, Store, StoreError, content, in_pieces, tries
+from .store import IN_ONE_GO, ConflictError, Store, content, in_pieces, tries, update
 
 LEDGER = "-ledger"  # sorts before every record, so it is read first and guards everything read after it
 LEDGER_ENTRIES = 50
@@ -81,8 +81,8 @@ class Records:
         Every change also rewrites the account's ledger, so two changes to the same account can't interleave: the loser
         reads again, and `change` decides again. After an error, the ledger says if the change was saved all the same.
         """
-        partition, target, failed = self.partition(account_id), identifier(record_id), False
-        for _ in tries():
+        partition, target = self.partition(account_id), identifier(record_id)
+        for attempt in tries():
             rows = self._store.query(partition)
             ledger, record = rows.pop(LEDGER, None), rows.get(target)
             if ledger and key in ledger["applied"]:
@@ -93,42 +93,43 @@ class Records:
             done = change(content(record), tuple(content(r) for r in rows.values()))
             record.update(done.update, **({SAMPLE: TOUCHED} if done.update and SAMPLE in record else {}))
             created = {identifier(new["id"]): {**new, "account": record["account"]} for new in done.create}
-            try:
+            with attempt:
                 return self._store.commit(partition, {LEDGER: applied(ledger, key, record["id"], by, at),
                                                       target: record}, created)
-            except ConflictError:
-                continue
-            except StoreError:
-                if failed:
-                    raise
-                failed = True
-        raise ConflictError("The account stayed contended.")
 
     # ---- customers come and go -------------------------------------------------------------------------------------
 
     def add(self, account: dict, code: str | None, records: Iterable[dict] = ()) -> bool:
         """A new customer. Returns False when there already is one with that number. Without a code, nobody can call as
-        them."""
-        number = account["id"]
-        if not self._store.insert(self.accounts, identifier(number), {**account, **(hidden(code) if code else {})}):
-            return False
-        rows = {LEDGER: {"applied": {}}} | {identifier(r["id"]): {**r, "account": number} for r in records}
-        for piece in in_pieces({}, rows, {}):
-            self._store.commit(self.partition(number), *piece)
+        them. It comes last, so whoever isn't complete because of an error doesn't have one."""
+        number, partition = identifier(account["id"]), self.partition(account["id"])
+        new = {**account, "_writes": [secrets.token_hex(8)]}  # so that we know it from one that says the same
+        rows = {LEDGER: {"applied": {}}} | {identifier(r["id"]): {**r, "account": account["id"]} for r in records}
+        for attempt in tries():
+            with attempt:
+                if not self._store.insert(self.accounts, number, new):
+                    return False
+                there = self._store.query(partition)
+                for piece in in_pieces({}, {key: row for key, row in rows.items() if key not in there}, {}):
+                    self._store.commit(partition, *piece)
+                break
+        if code:
+            secret = hidden(code)
+            try:
+                update(self._store, self.accounts, number, lambda customer: customer.update(secret))
+            except KeyError:
+                raise ConflictError("They were deleted in the meantime.") from None
         return True
 
     def remove(self, account_id: str) -> None:
         """The records go first and the customer last, so whoever sees an error can still find them and try again. The
         ledger is the last of the records: without it, a call can't add another one."""
         partition = self.partition(account_id)
-        for _ in tries():
-            try:
+        for attempt in tries():
+            with attempt:
                 while rows := self._store.query(partition):
                     self._store.commit(partition, {}, removed=dict([*rows.items()][-IN_ONE_GO:]))
                 return self._store.delete(self.accounts, identifier(account_id))
-            except ConflictError:
-                continue
-        raise ConflictError("The account stayed contended.")
 
 
 def by_number(spoken: str, records: tuple[dict, ...]) -> dict | None:

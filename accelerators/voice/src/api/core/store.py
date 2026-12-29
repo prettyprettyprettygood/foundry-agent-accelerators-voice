@@ -4,7 +4,7 @@ Every entity is {PartitionKey, RowKey, data: <json>}. `MemoryStore` has the same
 concurrency and all-or-nothing commits, and backs the tests and the local loop.
 
 A write can be saved although an error comes back, because the answer got lost on its way. Nobody may take that for a
-no, so `insert` and `update` look before they give up, and `Records.apply` finds its key in the ledger.
+no. So `insert` and `update` look before they give up, and changes to records find their key in the ledger.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any, Protocol
 
 MAX_CHARACTERS = 32_000  # Azure Tables caps one string property at 64 KiB of UTF-16
@@ -73,12 +73,36 @@ def _encode(doc: dict) -> str:
     return text
 
 
-def tries(most: int = 8) -> Iterator[int]:
-    """Attempts at a write that another writer can win. The random pauses in between keep them from colliding again."""
-    for attempt in range(most):
-        if attempt:
-            time.sleep(random.uniform(0, 0.01 * 2**attempt))
-        yield attempt
+def tries(most: int = 8) -> Iterator[AbstractContextManager[None]]:
+    """Attempts at a write that another writer can win, or whose answer can get lost:
+
+        for attempt in tries():
+            ...  # read, and look whether it's already done
+            with attempt:
+                return write()
+
+    A conflict in the `with` block leads to the next attempt, and so does the first error of the store. The random
+    pauses in between keep writers from colliding again. When there was a conflict every time, it's raised at the end.
+    """
+    failed = False
+
+    @contextmanager
+    def attempt() -> Iterator[None]:
+        nonlocal failed
+        try:
+            yield
+        except ConflictError:
+            pass
+        except StoreError:
+            if failed:
+                raise
+            failed = True
+
+    for number in range(most):
+        if number:
+            time.sleep(random.uniform(0, 0.01 * 2**number))
+        yield attempt()
+    raise ConflictError("Other writers were faster every time.")
 
 
 def update(store: Store, pk: str, rk: str, change: Callable[[dict], Any]) -> dict:
@@ -86,25 +110,27 @@ def update(store: Store, pk: str, rk: str, change: Callable[[dict], Any]) -> dic
 
     Every write leaves a mark in the document. Whoever starts over looks for theirs first, so nothing counts twice.
     """
-    mark, failed, kind = secrets.token_hex(8), False, pk.partition(":")[0]
-    for _ in tries():
+    mark = secrets.token_hex(8)
+    for attempt in tries():
         doc = store.get(pk, rk)
         if doc is None:
-            raise KeyError(kind)
+            raise KeyError(pk.partition(":")[0])
         if mark in doc.get("_writes", ()):
             return doc
         change(doc)
         doc["_writes"] = [*doc.get("_writes", ())[-3:], mark]
-        try:
+        with attempt:
             store.commit(pk, {rk: doc})
             return doc
-        except ConflictError:
-            continue
-        except StoreError:
-            if failed:
-                raise
-            failed = True
-    raise ConflictError(f"{kind} stayed contended")
+
+
+def delete_older(store: Store, kind: str, before: str) -> int:
+    """The documents of one kind from before a moment, in every scenario: one that doesn't run anymore has some too."""
+    partitions = {pk for pk, _ in store.keys(f"{kind}:", f"{kind};")}
+    old = [(pk, rk) for pk in partitions for rk, doc in store.query(pk).items() if doc.get("at", "") < before]
+    for pk, rk in old:
+        store.delete(pk, rk)
+    return len(old)
 
 
 @contextmanager
@@ -246,10 +272,11 @@ class MemoryStore:
             self._write((pk, rk), _encode(doc))
 
     def insert(self, pk: str, rk: str, doc: dict) -> bool:
+        text = _encode(doc)
         with self._lock:
             if (pk, rk) in self._rows:
-                return False
-            self._write((pk, rk), _encode(doc))
+                return self._rows[pk, rk][1] == text
+            self._write((pk, rk), text)
             return True
 
     def commit(self, pk: str, changed: dict[str, dict], created: dict[str, dict] | None = None,

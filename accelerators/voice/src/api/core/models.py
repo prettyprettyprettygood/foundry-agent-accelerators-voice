@@ -36,6 +36,13 @@ def _written(form: str, example: str) -> AfterValidator:
     return AfterValidator(check)
 
 
+def _on_one_line(text: str) -> str:
+    """A field with one line drops the breaks, and a list makes two of one."""
+    if len(text.splitlines()) > 1:
+        raise ValueError("has to be on one line")
+    return text
+
+
 def _can_be_called(text: str) -> str:
     if phone_number(text) is None:
         raise ValueError("isn't a phone number")
@@ -46,10 +53,11 @@ def _shows(as_what: str) -> Any:
     return Field(json_schema_extra={"format": as_what})
 
 
-Text = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+Text = Annotated[str, StringConstraints(min_length=1, max_length=200), AfterValidator(_on_one_line)]
 Note = Annotated[str, StringConstraints(min_length=1, max_length=1000)]
 Number = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 -]{0,38}[A-Za-z0-9]$")]
-Phone = Annotated[str, StringConstraints(min_length=1, max_length=40), AfterValidator(_can_be_called)]
+Phone = Annotated[str, StringConstraints(min_length=1, max_length=40), AfterValidator(_on_one_line),
+                  AfterValidator(_can_be_called)]
 Day = Annotated[str, _written(DAY, "2026-06-30"), _shows("date")]
 Moment = Annotated[str, _written(MOMENT, "2026-06-30T15:30"), _shows("date-time")]
 Money = Annotated[float, Field(ge=0, le=1_000_000), AfterValidator(lambda amount: round(amount, 2)),
@@ -84,7 +92,7 @@ class Record(Shape):
 
 @dataclass(frozen=True)
 class Sample:
-    """A made-up customer. Without a code, nobody can call as them until an admin gives them one."""
+    """A made-up customer. Without a code, nobody can call as them."""
 
     customer: Customer
     records: tuple[Record, ...] | list[Record] = ()

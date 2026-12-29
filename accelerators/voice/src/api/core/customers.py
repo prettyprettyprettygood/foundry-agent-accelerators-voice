@@ -25,7 +25,7 @@ from .models import Shape, document, form, problems
 from .people import ADMIN, User
 from .records import LEDGER, SAMPLE, TOUCHED, applied, hidden
 from .speech import identifier
-from .store import IN_ONE_GO, ConflictError, Store, content, tries
+from .store import IN_ONE_GO, Store, content, tries, update
 
 log = logging.getLogger("voice.customers")
 
@@ -33,6 +33,8 @@ MOST_FOUND = 100
 MOST_RECORDS = IN_ONE_GO - 1  # that a new customer can come with, because one transaction has to hold them all
 LAST_CHANGES = 20
 _CONFLICT = "Someone else changed this in the meantime. Look at it again, then repeat your change."
+_NOT_WHOLE = "Adding or deleting this customer was interrupted. Delete them, and add them again if they should stay."
+_NO_CODE = ", but without a code. If adding them was interrupted, delete them, then add them again"
 _SAMPLE = "This customer comes with the demo, and everyone who tries it can call as them. So {} stays."
 
 
@@ -164,7 +166,9 @@ class Customers:
             if self._records.add(new, secret, made.values()):
                 self._note(user, "customer_added", new["id"], records=len(made))
                 return {"code": secret, **self.open(new["id"])}
-        raise DeskError(409, f"There already is a customer with the number {new['id']}.")
+        there = self._store.get(self._records.accounts, identifier(new["id"])) or {}
+        hint = "" if "code_hash" in there else _NO_CODE
+        raise DeskError(409, f"There already is a customer with the number {new['id']}{hint}.")
 
     def change(self, user: User, version: str, customer: dict) -> dict[str, Any]:
         old = self._get(str(customer.get("id", "")))
@@ -178,9 +182,11 @@ class Customers:
         """A new one, which also ends a lockout. The old one stops working right away."""
         old, secret = self._get(number), _new_code(code)
         _keep(old, "their code")
+        if self._store.get(self._records.partition(old["id"]), LEDGER) is None:
+            raise DeskError(409, _NOT_WHOLE)
         self._save(old, old["_etag"], self._records.public(old) | hidden(secret))
-        self._identity.unlock(identifier(number))
         self._note(user, "code_given", old["id"])
+        self._identity.unlock(identifier(number))
         return {"code": secret, **self.open(old["id"])}
 
     def delete(self, user: User, number: str) -> None:
@@ -188,8 +194,8 @@ class Customers:
         old = self._get(number)
         _keep(old, "the customer")
         self._records.remove(old["id"])
-        self._identity.unlock(identifier(number))
         self._note(user, "customer_deleted", old["id"])
+        self._identity.unlock(identifier(number))
 
     def _customer(self, sent: dict) -> dict:
         customer = self._read(self._pack.models.CUSTOMER, self._customer_fields, sent)
@@ -198,10 +204,15 @@ class Customers:
         return {**customer, "id": _written_like(self._example, customer["id"])}
 
     def _save(self, old: dict, version: str, new: dict) -> None:
-        mark = {SAMPLE: TOUCHED} if SAMPLE in old else {}
+        def replace(customer: dict) -> None:
+            if customer["_etag"] != version:
+                raise DeskError(409, _CONFLICT)
+            for name in content(customer):
+                del customer[name]
+            customer.update(new, **({SAMPLE: TOUCHED} if SAMPLE in customer else {}))
         try:
-            self._store.commit(self._records.accounts, {identifier(old["id"]): {**new, **mark, "_etag": version}})
-        except ConflictError:
+            update(self._store, self._records.accounts, identifier(old["id"]), replace)
+        except KeyError:  # they were deleted
             raise DeskError(409, _CONFLICT) from None
 
     # ---- their records ---------------------------------------------------------------------------------------------
@@ -233,13 +244,17 @@ class Customers:
                        change: Callable[[dict | None], dict | None]) -> dict[str, Any]:
         """`change` gets the record as it is now and returns what it becomes. This goes through the customer's ledger
         like every change on a call, so the two can't interleave."""
-        customer, key = self._get(number), identifier(record_id)
+        customer, key, ours = self._get(number), identifier(record_id), secrets.token_hex(8)
         partition, detail = self._records.partition(customer["id"]), {"record": record_id}
-        for _ in tries():
+        for attempt in tries():
             rows = self._store.query(partition)
-            ledger, old = rows.pop(LEDGER, None) or {"applied": {}}, rows.get(key)
-            ledger = applied(ledger, secrets.token_hex(8), record_id, user.acting_as(ADMIN), self._calls.now())
-            changed, created, removed = {}, {}, {}
+            ledger, old = rows.pop(LEDGER, None), rows.get(key)
+            if ledger is None:
+                raise DeskError(409, _NOT_WHOLE)
+            if ours in ledger["applied"]:
+                break
+            ledger = applied(ledger, ours, record_id, user.acting_as(ADMIN), self._calls.now())
+            changed, created, removed = {LEDGER: ledger}, {}, {}
             if new := change(old):
                 new["account"] = customer["id"]
                 self._try_out(new, (*(content(row) for other, row in rows.items() if other != key), new))
@@ -254,14 +269,11 @@ class Customers:
                 detail["fields"] = fields
             else:
                 return self.open(customer["id"])
-            (changed if "_etag" in ledger else created)[LEDGER] = ledger
-            try:
+            with attempt:
                 self._store.commit(partition, changed, created, removed)
-            except ConflictError:
-                continue
-            self._note(user, event, customer["id"], **detail)
-            return self.open(customer["id"])
-        raise DeskError(409, _CONFLICT)
+                break
+        self._note(user, event, customer["id"], **detail)
+        return self.open(customer["id"])
 
     def _record(self, sent: dict, taken: Container[str] = ()) -> dict:
         kind = str(sent.get("kind"))

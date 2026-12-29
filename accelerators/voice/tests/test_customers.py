@@ -21,6 +21,7 @@ from config import CONTAINER_APPS, Config
 from core.customers import MOST_FOUND, MOST_RECORDS, Customers
 from core.errors import DeskError
 from core.people import User
+from core.records import LEDGER
 from core.store import content
 
 CASEY, MORGAN = "AW-10427", "AW-20981"
@@ -281,6 +282,19 @@ def test_whoever_is_deleted_leaves_nothing_behind(center, customers):
     assert call.tool("lookup_records")["records"] == []
     assert center.browser_call().verify(number, "135790")["status"] == "not_verified"
     assert call.tool("request_handoff", reason="caller_request", summary="Asked for a person.")["status"] == "queued"
+
+
+def test_whoever_is_only_half_there_has_to_go_first(center, customers):
+    """There was an error while somebody added or deleted them. A new record would stay behind, and with a code they
+    could call, but the assistant wouldn't know anything."""
+    number = customers.create(ALLAN, JONI, [])["customer"]["id"]
+    center.store.delete(center.engine.records.partition(number), LEDGER)
+    for change in (lambda: customers.add_record(ALLAN, number, BELL), lambda: customers.give_code(ALLAN, number)):
+        with refused(409, "was interrupted. Delete them, and add them again"):
+            change()
+    customers.delete(ALLAN, number)
+    assert center.store.query(center.engine.records.partition(number)) == {}
+    assert customers.create(ALLAN, {**JONI, "id": number}, [BELL])["can_call"]
 
 
 def test_samples_keep_their_code_and_stay(center, customers):

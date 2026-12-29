@@ -97,6 +97,10 @@ The assistant knows about a change the next time it looks something up, also in 
 saved that doesn't fit the classes in the scenario's `models.py`, and the page says which field is wrong. If two people
 change the same record, the second one is told to look at it again, so nobody overwrites the other.
 
+If you see an error because storage is away, wait a minute and look whether your change is there. If it isn't, repeat
+it. A new customer with the tag "No code" was added only in part, and nobody can call as them. Delete them, then add
+them again.
+
 Each change is in the audit trail, with who made it and which fields it was in, but not what was in them. The page shows
 the last 20. They're deleted after `RETENTION_DAYS`.
 
@@ -125,6 +129,10 @@ curl "$url/api/customers" -H "authorization: Bearer $token" -H "x-voice-page: 1"
 The answer has the customer's new number and code. To choose them yourself, send `id` in the customer and `code` next to
 it. A customer can come with up to 99 records, and a request can have up to 32 KB. With several scenarios, the address
 is `$url/<scenario>/api/customers`.
+
+If a request fails or its answer gets lost, look for the customer on the page before you send it again. If you always
+send an `id`, you don't have to: the same customer can't be added twice. The answer is then 409, and it says so if they
+don't have a code.
 
 A job that runs without you needs [an identity of its own](security.md#programs-that-call-the-api) with the role
 **Admin**. The other requests are in `src/api/routes.py`, under "customers and their records".

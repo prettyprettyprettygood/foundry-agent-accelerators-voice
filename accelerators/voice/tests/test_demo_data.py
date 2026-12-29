@@ -12,6 +12,7 @@ from core.customers import Customers
 from core.decisions import Change
 from core.demo_data import DemoData
 from core.records import LEDGER
+from core.speech import identifier
 from core.store import content
 
 CASEY, MORGAN = "AW-10427", "AW-20981"
@@ -134,6 +135,33 @@ def test_a_sample_that_was_only_half_saved_is_completed(center):
     assert center.records() == before
     cancel(center, CASEY, "SO-48215")
     assert center.records()["SO-48215"]["status"] == "cancelled"
+
+
+def without_a_code(center: Center) -> None:
+    accounts, key = center.engine.records.accounts, identifier(CASEY)
+    row = center.store.get(accounts, key)
+    center.store.put(accounts, key, {name: value for name, value in row.items() if not name.startswith("code_")})
+
+
+@pytest.mark.parametrize("touched", [False, True])
+def test_a_sample_always_has_the_code_from_the_repository(center, touched):
+    """It's the only one an admin can't replace, so nothing else would bring it back."""
+    if touched:
+        customers = Customers(center.engine, center.store)
+        shown = customers.open(CASEY)
+        customers.change(ALLAN, shown["version"], {**shown["customer"], "phone": "+1 555 0199"})
+    before = center.engine.records.account(CASEY)
+    without_a_code(center)
+    assert center.browser_call().verify(CASEY, "482915")["status"] == "not_verified"
+    center.engine.demo.refresh()
+    assert center.browser_call().verify(CASEY, "482915")["status"] == "verified"
+    assert center.engine.records.account(CASEY) == before
+
+    first, *others = center.engine.pack.samples()
+    other = replace(center.engine.pack, build=lambda day: [replace(first, code="111222"), *others])
+    DemoData(other, center.store, center.engine.records).refresh()
+    check = center.engine.records.check_code
+    assert check(CASEY, "111222") and not check(CASEY, "482915")
 
 
 def test_a_sample_that_left_the_code_leaves_the_table(center):

@@ -40,7 +40,7 @@ def worse(latest: dict[str, Any], accepted: dict[str, Any], tolerance: float) ->
     problems, measured = [], parts(latest)
     for where, metrics in parts(accepted).items():
         for metric, before in metrics.items():
-            now = measured[where].get(metric)
+            now = measured.get(where, {}).get(metric)
             if now is None:
                 problems += [f"{where}{metric} wasn't measured"] if latest["full"] and metric != SLOW else []
             elif now > before * SLOWER.get(metric, 1) if metric in AT_MOST else now < before - tolerance - 1e-9:

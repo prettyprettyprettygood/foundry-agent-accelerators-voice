@@ -174,6 +174,18 @@ def test_who_changed_the_settings_and_who_tested_is_kept_as_long_as_calls(center
     assert [run["detail"] for run in calls.changes("tests", 5)] == [{"passed": 1}]
 
 
+def test_what_is_past_its_date_goes_even_if_its_scenario_does_not_run_anymore(center, make_center):
+    cards = make_center("card-services", clock=center.clock, store=center.store)
+    cards.desk.change_settings(SAM, {"ai_actions": False})
+    for to in ("customers", "tests"):
+        cards.engine.calls.note_change(to, SAM.actor, "whatever it was")
+    cards.browser_call().verify("WB-61204", "000000")
+    center.clock.tick(days=31)
+    deleted = delete_old(center.engine, 30, 0)
+    assert [deleted[what] for what in ("attempts", "setting_changes", "customer_changes", "test_runs")] == [1] * 4
+    assert center.store.keys("attempts:", "audit;") == []
+
+
 @pytest.mark.parametrize("fails, deleted", [
     (lambda task, times: task == "close_quiet_calls", 2),                 # what is past its date still goes, and
     (lambda task, times: task == "delete_old" and times < 3, 2),          # is tried every minute until it worked

@@ -75,6 +75,7 @@ async function decide(request) {
 // ---- the list --------------------------------------------------------------------------------------------------------
 
 function renderList() {
+  if (!found) return;  // the first search didn't work, and there will be another one
   const { everyone, found: fits, customers } = found;
   $("#count").textContent = fits < everyone ? `${fits.toLocaleString("en-US")} of ${everyone.toLocaleString("en-US")}` : everyone.toLocaleString("en-US");
   $("#more").hidden = fits <= customers.length;

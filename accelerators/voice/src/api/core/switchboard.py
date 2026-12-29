@@ -9,6 +9,7 @@ from typing import Any
 
 import anyio
 
+from .desk import SCORES_CHECKED
 from .errors import DeskError, Refusal
 from .events import Subscription
 from .handoff import ACTIVE
@@ -116,8 +117,10 @@ class Headset:
         """The queue is everyone's business. What happens on a call is for the people on it, and for supervisors."""
         if event["type"] in ("handoff", "settings", "refresh"):
             return True
+        if event["type"] == "activity" and self._user.is_supervisor:
+            return True
         followed = {call.id for call in (self._call, self._watched) if call}
-        return event.get("call_id") in followed or (event["type"] == "activity" and self._user.is_supervisor)
+        return event.get("call_id") in followed and event.get("event") != SCORES_CHECKED
 
     async def _forward(self, events: Subscription) -> None:
         async for event in events:

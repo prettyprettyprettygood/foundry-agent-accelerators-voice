@@ -341,6 +341,22 @@ async def test_the_one_you_need_among_many(browser):
         assert not any("142" in address for address in addresses), "logs and traces keep them"
 
 
+async def test_an_admin_can_work_although_the_first_search_failed(browser):
+    async with running() as center, someone(browser, ALLAN, viewport=WIDE, expected="status of 503") as page:
+        away = {"status": 503, "json": {"detail": "Storage is away."}}
+        await page.route("**/api/customers/search", lambda route: route.fulfill(**away), times=1)
+        await page.goto(f"{center.base}/customers")
+        await expect(page.locator("#toasts")).to_contain_text("Storage is away.")
+        await button(page, "New customer").click()
+        for box, text in (("Name", "Joni Sherman"), ("Details", "1 Elm Street, Redmond")):
+            await page.get_by_label(box, exact=True).first.fill(text)
+        await page.get_by_label("Name", exact=True).last.fill("home")
+        await button(page, "Add").click()
+        await expect(page.get_by_role("dialog")).to_contain_text("The code for Joni Sherman")
+        await button(page, "Done").click()
+        await expect(page.locator("#people .ticket")).to_have_count(4)
+
+
 async def test_a_late_answer_never_replaces_a_newer_one(browser):
     async with running() as center, someone(browser, ALLAN, viewport=WIDE) as page:
         await page.clock.install()

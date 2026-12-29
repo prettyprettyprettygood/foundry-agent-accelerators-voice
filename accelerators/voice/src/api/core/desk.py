@@ -28,6 +28,7 @@ log = logging.getLogger("voice.desk")
 RESOLUTIONS = {"completed": "Completed", "declined": "Declined", "called_back": "Called back", "no_answer": "No answer",
                "not_needed": "No longer needed", "caller_left": "Caller left"}
 MOST_CALLS = 200  # in the list for supervisors. The numbers above it cover every call
+SCORES_CHECKED = "scores_checked"  # with a note, and only supervisors may read that
 _NOT_OPEN = "That request isn't open anymore. Start it again from the record."
 _NOT_THEIRS = "That record isn't on this caller's account."
 _REFUSED = {"proposal_declined": _NOT_OPEN, "proposal_superseded": _NOT_OPEN, "not_found": _NOT_THEIRS,
@@ -80,7 +81,7 @@ class Desk:
                         for r in records] if records is not None else None,
             "proposals": proposals,
             "policy": [{k: p[k] for k in ("section", "title", "text", "version", "effective")} for p in passages],
-            "timeline": [entry for entry in self._calls.audit(call["id"]) if entry["event"] != "scores_checked"],
+            "timeline": [entry for entry in self._calls.audit(call["id"]) if entry["event"] != SCORES_CHECKED],
         }
 
     def _known(self, call: dict) -> tuple[dict | None, tuple[dict, ...] | None]:
@@ -276,13 +277,13 @@ class Desk:
         elif not call.get("check"):
             raise DeskError(422, "Answer at least one of the two questions.")
         self._calls.edit(call_id, lambda call: call.update(check=check))
-        self._calls.log(call_id, user.actor, "scores_checked", **answers)
+        self._calls.log(call_id, user.actor, SCORES_CHECKED, **answers)
         return self.call_detail(call_id)
 
     def test_call(self, call_id: str) -> dict:
         """What happened on a call, as a draft of a test call for the scenario."""
         call, demo = self._over(call_id), self._engine.demo
-        sample = bool(call["account"] and demo and demo.has(call["account"]))
+        sample = bool(call["account"] and demo and demo.customer(call["account"]))
         ticket = self._handoffs.find(call["handoff"]["id"]) if call["handoff"] else None
         about = call["summary"] or (ticket or {}).get("summary", "")
         return {"file": f"scenarios/{self._pack.id}/calls.json", "sample": sample,

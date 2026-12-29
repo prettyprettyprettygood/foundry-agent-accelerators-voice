@@ -14,7 +14,7 @@ from .errors import Refusal
 from .pack import Pack
 from .records import Records
 from .speech import digits, spell
-from .store import ConflictError, Store, tries, update
+from .store import Store, delete_older, tries, update
 
 CALL_ATTEMPTS = 3
 ACCOUNT_ATTEMPTS = 5
@@ -132,7 +132,6 @@ class Identity:
                 return update(self._store, self._attempts, account, on_account)["open"]
             except KeyError:  # the right code on another call has just cleared the count
                 continue
-        raise ConflictError("attempts stayed contended")
 
     def _check(self, call: dict, account_number: str, code: str, method: str) -> dict:
         open_account = self._reserve_attempt(call, account_number)
@@ -160,15 +159,17 @@ class Identity:
 
     def unlock(self, account: str) -> None:
         """Forget the failed attempts for one account."""
-        self._store.delete(self._attempts, account)
+        for attempt in tries():
+            with attempt:
+                return self._store.delete(self._attempts, account)
 
-    def forgive(self, before: str | None = None) -> int:
-        """Forget failed attempts: all of them, or those from before a moment."""
-        old = [account for account, guard in self._store.query(self._attempts).items()
-               if before is None or guard.get("at", "") < before]
-        for account in old:
+    def forgive(self) -> None:
+        """Forget everyone's failed attempts."""
+        for account in self._store.query(self._attempts):
             self.unlock(account)
-        return len(old)
+
+    def forget_attempts(self, before: str) -> int:
+        return delete_older(self._store, "attempts", before)
 
     def _accept(self, call_id: str, account_id: str, method: str, *, only_first: bool = False) -> None:
         """A call stays with the first account that a code was right for. An associate can correct that."""

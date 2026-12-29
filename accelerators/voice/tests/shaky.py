@@ -3,7 +3,7 @@ while. Every step that needs storage has to survive both, wherever it's interrup
 
 from __future__ import annotations
 
-from core.store import MemoryStore, StoreError
+from core.store import MemoryStore, StoreError, _encode
 
 FAILURES = {                 # is the write saved, and does storage stay away?
     "answer lost": (True, False),
@@ -60,7 +60,8 @@ class Shaky(MemoryStore):
         try:
             return self._save(super().insert, pk, rk, doc)
         except StoreError:
-            if self.get(pk, rk):  # like the real one, it looks whether the document is there
+            saved = self.get(pk, rk)  # like the real one, it looks whether the document is there
+            if saved and _encode(saved) == _encode(doc):
                 return True
             raise
 

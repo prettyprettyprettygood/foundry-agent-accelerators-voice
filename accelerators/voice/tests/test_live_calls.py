@@ -648,6 +648,26 @@ async def test_a_supervisor_reads_along_and_steps_in():
         await caller.until("status", stage="associate", assistant=False)
 
 
+async def test_what_a_supervisor_notes_about_a_call_is_for_supervisors():
+    """The associate still has it on their page, because they have to finish the ticket."""
+    async with running() as center:
+        caller, kim, sam = await center.call(), await center.desk(KIM), await center.desk(SAM)
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        ticket = await claimed(center)
+        await kim.send("join", ticket=ticket["id"])
+        await kim.until("joined")
+        await caller.send("hang_up")
+        await kim.until("event", event__event="call_ended")
+        await center.ask(SAM, "POST", f"/api/supervisor/calls/{ticket['call_id']}/check",
+                         {"completed": False, "note": "Kim should have known that."})
+        checked = await sam.until("event", event__event="scores_checked")
+        assert checked["event"]["detail"]["note"] == "Kim should have known that."
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/resolve", {"resolution": "caller_left"})
+        await kim.until("event", event__type="handoff", event__status="resolved")
+        assert "should have" not in repr(kim.seen) and "scores_checked" not in repr(kim.seen)
+
+
 async def test_staff_prove_their_role_again_but_never_in_the_middle_of_a_call(monkeypatch):
     monkeypatch.setattr(switchboard, "RENEW", 0.4)
     async with running() as center:

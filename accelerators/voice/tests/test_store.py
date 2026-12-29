@@ -43,6 +43,7 @@ SENT_TWICE = [refused(409), refused(412)]  # the SDK's second attempt finds what
 def test_a_document_comes_back_as_it_was(store):
     first = {"name": "Zoë O'Neill", "note": 'said "yes"\n', "lines": [{"price": 12.5, "back": None}], "open": True}
     assert store.insert("call", "A-1", first)
+    assert store.insert("call", "A-1", first), "whoever repeats it after an error has to know that it's theirs"
     assert not store.insert("call", "A-1", {"name": "someone else"})
     assert content(store.get("call", "A-1")) == first
 

@@ -1,7 +1,8 @@
 """Storage goes wrong at every single write of every step, in each of four ways.
 
-Whoever tries again finishes the step, and it counts once. When nobody does, housekeeping puts things in order. The
-company's own system can be away too, and the caller still gets a person.
+Whoever tries again finishes the step, and it counts once. When nobody does, housekeeping puts things in order. What an
+admin does with customers goes through the same. The company's own system can be away too, and the caller still gets a
+person.
 """
 
 from __future__ import annotations
@@ -9,12 +10,14 @@ from __future__ import annotations
 from itertools import count
 
 import pytest
-from conftest import KIM, LEE, Center
+from conftest import ALLAN, KIM, LEE, Center
 from shaky import FAILURES, Shaky
 
 from core.actions import WAITING as AWAITS_YES
 from core.actions import _brief
 from core.calls import PHONE
+from core.customers import Customers
+from core.errors import DeskError
 from core.handoff import RESOLVED, _summary
 from core.housekeeping import close_quiet_calls, mend_tickets
 from core.store import StoreError
@@ -326,6 +329,140 @@ def test_a_wrong_code_never_counts_twice(make_center, how):
     for center, caller, _ in failures(make_center, asked_for_the_code, enter_a_wrong_code, how):
         guard = center.store.get("attempts:retail-orders", "AW10427") or {"failed": 0}
         assert caller.doc["verification"]["attempts"] <= 1 and guard["failed"] <= 1
+
+
+# ---- what an admin does with customers -------------------------------------------------------------------------------
+
+JONI, CODE = {"id": "AW-90001", "name": "Joni Sherman", "addresses": {"home": "1 Elm Street, Redmond"}}, "135790"
+BELL = {"kind": "order", "date": "2026-06-12", "status": "processing", "arrives": "2026-06-18", "total": 12,
+        "items": [{"name": "brass bell", "price": 12}], "ship_to": "home", "payment": "a gift card"}
+
+
+def admin(center: Center) -> Customers:
+    return Customers(center.engine, center.store)
+
+
+def joni_is_here(center: Center) -> Customers:
+    customers = admin(center)
+    customers.create(ALLAN, JONI, [{**BELL, "id": "SO-90001"}], CODE)
+    return customers
+
+
+def add_joni(center, customers):
+    customers.create(ALLAN, JONI, [BELL], CODE)
+
+
+def add_joni_without_a_number(center, customers):
+    customers.create(ALLAN, {name: value for name, value in JONI.items() if name != "id"}, [BELL], CODE)
+
+
+def joni_can_call(center, customers):
+    found, = customers.search("Joni")["customers"]
+    caller = center.verified_call(found["id"], CODE)
+    order, = caller.tool("lookup_records")["records"]
+    assert "brass bell" in order["summary"]
+
+
+def change_the_phone(center, customers):
+    opened = customers.open(JONI["id"])
+    customers.change(ALLAN, opened["version"], {**opened["customer"], "phone": "+1 555 0163"})
+
+
+def phone_changed(center, customers):
+    assert center.engine.records.account(JONI["id"]) == {**JONI, "phone": "+1 555 0163"}
+    joni_can_call(center, customers)
+
+
+def give_a_code(center, customers):
+    customers.give_code(ALLAN, JONI["id"], "246802")
+
+
+def only_the_new_code_works(center, customers):
+    check = center.engine.records.check_code
+    assert check(JONI["id"], "246802") and not check(JONI["id"], CODE)
+
+
+def add_a_record(center, customers):
+    customers.add_record(ALLAN, JONI["id"], BELL)
+
+
+def two_records(center, customers):
+    assert len(customers.open(JONI["id"])["records"]) == 2
+
+
+def change_a_record(center, customers):
+    shown, = customers.open(JONI["id"])["records"]
+    customers.change_record(ALLAN, JONI["id"], shown["version"], {**shown["record"], "payment": "PayPal"})
+
+
+def record_changed(center, customers):
+    shown, = customers.open(JONI["id"])["records"]
+    assert shown["record"]["payment"] == "PayPal"
+
+
+def delete_a_record(center, customers):
+    shown, = customers.open(JONI["id"])["records"]
+    customers.delete_record(ALLAN, JONI["id"], shown["version"], shown["record"]["id"])
+
+
+def no_records(center, customers):
+    assert customers.open(JONI["id"])["records"] == []
+
+
+def delete_joni(center, customers):
+    customers.delete(ALLAN, JONI["id"])
+
+
+def nothing_left(center, customers):
+    assert center.engine.records.account(JONI["id"]) is None
+    assert center.store.query(center.engine.records.partition(JONI["id"])) == {}
+
+
+CHANGES = {
+    "customer_added": (admin, add_joni_without_a_number, joni_can_call),
+    "customer_changed": (joni_is_here, change_the_phone, phone_changed),
+    "code_given": (joni_is_here, give_a_code, only_the_new_code_works),
+    "record_added": (joni_is_here, add_a_record, two_records),
+    "record_changed": (joni_is_here, change_a_record, record_changed),
+    "record_deleted": (joni_is_here, delete_a_record, no_records),
+    "customer_deleted": (joni_is_here, delete_joni, nothing_left),
+}
+
+
+@pytest.mark.parametrize("how", ["answer lost", "refused"])
+@pytest.mark.parametrize("event", CHANGES)
+def test_an_admin_does_not_notice_a_single_error(make_center, event, how):
+    """The change is there once, and so is its line in the trail."""
+    start, step, is_right = CHANGES[event]
+    for center, customers, interrupted in failures(make_center, start, step, how):
+        assert not interrupted
+        assert [line["event"] for line in customers.changes()][:1] == [event]
+        assert len(customers.changes()) == (1 if start is admin else 2)
+        is_right(center, customers)
+
+
+@pytest.mark.parametrize("how", FAILURES)
+def test_a_new_customer_is_complete_or_has_no_code(make_center, how):
+    """With one, they could call, and the assistant wouldn't find what they ordered."""
+    for center, customers, interrupted in failures(make_center, admin, add_joni, how):
+        found = customers.search("Joni")["customers"]
+        if found and not found[0]["can_call"]:
+            with pytest.raises(DeskError, match="but without a code. If adding them was interrupted, delete"):
+                add_joni(center, customers)
+            delete_joni(center, customers)
+        if not customers.search("Joni")["customers"]:
+            assert interrupted
+            add_joni(center, customers)
+        joni_can_call(center, customers)
+
+
+@pytest.mark.parametrize("how", FAILURES)
+def test_whoever_is_only_half_deleted_can_be_deleted_again(make_center, how):
+    for center, customers, interrupted in failures(make_center, joni_is_here, delete_joni, how):
+        if customers.search("Joni")["customers"]:
+            assert interrupted
+            delete_joni(center, customers)
+        nothing_left(center, customers)
 
 
 # ---- your own system -------------------------------------------------------------------------------------------------

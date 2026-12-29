@@ -149,6 +149,17 @@ def test_turning_demo_mode_off_takes_away_the_customers_whose_codes_are_public(m
         assert records.check_code("AW-20981", "111111")["name"] == "Somebody real"
 
 
+def test_the_demo_does_not_offer_a_real_customer_who_has_the_number_of_a_sample(monkeypatch):
+    monkeypatch.setenv("SCENARIO", "retail-orders")
+    store = MemoryStore()
+    Records(store, "retail-orders").add({"id": "AW-20981", "name": "Somebody real"}, "111111")
+    config = Config(sign_in=CONTAINER_APPS, caller_access=PUBLIC)
+    with TestClient(create_app(config, store=store), base_url=HERE) as client:
+        answer = client.get("/api/config")
+        assert [caller["id"] for caller in answer.json()["demo"]["callers"]] == ["AW-10427", "AW-31556"]
+        assert "Somebody real" not in answer.text
+
+
 def test_errors_are_sentences_and_never_details(site, monkeypatch):
     with site() as client:
         headers = {**signed_in_as(KIM), "origin": HERE, "x-voice-page": "1"}
