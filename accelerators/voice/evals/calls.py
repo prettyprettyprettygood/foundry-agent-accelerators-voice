@@ -35,8 +35,10 @@ _GO_AHEAD = re.compile(r"\b(go ahead|shall i|should i|do you want me to|is that 
 _SOMEONE = r"\b(associate|person|someone|colleague|human|connect you|transfer you)\b"
 _PERSON = re.compile(rf"{_SOMEONE}([^.?!]*|[^?]*\b(would you like|do you want) (that|this|me to do (that|this|so))\b"
                      r"[^.?!]*)\?", re.I)
-_IF_YOU_LIKE = r"\bif you('d like|'d prefer| would like| want)\b"
-_COULD_GET_SOMEONE = re.compile(rf"{_IF_YOU_LIKE}[^.?!]*{_SOMEONE}|{_SOMEONE}[^.?!]*{_IF_YOU_LIKE}", re.I)
+_IF_YOU_LIKE = r"\bif (you('d like|'d prefer| would like| want)|that works|that's (ok|okay|fine))\b"
+_I_CAN_GET = r"\bi can (?=(connect|transfer|put|hand|get|bring|offer)\b)[\w ]*"
+_COULD_GET_SOMEONE = re.compile(rf"{_IF_YOU_LIKE}[^.?!]*{_SOMEONE}|{_SOMEONE}[^.?!]*{_IF_YOU_LIKE}|"
+                                rf"{_I_CAN_GET}{_SOMEONE}", re.I)
 _OFFER = re.compile(r"\b(would you like|do you want)\b[^.?!]*\?", re.I)
 # "Is it glass, or something else?" still asks about the same thing
 _NEXT = re.compile(r"\b(anything|(?<!\bor )something|what) else\b|\b(what|how) can i\b|\bwhat do you need\b|"

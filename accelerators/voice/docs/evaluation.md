@@ -62,10 +62,13 @@ Live runs need:
   in](security.md#programs-that-call-the-api).
 
 They use the voice model, so they cost money, like calls of the same length. With all four scenarios in a deployment, a
-full run is 70 calls. `--pack card-services` plays only one of them. `--repeat 3` plays every call three times, which
-tells you more about a model than one run. `--url http://localhost:8000` plays them against the [local
-simulator](../README.md#run-it-locally) instead. Its script only follows one request at a time, so `two-things-at-once`
-of the card scenario fails there.
+full run is 70 calls and takes about an hour. `--pack card-services` plays only one of them. To save time, play two
+scenarios at once, in two terminals. A third one has to wait, because [one person can make two calls at
+once](operations.md#capacity).
+
+`--repeat 3` plays every call three times, which tells you more about a model than one run.
+`--url http://localhost:8000` plays them against the [local simulator](../README.md#run-it-locally) instead. Its script
+only follows one request at a time, so `two-things-at-once` of the card scenario fails there.
 
 When the call center can't be reached, the run tries again three times, and waits a little longer each time. If that
 doesn't help, it stops. You keep the calls that were made, and the report says how many weren't.

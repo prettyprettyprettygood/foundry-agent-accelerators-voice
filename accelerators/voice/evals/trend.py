@@ -50,13 +50,13 @@ def worse(latest: dict[str, Any], accepted: dict[str, Any], tolerance: float) ->
 
 def _show(history: list[tuple[str, dict[str, Any]]]) -> None:
     metrics = list(dict.fromkeys(metric for _, report in history for metric in report["metrics"]))
-    print("run".ljust(26) + "".join(metric.rjust(22) for metric in metrics))
+    print("run".ljust(30) + "".join(metric.rjust(22) for metric in metrics))
     for name, report in history:
         values = [(metric, report["metrics"].get(metric)) for metric in metrics]
         target = report.get("target", {})
         notes = [target.get("scenario"), target.get("backend"), None if report["full"] else "some of the calls"]
         shown = ("-" if v is None else str(v) if metric in AT_MOST else f"{v:.2f}" for metric, v in values)
-        print(name.ljust(26) + "".join(v.rjust(22) for v in shown) + "".join(f"   {note}" for note in notes if note))
+        print(name.ljust(30) + "".join(v.rjust(22) for v in shown) + "".join(f"   {note}" for note in notes if note))
 
 
 def _accept(latest: dict[str, Any], baseline: Path) -> int:

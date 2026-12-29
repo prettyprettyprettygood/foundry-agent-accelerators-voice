@@ -234,7 +234,7 @@ def main(argv: Sequence[str] | None = None, *, results: Path = ROOT / "results")
         return 2
     report["gate_failures"] = [where + problem for where, metrics in parts(report).items()
                                for problem in gate(metrics, limits(mode), everything=report["full"]).values()]
-    file = results / f"eval-{mode}-{now:%Y%m%dT%H%M%S}.json"
+    file = results / f"eval-{mode}-{now:%Y%m%dT%H%M%S%f}.json"  # scenarios often start in the same second
     file.parent.mkdir(exist_ok=True)
     file.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     _print(report, file, options.show)
