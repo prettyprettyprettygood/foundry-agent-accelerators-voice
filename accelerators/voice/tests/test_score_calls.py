@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from types import SimpleNamespace
 from typing import Any
+from urllib.error import HTTPError
 
 import pytest
 from conftest import ROOT
@@ -34,7 +35,7 @@ class Foundry:
 
     def __init__(self):
         self.versions, self.evaluations, self.runs, self.changes = [], [], [], []
-        self.rule, self.busy, self.fails, self.refuses = None, 0, "", ""
+        self.rule, self.busy, self.fails, self.refuses, self.refuses_rules = None, 0, "", "", ""
         self.outspoken = False  # says why in the status line as well, up to 100 characters
         self.no_access = 0  # refuses this many rules, because the role that lets it read the traces is too new
         self.judge = "deployment_name"  # what a rubric calls the model that it needs
@@ -81,6 +82,8 @@ class Foundry:
         if self.busy:
             self.busy -= 1
             return (200, {**self.rule, "provisioningStatus": "Updating"}) if method == "GET" else (409, {})
+        if method == "PUT" and self.refuses_rules:
+            return 403, {"error": {"message": self.refuses_rules}}
         if method == "PUT" and self.no_access:
             self.no_access -= 1
             return 400, {"error": {"code": "UserError", "message": NO_ACCESS}}
@@ -204,6 +207,13 @@ def test_a_new_environment_gets_time_until_foundry_may_read_its_traces(foundry, 
     assert score_calls.set_up(foundry.values, "ava") == "eval_1"
     assert foundry.rule["enabled"] and foundry.now - began >= 120
     assert capsys.readouterr().out.count("waiting") == 1
+
+
+def test_a_deployment_does_not_wait_for_a_role_that_is_missing(foundry):
+    foundry.refuses_rules, began = "You need the role Foundry User.", foundry.now
+    with pytest.raises(HTTPError, match="Foundry User"):
+        score_calls.set_up(foundry.values, "ava")
+    assert foundry.now == began
 
 
 @pytest.mark.parametrize(("change", "says"), [

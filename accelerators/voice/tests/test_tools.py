@@ -202,6 +202,30 @@ def test_nobody_is_hung_up_on_without_a_goodbye(center):
     assert caller.tool("hang_up")["code"] == "not_wrapped_up", "that was a new question"
 
 
+@pytest.mark.parametrize("tool, given", [
+    ("verify_caller", {"account_number": "AW-10427"}),
+    ("verify_caller", {"account_number": "AW-10427", "code": "000000"}),
+    ("verify_caller", {"account_number": "AW-10427", "code": "482915"}),
+    ("lookup_records", {})])
+def test_an_old_goodbye_does_not_count_when_the_call_goes_on(center, tool, given):
+    caller = center.phone_call()
+    wraps_up(caller)
+    center.clock.tick(seconds=5)
+    caller.tool(tool, **given)
+    assert caller.tool("hang_up")["code"] == "not_wrapped_up"
+    wraps_up(caller)
+    assert caller.tool("hang_up")["code"] == "goodbye_first"
+
+
+def test_an_associate_who_takes_the_callback_does_not_keep_the_line_open(center):
+    caller = center.phone_call()
+    ticket = caller.tool("request_handoff", reason="technical_problem", summary="No.", callback_number="4255550100")
+    wraps_up(caller)
+    center.desk.claim(ticket["ticket"], KIM)
+    center.clock.tick(seconds=3)
+    assert caller.tool("hang_up")["status"] == "ok"
+
+
 def test_in_a_web_call_we_hear_whether_the_goodbye_was_said(center):
     """So there's nothing to wait for. After a refusal, the assistant said it again or asked for a person, and the
     evaluator counted the call as not completed."""
@@ -217,12 +241,14 @@ def test_in_a_web_call_we_hear_whether_the_goodbye_was_said(center):
     assert caller.tool("hang_up")["code"] == "goodbye_first", "that was the goodbye before"
 
 
-def test_a_goodbye_that_is_said_twice_does_not_delay_the_end(center):
+def test_what_the_assistant_tries_after_the_goodbye_does_not_delay_the_end(center):
     caller = center.phone_call()
     wraps_up(caller)
     center.clock.tick(seconds=3)
-    assert "call hang_up" in wraps_up(caller)["next"]
-    assert caller.tool("hang_up")["status"] == "ok"
+    questioned = caller.tool("request_handoff", reason="caller_request", summary="Said goodbye.")
+    assert "call hang_up" in questioned["next"] and caller.tool("hang_up")["status"] == "ok"
+    assert caller.tool("wrap_up")["code"] == "invalid_arguments" and caller.tool("hang_up")["status"] == "ok"
+    assert "call hang_up" in wraps_up(caller)["next"] and caller.tool("hang_up")["status"] == "ok"
 
 
 def test_an_early_attempt_to_hang_up_changes_nothing_else(center):

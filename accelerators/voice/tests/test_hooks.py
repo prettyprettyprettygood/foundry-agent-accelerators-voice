@@ -98,9 +98,11 @@ class Cloud:
 
 def test_a_deployment_is_done_when_the_new_version_answers(monkeypatch, capsys):
     Cloud(monkeypatch, [("v2", "v1"), 429, ("v2", "v2")], [503, "card-services", "retail-orders"])
+    monkeypatch.setattr(postdeploy, "score_the_calls", lambda *_: print("scoring, which can take minutes"))
     postdeploy.main()
     said = capsys.readouterr().out
-    assert "v2 hasn't started" in said and "https://api.example/desk" in said
+    assert "v2 hasn't started" in said
+    assert 0 < said.find("https://api.example/desk") < said.find("scoring")
 
 
 @pytest.mark.parametrize(("revisions", "answers", "says"), [

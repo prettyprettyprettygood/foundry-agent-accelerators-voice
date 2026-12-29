@@ -64,6 +64,7 @@ class Identity:
             return self._open_keypad(call, account, code)
         entered = digits(code or "")
         if len(entered) != CODE_LENGTH:
+            self._calls.log(call["id"], "ai", "code_requested")
             return {"status": "code_needed", "next": COLLECT_CODE,
                     "say": f"I have {spell(account)}. Please enter your six-digit code on your phone's keypad."}
         return self._check(call, account, entered, "phone keypad")

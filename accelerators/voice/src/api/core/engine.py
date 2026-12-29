@@ -28,6 +28,7 @@ OUTCOMES = ("resolved", "partly_resolved", "not_resolved")
 MOST_RECORDS = 5  # in one answer to the model
 GOODBYE = "Thanks for calling. Goodbye."
 ANSWERED = timedelta(seconds=2)  # from the wrap-up until a caller can have heard the goodbye and answered it
+PARTING = ("wrap_up", "hang_up", "request_handoff")  # when we refuse these, the call is still about to end
 
 
 class Engine:
@@ -258,8 +259,8 @@ class Engine:
                         "open. Then help them, or, after another goodbye, call hang_up again."}
 
     def _goodbye_at(self, call_ref: str) -> str | None:
-        """When the assistant first got a goodbye to say, unless it has done something else since. That was long ago if
-        we've heard it say that, or if we have closed the call or can't look it up, so nobody is kept on the line."""
+        """When the assistant first got a goodbye to say, unless the call went on since. That was long ago if we've
+        heard it say that, or if we have closed the call or can't look it up, so nobody is kept on the line."""
         long_ago, moment = "", None
         try:
             call = self.calls.by_reference(call_ref)
@@ -272,7 +273,7 @@ class Engine:
         for step in reversed(steps):
             if step["event"] == "wrapped_up":
                 moment = step["at"]
-            elif step["actor"] == "ai":
+            elif step["actor"] in ("ai", "caller") or step["detail"].get("tool") not in (None, *PARTING):
                 break
         witness = self.calls.witness(call["id"])
         return long_ago if moment and witness and witness.goodbye_said() else moment
