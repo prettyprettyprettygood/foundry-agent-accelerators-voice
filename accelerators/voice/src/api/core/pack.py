@@ -223,13 +223,17 @@ def _python(folder: Path) -> dict[str, ModuleType]:
         del sys.modules[name]  # the files can have changed since then
     sys.modules[package.__name__], parts = package, {}
     for name in ("models", "rules", "samples"):
-        file = folder / f"{name}.py"
-        read(file)
-        spec = importlib.util.spec_from_file_location(f"{package.__name__}.{name}", file)
-        parts[name] = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
-        with _explained(file):
-            spec.loader.exec_module(parts[name])
+        parts[name] = run(folder / f"{name}.py", f"{package.__name__}.{name}")
     return parts
+
+
+def run(file: Path, name: str) -> ModuleType:
+    read(file)
+    spec = importlib.util.spec_from_file_location(name, file)
+    module = sys.modules[name] = importlib.util.module_from_spec(spec)
+    with _explained(file):
+        spec.loader.exec_module(module)
+    return module
 
 
 @contextmanager
@@ -254,16 +258,17 @@ def scenarios_root() -> Path:
     return next(p / "scenarios" for p in here.parents if (p / "scenarios").is_dir())
 
 
-def active_name(root: Path) -> str:
-    return os.getenv("SCENARIO") or (root / "ACTIVE").read_text(encoding="utf-8").strip()
+def active() -> list[str]:
+    """The scenarios that run, usually one. Several have spaces, commas or new lines between them."""
+    names = os.getenv("SCENARIO") or (scenarios_root() / "ACTIVE").read_text(encoding="utf-8")
+    return list(dict.fromkeys(re.split(r"[\s,]+", names.strip())))
 
 
-def load(name: str | None = None, *, root: Path | None = None,
-         clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> Pack:
+def load(name: str, *, root: Path | None = None, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> Pack:
     from .pack_check import problems_with  # late, because the checks need the class above
 
     root = root or scenarios_root()
-    folder = root / (name or active_name(root))
+    folder = root / name
     if not (folder / "pack.json").is_file():
         known = ", ".join(sorted(p.parent.name for p in root.glob("*/pack.json")))
         raise PackError(f"No scenario pack at {folder}. Available: {known}")

@@ -91,7 +91,7 @@ async def test_your_own_system_works_for_a_whole_call(tmp_path, monkeypatch):
     for demo in (True, False):
         names = {"create_app": create_app, "config": Config(demo=demo), "os": os, "OurSystem": {"shop.db": ours}.get}
         exec(line, names)
-        assert isinstance(names["app"].state.center.engine.records, Records) == demo
+        assert isinstance(names["app"].state.centers[""].engine.records, Records) == demo
     with pytest.raises(ConfigError, match="DEMO_MODE"):
         create_app(Config(demo=True), records=ours)
 

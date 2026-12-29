@@ -1,0 +1,17 @@
+/* The start page: who to be, and where to go. */
+main { display: grid; gap: 30px; max-width: 1180px; margin: 0 auto; padding: 26px 18px 40px; }
+main > * { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+main h2, legend { padding: 0; font-size: 19px; font-weight: 600; }
+#people div, #centers { display: grid; gap: 12px; margin-top: 10px; }
+#people div { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+#centers { grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); }
+#hint:empty { display: none; }
+
+.center { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; }
+.center .top { display: flex; align-items: center; gap: 10px; }
+.center h3 { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; }
+.center p { flex: 1; color: var(--txt2); }
+.center > .row { gap: 10px; margin-top: 6px; }
+.center .btn { margin-right: auto; text-decoration: none; }
+.pill.locked { color: var(--mute); background: none; }
+.broken { justify-items: center; gap: 14px; padding: 60px 20px; }

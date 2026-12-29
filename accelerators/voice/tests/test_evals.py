@@ -407,7 +407,7 @@ def test_the_gate(metrics, everything, failures):
 
 
 async def _live_run(center, results, *more: str) -> tuple[int, dict]:
-    code = await asyncio.to_thread(run_evals.main, ["--live", "--url", center.base, *more], results=results)
+    code = await asyncio.to_thread(run_evals.main, ["--live", "--url", center.origin, *more], results=results)
     [file] = results.glob("eval-live-*.json")
     return code, json.loads(file.read_text(encoding="utf-8"))
 
@@ -418,10 +418,10 @@ def unreliable(monkeypatch):
     def make(*answers: bool) -> None:
         reset, answering = live.CallCenter.reset, iter(answers)
 
-        async def sometimes(self):
+        async def sometimes(self, scenario):
             if not next(answering, answers[-1]):
                 raise live.NotReady("It answered 503.")
-            await reset(self)
+            await reset(self, scenario)
         monkeypatch.setattr(live, "TRY_AGAIN", (0, 0))
         monkeypatch.setattr(live.CallCenter, "reset", sometimes)
     return make
@@ -432,6 +432,18 @@ async def test_a_live_run_survives_a_hiccup(unreliable, tmp_path):
     async with running(sign_in="none") as center:
         code, report = await _live_run(center, tmp_path, "--call", "asks-for-a-person", "--repeat", "2")
     assert code == 0 and [row["passed"] for row in report["rows"]] == [True, True]
+
+
+async def test_a_live_run_calls_every_business_or_the_one_that_is_asked_for(tmp_path, capsys):
+    async with running(sign_in="none", others=["card-services"]) as center:
+        for only, names in ((None, ["retail-orders", "card-services"]), ("card-services", ["card-services"])):
+            more = ["--call", "changes-their-mind"] + (["--pack", only] if only else [])
+            code, report = await _live_run(center, tmp_path / str(only), *more)
+            assert code == 0 and [row["pack"] for row in report["rows"]] == names
+            assert report["target"]["scenario"] == ", ".join(names)
+        elsewhere = ["--live", "--url", center.origin, "--pack", "it-service-desk"]
+        assert await asyncio.to_thread(run_evals.main, elsewhere, results=tmp_path) == 2
+    assert "runs retail-orders, card-services, not it-service-desk" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("enough, slowest", [(1, 5_000), (1_000, None)])

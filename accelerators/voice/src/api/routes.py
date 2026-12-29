@@ -2,6 +2,9 @@
 
 Routes for people are plain functions, so FastAPI runs them on worker threads while they wait for storage. Anything
 that touches live calls runs on the event loop instead.
+
+With one scenario its pages are at /, /desk and so on. With several, each has all of them under its own name, as in
+/retail-orders/desk, and / is the start page that leads to them.
 """
 
 from __future__ import annotations
@@ -10,49 +13,68 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import HTTPConnection
 
-from config import AUTHENTICATED, FOUNDRY, OFF, Config
+from config import AUTHENTICATED, FOUNDRY, OFF, PUBLIC, Config
 from core.auth import LOCAL_USER, signed_in
 from core.customers import Customers
 from core.desk import RESOLUTIONS, Desk
 from core.engine import Engine
 from core.errors import DeskError
 from core.line import Line
+from core.mcp import McpEndpoint
 from core.pack import ASSIST
-from core.people import ADMIN, ASSOCIATE, SUPERVISOR, User
+from core.people import ADMIN, ASSOCIATE, SUPERVISOR, TESTER, User
 from core.report import Report
 from core.switchboard import Headset, Switchboard
 
 STATIC = Path(__file__).parent / "static"
 SIGN_IN = "/.auth/login/aad?post_login_redirect_uri="
 
-pages, api, sockets = APIRouter(), APIRouter(prefix="/api"), APIRouter(prefix="/ws")
+pages, api, sockets = APIRouter(), APIRouter(prefix="/api"), APIRouter(prefix="/ws")  # every scenario has these
+shared = APIRouter()  # and these are there once
 
 
 @dataclass(frozen=True)
 class Center:
+    """The call center of one scenario."""
+
+    path: str  # where its pages are: "", or /retail-orders when there are several
     config: Config
     engine: Engine
     desk: Desk
     board: Switchboard
     report: Report
     customers: Customers | None  # none when they're in your own system
+    mcp: McpEndpoint
 
 
-# ---- who is asking ---------------------------------------------------------------------------------------------------
+# ---- who is asking, and for what -------------------------------------------------------------------------------------
+
+def centers(connection: HTTPConnection) -> dict[str, Center]:
+    return connection.app.state.centers
+
 
 def center(connection: HTTPConnection) -> Center:
-    return connection.app.state.center
+    every, start = centers(connection), connection.scope["path"].split("/")[1]
+    return every.get(f"/{start}") or every[""]
+
+
+def person(connection: HTTPConnection) -> User | None:
+    """Who signed in, if anyone did. On a developer's machine everybody is the local user."""
+    return LOCAL_USER if connection.app.state.config.local else signed_in(connection.headers)
 
 
 def visitor(connection: HTTPConnection) -> User | None:
-    """The person who signed in, if anyone did. On a developer's machine everybody is the local user."""
-    return LOCAL_USER if center(connection).config.local else signed_in(connection.headers)
+    """Who they are here. In a demo, somebody with the Tester role can be one of the test users: `?as=` names them.
+    From anybody else, it means nothing."""
+    user, member = person(connection), connection.app.state.team.get(connection.query_params.get("as"))
+    return member.played_by(user) if member and user and TESTER in user.roles else user
 
 
 def _needs(*roles: str) -> Callable[..., User]:
@@ -68,7 +90,7 @@ def _needs(*roles: str) -> Callable[..., User]:
 
 def _caller(connection: HTTPConnection) -> str:
     """Who a call counts against, so that one visitor can't take up every line."""
-    access, user = center(connection).config.caller_access, visitor(connection)
+    access, user = connection.app.state.config.caller_access, person(connection)
     if access == OFF:
         raise HTTPException(403, "This call center doesn't take calls from the browser.")
     if access == AUTHENTICATED and user is None:
@@ -81,6 +103,7 @@ def _caller(connection: HTTPConnection) -> str:
 
 
 Here = Annotated[Center, Depends(center)]
+Everywhere = Annotated[dict[str, Center], Depends(centers)]
 CallerId = Annotated[str, Depends(_caller)]
 Associate = Annotated[User, Depends(_needs(ASSOCIATE, SUPERVISOR))]
 Supervisor = Annotated[User, Depends(_needs(SUPERVISOR))]
@@ -94,50 +117,93 @@ Hours = Annotated[int, Query(ge=1, le=168)]
 @pages.get("/")
 def caller_page(request: Request, here: Here) -> Response:
     if here.config.caller_access == OFF:
-        return RedirectResponse("/desk", 302)
-    if here.config.caller_access == AUTHENTICATED and visitor(request) is None:
-        return RedirectResponse(f"{SIGN_IN}/", 302)
+        return RedirectResponse(_address(request, f"{here.path}/desk"), 302)
+    if here.config.caller_access == AUTHENTICATED and person(request) is None:
+        return _sign_in(request)
     return FileResponse(STATIC / "index.html")
 
 
 @pages.get("/desk")
 def desk_page(request: Request) -> Response:
-    return _staff_page(request, "/desk", "desk.html", {ASSOCIATE, SUPERVISOR})
+    return _staff_page(request, "desk.html", {ASSOCIATE, SUPERVISOR})
 
 
 @pages.get("/supervisor")
 def supervisor_page(request: Request) -> Response:
-    return _staff_page(request, "/supervisor", "supervisor.html", {SUPERVISOR})
+    return _staff_page(request, "supervisor.html", {SUPERVISOR})
 
 
 @pages.get("/admin")
 def admin_page(request: Request) -> Response:
-    return _staff_page(request, "/admin", "admin.html", {SUPERVISOR, ADMIN})
+    return _staff_page(request, "admin.html", {SUPERVISOR, ADMIN})
 
 
 @pages.get("/customers")
 def customers_page(request: Request) -> Response:
-    return _staff_page(request, "/customers", "customers.html", {ADMIN})
+    return _staff_page(request, "customers.html", {ADMIN})
 
 
-def _staff_page(request: Request, path: str, name: str, roles: set[str]) -> Response:
+def _staff_page(request: Request, name: str, roles: set[str]) -> Response:
     user = visitor(request)
     if user is None:
-        return RedirectResponse(f"{SIGN_IN}{path}", 302)
+        return _sign_in(request)
     if not user.roles & roles:
         return FileResponse(STATIC / "denied.html", 403)
     return FileResponse(STATIC / name)
 
 
-@pages.get("/healthz")  # the placeholder image of the first deployment has the same path, so one probe fits both
+def _address(request: Request, path: str) -> str:
+    """This path with the same query."""
+    query = request.scope["query_string"].decode("latin-1")
+    return f"{path}?{query}" if query else path
+
+
+def _sign_in(request: Request) -> Response:
+    """And then back to this page."""
+    return RedirectResponse(SIGN_IN + quote(_address(request, request.scope["path"])), 302)
+
+
+# ---- what is there once ----------------------------------------------------------------------------------------------
+
+@shared.get("/")  # with a single scenario, its page for callers comes first
+@shared.get("/start")
+def start_page(request: Request) -> Response:
+    if request.app.state.config.caller_access != PUBLIC and person(request) is None:
+        return _sign_in(request)
+    return FileResponse(STATIC / "start.html")
+
+
+@shared.get("/api/start")
+def start(request: Request, every: Everywhere) -> dict[str, Any]:
+    """Who signed in, the scenarios that run here, and in a demo the test users for those who may be one."""
+    user, config = person(request), request.app.state.config
+    if config.caller_access != PUBLIC and user is None:
+        raise HTTPException(401, "Sign in to continue.")
+    team = request.app.state.team.values() if user and TESTER in user.roles else ()
+    return {
+        "user": _person(user), "signs_in": not config.local, "takes_calls": config.caller_access != OFF,
+        "team": [{"id": m.id, "name": m.name, "roles": m.roles, "about": m.about} for m in team],
+        "scenarios": [{"path": here.path, **{k: here.engine.pack.meta[k] for k in (
+            "company", "industry", "title", "summary", "assistant")}} for here in every.values()],
+    }
+
+
+def add_slash(request: Request) -> Response:
+    """/retail-orders becomes /retail-orders/. The router would do that too, but its redirect leads to http://."""
+    return RedirectResponse(_address(request, f"{request.scope['path']}/"), 307)
+
+
+@shared.get("/healthz")  # the placeholder image of the first deployment has the same path, so one probe fits both
 async def alive() -> dict[str, str]:
     return {"status": "alive"}
 
 
-@pages.get("/readyz")
-def ready(here: Here) -> dict[str, str]:
-    here.engine.settings.current()  # reads from storage, so this fails when storage does
-    return {"status": "ready", "scenario": here.engine.pack.id, "backend": here.config.backend}
+@shared.get("/readyz")
+def ready(request: Request, every: Everywhere) -> dict[str, Any]:
+    for here in every.values():
+        here.engine.settings.current()  # reads from storage, so this fails when storage does
+    return {"status": "ready", "backend": request.app.state.config.backend,
+            "scenarios": {here.engine.pack.id: here.path for here in every.values()}}
 
 
 # ---- the caller's page -----------------------------------------------------------------------------------------------
@@ -154,8 +220,8 @@ def config(request: Request, here: Here, who: CallerId) -> dict[str, Any]:
         # Foundry's traces contain what was said, whatever the settings say (docs/privacy.md).
         "keeps_words": foundry or here.config.transcript_days > 0,
         "scores_calls": foundry and here.config.scores_calls,
-        "roles": sorted(user.roles) if user else [],
-        "demo": _demo(here.engine) if here.config.demo else None,
+        "user": _person(user),
+        "demo": _demo(here.engine) | {"desk_as": _desk_as(request, user)} if here.config.demo else None,
     }
 
 
@@ -170,6 +236,15 @@ def _demo(engine: Engine) -> dict[str, Any]:
     return {"suggestions": pack.demo["suggestions"], "reasons": _labels(pack.reasons), "resolutions": RESOLUTIONS,
             "callers": [{"id": account["id"], "name": account["name"], "code": codes[account["id"]],
                          "about": caller["about"], "try": caller["try"]} for caller, account in callers if account]}
+
+
+def _desk_as(request: Request, user: User | None) -> str | None:
+    """Who can answer their own call at the desk: "" is as they are now, None is nobody, and the rest are test users."""
+    answers = {ASSOCIATE, SUPERVISOR}.intersection
+    if user and answers(user.roles):
+        return ""
+    team = request.app.state.team.values() if user and TESTER in user.person.roles else ()
+    return next((member.id for member in team if answers(member.roles)), None)
 
 
 @sockets.websocket("/call")
@@ -216,8 +291,9 @@ class Act(Body):
     note: str = Field("", max_length=1000)
 
 
-def _person(user: User) -> dict[str, Any]:
-    return {"id": user.id, "name": user.name, "supervisor": user.is_supervisor, "roles": sorted(user.roles)}
+def _person(user: User | None) -> dict[str, Any] | None:
+    return user and {"id": user.id, "name": user.name, "supervisor": user.is_supervisor, "roles": sorted(user.roles),
+                     "tester": user.tester.name if user.tester else None}
 
 
 @api.get("/desk")
@@ -238,12 +314,16 @@ def queue(here: Here, user: Associate) -> list[dict[str, Any]]:
              "joined": card["call_id"] in live and live[card["call_id"]].joined} for card in here.desk.queue()]
 
 
-def _only_call(here: Center, user: User, call_id: str) -> None:
+def _only_call(here: Center, every: dict[str, Center], user: User, call_id: str) -> None:
     """Nobody can talk to two callers. Whoever takes a second call would leave the first caller with nobody."""
-    live = here.board.calls.copy()
-    if call_id in live and any((card["claimed_by"] or {}).get("id") == user.id and card["call_id"] in live
-                               for card in here.desk.queue() if card["call_id"] != call_id):
-        raise DeskError(409, "You're on a call. Finish it or put it back first.")
+    if call_id not in here.board.calls:
+        return
+    for other in every.values():
+        live = other.board.calls.copy()
+        if live and any((card["claimed_by"] or {}).get("id") == user.id and card["call_id"] in live
+                        for card in other.desk.queue() if card["call_id"] != call_id):
+            where = "" if other is here else f" at {other.engine.pack.meta['company']}"
+            raise DeskError(409, f"You're on a call{where}. Finish it or put it back first.")
 
 
 @api.get("/desk/tickets/{ticket_id}")
@@ -252,8 +332,8 @@ def ticket(ticket_id: str, here: Here, user: Associate) -> dict[str, Any]:
 
 
 @api.post("/desk/tickets/{ticket_id}/claim")
-def claim(ticket_id: str, here: Here, user: Associate) -> dict[str, Any]:
-    _only_call(here, user, here.engine.handoffs.get(ticket_id)["call_id"])
+def claim(ticket_id: str, here: Here, every: Everywhere, user: Associate) -> dict[str, Any]:
+    _only_call(here, every, user, here.engine.handoffs.get(ticket_id)["call_id"])
     return here.desk.claim(ticket_id, user)
 
 
@@ -303,7 +383,7 @@ class Settings(Body):
 
 
 @api.get("/supervisor")
-def supervisor_setup(here: Here, user: Supervisor) -> dict[str, Any]:
+def supervisor_setup(here: Here, every: Everywhere, user: Supervisor) -> dict[str, Any]:
     meta = here.engine.pack.meta
     return {"user": _person(user), "company": meta["company"], "assistant": meta["assistant"],
             "actions": {name: {"label": spec["label"], "always_assist": spec.get("mode") == ASSIST}
@@ -312,12 +392,13 @@ def supervisor_setup(here: Here, user: Supervisor) -> dict[str, Any]:
                        for name, spec in meta.get("limits", {}).items()},
             "reasons": _labels(here.engine.pack.reasons),
             "resolutions": RESOLUTIONS, "keeps_transcripts": here.config.transcript_days > 0,
-            "demo": here.config.demo, "max_live_calls": here.config.max_live_calls}
+            "demo": here.config.demo, "max_live_calls": here.config.max_live_calls, "shares_lines": len(every) > 1}
 
 
 @api.get("/supervisor/live")
 async def live_calls(here: Here, user: Supervisor) -> dict[str, Any]:
-    return {"calls": here.board.live(), "associates": sum(open > 0 for open in here.board.associates.values())}
+    return {"calls": here.board.live(), "lines_taken": here.board.lines.taken,
+            "associates": sum(open > 0 for open in here.board.associates.values())}
 
 
 @api.get("/supervisor/overview")
@@ -336,8 +417,8 @@ def call_detail(call_id: str, here: Here, user: Supervisor) -> dict[str, Any]:
 
 
 @api.post("/supervisor/calls/{call_id}/take-over")
-def take_over(call_id: str, here: Here, user: Supervisor) -> dict[str, Any]:
-    _only_call(here, user, call_id)
+def take_over(call_id: str, here: Here, every: Everywhere, user: Supervisor) -> dict[str, Any]:
+    _only_call(here, every, user, call_id)
     return here.desk.take_over(call_id, user)
 
 

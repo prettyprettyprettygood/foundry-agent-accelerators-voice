@@ -1,6 +1,7 @@
 /** Requests to our own API, and the two WebSockets. */
 
-const signInPage = () => `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(location.pathname + location.search)}`;
+import { address, signInPage } from "./places.js";
+
 const signIn = () => location.assign(signInPage());
 let signedOut = signIn;
 
@@ -11,7 +12,7 @@ export function whenSignedOut(decide) {
 
 export async function api(method, path, body) {
   const headers = { "x-voice-page": "1", ...(body && { "content-type": "application/json" }) };
-  const response = await fetch(`/api${path}`, { method, headers, body: body && JSON.stringify(body) }).catch(() => {
+  const response = await fetch(address(`/api${path}`), { method, headers, body: body && JSON.stringify(body) }).catch(() => {
     throw new Error("The call center can't be reached. Check your connection.");
   });
   if (response.status === 401) {
@@ -34,7 +35,7 @@ const HUNG_UP = 1000, DEAD = 4001, BROKEN = 1006;
 /** Opens a socket. JSON messages go to `on[type]`, audio to `on.audio`, and `on.closed(code)` is called once at the end.
  * Before each of them, `on.any(type)` is told what came. */
 export function connect(path, on) {
-  const url = new URL(`/ws${path}`, location.href);
+  const url = address(`/ws${path}`);
   url.protocol = url.protocol.replace("http", "ws");
   const socket = new WebSocket(url);
   let heard = Date.now();

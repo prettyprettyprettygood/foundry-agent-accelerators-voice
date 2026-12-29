@@ -3,6 +3,9 @@
     python src/api/app.py          on your machine, then open http://localhost:8000
 
 Without a Foundry project it uses the simulator, keeps everything in memory and needs no sign-in.
+
+Several scenarios can run side by side, each under its own path. All they share is the table, the sign-in, the number of
+lines, and the test users of a demo.
 """
 
 from __future__ import annotations
@@ -12,8 +15,9 @@ import logging
 import mimetypes
 import os
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
@@ -38,13 +42,14 @@ from core.events import Hub
 from core.links import Backend
 from core.mcp import PATH as MCP
 from core.mcp import McpEndpoint
-from core.pack import Pack, PackError, load
+from core.pack import Pack, PackError, active, load, scenarios_root
 from core.records import Records
 from core.relay import Patience, Services
 from core.report import Report
 from core.samples import Samples
 from core.store import ConflictError, MemoryStore, Store, TableStore
-from core.switchboard import Switchboard
+from core.switchboard import Lines, Switchboard
+from core.team import load_team
 from core.tools import Toolbox
 from core.traces import AppInsights, Traces
 from guards import RESPONSE_HEADERS, Guard
@@ -60,52 +65,79 @@ RunInThread = Callable[..., Awaitable[Any]]
 MakeBackend = Callable[[Pack, Toolbox, RunInThread], Backend]
 
 
-def create_app(config: Config, *, records: Records | None = None, store: Store | None = None, pack: Pack | None = None,
-               backend: MakeBackend | None = None, gate: AgentGate | None = None, traces: Traces | None = None,
-               patience: Patience | None = None) -> FastAPI:
+def create_app(config: Config, *, packs: Sequence[Pack] = (), records: Records | None = None,
+               store: Store | None = None, backend: MakeBackend | None = None, gate: AgentGate | None = None,
+               traces: Traces | None = None, patience: Patience | None = None) -> FastAPI:
     """`records` connects your own system. Without it, the customers are those of the scenario, in our own table."""
-    if records and config.demo:
-        raise ConfigError("DEMO_MODE shows the scenario's sample customers, and your own system doesn't have them. Set "
-                          "it to false.")
-    pack, hub, store = pack or load(), Hub(), store or _store(config)
-    engine = Engine(pack, store, records=records, publish=hub.publish, phone=config.phone or config.demo,
-                    transfer_target=config.transfer_target)
-    tools, in_thread = Toolbox(engine), _on_worker_threads()
-    link = (backend or _backend(config))(pack, tools, in_thread)
-    services = Services(engine, Desk(engine), link, hub, in_thread, keep_transcripts=config.transcript_days > 0,
-                        demo=config.demo, patience=patience or Patience(assistant=config.max_ai_minutes * 60))
-    board = Switchboard(services, config.max_live_calls)
-    report = Report(engine, traces or _traces(config, pack),
-                    Samples(pack, engine.calls.clock) if config.demo else None, longest=config.retention_days)
-    mcp = McpEndpoint(tools, in_thread, gate or _gate(config))
+    packs = packs or [load(name) for name in active()]
+    _check(config, records, packs)
+    in_thread, store, lines = _on_worker_threads(), store or _store(config), Lines(config.max_live_calls)
+    make_backend, gate = backend or _backend(config), gate or _gate(config)
+
+    def open_center(pack: Pack) -> routes.Center:
+        own = config if pack is packs[0] else replace(config, phone=False, phone_number="", transfer_target="")
+        hub = Hub()
+        engine = Engine(pack, store, records=records, publish=hub.publish, phone=own.phone or own.demo,
+                        transfer_target=own.transfer_target)
+        tools, desk = Toolbox(engine), Desk(engine)
+        services = Services(engine, desk, make_backend(pack, tools, in_thread), hub, in_thread, demo=own.demo,
+                            keep_transcripts=own.transcript_days > 0,
+                            patience=patience or Patience(assistant=own.max_ai_minutes * 60))
+        report = Report(engine, traces or _traces(own, pack), Samples(pack, engine.calls.clock) if own.demo else None,
+                        longest=own.retention_days)
+        return routes.Center(f"/{pack.id}" if len(packs) > 1 else "", own, engine, desk, Switchboard(services, lines),
+                             report, None if records else Customers(engine, store), McpEndpoint(tools, in_thread, gate))
+    centers = [open_center(pack) for pack in packs]
+    meters = telemetry.Meters(lambda: {center.engine.pack.id: len(center.board.calls) for center in centers})
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        hub.attach(asyncio.get_running_loop())
-        if records is None:
-            await in_thread(engine.demo.refresh if config.demo else engine.demo.remove)
-        async with mcp.manager.run(), anyio.create_task_group() as tasks:
-            tasks.start_soon(telemetry.Meters(lambda: len(board.calls)).follow, hub)
-            tasks.start_soon(partial(housekeeping.run, engine, in_thread, retention_days=config.retention_days,
-                                     transcript_days=config.transcript_days))
-            log.info("ready: scenario %s, %s, sign-in %s", pack.id, config.backend, config.sign_in)
-            yield
-            tasks.cancel_scope.cancel()
-        hub.attach(None)
-        await link.close()
+        async with AsyncExitStack() as closing:  # what comes last is closed first
+            for center in centers:
+                services = center.board.services
+                closing.push_async_callback(services.backend.close)
+                services.hub.attach(asyncio.get_running_loop())
+                closing.callback(services.hub.attach, None)
+                if records is None:
+                    await in_thread(center.engine.demo.refresh if config.demo else center.engine.demo.remove)
+                await closing.enter_async_context(center.mcp.manager.run())
+            async with anyio.create_task_group() as tasks:
+                for center in centers:
+                    tasks.start_soon(meters.follow, center.board.services.hub, center.engine.pack.id)
+                tasks.start_soon(partial(housekeeping.run, [center.engine for center in centers], in_thread,
+                                         retention_days=config.retention_days, transcript_days=config.transcript_days))
+                log.info("ready: %s, %s, sign-in %s", ", ".join(pack.id for pack in packs), config.backend,
+                         config.sign_in)
+                yield
+                tasks.cancel_scope.cancel()
 
     app = FastAPI(title="Voice call center", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.center = routes.Center(config, engine, services.desk, board, report,
-                                     None if records else Customers(engine, store))
+    app.state.config, app.state.centers = config, {center.path: center for center in centers}
+    app.state.team = load_team(scenarios_root()) if config.demo else {}
     if config.telemetry:
         telemetry.configure(app, config.telemetry, _credential(config))
-    for router in (routes.pages, routes.api, routes.sockets):
-        app.include_router(router)
-    app.router.routes.append(Route(MCP, mcp))
+    for center in centers:
+        for router in (routes.pages, routes.api, routes.sockets):
+            app.include_router(router, prefix=center.path)
+        app.router.routes.append(Route(MCP + center.path, center.mcp))
+        if center.path:
+            app.add_api_route(center.path, routes.add_slash)
+    app.include_router(routes.shared)
     app.mount("/static", _Assets(directory=routes.STATIC))
     app.add_middleware(Guard, local=config.local, forwarded=config.forwarded)
     _explain_errors(app)
     return app
+
+
+def _check(config: Config, records: Records | None, packs: Sequence[Pack]) -> None:
+    if records and config.demo:
+        raise ConfigError("DEMO_MODE shows the scenario's sample customers, and your own system doesn't have them. Set "
+                          "it to false.")
+    if len(packs) > 1 and records:
+        raise ConfigError("Your own system has the customers of one business, so only one scenario can run with it.")
+    if len(packs) > 1 and config.agent_name:
+        raise ConfigError("VOICE_AGENT_NAME names a single voice agent, but every scenario has its own. Remove it, or "
+                          "run only one scenario.")
 
 
 def _on_worker_threads() -> RunInThread:
@@ -135,9 +167,11 @@ def _backend(config: Config) -> MakeBackend:
 
     from core.links.foundry import Foundry
 
-    credential = ManagedIdentityCredential(client_id=config.client_id) if config.hosted else DefaultAzureCredential()
-    return lambda pack, tools, in_thread: Foundry(
-        config.project_endpoint, config.agent_name or pack.meta["agentName"], credential)
+    def connect(pack: Pack, tools: Toolbox, in_thread: RunInThread) -> Backend:
+        credential = (ManagedIdentityCredential(client_id=config.client_id) if config.hosted  # one for each, because
+                      else DefaultAzureCredential())                                          # each closes its own
+        return Foundry(config.project_endpoint, config.agent_name or pack.meta["agentName"], credential)
+    return connect
 
 
 def _traces(config: Config, pack: Pack) -> Traces | None:

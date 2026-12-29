@@ -3,8 +3,9 @@
 import { api, whenSignedOut } from "./api.js";
 import { microphoneButton, Sound } from "./audio.js";
 import { Captions, readable, YOU } from "./captions.js";
-import { $, ask, attempt, button, h, icon, pageLinks, show, toast, words } from "./dom.js";
-import { ago, date, facts, newest, requests, soon, stayConnected } from "./staff.js";
+import { $, ask, attempt, button, h, icon, show, toast, words } from "./dom.js";
+import { address, link, signInPage } from "./places.js";
+import { ago, date, facts, introduce, newest, requests, soon, stayConnected } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
@@ -74,7 +75,7 @@ function choose(id) {
   selected = id;
   brief = null;
   unfolded.clear();
-  history.replaceState(null, "", id ? `?ticket=${id}` : location.pathname);
+  history.replaceState(null, "", address(id ? `/desk?ticket=${id}` : "/desk"));
   render();
   if (id) $("#work").scrollIntoView();  // on a small screen it's below the queue
   briefSoon(0);
@@ -410,7 +411,7 @@ function idle(next) {
   }
   if (elsewhere()) return h("div", { class: "empty" }, h("p", {}, elsewhere()), button("Show all queues", () => filterBy("")));
   return h("div", { class: "empty" }, h("p", {}, "Nobody needs you right now."),
-    setup.demo && h("p", {}, "To see how this works, ", h("a", { href: "/", target: "voice/" }, "call the assistant"), " and ask for a person."));
+    setup.demo && h("p", {}, "To see how this works, ", link(address("/"), {}, "call the assistant"), " and ask for a person."));
 }
 
 /** On a call, the conversation doesn't wait for the ticket's details: the caller is already on the line. */
@@ -514,15 +515,15 @@ async function start() {
       button("Try again", () => location.reload(), { look: "primary" })));
     return;
   }
-  const { user, company, assistant, queues } = setup;
-  $("#who").textContent = `${user.name}, ${company}`;
+  const { user, assistant, queues } = setup;
+  introduce(setup);
+  $("#expired a").href = signInPage(address("/desk"));
   $("#ring").append(icon("bell"), "Ring for new calls");
   $("#send").append(icon("send"));
   $("#filter").append(...Object.entries({ "": "All queues", ...queues }).map(([value, label]) => h("option", { value }, label)));
   $("#filter").value = localStorage.getItem("desk-queue") in queues ? localStorage.getItem("desk-queue") : "";
   captions = new Captions({ assistant, caller: "Caller", [user.name]: YOU });
   steps = new Steps(setup);
-  pageLinks(user.roles);
   desk = stayConnected("/desk", FROM_DESK);
 }
 

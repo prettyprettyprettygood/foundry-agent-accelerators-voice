@@ -60,6 +60,14 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
 
+.pick { display: grid; align-content: start; gap: 2px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 11px;
+  background: var(--raised); text-align: left; font-size: 13px; cursor: pointer; position: relative; }
+.pick b { font-size: 14px; }
+.pick span:last-child { margin-top: 4px; color: var(--txt2); }
+.pick:hover { border-color: var(--acc); }
+.pick:has(:checked) { border-color: var(--acc); background: var(--sel); box-shadow: 0 0 0 1px var(--acc); }
+.pick:has(:focus-visible) { outline: 2px solid var(--acc); outline-offset: 2px; }
+
 .captions { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; overscroll-behavior: contain; }
 .line { max-width: 85%; align-self: flex-start; }
 .line .who { display: block; margin-bottom: 2px; font-size: 12px; color: var(--mute); }
@@ -118,5 +126,6 @@ dialog .row { justify-content: flex-end; }
 @media (max-width: 640px) {
   header { padding: 8px 12px; flex-wrap: wrap; }
   header .brand { flex-basis: auto; }
-  header .group, header nav { flex-wrap: wrap; }
+  header .group { flex-wrap: wrap; }
+  header nav { display: contents; }
 }

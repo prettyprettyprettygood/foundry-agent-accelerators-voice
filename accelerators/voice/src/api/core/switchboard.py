@@ -25,19 +25,39 @@ BUSY = "All our lines are busy right now. Please try again in a minute."
 LOST = "Your connection was lost, and the call has ended."
 
 
+class Lines:
+    """How many calls there can be at once, everywhere in this process and for one caller."""
+
+    def __init__(self, count: int):
+        self._count = count
+        self._taken: Counter[str] = Counter()
+
+    @property
+    def taken(self) -> int:
+        return self._taken.total()
+
+    def take(self, who: str) -> bool:
+        if self.taken >= self._count or self._taken[who] >= CALLS_PER_CALLER:
+            return False
+        self._taken[who] += 1
+        return True
+
+    def free(self, who: str) -> None:
+        self._taken[who] -= 1
+        self._taken += Counter()  # drops the zeros
+
+
 class Switchboard:
-    def __init__(self, services: Services, max_calls: int):
-        self.services, self._max_calls = services, max_calls
+    def __init__(self, services: Services, lines: Lines):
+        self.services, self.lines = services, lines
         self.calls: dict[str, CallRelay] = {}
-        self._callers: Counter[str] = Counter()
         self.associates: Counter[str] = Counter()  # open desks for each person
 
     async def answer(self, line: Line, who: str) -> None:
         """Run one call. `who` is the caller's account or address, so that nobody can take up every line."""
-        if self._callers.total() >= self._max_calls or self._callers[who] >= CALLS_PER_CALLER:
+        if not self.lines.take(who):
             line.send("ended", text=BUSY, call_back=False)
             return
-        self._callers[who] += 1
         call = CallRelay(self.services, line)
         try:
             self.calls[await call.open()] = call
@@ -46,8 +66,7 @@ class Switchboard:
             line.send("ended", text=refusal.say, call_back=False)
         finally:
             self.calls.pop(call.id, None)
-            self._callers[who] -= 1
-            self._callers += Counter()  # drops the zeros
+            self.lines.free(who)
 
     async def again(self, line: Line) -> None:
         """A caller's page lost its connection and wants its call back. It doesn't count as a new call."""

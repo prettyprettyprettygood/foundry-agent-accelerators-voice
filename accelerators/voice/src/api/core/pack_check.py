@@ -37,6 +37,8 @@ VOICE = ({"name", "language", "phrases"}, {"pronounce"})
 DEMO = ({"callers", "suggestions", "intents"}, set())
 CALLER = ({"account", "about", "try"}, set())
 LEADS_TO = {"action", "lookup", "policy", "handoff", "tool"}
+# With several scenarios, the id is the first part of the address, where the app has names of its own
+OUR_PATHS = {"admin", "api", "customers", "desk", "healthz", "mcp", "readyz", "start", "static", "supervisor", "ws"}
 INTENT = ({"id", "match"}, {*LEADS_TO, "details"})
 
 _LIFECYCLE = ("status", "effective", "expires", "supersedes")
@@ -78,6 +80,9 @@ def _names(pack: Pack) -> Iterator[str]:
     meta = pack.meta
     if meta["id"] != pack.root.name:
         yield f"pack.json: id {meta['id']!r} must match the folder name {pack.root.name!r}"
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", meta["id"]) or meta["id"] in OUR_PATHS:
+        yield (f"pack.json: id {meta['id']!r} becomes part of an address. It can only have lowercase letters, digits "
+               f"and single hyphens, and these are taken: {', '.join(sorted(OUR_PATHS))}")
     if "ai assistant" not in meta["greeting"].lower():
         yield "pack.json: the greeting must tell callers they are talking to an AI assistant"
     if meta["timeZone"] not in _time_zones():

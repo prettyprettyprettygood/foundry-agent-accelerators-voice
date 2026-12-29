@@ -54,7 +54,7 @@ def test_a_header_without_a_person_is_nobody(principal):
 
 
 def _endpoints():
-    for router in (routes.pages, routes.api, routes.sockets):
+    for router in (routes.pages, routes.api, routes.sockets, routes.shared):
         for route in router.routes:
             for method in getattr(route, "methods", None) or ("WEBSOCKET",):
                 yield method, route.path
@@ -63,8 +63,8 @@ def _endpoints():
 WHO = {"/api/supervisor/reset": {SAM, ALLAN}, "/api/supervisor": {SAM}, "/api/admin": {SAM, ALLAN},
        "/api/customers": {ALLAN}, "/api/desk": {KIM, SAM}, "/ws/desk": {KIM, SAM}}  # the first that fits counts
 STAFF = [(method, path) for method, path in _endpoints() if path.startswith(tuple(WHO))]
-OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/customers", "/healthz", "/readyz",
-                                   "/api/config")}
+OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/customers", "/start", "/healthz",
+                                   "/readyz", "/api/config", "/api/start")}
 CALLS = ("/ws/call", "/ws/call/again")
 
 
@@ -155,7 +155,7 @@ def test_errors_are_sentences_and_never_details(site, monkeypatch):
         assert missing.status_code == 404 and missing.json()["detail"].endswith(".")
         wrong = client.post("/api/desk/tickets/T-00000/resolve", headers=headers, json={"resolution": "x", "extra": 1})
         assert wrong.status_code == 422 and wrong.json()["detail"].startswith("extra: ")
-        monkeypatch.setattr(client.app.state.center.desk, "queue", lambda: 1 / 0)
+        monkeypatch.setattr(client.app.state.centers[""].desk, "queue", lambda: 1 / 0)
         broken = client.get("/api/desk/queue", headers=headers)
         assert broken.status_code == 500 and "Error id" in broken.json()["detail"]
         assert "division" not in broken.text and "content-security-policy" in broken.headers

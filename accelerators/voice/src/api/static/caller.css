@@ -31,13 +31,6 @@ main[data-view="idle"] #timer { display: none; }
 #callers { border: 0; margin: 0; padding: 0; width: 100%; max-width: 780px; }
 #callers legend { margin: 0 auto 8px; padding: 0; font-size: 13px; color: var(--mute); }
 #callers div { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
-.customer { display: grid; align-content: start; gap: 2px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 11px;
-  background: var(--raised); text-align: left; font-size: 13px; cursor: pointer; position: relative; }
-.customer b { font-size: 14px; }
-.customer span:last-child { margin-top: 4px; color: var(--txt2); }
-.customer:hover { border-color: var(--acc); }
-.customer:has(:checked) { border-color: var(--acc); background: var(--sel); box-shadow: 0 0 0 1px var(--acc); }
-.customer:has(:focus-visible) { outline: 2px solid var(--acc); outline-offset: 2px; }
 
 #call { --side: max(16px, (100% - 720px) / 2); }
 #call > .captions { flex: 1; min-height: 72px; padding: 18px var(--side) 14px; mask-image: linear-gradient(transparent, #000 20px); }

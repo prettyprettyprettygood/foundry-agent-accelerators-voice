@@ -191,7 +191,7 @@ async def test_an_error_neither_ends_it_nor_stops_the_other_tasks(center, monkey
             raise TimeoutError  # the app stops
     monkeypatch.setattr(housekeeping.anyio, "sleep", sleep)
     with pytest.raises(TimeoutError):
-        await housekeeping.run(center.engine, in_thread, retention_days=30, transcript_days=0)
+        await housekeeping.run([center.engine], in_thread, retention_days=30, transcript_days=0)
     assert done.count("mend_tickets") == 64 and done.count("delete_old") == deleted  # at the start, an hour later
 
 
@@ -210,7 +210,7 @@ async def test_calls_from_before_a_long_stop_are_closed(center, monkeypatch):
             raise TimeoutError  # the app stops
     monkeypatch.setattr(housekeeping.anyio, "sleep", sleep)
     with pytest.raises(TimeoutError):
-        await housekeeping.run(center.engine, in_thread, retention_days=30, transcript_days=0)
+        await housekeeping.run([center.engine], in_thread, retention_days=30, transcript_days=0)
     assert rounds == [None, "no activity"]
 
 

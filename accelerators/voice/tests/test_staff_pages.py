@@ -241,7 +241,7 @@ async def test_a_sign_in_that_ends_does_not_cut_off_the_caller(browser, then):
         await caller.until("caption", speaker="associate", text="I'm still here.")
         async with desk.expect_popup() as popup:
             await desk.get_by_role("link", name="Sign in again").click()
-        await expect(await popup.value).to_have_url(re.compile(r"/\.auth/login/aad\?post_login_redirect_uri=/desk$"))
+        await expect(await popup.value).to_have_url(re.compile(r"/\.auth/login/aad\?post_login_redirect_uri=%2Fdesk$"))
         await desk.context.set_extra_http_headers(signed_in_as(KIM))
         await expect(desk.locator("#tickets")).to_contain_text("Waiting")
         await expect(desk.locator("#expired")).to_be_hidden()

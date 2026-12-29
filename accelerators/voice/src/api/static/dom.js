@@ -29,6 +29,8 @@ const SHAPES = {
   bell: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4",
   eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
   close: "M6 6l12 12M18 6L6 18",
+  home: "M3.5 11.5L12 4l8.5 7.5M6 9.5V20h12V9.5M10 20v-5.5h4V20",
+  lock: "M8 11V8a4 4 0 0 1 8 0v3M6 11h12v9H6z",
 };
 
 /** Like `h`, for pictures. Drawings are only for the eyes, so whoever draws one says the same thing in text. */
@@ -150,22 +152,6 @@ export function ask({ title, text, fields = [], submit, run = () => {}, only = f
   $("main").append(dialog);
   open(dialog);
   dialog.addEventListener("close", () => dialog.remove());
-}
-
-const PAGES = {  // and the roles that may open them
-  "/": ["Caller"],
-  "/desk": ["Desk", "Associate", "Supervisor"],
-  "/supervisor": ["Supervisor", "Supervisor"],
-  "/admin": ["Admin", "Supervisor", "Admin"],
-  "/customers": ["Customers", "Admin"],
-};
-
-/** Links to the pages that somebody with these roles may open. Each one opens in its own tab, because leaving a page ends its call. */
-export function pageLinks(roles) {
-  const open = Object.entries(PAGES).filter(([, [, ...needed]]) => !needed.length || needed.some((role) => roles.includes(role)));
-  $("#links").replaceChildren(...open.map(([path, [name]]) => (path === location.pathname
-    ? h("a", { class: "pill", href: path, "aria-current": "page" }, name)
-    : h("a", { class: "pill", href: path, target: `voice${path}` }, name))));
 }
 
 /** `cannot_work` becomes "Cannot work". */

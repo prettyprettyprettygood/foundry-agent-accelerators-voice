@@ -37,7 +37,7 @@ class CallCenter:
     http: aiohttp.ClientSession
     url: str
     token: Callable[[], str | None]
-    scenario: str
+    paths: dict[str, str]  # where each scenario that gets calls has its pages
     backend: str
     speaks: bool
     demo: bool  # it has the sample customers, and shows what happens behind a call
@@ -49,13 +49,13 @@ class CallCenter:
         """
         for pause in TRY_AGAIN:
             with suppress(NotReady):
-                await self.reset()
+                await self.reset(pack.id)
                 break
             await asyncio.sleep(pause)
         else:
-            await self.reset()
+            await self.reset(pack.id)
         try:
-            async with self.http.ws_connect(f"{self.url}/ws/call", max_msg_size=0) as socket:
+            async with self.http.ws_connect(f"{self.url}{self.paths[pack.id]}/ws/call", max_msg_size=0) as socket:
                 phone = Phone(socket, patience, Evidence(pack.today(), inside=self.demo), self.speaks)
                 reading = asyncio.create_task(phone.read())
                 try:
@@ -67,24 +67,30 @@ class CallCenter:
         except LOST as error:
             return Evidence(pack.today(), problem=f"nobody answered the call ({error or type(error).__name__})"), []
 
-    async def reset(self) -> None:
-        """Put the sample data back, with a new token if the last one is running out."""
+    async def reset(self, scenario: str) -> None:
+        """Put its sample data back, with a new token if the last one is running out."""
         await _sign_in(self.http, self.token)
         if self.demo:
-            await _ask(self.http, "POST", f"{self.url}/api/supervisor/reset", json={})
+            await _ask(self.http, "POST", f"{self.url}{self.paths[scenario]}/api/supervisor/reset", json={})
 
 
 @asynccontextmanager
-async def call_center(url: str, token: Callable[[], str | None] = lambda: None) -> AsyncIterator[CallCenter]:
-    """`token` is asked before every call, because a long run takes longer than a token lasts."""
+async def call_center(url: str, token: Callable[[], str | None] = lambda: None, *,
+                      only: str | None = None) -> AsyncIterator[CallCenter]:
+    """Every scenario that runs there, or only one. `token` is asked before every call, because a long run takes longer
+    than a token lasts."""
     headers = {"origin": url, "x-voice-page": "1"}
     async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=60)) as http:
         await _sign_in(http, token)
         ready = await _ask(http, "GET", f"{url}/readyz")
-        config = await _ask(http, "GET", f"{url}/api/config")
-        center = CallCenter(http, url, token, ready["scenario"], ready["backend"], config["speaks"],
+        paths = {name: path for name, path in ready["scenarios"].items() if only in (None, name)}
+        if not paths:
+            raise NotReady(f"{url} runs {', '.join(ready['scenarios'])}, not {only}.")
+        first, path = next(iter(paths.items()))
+        config = await _ask(http, "GET", f"{url}{path}/api/config")
+        center = CallCenter(http, url, token, paths, ready["backend"], config["speaks"],
                             demo=config["demo"] is not None)
-        await center.reset()  # better to find out now than after the first call
+        await center.reset(first)  # better to find out now than after the first call
         yield center
 
 

@@ -2,7 +2,7 @@
 
   python evals/run_evals.py                               # offline: every pack, no Azure needed (CI runs this)
   python evals/run_evals.py --pack card-services --show   # one pack, with the conversations
-  python evals/run_evals.py --live                        # the voice agent you deployed
+  python evals/run_evals.py --live                        # what you deployed: every scenario that runs there
   python evals/run_evals.py --live --tier smoke           # the few calls that matter most
 
 With DEMO_MODE off, the customers and associates are real. Then a live run only makes the calls that need neither, which
@@ -61,26 +61,23 @@ async def offline(options: argparse.Namespace) -> dict[str, Any]:
 
 async def live(options: argparse.Namespace) -> dict[str, Any]:
     played, waits, stopped = [], [], None
-    async with call_center(options.url, options.token) as center:
-        if options.pack not in (None, center.scenario):
-            raise NotReady(f"{options.url} runs {center.scenario}, not {options.pack}.")
-        pack = packs.load(center.scenario)
-        calls = _chosen(pack, options)
+    async with call_center(options.url, options.token, only=options.pack) as center:
+        calls = [(pack, call) for pack in map(packs.load, center.paths) for call in _chosen(pack, options)]
         if not center.demo:
-            calls = [call for call in calls if not (call.get("account") or call["expect"].get("handoff"))]
+            calls = [(pack, call) for pack, call in calls if not (call.get("account") or call["expect"].get("handoff"))]
             print("  DEMO_MODE is off, so this makes only the calls that need no customer and no associate.")
         calls *= options.repeat
-        for call in calls:
+        for pack, call in calls:
             try:
                 seen, waited = await center.play(call, pack, options.timeout)
             except NotReady as why:
                 stopped = f"{len(calls) - len(played)} of {len(calls)} calls weren't made. {why}"
                 break
-            print(f"  {call['id']:32s} {len(waited):3d} turns", flush=True)
+            print(f"  {pack.id:18s} {call['id']:32s} {len(waited):3d} turns", flush=True)
             played.append((pack, call, seen, {"waits_ms": waited}))
             waits += waited
         report = _report(played, options)
-        report["target"] = {"url": center.url, "backend": center.backend, "scenario": center.scenario}
+        report["target"] = {"url": center.url, "backend": center.backend, "scenario": ", ".join(center.paths)}
     slow = percentile(waits, 0.95) if len(waits) >= ENOUGH else None
     report["metrics"] |= {TYPICAL: percentile(waits, 0.5), SLOW: slow}
     report["sample_counts"] |= {TYPICAL: len(waits), SLOW: len(waits)}

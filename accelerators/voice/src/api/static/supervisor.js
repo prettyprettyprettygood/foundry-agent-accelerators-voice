@@ -2,15 +2,16 @@
 
 import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
-import { $, attempt, button, clock, h, icon, open, pageLinks, show, toast, words } from "./dom.js";
-import { ago, bars, counted, dollars, known, moment, newest, percent, requests, resetSamples, seconds, soon, stayConnected, tiles } from "./staff.js";
+import { $, attempt, button, clock, h, icon, open, show, toast, words } from "./dom.js";
+import { address, link } from "./places.js";
+import { ago, bars, counted, dollars, introduce, known, moment, newest, percent, requests, resetSamples, seconds, soon, stayConnected, tiles } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
 let page;              // the connection to the call center
 let captions;
 let steps;
-let live = { calls: [], associates: 0 };
+let live = { calls: [], lines_taken: 0, associates: 0 };
 let numbers = null;    // for one period
 let calls = [];        // the newest calls in that period
 let period = null;     // which one that is. It's the chosen one, unless that's still on its way.
@@ -86,7 +87,7 @@ function renderLive() {
   const shown = live.calls.map(({ id, stage: where, associate }) => [id, where, associate, account(id)]);
   show($("#live"), [shown, phone.map((call) => call.id)], () => {
     if (!shown.length && !phone.length) {
-      return h("li", { class: "empty" }, "Nobody is on the line. ", setup.demo && h("a", { href: "/", target: "voice/" }, "Call the assistant"));
+      return h("li", { class: "empty" }, "Nobody is on the line. ", setup.demo && link(address("/"), {}, "Call the assistant"));
     }
     return [...live.calls.map((call) => {
       const [where, tone] = stage(call);
@@ -101,7 +102,7 @@ function renderLive() {
         button("Details", () => openCall(call.id), { look: "small", data: { key: call.id } }))))];
   });
   live.calls.forEach(({ id, turns }) => { $(`[data-turns="${id}"]`).textContent = counted(turns, "turn"); });
-  const text = `${live.calls.length} of ${setup.max_live_calls} browser lines in use, `
+  const text = `${live.lines_taken} of ${setup.max_live_calls} browser lines in use${setup.shares_lines ? " at all businesses together" : ""}, `
     + `${live.associates || "no"} ${live.associates === 1 ? "associate" : "associates"} at the desk`;
   if ($("#lines").textContent !== text) $("#lines").textContent = text;
 }
@@ -110,7 +111,7 @@ function renderLive() {
 function takeOver(id, trigger) {
   return attempt(async () => {
     const ticket = await api("POST", `/supervisor/calls/${id}/take-over`);
-    location.assign(`/desk?ticket=${ticket.id}`);
+    location.assign(address(`/desk?ticket=${ticket.id}`));
   }, trigger);
 }
 
@@ -358,14 +359,13 @@ async function start() {
     $("#floor").replaceChildren(h("div", { class: "empty" }, h("p", {}, error.message), button("Try again", () => location.reload(), { look: "primary" })));
     return;
   }
-  const { user, company, assistant } = setup;
-  $("#who").textContent = `${user.name}, ${company}`;
+  const { company, assistant } = setup;
+  introduce(setup);
   document.title = `Supervisor, ${company}`;
   $("#close").append(icon("close"));
   captions = new Captions({ assistant, caller: "Caller" });
   captions.announce = true;  // nothing on this page makes a sound
   steps = new Steps(setup);
-  pageLinks(user.roles);
   buildControls();
   page = stayConnected("/desk?at_desk=false", FROM_CALLS);
   every(2000, loadLive);

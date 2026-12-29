@@ -4,9 +4,10 @@ import { api } from "./api.js";
 import { microphoneButton, Sound } from "./audio.js";
 import { Captions, YOU } from "./captions.js";
 import { Keypad, question, receipt } from "./cards.js";
-import { $, attempt, button, clock, grouped, h, icon, pageLinks } from "./dom.js";
+import { $, attempt, button, clock, grouped, h, icon } from "./dom.js";
 import { CallersLine } from "./line.js";
 import { Orb } from "./orb.js";
+import { address, link, pageLinks } from "./places.js";
 import { Reader } from "./reader.js";
 import { Steps } from "./steps.js";
 
@@ -135,8 +136,8 @@ class Call {
     this.status = status;
     if (status.stage === "associate" && before.stage !== "associate") this.hush();
     if (status.on_the_line && !before.on_the_line) this.captions.note(`${status.associate} joined the call.`);
-    if (status.stage === "waiting" && before.stage !== "waiting" && canAnswer()) this.captions.note(
-      "This is a demo, so you can be the associate too. ", h("a", { href: "/desk", target: "voice/desk" }, "Open the desk"),
+    if (status.stage === "waiting" && before.stage !== "waiting" && typeof setup.demo?.desk_as === "string") this.captions.note(
+      "This is a demo, so you can be the associate too. ", link(address("/desk", setup.demo.desk_as || undefined), {}, "Open the desk"),
       " and take this call. Wear headphones, or the two pages will hear each other.");
   }
 
@@ -263,8 +264,6 @@ class Call {
 
 // ---- the page around a call --------------------------------------------------------------------------------------------
 
-const canAnswer = () => setup.demo !== null && ["Associate", "Supervisor"].some((role) => setup.roles.includes(role));
-
 /** Put the cursor where the caller goes on: the text box if they type, otherwise the microphone button. On a phone, the text box would
  * bring up a keyboard that covers half the page. */
 function focusOnTalking() {
@@ -373,7 +372,7 @@ async function open() {
     page.dataset.view = "broken";
     return;
   }
-  const { company, title, assistant, summary, speaks, demo, phone_number: phone, roles } = setup;
+  const { company, title, assistant, summary, speaks, demo, phone_number: phone, user } = setup;
   document.title = `${company}: talk to ${assistant}`;
   $("#company").textContent = company;
   $("#title").textContent = title;
@@ -398,14 +397,14 @@ async function open() {
   if (demo) offerCustomers(demo.callers);
   page.toggleAttribute("data-demo", demo !== null);
   $("#behind").hidden = demo === null;
-  if (roles.length) pageLinks(roles);
+  pageLinks(user?.roles ?? [], demo !== null);
   showIdle();
 }
 
 function offerCustomers(callers) {
   [customer] = callers;
   $("#callers").hidden = false;
-  $("#callers div").replaceChildren(...callers.map((each) => h("label", { class: "customer" },
+  $("#callers div").replaceChildren(...callers.map((each) => h("label", { class: "pick" },
     h("input", { type: "radio", name: "customer", class: "unseen", checked: each === customer, onchange: () => { customer = each; } }),
     h("b", {}, each.name), h("span", { class: "mute" }, each.id), h("span", {}, each.about))));
 }

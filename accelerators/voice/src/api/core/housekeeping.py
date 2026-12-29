@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -21,16 +21,19 @@ FORGET_ATTEMPTS = timedelta(days=1)
 TOO_MANY = 10  # errors: then the reason isn't one of the calls
 
 
-async def run(engine: Engine, in_thread: Callable[..., Awaitable[Any]], *, retention_days: int,
+async def run(engines: Sequence[Engine], in_thread: Callable[..., Awaitable[Any]], *, retention_days: int,
               transcript_days: int) -> None:
     async def works(task: Callable[..., Any], *arguments: Any) -> bool:
-        try:
-            if done := await in_thread(task, engine, *arguments):
-                log.info("%s: %s", task.__name__, done)
-        except Exception:
-            log.exception("%s failed and will be tried again in a minute", task.__name__)
-            return False
-        return True
+        """For one scenario after the other: they share a table, and each deletes the old calls of all of them."""
+        failed = False
+        for engine in engines:
+            try:
+                if done := await in_thread(task, engine, *arguments):
+                    log.info("%s, %s: %s", engine.pack.id, task.__name__, done)
+            except Exception:
+                failed = True
+                log.exception("%s, %s failed and will be tried again in a minute", engine.pack.id, task.__name__)
+        return not failed
 
     rest = 0  # minutes until old data is deleted again
     while True:

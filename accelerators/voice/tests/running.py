@@ -7,8 +7,9 @@ import base64
 import json
 import logging
 import socket
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
+from copy import copy
 from functools import partial
 from typing import Any
 
@@ -127,14 +128,23 @@ def _matches(message: dict[str, Any], expected: dict[str, Any]) -> bool:
 
 class Running:
     def __init__(self, app: Any, server: uvicorn.Server, http: aiohttp.ClientSession, base: str):
-        self.app, self.server, self.http, self.base = app, server, http, base
+        self.app, self.server, self.http, self.origin = app, server, http, base
         self.pages: list[aiohttp.ClientWebSocketResponse] = []
         self.port = int(base.rsplit(":", 1)[1])
-        self.center = app.state.center
+        self._open(next(iter(app.state.centers)))
+
+    def _open(self, path: str) -> None:
+        self.base, self.center = self.origin + path, self.app.state.centers[path]
         self.engine = self.center.engine
 
+    def at(self, scenario: str) -> Running:
+        """The same server, and the pages of another scenario on it."""
+        there = copy(self)
+        there._open(f"/{scenario}")
+        return there
+
     def headers(self, user: User | None, **extra: str) -> dict[str, str]:
-        return {"origin": self.base, "x-voice-page": "1", **signed_in_as(user), **extra}
+        return {"origin": self.origin, "x-voice-page": "1", **signed_in_as(user), **extra}
 
     async def call(self, *, user: User | None = None, address: str = "198.51.100.7") -> Page:
         return Page(await self.opened("call", self.headers(user, **{"x-forwarded-for": address})))
@@ -187,15 +197,15 @@ class Running:
 
 @asynccontextmanager
 async def running(*, backend: Any = None, patience: Patience | None = None, scenario: str | Pack = "retail-orders",
-                  gate: Any = None, speaks: bool = False, store: Store | None = None, port: int = 0,
-                  records: Records | None = None, traces: Traces | None = None,
+                  others: Sequence[str] = (), gate: Any = None, speaks: bool = False, store: Store | None = None,
+                  port: int = 0, records: Records | None = None, traces: Traces | None = None,
                   **settings: Any) -> AsyncIterator[Running]:
     """`speaks` makes the caller's page expect a voice, as it does with Foundry. The same `store` and `port` again make
-    it a restart."""
+    it a restart. With `others`, more scenarios run beside the first one."""
     config = Config(**{"backend": FOUNDRY if speaks else SIMULATOR, "sign_in": CONTAINER_APPS, "caller_access": PUBLIC,
                        **settings})
-    pack = scenario if isinstance(scenario, Pack) else load(scenario)
-    app = create_app(config, records=records, store=store, pack=pack, gate=gate, patience=patience, traces=traces,
+    packs = [scenario if isinstance(scenario, Pack) else load(scenario), *map(load, others)]
+    app = create_app(config, records=records, store=store, packs=packs, gate=gate, patience=patience, traces=traces,
                      backend=backend or partial(Simulator, pace=0))
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

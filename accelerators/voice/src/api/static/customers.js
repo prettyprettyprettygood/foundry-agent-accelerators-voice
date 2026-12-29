@@ -3,9 +3,9 @@
 
 import { api } from "./api.js";
 import { readable } from "./captions.js";
-import { $, ask, attempt, button, h, pageLinks, show, toast, words } from "./dom.js";
+import { $, ask, attempt, button, h, show, toast, words } from "./dom.js";
 import { fill, written } from "./forms.js";
-import { counted, moment, newest, resetSamples, soon } from "./staff.js";
+import { counted, introduce, moment, newest, resetSamples, soon } from "./staff.js";
 
 const EVERY = 15000;
 
@@ -252,10 +252,9 @@ async function start() {
     broken(h("p", {}, error.message), button("Try again", () => location.reload(), { look: "primary" }));
     return;
   }
-  const { user, company, account, forms, demo } = setup;
-  $("#who").textContent = `${user.name}, ${company}`;
+  const { company, account, forms, demo } = setup;
+  introduce(setup);
   document.title = `Customers, ${company}`;
-  pageLinks(user.roles);
   if (!forms) {
     broken(h("p", {}, "The customers are in your own system, and that's where you change them."));
     return;

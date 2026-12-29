@@ -3,8 +3,8 @@
 import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
 import { chart } from "./charts.js";
-import { $, attempt, button, clock, h, icon, open, pageLinks, show, words } from "./dom.js";
-import { bars, counted, dollars, known, moment, newest, percent, requests, seconds, tiles } from "./staff.js";
+import { $, attempt, button, clock, h, icon, open, show, words } from "./dom.js";
+import { bars, counted, dollars, introduce, known, moment, newest, percent, requests, seconds, tiles } from "./staff.js";
 import { Steps } from "./steps.js";
 
 const EVERY = 120_000;  // the page counts again by itself
@@ -356,13 +356,12 @@ async function start() {
     $("#report").replaceChildren(h("div", { class: "empty" }, h("p", {}, error.message), button("Try again", () => location.reload(), { look: "primary" })));
     return;
   }
-  const { user, company, assistant, periods } = setup;
-  $("#who").textContent = `${user.name}, ${company}`;
+  const { company, assistant, periods } = setup;
+  introduce(setup);
   document.title = `Admin, ${company}`;
   $("#close").append(icon("close"));
   captions = new Captions({ assistant, caller: "Caller" });
   steps = new Steps(setup);
-  pageLinks(user.roles);
   $("#days").append(...periods.map((days) => h("option", { value: days, selected: days === periods.at(-1) }, period(days))));
   $("#made-up").hidden = !setup.samples;
   $("#samples").checked = setup.samples_first;

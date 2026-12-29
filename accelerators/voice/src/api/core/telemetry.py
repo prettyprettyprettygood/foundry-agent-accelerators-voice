@@ -1,7 +1,7 @@
 """Metrics and traces in Application Insights. Off unless a connection string is configured.
 
 The metrics come from the same events the pages see, so nothing else in the app has to think about telemetry. They
-carry names of tools, outcomes and reasons, and never anything a caller said.
+carry names of scenarios, tools, outcomes and reasons, and never anything a caller said.
 
 Automatic tracing would record a span for every WebSocket message. A call sends a hundred audio messages a second, so
 the call sockets are left out. So are our own requests to other services: a storage URL contains the account number.
@@ -39,7 +39,10 @@ def trace_requests(app: Any, provider: Any = None) -> None:
 class Meters:
     """Turns events into metrics. Harmless without an exporter: OpenTelemetry then drops them."""
 
-    def __init__(self, live_calls: Callable[[], int], provider: metrics.MeterProvider | None = None):
+    def __init__(self, live_calls: Callable[[], dict[str, int]], provider: metrics.MeterProvider | None = None):
+        def observed(options: metrics.CallbackOptions) -> list[metrics.Observation]:
+            return [metrics.Observation(count, {"scenario": scenario}) for scenario, count in live_calls().items()]
+
         meter = metrics.get_meter("voice", meter_provider=provider)
         self._tools = meter.create_histogram("voice.tool.duration", "ms", "Time a tool took, by tool and status")
         self._answers = meter.create_histogram("voice.first_audio", "ms", "End of the caller's turn to first sound")
@@ -52,34 +55,36 @@ class Meters:
         self._rejected = meter.create_counter("voice.rejected_answers", "{answer}", "Not taken as a yes, by reason")
         self._handoffs = meter.create_counter("voice.handoffs", "{request}", "Requests for a person, by reason")
         self._tickets = meter.create_counter("voice.tickets", "{ticket}", "Changes to those requests, by new status")
-        meter.create_observable_up_down_counter(
-            "voice.live_calls", [lambda options: [metrics.Observation(live_calls())]], "{call}", "Browser calls now")
+        meter.create_observable_up_down_counter("voice.live_calls", [observed], "{call}", "Browser calls now")
 
-    async def follow(self, hub: Hub) -> None:
+    async def follow(self, hub: Hub, scenario: str) -> None:
         with hub.subscribe() as events:
             async for event in events:
-                self.record(event)
+                self.record(event, scenario)
 
-    def record(self, event: dict[str, Any]) -> None:
+    def record(self, event: dict[str, Any], scenario: str) -> None:
+        def about(**attributes: str) -> dict[str, str]:
+            return {"scenario": scenario, **attributes}
+
         match event["type"]:
             case "tool":
-                self._tools.record(event["milliseconds"], {"tool": event["tool"], "status": event["status"]})
+                self._tools.record(event["milliseconds"], about(tool=event["tool"], status=event["status"]))
             case "proposal":
                 proposal = event["proposal"]
-                self._actions.add(1, {"action": proposal["action"], "status": proposal["status"], "who": event["who"]})
+                self._actions.add(1, about(action=proposal["action"], status=proposal["status"], who=event["who"]))
             case "activity" if event["event"] == "confirmation_rejected":
-                self._rejected.add(1, {"why": event["detail"]["why"]})
+                self._rejected.add(1, about(why=event["detail"]["why"]))
             case "activity" if event["event"] == "handoff_requested":
-                self._handoffs.add(1, {"reason": event["detail"]["reason"], "queue": event["detail"]["queue"]})
+                self._handoffs.add(1, about(reason=event["detail"]["reason"], queue=event["detail"]["queue"]))
             case "handoff":
-                self._tickets.add(1, {"status": event["status"]})
+                self._tickets.add(1, about(status=event["status"]))
             case "ended":
                 measured = event["metrics"]
-                self._calls.record(event["seconds"], {"channel": event["channel"], "reason": event["reason"]})
-                self._turns.add(measured.get("turns", 0))
-                self._interruptions.add(measured.get("interruptions", 0))
-                self._failed.add(measured.get("failed_answers", 0))
+                self._calls.record(event["seconds"], about(channel=event["channel"], reason=event["reason"]))
+                self._turns.add(measured.get("turns", 0), about())
+                self._interruptions.add(measured.get("interruptions", 0), about())
+                self._failed.add(measured.get("failed_answers", 0), about())
                 for milliseconds in measured.get("first_audio_ms", []):
-                    self._answers.record(milliseconds)
+                    self._answers.record(milliseconds, about())
                 for kind, count in measured.get("tokens", {}).items():
-                    self._tokens.add(count, {"kind": kind})
+                    self._tokens.add(count, about(kind=kind))

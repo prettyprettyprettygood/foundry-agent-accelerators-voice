@@ -53,7 +53,7 @@ def refusal(kind: str, method: str, path: str, headers: Mapping[str, str], *, lo
         return None
     if "origin" in headers and not ours:
         return 403, "This request came from another website."
-    if path == MCP:
+    if path == MCP or path.startswith(f"{MCP}/"):
         return None  # called by a service, which has no page behind it and proves its identity with a token
     if headers.get(HEADER) != "1" or headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
         return 403, "This request must come from one of our pages."

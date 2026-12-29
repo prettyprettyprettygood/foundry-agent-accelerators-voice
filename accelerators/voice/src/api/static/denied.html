@@ -9,11 +9,12 @@
   <link rel="stylesheet" href="/static/base.css">
   <link rel="stylesheet" href="/static/staff.css">
   <script src="/static/theme.js"></script>
+  <script type="module" src="/static/denied.js"></script>
 </head>
 <body>
   <header>
     <div class="brand"><h1>Call center</h1></div>
-    <div class="group"></div>
+    <div class="group"><nav id="links" aria-label="Pages"></nav></div>
   </header>
   <main id="denied" class="panel">
     <h2>You don't have access to this page</h2>
@@ -24,11 +25,12 @@
       <dt>Admin</dt><dd>Supervisor or Admin</dd>
       <dt>Customers</dt><dd>Admin</dd>
     </dl>
-    <p>Whoever runs this call center can assign roles in the Microsoft Entra admin center, under Enterprise applications. Sign out and in again
+    <p id="help">Whoever runs this call center can assign roles in the Microsoft Entra admin center, under Enterprise applications. Sign out and in again
       afterwards, because roles are only read when you sign in.</p>
     <div class="row">
-      <a class="btn primary" href="/.auth/logout">Sign out</a>
-      <a class="btn" href="./">Call as a customer</a>
+      <a class="btn primary" id="to-start" href="/start">Start page</a>
+      <a class="btn" id="to-caller" href="./">Call as a customer</a>
+      <a class="btn" href="/.auth/logout">Sign out</a>
     </div>
   </main>
 </body>

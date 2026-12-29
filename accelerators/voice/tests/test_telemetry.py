@@ -52,7 +52,7 @@ async def test_a_page_that_falls_behind_is_told_to_read_again():
 
 def test_metrics_say_what_happened_and_nothing_about_who(center):
     reader = InMemoryMetricReader()
-    meters = Meters(lambda: 3, provider=MeterProvider([reader]))
+    meters = Meters(lambda: {"retail-orders": 3}, provider=MeterProvider([reader]))
     caller = center.verified_call()
     cancel = caller.tool("propose_action", action="cancel_order", record_id="SO-48215")
     caller.tool("confirm_action", proposal_id=cancel["proposal_id"])  # before anything was read back
@@ -65,20 +65,22 @@ def test_metrics_say_what_happened_and_nothing_about_who(center):
     center.engine.end_call(caller.id, "caller hung up", metrics={
         "turns": 6, "interruptions": 2, "failed_answers": 1, "first_audio_ms": [700, 900], "tokens": {"x": 5}})
     for event in center.events:
-        meters.record(event)
+        meters.record(event, "retail-orders")
     data = reader.get_metrics_data()
     found = {metric.name: metric.data.data_points for scope in data.resource_metrics[0].scope_metrics
              for metric in scope.metrics}
+    everywhere = {"scenario": "retail-orders"}
+    assert all(point.attributes.items() >= everywhere.items() for points in found.values() for point in points)
     assert found["voice.live_calls"][0].value == 3
     assert found["voice.first_audio"][0].count == 2 and found["voice.tokens"][0].value == 5
     assert [found[f"voice.{name}"][0].value for name in ("turns", "interruptions", "failed_answers")] == [6, 2, 1]
-    done = {tuple(sorted(point.attributes.items())): point.value for point in found["voice.actions"]}
-    assert done[(("action", "cancel_order"), ("status", "executed"), ("who", "ai"))] == 1
-    assert done[(("action", "start_return"), ("status", "declined"), ("who", "associate"))] == 1
+    done = {tuple(point.attributes[key] for key in ("action", "status", "who")): point.value
+            for point in found["voice.actions"]}
+    assert done["cancel_order", "executed", "ai"] == done["start_return", "declined", "associate"] == 1
     rejected, = found["voice.rejected_answers"]
-    assert rejected.value == 1 and rejected.attributes == {"why": "not_read"}
+    assert rejected.value == 1 and rejected.attributes == {"why": "not_read", **everywhere}
     asked, = found["voice.handoffs"]
-    assert asked.value == 1 and asked.attributes == {"reason": "caller_request", "queue": "returns"}
+    assert asked.value == 1 and asked.attributes == {"reason": "caller_request", "queue": "returns", **everywhere}
     everything = str([point.attributes for points in found.values() for point in points])
     private = ("Casey", "Kim", "AW-10427", "48215", "boots", caller.id, caller.ref)
     assert not any(word in everything for word in private)

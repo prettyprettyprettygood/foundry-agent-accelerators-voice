@@ -317,7 +317,7 @@ async def admin_page(browser: Browser, center: Running, theme: str) -> None:
     five = (friday if friday <= now else friday - timedelta(days=7)).astimezone(UTC)
     center.engine.calls.clock = lambda: five
     report = Report(center.engine, None, Samples(pack, center.engine.calls.clock))
-    center.app.state.center = replace(center.center, report=report)
+    center.app.state.centers[""] = replace(center.center, report=report)
     async with window(browser, theme, (1440, 900), SAM) as page:
         await page.goto(center.base + "/admin")
         await expect(page.locator("#rows tr").first).to_be_visible()

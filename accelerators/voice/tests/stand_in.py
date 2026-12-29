@@ -60,10 +60,10 @@ def token(*, key: Any = KEY, **changes: Any) -> str:
 
 
 @asynccontextmanager
-async def mcp_client(base: str, bearer: str | None) -> AsyncIterator[Client]:
+async def mcp_client(base: str, bearer: str | None, path: str = "/mcp") -> AsyncIterator[Client]:
     headers = {"authorization": f"Bearer {bearer}"} if bearer else {}
     async with (httpx2.AsyncClient(headers=headers) as http,
-                Client(streamable_http_client(f"{base}/mcp", http_client=http)) as client):
+                Client(streamable_http_client(f"{base}{path}", http_client=http)) as client):
         yield client
 
 
