@@ -31,8 +31,8 @@ log = logging.getLogger("voice.handoff")
 WAITING, CALLBACK, ACTIVE, RESOLVED = "waiting", "callback", "active", "resolved"
 ON_THE_WAY = "I'm getting an associate for you now. Please stay with me."
 KEEP_TALKING = "An associate is on the way. You can keep talking to me while you wait."
-_ON_THE_CALL = ("id", "status", "queue", "reason", "priority", "created_at", "due_at", "claimed_at", "claimed_by",
-                "resolution", "resolved_at", "note")
+_ON_THE_CALL = ("id", "status", "queue", "reason", "summary", "priority", "created_at", "due_at", "claimed_at",
+                "claimed_by", "resolution", "resolved_at", "note")
 
 
 class Handoffs:

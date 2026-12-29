@@ -53,6 +53,7 @@ jobs:
       EXISTING_RESOURCE_GROUP: ${{ vars.EXISTING_RESOURCE_GROUP }}
       MAX_AI_MINUTES: ${{ vars.MAX_AI_MINUTES }}
       MAX_LIVE_CALLS: ${{ vars.MAX_LIVE_CALLS }}
+      REMEMBER_CALLERS: ${{ vars.REMEMBER_CALLERS }}
       RESOURCE_TAGS: ${{ vars.RESOURCE_TAGS }}
       RETENTION_DAYS: ${{ vars.RETENTION_DAYS }}
       RS_CONTAINER_NAME: ${{ vars.RS_CONTAINER_NAME }}  # RS_*: where Terraform keeps its state. Bicep has none.

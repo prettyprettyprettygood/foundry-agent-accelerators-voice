@@ -27,7 +27,7 @@ details.item { display: block; }
 .item summary { cursor: pointer; }
 .item summary b { margin-right: 7px; }
 .item[open] summary { margin-bottom: 8px; }
-.item[open] .remark, .item[open] .facts:not(:last-child) { margin-bottom: 9px; }
+.item[open] > :not(summary, :last-child) { margin-bottom: 9px; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; font-size: 12.5px; }
 .facts dt { color: var(--mute); }
 .facts dd { overflow-wrap: anywhere; }

@@ -17,6 +17,7 @@ from .demo_data import DemoData
 from .errors import Refusal
 from .handoff import ON_THE_WAY, WAITING, Handoffs
 from .identity import Identity
+from .memory import Memory
 from .pack import Pack
 from .records import Records
 from .settings import Settings
@@ -36,20 +37,24 @@ class Engine:
     def __init__(self, pack: Pack, store: Store, *, records: Records | None = None,
                  clock: Callable[[], datetime] = lambda: datetime.now(UTC),
                  publish: Callable[[dict[str, Any]], None] = lambda event: None, phone: bool = True,
-                 transfer_target: str = ""):
+                 transfer_target: str = "", remembers: bool = True):
         self.pack, self.phone = pack, phone
         self.calls = Calls(pack.id, store, clock, publish)
         self.records = records or Records(store, pack.id)
         self.demo = None if records else DemoData(pack, store, self.records)
         self.settings = Settings(pack, store, self.calls.now)
-        self.identity = Identity(pack, store, self.calls, self.records)
+        self.memory = Memory(pack, self.calls, remembers)
+        self.identity = Identity(pack, store, self.calls, self.records, self.memory)
         self.actions = Actions(pack, store, self.calls, self.records, self.settings)
         self.handoffs = Handoffs(pack, store, self.calls, transfer_target)
 
     def reset_demo(self, actor: str) -> None:
-        """Put the sample data back, drop the callbacks, and let locked accounts try again."""
+        """Put the sample data back, drop the callbacks, forget what the sample customers called about, and let locked
+        accounts try again."""
         self.demo.refresh(reset=True)
         self.handoffs.drop_callbacks()
+        for sample in self.pack.samples():
+            self.calls.forget_customer(sample.customer.id)
         self.identity.forgive()
         self.calls.note_change("customers", actor, "demo_reset")
         self.calls.publish({"type": "refresh"})
@@ -77,6 +82,7 @@ class Engine:
         if any(p.get("begun") for p in self.actions.settle(call)):
             return False  # we still don't know whether a change was made
         try:
+            self.memory.keep(call["id"])
             self.calls.forget_reference(call)
         except StoreError as error:  # it opens nothing anymore, and housekeeping sees it
             log.warning("call %s: its reference is still stored (%s)", call["id"], error)

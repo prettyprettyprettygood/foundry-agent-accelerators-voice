@@ -172,6 +172,8 @@ class Customers:
             self._try_out(record, tuple(made.values()))
         for _ in range(1 if customer.get("id") else 10):
             new = self._customer({**customer, "id": customer.get("id") or _new_number(self._example)})
+            if not self._records.account(new["id"]):  # somebody else can have had that number, and called until the end
+                self._calls.forget_customer(new["id"])
             if self._records.add(new, secret, made.values()):
                 self._note(user, "customer_added", new["id"], records=len(made))
                 return {"code": secret, **self.open(new["id"])}
@@ -199,9 +201,11 @@ class Customers:
         return {"code": secret, **self.open(old["id"])}
 
     def delete(self, user: User, number: str) -> None:
-        """With all their records. Their calls stay until those are deleted on their own date."""
+        """With all their records. Their calls stay until those are deleted on their own date, but nobody hears about
+        them on another call."""
         old = self._get(number)
         _keep(old, "the customer")
+        self._calls.forget_customer(old["id"])
         self._records.remove(old)
         self._note(user, "customer_deleted", old["id"])
         self._identity.unlock(identifier(number))

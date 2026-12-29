@@ -433,6 +433,7 @@ class CallRelay:
 
     def _tell_assistant(self, event: str, result: dict[str, Any]) -> None:
         if self._conversation:
+            self._give_away(result)
             self._conversation.hush()
             self._conversation.note(event, result)
         else:
@@ -461,10 +462,14 @@ class CallRelay:
                         self._conversation.wrapped_up(asked_back=event["event"] != "wrapped_up")
                 case "activity" if event["event"] == "records_read":  # their numbers aren't a secret on this call
                     self.captions.references.update(map(digits, event["detail"]["records"]))
-                case "tool":  # nor is what we told the assistant, such as the tracking number of a parcel
-                    self.captions.references.update(long_numbers(json.dumps(event["result"], ensure_ascii=False)))
+                case "tool":
+                    self._give_away(event["result"])
                     if event["status"] == "error":
                         await self._catch_up()
+
+    def _give_away(self, result: dict[str, Any]) -> None:
+        """What we tell the assistant isn't a secret on this call either, such as the tracking number of a parcel."""
+        self.captions.references.update(long_numbers(json.dumps(result, ensure_ascii=False)))
 
     def _look_again(self) -> None:
         """An error can come back for something that did happen, and then nobody told us about it."""

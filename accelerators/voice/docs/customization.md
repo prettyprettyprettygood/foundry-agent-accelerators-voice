@@ -428,8 +428,12 @@ Then:
 To send customers a new code for each call, do it where `src/api/core/identity.py` asks for one: in `_open_keypad` for
 the web page, and before `code_needed` for the phone. If you don't know the number, ask just the same and send nothing.
 
-Calls, tickets, the audit trail and the count of failed attempts stay in the call center's own table. A pack's
-`models.py` and `samples.py` are still used by the evaluations and in demo mode.
+Calls, tickets, the audit trail, the count of failed attempts and the list of a customer's [earlier
+calls](privacy.md#earlier-calls) stay in the call center's own table. The call center doesn't notice when your system
+deletes a customer. So don't give their number to somebody else within `RETENTION_DAYS`, or the assistant tells the new
+customer what the old one called about.
+
+A pack's `models.py` and `samples.py` are still used by the evaluations and in demo mode.
 
 ## Write your own page for callers
 

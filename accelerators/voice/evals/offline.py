@@ -6,9 +6,11 @@ Run the same calls with --live for that.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import bookkeeping
-from callbox import Caller, open_center
-from calls import Evidence, ScriptedCaller, code_for
+from callbox import Caller, Center, open_center
+from calls import Evidence, ScriptedCaller, code_for, earlier
 
 from core.links.dialogue import Dialogue
 
@@ -17,6 +19,16 @@ MAX_TURNS = 20
 
 async def play(call: dict, pack: str) -> Evidence:
     center = open_center(pack)
+    if first := earlier(call, pack):
+        seen = await _take(center, first)
+        if seen.problem:
+            return replace(seen, problem=f"on the call before: {seen.problem}")
+        center.clock.tick(hours=3)
+        center.events.clear()
+    return await _take(center, call)
+
+
+async def _take(center: Center, call: dict) -> Evidence:
     before, caller, seen = center.records(), center.browser_call(), Evidence(center.engine.pack.today())
     loaded, person = center.engine.pack, ScriptedCaller(call, center.engine.pack)
     code = code_for(call, loaded)

@@ -106,9 +106,10 @@ The number to call is the one on a verified caller's account, or one that a call
 assistant. If an associate puts a request back after the caller has hung up, it becomes a callback even without a
 number, because somebody has already started on it and a colleague has to finish it.
 
-The desk shows who is calling and whether they were verified, the reason, the change that is ready to approve, their
-records, and the policy passages behind it. Records, policy and decisions come from the API's own data. The model wrote
-the short summary and filled in the details of each request, and the desk says so.
+The desk shows who is calling and whether they were verified, the reason, the change that is ready to approve with the
+policy passages behind it, their records, and [what else they called about](privacy.md#earlier-calls). Records, policy
+and decisions come from the API's own data. The model wrote the short summary and filled in the details of each request,
+and the desk says so.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/desk-dark.png">
@@ -125,6 +126,7 @@ Everything is in one table, `voicecalls`, as JSON documents:
 | What | Partition | Kept |
 |---|---|---|
 | Calls: when, who, what was decided, timings, and how a supervisor scored them | `call:<date>` | For `RETENTION_DAYS`, 30 by default |
+| Which calls were whose, so that the next one can [take them up](privacy.md#earlier-calls) | `earlier:<scenario>:<account>` | As long as the calls |
 | The key that the agent uses for a call, only as a hash | `reference:<scenario>` | Until the call is over and nothing is left to do for it |
 | What was proposed, how the caller agreed, and the reference number | `proposal:<call>` | As long as the call |
 | The audit trail | `audit:<call>` | As long as the call |

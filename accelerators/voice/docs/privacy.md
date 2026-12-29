@@ -14,7 +14,8 @@ they asked for, what was decided, and who agreed.
 | What | Where | How long | Who can see it |
 |---|---|---|---|
 | Customers and their records | Table Storage, or [your own system](customization.md#connect-your-own-system) | Until you delete them | Admins, on the [customers page](operations.md#the-customers-page). Associates, for every caller who needs a person. The assistant and the caller, after verification |
-| Each call: time, account, how the caller was verified, the assistant's one-sentence summary, response times | Table Storage | `RETENTION_DAYS`, 30 by default | Supervisors. Associates see it on tickets |
+| Each call: time, account, how the caller was verified, the assistant's one-sentence summary, response times | Table Storage | `RETENTION_DAYS`, 30 by default | Supervisors. Associates see it on tickets. What it was about also comes up when [the customer calls again](#earlier-calls) |
+| Which calls were whose: an account number, and the IDs of the calls | Table Storage | Same as the calls | Nobody, as a list. The call center finds a customer's [earlier calls](#earlier-calls) with it |
 | The audit trail of the call: every lookup, decision, change and person. It includes the first 200 characters of questions about policy, and up to 400 characters each of what the assistant read back and what the caller answered | Table Storage | Same as the call | Supervisors. Associates see it on tickets |
 | What a supervisor answered when they [checked the scores](evaluation.md#score-real-calls) of a call, with their note | Table Storage | Same as the call | Supervisors. Admins see the answers, but not the note |
 | Requests for a person, with the notes of associates, and the number that a caller leaves for a callback | Table Storage | Same as the call | Associates and supervisors |
@@ -40,6 +41,39 @@ write a number, also in words or with a pause in the middle. It's a filter, not 
 are: what associates type, and a phone number that a caller leaves for a callback.
 
 Everyone with data access to the storage account in Azure can read all of it, whatever their role in the app.
+
+### Earlier calls
+
+When customers call again, they don't have to start from the beginning. The call center has no profile of them for that.
+It looks at the calls that it keeps anyway, and only adds a list of which ones were whose.
+
+| Who | When | What they learn |
+|---|---|---|
+| The assistant | Once the caller has proved who they are | The last three calls: when they were, the assistant's one-sentence summary, what the customer asked for, what became of it, and whether an associate still has to call back |
+| An associate, at the desk | Once the customer is verified | The last five calls, also with the note that a colleague left |
+
+- **Nobody is recognized by their phone number.** Numbers can be faked, so they prove nothing.
+- **An earlier call proves nothing either.** The assistant looks everything up again, and the rules decide again. A yes
+  from the last call doesn't count.
+- **The assistant never gets the notes that associates write** for each other.
+- **Several people can share an account.** So the assistant is told to mention an earlier call only if the caller asks
+  about the same thing. That's an instruction to a model, and no guarantee.
+- **What is deleted is forgotten.** Calls leave the list after `RETENTION_DAYS`, and the whole list goes when you delete
+  the customer. But what the assistant learned about an earlier call is also in Foundry's [trace](#traces) of the new
+  one. A summary can stay there for up to 90 days longer than the call that it's about.
+
+In a demo, everybody who calls as Casey shares Casey's calls. **Put the sample data back** on the [customers
+page](operations.md#the-customers-page) clears them.
+
+If you don't want any of this:
+
+```bash
+azd env set REMEMBER_CALLERS false
+azd up
+```
+
+From then on, nobody is told about earlier calls, and new ones aren't listed by customer. A supervisor can still look
+them up on the [admin page](operations.md#the-admin-page).
 
 ### Traces
 
@@ -143,17 +177,17 @@ azd up
 ## What callers are told
 
 Before a call starts, the web page says that the assistant is an AI, that an associate can join, that a supervisor can
-read along, and that what is said is kept in writing. With `SCORE_CALLS`, it adds that an AI model can read it later. On
-your machine a script answers and nothing is kept, so there it says "The call isn't recorded." The greeting says "AI
-assistant" again.
+read along, that what is said is kept in writing, and that the assistant sees what a caller called about before, once
+they've proved who they are. With `SCORE_CALLS`, it adds that an AI model can read the call later. On your machine a
+script answers and nothing is kept, so there it says "The call isn't recorded." The greeting says "AI assistant" again.
 
 **On the phone, callers only hear the greeting.** If you have to tell them more, for example that what they say is kept
 in writing or where to find the privacy notice, put it into `greeting` in the scenario's `pack.json`, or let your phone
 system say it before it connects the call.
 
 When somebody asks the assistant what you keep, it answers with CAL-1.2 from `knowledge/calls.md` in the scenario. It
-says 30 days for the record of the call and 90 days for the words. Change it when you change one of these, or when you
-turn on `SCORE_CALLS`.
+says 30 days for the record of the call, which you can see when the customer calls again, and 90 days for the words.
+Change it when you change one of these, when you turn on `SCORE_CALLS`, or when you turn off `REMEMBER_CALLERS`.
 
 ## Transcripts and recordings
 
@@ -179,12 +213,15 @@ states only allow recordings that everybody on the call knows about, or has agre
 The [admin page](operations.md#the-admin-page) finds the calls of an account from the last 30 days: search for the
 account number. No page deletes them, or shows older ones.
 
-All calls of an account are in the table `voicecalls` of the storage account, under `call:<date>`. The column `data` of
-each call has its account number, as `account` in the JSON. The table can't be filtered by it, so go through all calls.
+All calls of an account are in the table `voicecalls` of the storage account, under `call:<date>`. Their IDs are the
+rows of `earlier:<scenario>:<account>`, with the account number as `AW10427`. Calls from a time when `REMEMBER_CALLERS`
+was off are missing there. To find those too, go through all calls. The column `data` of each one has the account
+number, as `account` in the JSON, but the table can't be filtered by it.
 
-- **To delete a customer**, delete them on the [customers page](operations.md#the-customers-page) or in your own system.
-  Their records go with them. The calls disappear after `RETENTION_DAYS`. If you need it sooner, delete the entries of
-  each call. `purge` in `src/api/core/calls.py` shows which ones belong to a call.
+- **To delete a customer**, first write down the IDs of their calls if you want to delete those as well, because the
+  list goes with the customer. Then delete them on the [customers page](operations.md#the-customers-page) or in your own
+  system. Their records go with them. The calls disappear after `RETENTION_DAYS`. If you need it sooner, delete the
+  entries of each call. `purge` in `src/api/core/calls.py` shows which ones belong to a call.
 - **To answer a request for access**, collect the same entries. The supervisor page shows a call as people can read it.
   For a call that's older than a week, [open it by its ID](operations.md#find-one-call).
 - **For traces**, which contain what the customer said, Azure Monitor has [its own ways to find and delete personal

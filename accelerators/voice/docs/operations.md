@@ -104,8 +104,8 @@ Each change is in the audit trail, with who made it and which fields it was in, 
 the last 20. They're deleted after `RETENTION_DAYS`.
 
 In demo mode, you can change the sample customers but not delete them, and they keep their codes, because everyone who
-tries the demo calls as one of them. **Put the sample data back** undoes all changes to them, also the ones from calls.
-Customers that you added stay.
+tries the demo calls as one of them. **Put the sample data back** undoes all changes to them, also the ones from calls,
+and [what they called about](privacy.md#earlier-calls) is forgotten. Customers that you added stay.
 
 If you have [connected your own system](customization.md#connect-your-own-system), the customers are there, and this
 page only says so.

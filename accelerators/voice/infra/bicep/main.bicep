@@ -85,6 +85,9 @@ param retentionDays int = 30
 @description('Days to keep the app\'s own transcripts. 0 = it keeps none. Never longer than retentionDays.')
 param transcriptRetentionDays int = 0
 
+@description('Let the assistant and associates see what a customer called about before, once the caller has proved who they are (docs/privacy.md).')
+param rememberCallers bool = true
+
 @minValue(1)
 @maxValue(200)
 @description('Most calls from the web page at the same time.')
@@ -232,6 +235,7 @@ module api 'modules/app.bicep' = {
     demoMode: demoMode
     retentionDays: retentionDays
     transcriptRetentionDays: min(transcriptRetentionDays, retentionDays)
+    rememberCallers: rememberCallers
     scoreCalls: scoreCalls
     maxLiveCalls: maxLiveCalls
     maxAiMinutes: maxAiMinutes

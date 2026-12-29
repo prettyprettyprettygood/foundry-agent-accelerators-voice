@@ -286,6 +286,7 @@ def everything_agrees(center: Center, caller) -> None:
         assert call["status"] == "active" or stored["status"] != "waiting"
     if call["status"] == "ended":
         assert caller.audit().count("call_ended") == 1 and not list(center.engine.calls.unfinished())
+        assert [other["id"] for other in center.engine.calls.of_customer(call["account"])] == [caller.id]
 
 
 @pytest.mark.parametrize("how", FAILURES)

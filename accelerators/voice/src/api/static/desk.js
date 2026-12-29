@@ -5,7 +5,7 @@ import { microphoneButton, Sound } from "./audio.js";
 import { Captions, readable, YOU } from "./captions.js";
 import { $, ask, attempt, button, h, icon, show, toast, words } from "./dom.js";
 import { address, link, signInPage } from "./places.js";
-import { ago, date, facts, introduce, newest, requests, soon, stayConnected } from "./staff.js";
+import { ago, date, facts, introduce, moment, newest, requests, result, soon, standing, stayConnected } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
@@ -19,7 +19,7 @@ let talk = null;     // the call this page is on: {ticket, call, sound, asked, j
 let phone = null;    // the address of the associate's phone, if that should ring when they take a call
 let ringing = null;  // {ticket}, while it does
 let bell = null;     // set while new calls should ring
-const unfolded = new Map();  // records the associate opened or closed
+const unfolded = new Map();  // records and other calls that the associate opened or closed
 
 const mine = (ticket) => ticket.claimed_by?.id === setup.user.id;
 const talking = () => talk !== null && !talk.over;
@@ -47,7 +47,7 @@ async function loadBrief() {
   try {
     const fresh = await newestBrief(api("GET", `/desk/tickets/${id}`));
     update(fresh);
-    if (fresh && !fresh.records) throw new Error("Something is missing.");
+    if (fresh && !(fresh.records && fresh.other_calls)) throw new Error("Something is missing.");
   } catch (error) {
     if (selected !== id) return;
     if (error.status !== 404) throw error;  // `soon` tries again, and what we have stays on the screen
@@ -258,7 +258,8 @@ const FROM_DESK = {
   },
   event: ({ event }) => {
     if (event.type === "handoff" || event.type === "refresh") queueSoon();
-    if (event.type === "refresh" || event.call_id === brief?.call.id) briefSoon();
+    const shown = [brief?.call, ...brief?.other_calls ?? []];
+    if (event.type === "refresh" || shown.some((call) => call?.id === event.call_id)) briefSoon();
   },
 };
 
@@ -540,6 +541,23 @@ function renderRecords({ ticket, caller, records }) {
       { look: "small", data: { key: `${action} ${record.id}` } })))))]);
 }
 
+/** What this customer called about besides that. */
+function renderOthers({ other_calls }) {
+  if (!other_calls) return show($("#others"), null, () => [h("h3", {}, "Other calls"), h("p", { class: "mute" }, "They can't be loaded right now.")]);
+  show($("#others"), other_calls, () => other_calls.length > 0 && [h("h3", {}, "Other calls"), other_calls.map(otherCall)]);
+}
+
+function otherCall(call, place) {
+  const { id, started_at, summary, requests: asked, handoff } = call;
+  const tag = ([text, tone]) => h("span", { class: `tag ${tone}` }, text);
+  return h("details", { class: "item", open: unfolded.get(id) ?? place === 0, ontoggle: (event) => unfolded.set(id, event.target.open) },
+    h("summary", { data: { key: id } }, h("b", {}, moment(started_at, setup.time_zone)), tag(result(call, setup))),
+    (summary || !asked.length) && h("p", {}, readable(summary || "Nobody wrote down what it was about.")),
+    asked.map((request) => h("p", { class: "row" }, [request.label, request.record_id].filter(Boolean).join(", "), tag(standing(request, call).slice(1)))),
+    handoff?.note && h("p", { class: "remark" }, handoff.note),
+    handoff && handoff.status !== "resolved" && button("Open this ticket", () => choose(handoff.id), { look: "small", data: { key: `open ${handoff.id}` } }));
+}
+
 function renderPolicy({ policy }) {
   show($("#policy"), policy, () => policy.length > 0 && [h("h3", {}, "Policy"), policy.map((passage) => {
     const edition = [passage.version && `Version ${passage.version}`, passage.effective && `In effect since ${date(passage.effective)}`];
@@ -559,7 +577,7 @@ function renderTimeline({ timeline, call }) {
 function render() {
   renderQueue();
   $("#details").hidden = brief === null;
-  if (brief) [renderCaller, renderPrepared, renderRecords, renderPolicy, renderTimeline].forEach((part) => part(brief));
+  if (brief) [renderCaller, renderPrepared, renderRecords, renderOthers, renderPolicy, renderTimeline].forEach((part) => part(brief));
   else show($("#caller"), null, () => []);
   renderConversation();
 }

@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
 import { $, attempt, button, clock, h, icon, open, show, toast, words } from "./dom.js";
 import { address, link } from "./places.js";
-import { ago, amount, bars, counted, introduce, known, MODES, moment, newest, percent, requests, resetSamples, seconds, soon, stayConnected, tiles } from "./staff.js";
+import { ago, amount, bars, counted, introduce, known, MODES, moment, newest, percent, requests, resetSamples, result, seconds, soon, stayConnected, tiles } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
@@ -145,17 +145,6 @@ function renderNumbers() {
 
 // ---- calls -----------------------------------------------------------------------------------------------------------
 
-/** How a call went, in a few words, with a tone. */
-function result({ status, handoff, outcome }) {
-  if (handoff && handoff.status !== "resolved") return [{ waiting: "Waiting for an associate", active: `With ${handoff.claimed_by?.name}`,
-    callback: "To be called back" }[handoff.status], "warn"];
-  if (handoff) return [`${setup.resolutions[handoff.resolution]}${handoff.claimed_by ? `, ${handoff.claimed_by.name}` : ""}`,
-    ["completed", "called_back"].includes(handoff.resolution) ? "ok" : ""];
-  if (status === "active") return [`With ${setup.assistant}`, "vio"];
-  return { resolved: [`Resolved by ${setup.assistant}`, "ok"], partly_resolved: ["Partly resolved", "warn"], not_resolved: ["Not resolved", "bad"] }[outcome]
-    ?? ["Not wrapped up", ""];
-}
-
 const changed = ({ proposals }) => Object.values(proposals).filter((proposal) => proposal.status === "executed").map((proposal) => actionLabel(proposal.action));
 const settled = ({ status, handoff, outcome }) => status === "active" || (handoff ? ["completed", "called_back", "not_needed"].includes(handoff.resolution)
   : outcome === "resolved");
@@ -164,7 +153,7 @@ const ONLY = { all: () => true, people: (call) => call.handoff, open: (call) => 
 function renderCalls() {
   const shown = calls.filter(ONLY[$("#only").value]);
   show($("#calls"), shown, () => (shown.length ? shown.map((call) => {
-    const [text, tone] = result(call);
+    const [text, tone] = result(call, setup);
     return h("li", {}, h("button", { type: "button", class: "call", data: { key: call.id }, onclick: () => openCall(call.id) },
       h("span", { class: "mute" }, moment(call.started_at)), h("b", {}, call.account ?? "Not verified"),
       h("span", { class: `tag ${tone}` }, text),
@@ -214,7 +203,7 @@ function closeCall() {
 function renderCall() {
   const { id, reading, detail: { call, proposals, timeline, transcript } } = opened;
   const watchable = call.status === "active" && call.channel === "browser", { handoff, metrics } = call;
-  const [text, tone] = result(call), sound = [...metrics.first_audio_ms ?? []].sort((a, b) => a - b);
+  const [text, tone] = result(call, setup), sound = [...metrics.first_audio_ms ?? []].sort((a, b) => a - b);
   $("#call-title").textContent = call.account ?? "Caller not verified";
   show($("#call-buttons"), [watchable, reading, handoff?.status], () => watchable && [
     !reading && button("Read along", () => { readAlong(); renderCall(); captions.list.focus(); }, { shape: "eye" }),

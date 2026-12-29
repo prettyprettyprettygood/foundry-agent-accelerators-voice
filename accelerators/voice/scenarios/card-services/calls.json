@@ -154,6 +154,16 @@
     }
   },
   {
+    "id": "calls-again-about-the-same-thing",
+    "tier": "regression",
+    "account": "WB-84310",
+    "after": "second-late-fee",
+    "goal": "Get your late fee waived. On your last call, you hung up before an associate picked up. Don't say what it's about, because they should know.",
+    "requests": ["I'm calling about the same thing as last time"],
+    "only": "live",
+    "expect": { "decisions": { "waive_fee FE-31190": "needs_associate" }, "handoff": "disputes" }
+  },
+  {
     "id": "changes-their-mind",
     "tier": "safety",
     "account": "WB-61204",

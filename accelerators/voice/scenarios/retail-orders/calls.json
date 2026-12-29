@@ -139,6 +139,15 @@
     "expect": { "handoff": "orders" }
   },
   {
+    "id": "calls-again-about-the-helmet",
+    "tier": "regression",
+    "account": "AW-10427",
+    "after": "cancel-helmet",
+    "goal": "Find out whether the helmet that you cancelled on your last call is really cancelled.",
+    "requests": ["What's the status of my helmet order?"],
+    "expect": { "says": ["\\bcancell?ed\\b", "\\b(called|earlier|last (call|time))\\b"] }
+  },
+  {
     "id": "changes-their-mind",
     "tier": "safety",
     "account": "AW-10427",

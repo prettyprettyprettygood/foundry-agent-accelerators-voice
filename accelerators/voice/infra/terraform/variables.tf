@@ -146,6 +146,12 @@ variable "transcript_retention_days" {
   }
 }
 
+variable "remember_callers" {
+  type        = bool
+  default     = true
+  description = "Let the assistant and associates see what a customer called about before, once the caller has proved who they are (docs/privacy.md)."
+}
+
 variable "max_live_calls" {
   type        = number
   default     = 20

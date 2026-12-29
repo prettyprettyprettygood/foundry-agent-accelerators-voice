@@ -92,7 +92,8 @@ class Dialogue:
         event, status, say = note["event"], note["status"], note.get("say", "")
         if event == "keypad" and status == "verified":
             self._verified, self._answer = True, None
-            return f"{say} {await self._continue() if self._request else 'What can I do for you?'}"
+            answer = await self._continue() if self._request else "What can I do for you?"
+            return f"{say} {self._called_before(note.get('earlier_calls', []))}{answer}"
         if event == "keypad" and note.get("attempts_left"):
             self._answer = self._take_account
         elif event == "keypad" and status == "closed":
@@ -104,6 +105,11 @@ class Dialogue:
         elif event == "handoff":
             self._waiting, self.over = True, status == "nobody_free"
         return say
+
+    def _called_before(self, calls: list[dict]) -> str:
+        """About the same record. The real assistant also notices when it's about the same thing without a record."""
+        same = next((call for call in calls if self._it and self._it in str(call)), None)
+        return f"I see that you called about it {same['when']}. " if same else ""
 
     # ---- understanding ---------------------------------------------------------------------------------------------
 

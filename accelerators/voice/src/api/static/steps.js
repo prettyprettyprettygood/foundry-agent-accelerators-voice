@@ -41,6 +41,7 @@ const EVENTS = {
     : `${d.attempts_left} ${d.attempts_left === 1 ? "attempt" : "attempts"} left`, "bad"],
   policy_searched: (d) => [d.sections.length ? "Looked up the policy" : "Found no policy for this", d.question, "ai", d.sections],
   records_read: (d) => ["Read the caller's records", d.records.join(", "), "ai"],
+  earlier_calls_read: ({ calls }) => ["Read what they called about before", calls.length > 1 ? `Their last ${calls.length} calls` : "Their last call", "ai"],
   record_not_found: (d) => ["Couldn't find a record", d.record, "warn"],
   details_asked: (d, names) => ["Asked for a missing detail", names.action(d.action), "ai"],
   asked_again: (d, names) => ["Asked again", `${names.action(d.action)}, ${d.record}`, "ai"],

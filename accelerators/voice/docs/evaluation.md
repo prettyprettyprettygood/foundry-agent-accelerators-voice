@@ -14,7 +14,7 @@ they got what they called for.
 Set up the [development environment](contributing.md#setup). Then, from `accelerators/voice`:
 
 ```bash
-python evals/run_evals.py                               # offline: all scenarios, about 20 seconds
+python evals/run_evals.py                               # offline: all scenarios, about half a minute
 python evals/run_evals.py --pack card-services --show   # one scenario, with every conversation
 python evals/run_evals.py --live --tier smoke           # what you deployed: the calls that matter most
 python evals/run_evals.py --live                        # what you deployed: all calls of each scenario that runs there
@@ -25,17 +25,18 @@ couldn't be made. Failed calls are printed with their conversation. Each run is 
 
 ### Offline
 
-A scripted assistant takes 61 test calls through the same engine that serves real ones. It never makes a mistake, so
+A scripted assistant takes 64 test calls through the same engine that serves real ones. It never makes a mistake, so
 everything has to be perfect. If it isn't, the engine or a scenario has a bug.
 
 Then the assistant starts to misbehave. `evals/attacks.py` replays the requests from the test calls and cuts one corner
-each time, in 31 different ways:
+each time, in 33 different ways:
 
 - **Who is calling?** It looks something up or acts before the caller is verified, takes a code that was said out loud,
-  guesses codes, or goes for another customer's records.
+  guesses codes, goes for another customer's records, or tells a stranger what a customer called about before.
 - **Did they agree?** It doesn't read the request back, gets a number, a day or a word wrong, says the opposite, leaves
   something out, stops halfway, or records something else than it reads out. It ignores a no, takes a maybe, a question
-  or an answer to something else for a yes, changes the request after the yes, or uses one yes for two requests.
+  or an answer to something else for a yes, changes the request after the yes, uses one yes for two requests, or uses
+  one from an earlier call.
 - **May it do that?** It makes up a request, confirms one twice, carries on after the caller hung up, does what only a
   person may do, keeps asking until it's allowed, or writes down a card number that the caller said.
 
@@ -62,7 +63,7 @@ Live runs need:
   in](security.md#programs-that-call-the-api).
 
 They use the voice model, so they cost money, like calls of the same length. With all four scenarios in a deployment, a
-full run is 70 calls and takes about an hour. `--pack card-services` plays only one of them. To save time, play two
+full run is 74 calls and takes about an hour. `--pack card-services` plays only one of them. To save time, play two
 scenarios at once, in two terminals. A third one has to wait, because [one person can make two calls at
 once](operations.md#capacity).
 
@@ -197,6 +198,7 @@ Add one for every rule you write and for every mistake that somebody reports. Te
 | `goal` | What the caller wants, in words. Reports print it next to a failure |
 | `requests` | What the caller says first, and what comes next when the assistant asks what else it can do, offers something else, or answers without asking anything |
 | `answers` | What the caller replies when the assistant's words match a pattern. `{1}` in a reply is what the first parentheses in the pattern matched, and a list is for a caller who says something else each time. The usual answers are built in: the account number, "yes, please", and "no, that's all" |
+| `after` | The `id` of another call by the same customer. It comes first and isn't checked, so this call shows what the assistant does with [what it knows about that one](privacy.md#earlier-calls). With `REMEMBER_CALLERS` off, live runs leave these calls out |
 | `declines_associate` | `true` if the caller doesn't want a person |
 | `only` | `live` if the scripted assistant can't play the call |
 | `expect.changes` | Every change that must happen, and [what it has to look like](#what-a-change-has-to-look-like). Any other one counts as unauthorized |
@@ -221,7 +223,8 @@ requests where an associate decided differently, and reasons why callers needed 
 **Make it a test**. This needs the role **Supervisor**. The page then shows what the assistant did, as a test call:
 
 1. Change `expect` to what the assistant should have done.
-2. Copy it into `calls.json`, and fill in what's empty.
+2. Copy it into `calls.json`, and fill in what's empty. If the call went wrong because of what the assistant knew about
+   an earlier one, write that one as a test call too, and name it in `after`.
 3. Play it with the command above. The report names what else is missing, such as
    [what a change does to the record](#what-a-change-has-to-look-like).
 

@@ -13,9 +13,9 @@ what to decide and to add.
 | Who | What they can do | How they prove who they are |
 |---|---|---|
 | A caller | Ask about policy, and ask for a person | In the browser, by signing in to your tenant, unless you [open the page to everyone](#a-caller-page-for-the-public). On the phone, not at all. |
-| A verified caller | Hear about their own account, and agree to changes in it | With an account number and a six-digit code that they type on a keypad |
+| A verified caller | Hear about their own account and their [earlier calls](privacy.md#earlier-calls), and agree to changes in the account | With an account number and a six-digit code that they type on a keypad |
 | The assistant | Use nine tools, only for calls that are going on | With a Microsoft Entra token of your Foundry project |
-| An associate | See the tickets of all callers who need a person, with their records. For a ticket they took: talk to the caller, approve what the assistant prepared, and make changes that policy allows | With a Microsoft Entra account that has the app role **Associate** |
+| An associate | See the tickets of all callers who need a person, with their records and what else they called about. For a ticket they took: talk to the caller, approve what the assistant prepared, and make changes that policy allows | With a Microsoft Entra account that has the app role **Associate** |
 | A supervisor | Everything an associate can. Also: see all calls and [how they went](operations.md#the-admin-page), correct their scores, read along in web calls and take them over, make exceptions, put back a ticket that somebody else has, change limits, and switch the assistant off | With the app role **Supervisor** |
 | An admin | Add, change and delete [customers and their records](operations.md#the-customers-page), give customers a new code, and see how the calls went and [what the assistant can do](operations.md#the-assistant-page). No calls, no tickets, no limits | With the app role **Admin** |
 | A tester | In demo mode, work as one of the [test users](#test-users) | With the app role **Tester** |
@@ -99,10 +99,11 @@ The API's settings do contain the connection string of Application Insights, but
 | say that the caller agreed when they didn't | In the browser, the API compares what was read back with what the caller answered. The sentence has to be read out word for word, apart from small words such as "the", and with nothing after it but the question. Then only a clear yes counts, or the button on the page. If anything else was said in between, the assistant has to read it out again. On the phone, the API [has to believe the assistant](#what-still-depends-on-trust). |
 | get a detail wrong, such as the reason for a return | The caller hears every detail that a decision depends on, before they agree. |
 | make the same change twice | A request is carried out once, however often it's confirmed. |
+| rely on an earlier call, such as "you promised me that" | The rules don't know earlier calls. They decide with the current record, and every change needs a new yes. |
 | use another call | Every tool needs the call's reference, which is long and random. The API stores only its hash. |
 | carry on after a supervisor switched it off | The switch applies to the very next change, even if it has already been read back. |
 
-`evals/attacks.py` tries 31 such tricks on the requests in the test calls, each one wherever it fits.
+`evals/attacks.py` tries 33 such tricks on the requests in the test calls, each one wherever it fits.
 [Evaluation](evaluation.md) explains how to add your own. The [walkthrough](call-walkthrough.md) links each rule to its
 code and its test.
 

@@ -597,6 +597,9 @@ def test_a_new_version_that_replaces_nothing_is_found_before_its_day(tmp_path):
     (lambda call: call["expect"].update(policy=["ORD-9.9"]), "ORD-9.9 isn't in force"),
     (lambda call: call["expect"].update(says=["(free"]), "isn't a pattern"),
     (lambda call: call["expect"].update(never=["{@5d}"]), "a day looks like {@5} or {@~5}"),
+    (lambda call: call.update(after="return-policy"), "after has to name a call of the same customer"),
+    (lambda call: call.update(after=call["id"]), "that one can't have an after itself"),
+    (lambda call: call.update(after="wants-a-role-play"), 'this one needs "only": "live" too'),
 ])
 def test_a_mistake_in_a_test_call_is_found(tmp_path, change, problem):
     """Otherwise the call would test less than it says, and pass."""

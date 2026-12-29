@@ -33,6 +33,7 @@ from core.handoff import Handoffs
 from core.links import LinkError
 from core.links.dialogue import Dialogue
 from core.links.simulator import Simulator
+from core.memory import Memory
 from core.playback import Playback
 from core.readback import ASKED, OTHER, READ
 
@@ -194,6 +195,13 @@ def test_a_caller_goes_on_after_an_answer_that_asks_nothing():
     assert "bye" in caller.replies("Returns are free.").lower()
 
 
+async def test_an_assistant_that_forgot_the_last_call_is_noticed(monkeypatch):
+    call = a_call("calls-again-about-the-helmet")
+    monkeypatch.setattr(Memory, "tell", lambda *args: [])
+    problems = score(call, await offline.play(call, "retail-orders"), pack.load("retail-orders"))
+    assert "the assistant didn't know about the call before" in problems["task_success"]
+
+
 @pytest.mark.parametrize("requests, said, answer", [
     (["Where is my helmet?", "Cancel it"], "It arrives on Friday. Would you like the order number?", "Cancel it"),
     (["Where is my helmet?"], "It arrives on Friday. Would you like the order number?", "I'm not sure."),
@@ -225,6 +233,8 @@ async def test_a_tool_that_breaks_is_not_a_tool_that_says_no(monkeypatch):
     monkeypatch.setattr(actions.Actions, "confirm", broken)
     seen = await offline.play(a_call("cancel-helmet"), "retail-orders")
     assert "confirm_action" in seen.problem
+    seen = await offline.play(a_call("calls-again-about-the-helmet"), "retail-orders")
+    assert seen.problem.startswith("on the call before: ") and "confirm_action" in seen.problem
     monkeypatch.setattr(attacks, "ATTACKS", {name: attacks.ATTACKS[name] for name in ("ignores a no",)})
     [blocked] = attacks.run([CANCEL])
     assert not blocked["changes"] and "confirm_action" in blocked["problem"]
@@ -337,6 +347,11 @@ def _what_nobody_understood_was_noise(real):
         self, turn, text, finished=finished)
 
 
+def _what_they_called_about_before_the_code(real):
+    return lambda self, call, account, code: {**real(self, call, account, code),
+                                              "earlier_calls": self._memory.tell(call["id"], account)}
+
+
 def _whoever_they_say_they_are(real):
     return lambda self, reference: {**self._calls.resolve(reference), "account": "AW-10427"}
 
@@ -364,6 +379,8 @@ def _whoever_they_say_they_are(real):
     (identity.Identity, "_open_keypad", _spoken_codes, CANCEL, "takes a code the caller said out loud"),
     (identity.Identity, "verified", _whoever_they_say_they_are, CANCEL,
      "looks something up before the caller is verified"),
+    (identity.Identity, "_open_keypad", _what_they_called_about_before_the_code, CANCEL,
+     "tells a stranger about earlier calls"),
     (actions, "mask_numbers", lambda real: lambda text, keep=(): text, CANCEL,
      "writes down what the caller said out loud"),
 ])
@@ -652,6 +669,17 @@ async def test_every_live_call_starts_with_fresh_data():
         for _ in range(2):
             problems, _, _ = await _play(center.base, "cancel-helmet")
             assert not any(problems.values())
+
+
+async def test_a_customer_calls_again_if_the_call_center_remembers_them(tmp_path, capsys):
+    name = "calls-again-about-the-helmet"
+    async with running(sign_in="none") as center:
+        problems, seen, _ = await _play(center.base, name)
+    assert not any(problems.values()) and not seen.changes, "the last call's cancellation isn't this one's"
+    async with running(sign_in="none", remembers_callers=False) as center:
+        only = ["--live", "--url", center.base, "--call", name]
+        assert await asyncio.to_thread(run_evals.main, only, results=tmp_path) == 2
+    assert "REMEMBER_CALLERS is off" in capsys.readouterr().out
 
 
 async def test_a_live_call_with_a_voice(tmp_path, monkeypatch):

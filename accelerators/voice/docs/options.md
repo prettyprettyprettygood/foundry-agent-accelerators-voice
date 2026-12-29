@@ -62,6 +62,7 @@ the queue of your contact center. Without them, associates talk to callers at th
 |---|---|---|---|
 | `RETENTION_DAYS` | `30` | 1 to 365 | Days to keep a call with its audit trail, requests and ticket. Who changed a setting or a customer, and how test runs went, is kept as long. When callers ask, the assistant tells them the number in passage CAL-1.2 of the scenario's `knowledge/calls.md`, so change it there too. |
 | `TRANSCRIPT_RETENTION_DAYS` | `0` | 0 to 365 | Days that the app keeps what was said in browser calls, for supervisors to read. `0` means that the app keeps nothing. Foundry's traces contain the words anyway, [for 90 days](privacy.md#traces). A transcript is deleted with its call, so a deployment uses `RETENTION_DAYS` if this is more. The app on your machine doesn't start then. |
+| `REMEMBER_CALLERS` | `true` | `true`, `false` | Once callers have proved who they are, the assistant hears what they called about before, and associates see it at the desk. `false` means that calls aren't listed by customer, and nobody is told about earlier ones. [What it shows, and to whom](privacy.md#earlier-calls). |
 | `STORAGE_SKU` | `Standard_LRS` | `Standard_LRS`, `Standard_ZRS` | Copies of your data in one datacenter, or in three availability zones. Set it before the first `azd up`. An existing account needs a [conversion](https://learn.microsoft.com/azure/storage/common/redundancy-migration#perform-a-conversion), which Azure does separately. |
 
 ## Scores for real calls

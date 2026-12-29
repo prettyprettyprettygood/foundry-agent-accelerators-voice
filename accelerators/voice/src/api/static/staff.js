@@ -146,15 +146,29 @@ export function requests(proposals, call, assistant, todo = () => null) {
     shown.map((proposal) => request(proposal, call, todo))];
 }
 
+/** Where a request stands: `[status, what that means, tone]`. Once a call is over, nobody can say yes anymore. */
+export function standing({ status, by, final, expires_at }, call) {
+  const late = status === "awaiting_confirmation" && (call.status === "ended" || new Date(expires_at) < new Date());
+  const now = late ? "expired" : status, person = by?.split(":")[1];
+  const [state, tone] = now === "not_eligible" && final ? ["Not possible", ""] : now === "declined" && person ? ["Discarded", ""] : STATUS[now];
+  return [now, person ? `${state} by ${person}` : state, tone];
+}
+
+/** How a call went, in a few words, with a tone. */
+export function result({ status, handoff, outcome }, { assistant, resolutions }) {
+  if (handoff && handoff.status !== "resolved") return [{ waiting: "Waiting for an associate", active: `With ${handoff.claimed_by?.name}`,
+    callback: "To be called back" }[handoff.status], "warn"];
+  if (handoff) return [`${resolutions[handoff.resolution]}${handoff.claimed_by ? `, ${handoff.claimed_by.name}` : ""}`,
+    ["completed", "called_back"].includes(handoff.resolution) ? "ok" : ""];
+  if (status === "active") return [`With ${assistant}`, "vio"];
+  return { resolved: [`Resolved by ${assistant}`, "ok"], partly_resolved: ["Partly resolved", "warn"], not_resolved: ["Not resolved", "bad"] }[outcome]
+    ?? ["Not wrapped up", ""];
+}
+
 function request(proposal, call, todo) {
-  const { label, read_back, notes, reason, policy, reference, evidence, by } = proposal;
-  const late = proposal.status === "awaiting_confirmation" && (call.status === "ended" || new Date(proposal.expires_at) < new Date());
-  const status = late ? "expired" : proposal.status;
-  const person = by?.split(":")[1];
-  const [state, tone] = status === "not_eligible" && proposal.final ? ["Not possible", ""]
-    : status === "declined" && person ? ["Discarded", ""] : STATUS[status];
+  const { label, read_back, notes, reason, policy, reference, evidence } = proposal, [status, state, tone] = standing(proposal, call);
   return h("article", { class: "item", data: { tone } },
-    h("div", { class: "top" }, h("b", {}, label), h("span", { class: `tag ${tone}` }, person ? `${state} by ${person}` : state)),
+    h("div", { class: "top" }, h("b", {}, label), h("span", { class: `tag ${tone}` }, state)),
     h("p", {}, `“${readable(read_back)}”`),
     Object.entries(notes).map(([name, note]) => h("p", {}, `${words(name)}: ${note}`)), h("p", { class: "mute" }, reason),
     h("div", { class: "tags" }, policy.map((section) => h("span", { class: "tag vio" }, section)),

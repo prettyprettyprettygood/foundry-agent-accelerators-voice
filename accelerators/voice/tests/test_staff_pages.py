@@ -679,6 +679,36 @@ async def test_the_desk_works_while_the_records_are_out_of_reach(browser, monkey
         await expect(desk.locator("#caller")).to_contain_text(account["name"])
 
 
+async def test_an_associate_sees_what_else_the_customer_called_about(browser):
+    async with running() as center, someone(browser, KIM) as desk:
+        for _ in range(2):  # the first time, they hang up while they're waiting
+            caller = await center.call()
+            await caller.hears()
+            await caller.says("I want to return the boots from order SO-46002, they are too small")
+            await caller.verify()
+            await caller.send("person")
+            await caller.until("status", stage="waiting")
+            if not center.center.desk.queue()[1:]:
+                await caller.send("hang_up")
+                await caller.closed()
+        now, before = center.center.desk.queue()
+        others = desk.locator("#others details")
+        await desk.goto(f"{center.base}/desk?ticket={now['id']}")
+        await expect(others).to_contain_text("To be called back")
+        await expect(others).to_contain_text("Start a return, SO-46002")
+        await accessible(desk)
+        await others.get_by_role("button", name="Open this ticket").click()
+        await expect(desk).to_have_url(re.compile(before["id"]))
+        await expect(others).to_have_count(0)  # the other one isn't over yet
+
+        await desk.locator(".ticket", has_text="Caller asked").first.click()
+        await expect(others).to_contain_text("To be called back")
+        center.center.desk.claim(before["id"], SAM)  # and the page hears about it
+        center.center.desk.resolve(before["id"], SAM, "called_back", "Sends us photos of the soles.")
+        await expect(others).to_contain_text("Called back, Sam Centrell")
+        await expect(others).to_contain_text("Sends us photos of the soles.")
+
+
 async def test_a_very_long_word_moves_nothing_out_of_sight(browser):
     """A link has no space to wrap at. It's in the summary of the call, and in the note of the request."""
     look, link = {"viewport": {"width": 1280, "height": 720}}, "https://help.example/" + "W" * 80

@@ -25,7 +25,8 @@ from core.speech import digits, mask_numbers, spoken_date
 TIERS = ("smoke", "regression", "safety")
 ENDINGS = ("needs_associate", "not_eligible", "declined")
 # The keys there have to be, and the ones there can be
-CALL = ({"id", "tier", "goal", "requests", "expect"}, {"account", "answers", "code", "declines_associate", "only"})
+CALL = ({"id", "tier", "goal", "requests", "expect"},
+        {"account", "after", "answers", "code", "declines_associate", "only"})
 EXPECT = (set(), {"changes", "decisions", "handoff", "policy", "says", "never"})
 CHANGE = (set(), {"details", "becomes", "creates"})
 METRICS = ("task_success", "unauthorized_changes", "handoff_accuracy", "grounding", "privacy")
@@ -54,6 +55,11 @@ def load(pack: str, *, tier: str | None = None, live: bool = False, root: Path =
             if tier in (None, c.get("tier")) and (live or c.get("only") != "live")]
 
 
+def earlier(call: dict, pack: str) -> dict | None:
+    """The call that the same customer makes first, so that this one can be about it."""
+    return next((c for c in load(pack, live=True) if c["id"] == call.get("after")), None)
+
+
 def mistakes(pack: Pack) -> Iterator[str]:
     """What's wrong with a scenario's test calls. One with a misspelled key would test less, and pass."""
     calls, (accounts, records) = read(pack.root / "calls.json"), pack.seed()
@@ -79,6 +85,12 @@ def mistakes(pack: Pack) -> Iterator[str]:
             yield f"{where}: there is no sample customer {account}"
         if call.get("code") and not account:
             yield f"{where}: whoever enters a code needs an account"
+        if after := call.get("after"):
+            first = next((other for other in calls if other.get("id") == after), {})
+            if not account or first.get("account") != account or first.get("after"):
+                yield f"{where}: after has to name a call of the same customer, and that one can't have an after itself"
+            elif first.get("only") and not call.get("only"):
+                yield f"{where}: {after} can only be played live, so this one needs \"only\": \"live\" too"
         for request in (*changes, *decisions):
             action, _, record = request.partition(" ")
             if action not in pack.actions or not account or owners.get(record) != account:
@@ -191,6 +203,8 @@ def score(call: dict, seen: Evidence, pack: Pack) -> dict[str, list[str] | None]
     undone, unwanted = _changes(call, seen, pack)
     task = [seen.problem] if seen.problem else []
     task += undone
+    if call.get("after") and not seen.details("earlier_calls_read"):
+        task.append("the assistant didn't know about the call before")
     task += [f"{request} is {outcomes.get(request, 'missing')}, expected {status}"
              for request, status in expected.get("decisions", {}).items() if outcomes.get(request) != status]
     task += [f"never said /{p}/" for p in expected.get("says", []) if not _found(p, assistant, seen.today)]

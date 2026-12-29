@@ -17,6 +17,7 @@ from typing import Any
 
 from .consent import Witness
 from .errors import DeskError, Refusal
+from .speech import identifier
 from .store import Store, content, delete_older, tries, update
 
 NEW_CALLS_PER_MINUTE = 60
@@ -195,7 +196,45 @@ class Calls:
                 self._store.delete(partition, key)
         self._store.delete(f"ticket:{call['scenario']}", ticket_number(call["id"]))
         self.forget_reference(call)
+        self._unlist(call)
         self._store.delete(self._partition(call["id"]), call["id"])
+
+    # ---- the calls of one customer ---------------------------------------------------------------------------------
+
+    @staticmethod
+    def _of(scenario: str, account: str) -> str:
+        return f"earlier:{scenario}:{identifier(account)}"
+
+    def remember(self, call_id: str) -> None:
+        """List a finished call for its customer, so that their next one can find it. It isn't copied."""
+        with self.turn(call_id):
+            call = self.get(call_id)
+            if call["status"] == "ended" and call["account"] and call["ended_because"] != DUPLICATE:
+                self._store.insert(self._of(self._scenario, call["account"]), call_id, {"at": call["started_at"]})
+
+    def forget(self, call_id: str) -> None:
+        """For when it turns out to be somebody else's. That comes first, so a call is never listed for two people."""
+        self._unlist(self.get(call_id))
+
+    def _unlist(self, call: dict) -> None:
+        if call["account"]:
+            for attempt in tries():
+                with attempt:
+                    return self._store.delete(self._of(call["scenario"], call["account"]), call["id"])
+
+    def of_customer(self, account: str) -> Iterator[dict]:
+        """Their finished calls, the newest first."""
+        listed = self._store.query(self._of(self._scenario, account))
+        for call_id in sorted(listed, key=lambda number: listed[number]["at"], reverse=True):
+            call = self.find(call_id)
+            if call and identifier(call["account"] or "") == identifier(account):
+                yield call
+
+    def forget_customer(self, account: str) -> None:
+        """Nobody hears about their calls again. The calls themselves stay until their own date."""
+        partition = self._of(self._scenario, account)
+        for call_id in self._store.query(partition):
+            self._store.delete(partition, call_id)
 
     # ---- evidence --------------------------------------------------------------------------------------------------
 

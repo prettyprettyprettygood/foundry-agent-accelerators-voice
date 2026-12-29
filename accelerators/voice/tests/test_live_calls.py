@@ -126,6 +126,35 @@ async def test_what_the_assistant_found_out_and_what_an_associate_types_stays_re
         assert shown == f"Is that 9400100000000000, and my card {DOT * 16}?"
 
 
+async def test_the_number_of_an_earlier_request_stays_readable(monkeypatch):
+    async with running() as center:
+        before = [{"when": "yesterday at 5 AM", "requests": ["Cancel order, SO-7339124: done"]}]
+        monkeypatch.setattr(center.engine.memory, "tell", lambda *_: before)
+        caller = await center.call()
+        await caller.hears()
+        for shown in ("SO-" + DOT * 7, "SO-7339124"):  # before we knew who they are, and after
+            await caller.send("text", text="It's about SO-7339124.")
+            assert (await caller.until("caption", speaker="caller", final=True))["text"] == f"It's about {shown}."
+            if DOT in shown:
+                await caller.verify()
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_the_assistant_knows_about_the_last_call_unless_that_is_off(on):
+    async with running(remembers_callers=on) as center:
+        answers = []
+        for _ in range(2):
+            caller = await center.call()
+            await caller.hears()
+            await caller.says("Where is order SO-48215?")
+            answers.append(await caller.verify())
+            await caller.send("hang_up")
+            await caller.closed()
+            if on:
+                await eventually(lambda: center.engine.calls.of_customer("AW-10427"))
+        assert ["you called about it" in answer for answer in answers] == [False, on]
+
+
 async def test_the_buttons_on_the_card_agree_and_decline():
     async with running() as center:
         caller = await center.call()

@@ -82,8 +82,10 @@ async def test_a_caller_cancels_an_order(browser, scheme):
     (False, {"transcript_days": 7}, "what is said is kept in writing."),
     (True, {}, "what is said is kept in writing."),  # Foundry's traces contain it, whatever the settings say
     (True, {"scores_calls": True}, "in writing. Later, an AI model can read it to judge how well we helped you."),
+    (False, {"remembers_callers": True}, "Once you've proved who you are, Ava sees what you called about before."),
 ])
 async def test_the_page_says_what_stays_of_a_call(browser, speaks, settings, says):
+    settings = {"remembers_callers": False, **settings}
     async with running(sign_in="none", speaks=speaks, gate=gate(), **settings) as center, someone(browser) as page:
         await page.goto(center.base)
         await expect(page.locator("#disclosure")).to_have_text(re.compile(rf"{re.escape(says)}$"))

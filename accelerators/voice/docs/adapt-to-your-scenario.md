@@ -537,7 +537,7 @@ can therefore promise any time that the rules allow. Your calendar comes in twic
 3. **Copy `knowledge/calls.md`** from one of the included scenarios. The assistant needs it to answer when somebody asks
    what you keep from a call. Check that it says [what is true for you](privacy.md#what-callers-are-told).
 4. **Add a test call** for every way a call can end, one for a request that has nothing to do with your business, and
-   later one for every mistake you find in a real call. The included scenarios have 17 or 18 each.
+   later one for every mistake you find in a real call. The included scenarios have 18 to 20 each.
 5. **Introduce it** to your colleagues in its `README.md`. The tests try out what the page tells people to say.
 6. **Deploy it** with `azd up`, or with `azd deploy` if the call center is already running. Talk to it, and run the
    [live evaluations](evaluation.md#live). Only they tell you what the model makes of your instructions.

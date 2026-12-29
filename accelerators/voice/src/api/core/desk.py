@@ -20,6 +20,7 @@ from .drafts import draft
 from .engine import Engine
 from .errors import DeskError, Refusal
 from .handoff import ACTIVE, CALLBACK, RESOLVED, WAITING
+from .memory import about
 from .people import PHONE_LINE, User
 from .store import content
 
@@ -81,6 +82,7 @@ class Desk:
                          "actions": [a for a in self._pack.actions if self._pack.applies(a, r)]}
                         for r in records] if records is not None else None,
             "proposals": proposals,
+            "other_calls": self._others(call),
             "policy": [{k: p[k] for k in ("section", "title", "text", "version", "effective")} for p in passages],
             "timeline": [entry for entry in self._calls.audit(call["id"]) if entry["event"] != SCORES_CHECKED],
         }
@@ -94,6 +96,16 @@ class Desk:
         except Exception as error:
             log.warning("call %s: the records can't be loaded (%s)", call["id"], type(error).__name__)
             return None, None
+
+    def _others(self, call: dict) -> list[dict] | None:
+        """What this customer called about besides that. A callback can wait for days, so some calls can be newer."""
+        try:
+            others = self._engine.memory.others(call["id"], call["account"])
+        except Exception as error:
+            log.warning("call %s: the customer's other calls can't be loaded (%s)", call["id"], type(error).__name__)
+            return None
+        return [{**{k: other[k] for k in ("id", "status", "started_at", "outcome", "handoff")},
+                 "summary": about(other), "requests": self._engine.memory.requests(other)} for other in others]
 
     def _requests(self, call: dict) -> list[dict]:
         """Everything that was asked for on a call, with what policy said and how the caller agreed. `notes` are the

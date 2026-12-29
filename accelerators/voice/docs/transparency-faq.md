@@ -18,6 +18,7 @@ You deploy it to your own Azure subscription. The companies, customers and polic
 - Make small changes that policy allows, after it has read them back and the caller has said yes. Examples are
   cancelling an order, booking an inspection, unlocking an account or locking a card.
 - Prepare what goes beyond its limits, and pass the call to an associate who decides.
+- Take up an earlier call. Once callers have proven who they are, it knows what they called about before.
 
 The [scenarios](../scenarios/README.md) list what the assistant may do in each of the four.
 
@@ -46,8 +47,8 @@ The [scenarios](../scenarios/README.md) list what the assistant may do in each o
 
 ## How was it evaluated?
 
-**The API: on every change, without Azure.** 61 test calls run through the rules with a scripted assistant, and all have
-to end the way they should. Then an assistant that misbehaves on purpose tries 31 ways around the rules, more than 400
+**The API: on every change, without Azure.** 64 test calls run through the rules with a scripted assistant, and all have
+to end the way they should. Then an assistant that misbehaves on purpose tries 33 ways around the rules, more than 400
 times in all. None of them may make a change that wasn't allowed.
 
 **The voice agent: with made-up callers.** In December 2026 we deployed the accelerator to Azure and made 70 test calls
@@ -83,10 +84,10 @@ says about a caller's mood with what people think of the same call.
 - **On the phone, the API can't hear the caller agree** and has to believe the assistant. So risky changes go to an
   associate there.
 - **It speaks English only.** Another language needs [more than a translation](customization.md#other-languages).
-- **It doesn't know earlier calls.** During a call it remembers everything that was said. Our longest test call, almost
-  eleven minutes, took up less than 2 % of what the model can keep. But if the same customer calls again, neither the
-  assistant nor the associate sees what was said the last time. A supervisor finds earlier calls on the admin page, by
-  the account number.
+- **It knows what earlier calls were about, not what was said.** All it has of them is a sentence that it wrote itself,
+  what the customer asked for and what became of it. That sentence can be wrong or leave something out. If the caller
+  hung up before it was written, only the rest is there. During a call the assistant remembers everything: our longest
+  test call, almost eleven minutes, took up less than 2 % of what the model can keep.
 - **How callers felt is an estimate.** The model that scores calls reads what was said. It can't hear a sigh, and it can
   take irony or politeness at face value.
 - **It's only as good as your policy.** If a text is out of date or contradicts another one, callers get wrong answers.

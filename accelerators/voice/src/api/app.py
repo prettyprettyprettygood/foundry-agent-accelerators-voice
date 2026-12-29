@@ -120,7 +120,7 @@ def _open_center(shared: _Shared, pack: Pack, path: str, *, has_phone: bool) -> 
         config = replace(config, phone=False, phone_number="", transfer_target="")
     hub = Hub()
     engine = Engine(pack, shared.store, records=records, publish=hub.publish, phone=config.phone or config.demo,
-                    transfer_target=config.transfer_target)
+                    transfer_target=config.transfer_target, remembers=config.remembers_callers)
     tools, desk = Toolbox(engine), Desk(engine)
     services = Services(engine, desk, shared.make_backend(pack, tools, in_thread), hub, in_thread, demo=config.demo,
                         keep_transcripts=config.transcript_days > 0, phones=shared.phones,

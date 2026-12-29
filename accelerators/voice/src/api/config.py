@@ -53,6 +53,7 @@ class Config:
     demo: bool = True                 # sample callers, and the panel that shows tools and decisions
     retention_days: int = 30
     transcript_days: int = 0
+    remembers_callers: bool = True    # what customers called about before counts on their next call
     scores_calls: bool = False        # a model reads calls afterwards, so callers have to know
     max_live_calls: int = 20
     max_ai_minutes: int = 20
@@ -90,6 +91,7 @@ class Config:
             demo=_flag(env, "DEMO_MODE", True),
             retention_days=_number(env, "RETENTION_DAYS", 30, 1, 365),
             transcript_days=_number(env, "TRANSCRIPT_RETENTION_DAYS", 0, 0, 365),
+            remembers_callers=_flag(env, "REMEMBER_CALLERS", True),
             scores_calls=_flag(env, "SCORE_CALLS", False),
             max_live_calls=_number(env, "MAX_LIVE_CALLS", 20, 1, 200),
             max_ai_minutes=_number(env, "MAX_AI_MINUTES", 20, 1, 55),

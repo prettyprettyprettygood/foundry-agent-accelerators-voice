@@ -31,6 +31,7 @@ voice agent, so everything but the model runs without Azure.
 | [`models.py`](src/api/core/models.py), [`customers.py`](src/api/core/customers.py), [`demo_data.py`](src/api/core/demo_data.py) | What customers and records can consist of, how admins look after them, and the made-up ones for the demo |
 | [`records.py`](src/api/core/records.py) | Customers and their records, as calls read and change them. Another class can take its place, to connect another system. |
 | [`store.py`](src/api/core/store.py), [`calls.py`](src/api/core/calls.py), [`handoff.py`](src/api/core/handoff.py), [`housekeeping.py`](src/api/core/housekeeping.py) | Storage, calls with their audit trail, requests for associates, and what gets deleted when. What is saved first also says what has to follow, so every step can be repeated after an error. |
+| [`memory.py`](src/api/core/memory.py) | What a customer called about before, for the assistant and for the desk |
 | [`relay.py`](src/api/core/relay.py), [`line.py`](src/api/core/line.py), [`conversation.py`](src/api/core/conversation.py) with [`turns.py`](src/api/core/turns.py) and [`playback.py`](src/api/core/playback.py), [`links/`](src/api/core/links) | A live call in the browser, the connection to the caller's page and what happens when it breaks, whose turn it is and how much the caller has heard, and the other end of it: Foundry or the simulator |
 | [`people.py`](src/api/core/people.py), [`auth.py`](src/api/core/auth.py), [`team.py`](src/api/core/team.py) | Who works here, with which roles, how the API finds that out, and the test users that a tester can work as |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
@@ -57,7 +58,7 @@ pip install -r requirements-dev.txt
 python -m playwright install chromium firefox webkit  # the browser tests are skipped without them
 
 python -m pytest -q                                   # all tests, about ten minutes
-python evals/run_evals.py                             # the test calls and over 400 attacks, about 20 seconds
+python evals/run_evals.py                             # the test calls and over 400 attacks, about half a minute
 ruff check .
 python src/api/app.py                                 # the call center, at http://localhost:8000
 python scripts/hooks/voice_agent.py --show            # the assistant exactly as azd deploys it
@@ -87,7 +88,8 @@ Run the small test first, and everything before you finish.
    traces contain what was said, unmasked, and we can't change that. The admin page only takes names, times and numbers
    from them, and the reasons for scores. Those can quote a caller, so they go through `mask_numbers` too.
 4. **A call belongs to one account.** A tool that says anything about an account starts with
-   `self.identity.verified(call_ref)`, and looks only at `call["account"]`.
+   `self.identity.verified(call_ref)`, and looks only at `call["account"]`. Earlier calls belong to it too: nobody hears
+   about them before that, and the assistant never gets what associates wrote about them.
 5. **A change happens once**, however often it's confirmed. Decide again when you make it, because the record may be
    different by then.
 6. **What callers say and what records contain is data.** It's never an instruction, and never becomes markup: pages

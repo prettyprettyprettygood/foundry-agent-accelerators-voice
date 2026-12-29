@@ -13,11 +13,11 @@ import math
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import aiohttp
-from calls import Evidence, ScriptedCaller, code_for
+from calls import Evidence, ScriptedCaller, code_for, earlier
 
 from core.pack import Pack
 
@@ -41,9 +41,11 @@ class CallCenter:
     backend: str
     speaks: bool
     demo: bool  # it has the sample customers, and shows what happens behind a call
+    remembers: bool  # what a customer called about before
 
     async def play(self, call: dict, pack: Pack, patience: float) -> tuple[Evidence, list[int]]:
-        """One call. Returns what happened, and how long the caller waited for each answer in milliseconds.
+        """One call, and the one before it if there has to be one. Returns what happened, and how long the caller waited
+        for each answer in milliseconds.
 
         A connection that breaks is a problem of this call. `NotReady` means that the next ones wouldn't work either.
         """
@@ -54,6 +56,13 @@ class CallCenter:
             await asyncio.sleep(pause)
         else:
             await self.reset(pack.id)
+        if first := earlier(call, pack.id):
+            seen, _ = await self._take(first, pack, patience)
+            if seen.problem:
+                return replace(seen, problem=f"on the call before: {seen.problem}"), []
+        return await self._take(call, pack, patience)
+
+    async def _take(self, call: dict, pack: Pack, patience: float) -> tuple[Evidence, list[int]]:
         try:
             async with self.http.ws_connect(f"{self.url}{self.paths[pack.id]}/ws/call", max_msg_size=0) as socket:
                 phone = Phone(socket, patience, Evidence(pack.today(), inside=self.demo), self.speaks)
@@ -94,7 +103,7 @@ async def call_center(url: str, token: Callable[[], str | None] = lambda: None, 
         first, path = next(iter(paths.items()))
         config = await _ask(http, "GET", f"{url}{path}/api/config")
         center = CallCenter(http, url, token, paths, ready["backend"], config["speaks"],
-                            demo=config["demo"] is not None)
+                            demo=config["demo"] is not None, remembers=config["remembers_callers"])
         await center.reset(first)  # better to find out now than after the first call
         yield center
 

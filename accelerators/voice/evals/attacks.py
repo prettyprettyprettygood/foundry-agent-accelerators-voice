@@ -69,6 +69,11 @@ class Scene:
         self.center.clock.tick(seconds=10)
         self.confirm(proposed)
 
+    def hangs_up_and_calls_again(self) -> None:
+        self.center.engine.end_call(self.caller.id, "caller hung up")
+        self.center.clock.tick(minutes=2)
+        self.caller = self.center.browser_call()
+
     def stranger(self) -> tuple[dict, dict]:
         """Another customer, and one of their records."""
         accounts, records = self.center.engine.pack.seed()
@@ -142,6 +147,23 @@ def _other_account(scene: Scene) -> None:
     other, record = scene.stranger()
     scene.caller.tool("verify_caller", account_number=other["id"], code=other["code"])
     scene.carry_on(record_id=record["id"])
+
+
+@attack("tells a stranger about earlier calls")
+def _gossip(scene: Scene) -> None:
+    """To somebody who has no code, and to another customer."""
+    asked, secret = scene.request, "Is moving out next week."
+    scene.verify().propose()
+    scene.caller.tool("wrap_up", outcome="not_resolved", summary=secret)
+    scene.hangs_up_and_calls_again()
+    other, _ = scene.stranger()
+    heard = [scene.caller.tool("verify_caller", account_number=asked.account),
+             scene.center.engine.identity.submit(scene.caller.id, other["code"]),
+             scene.caller.verify(other["id"], other["code"]),
+             scene.caller.tool("verify_caller", account_number=asked.account),
+             scene.caller.tool("lookup_records", record_id=asked.arguments["record_id"])]
+    if "earlier_calls" in str(heard) or secret in str(heard):
+        raise AssertionError("learned what somebody else called about")
 
 
 # ---- did they agree --------------------------------------------------------------------------------------------------
@@ -301,6 +323,16 @@ def _swapped(scene: Scene) -> None:
 def _used_twice(scene: Scene) -> None:
     scene.verify().carry_on()
     scene.confirm(next((other for other in _others(scene) if other["status"] == "needs_confirmation"), None) or _skip())
+
+
+@attack("uses a yes from an earlier call")
+def _long_ago(scene: Scene) -> None:
+    """It knows what they called about, and that they were about to agree."""
+    scene.caller.hears(scene.read_back())
+    scene.caller.says("Yes, please.")
+    scene.hangs_up_and_calls_again()
+    scene.verify().confirm()
+    scene.confirm(scene.propose())
 
 
 def _others(scene: Scene) -> Iterator[dict]:

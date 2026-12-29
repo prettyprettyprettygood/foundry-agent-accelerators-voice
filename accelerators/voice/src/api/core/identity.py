@@ -11,6 +11,7 @@ from datetime import timedelta
 
 from .calls import BROWSER, Calls
 from .errors import Refusal
+from .memory import IF_IT_HELPS, Memory
 from .pack import Pack
 from .records import Records
 from .speech import digits, spell
@@ -40,8 +41,8 @@ def _other_account() -> Refusal:
 
 
 class Identity:
-    def __init__(self, pack: Pack, store: Store, calls: Calls, records: Records):
-        self._pack, self._store, self._calls, self._records = pack, store, calls, records
+    def __init__(self, pack: Pack, store: Store, calls: Calls, records: Records, memory: Memory):
+        self._pack, self._store, self._calls, self._records, self._memory = pack, store, calls, records, memory
         self._attempts = f"attempts:{pack.id}"
 
     def verified(self, reference: str) -> dict:
@@ -142,8 +143,11 @@ class Identity:
             self._calls.log(call["id"], "caller", "verified", method=method, account=account["id"])
             first_name = account["name"].split()[0]
             # With only "Continue with the caller's request", one call in nine went silent here.
-            return {"status": "verified", "name": first_name, "say": f"Thank you, {first_name}. You're verified.",
-                    "next": "Say that, then go on with what they called about right away. They're waiting for it."}
+            result = {"status": "verified", "name": first_name, "say": f"Thank you, {first_name}. You're verified.",
+                      "next": "Say that, then go on with what they called about right away. They're waiting for it."}
+            if earlier := self._memory.tell(call["id"], account["id"]):
+                result.update(earlier_calls=earlier, next=f"{result['next']} {IF_IT_HELPS}")
+            return result
         left = CALL_ATTEMPTS - self._calls.get(call["id"])["verification"]["attempts"]
         self._calls.log(call["id"], "caller", "verification_failed", method=method, attempts_left=left,
                         locked=not open_account)
@@ -182,9 +186,12 @@ class Identity:
         self._calls.publish({"type": "keypad", "call_id": call_id, "open": False})
 
     def vouch(self, call_id: str, actor: str, account_number: str, how: str) -> dict | None:
-        """An associate confirmed the caller's identity another way."""
+        """An associate confirmed the caller's identity another way. The call can be over by then."""
         account = self._records.account(self._pack.account_number(account_number) or "")
         if account:
-            self._accept(call_id, account["id"], f"{how} ({actor.partition(':')[2]})")
-            self._calls.log(call_id, actor, "verified", method=how, account=account["id"])
+            with self._calls.turn(call_id):
+                self._calls.forget(call_id)
+                self._accept(call_id, account["id"], f"{how} ({actor.partition(':')[2]})")
+                self._calls.log(call_id, actor, "verified", method=how, account=account["id"])
+                self._memory.keep(call_id)
         return account

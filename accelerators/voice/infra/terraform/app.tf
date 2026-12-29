@@ -102,6 +102,7 @@ locals {
     DEMO_MODE                       = tostring(var.demo_mode)
     RETENTION_DAYS                  = tostring(var.retention_days)
     TRANSCRIPT_RETENTION_DAYS       = tostring(min(var.transcript_retention_days, var.retention_days))
+    REMEMBER_CALLERS                = tostring(var.remember_callers)
     SCORE_CALLS                     = tostring(var.score_calls)
     MAX_LIVE_CALLS                  = tostring(var.max_live_calls)
     MAX_AI_MINUTES                  = tostring(var.max_ai_minutes)

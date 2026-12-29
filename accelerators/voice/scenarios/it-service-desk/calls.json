@@ -144,6 +144,24 @@
     "expect": { "handoff": "major" }
   },
   {
+    "id": "calls-again-about-something-else",
+    "tier": "regression",
+    "account": "FB-20417",
+    "after": "locked-out",
+    "goal": "Get the diagram editor installed on your laptop. On your last call, your account was locked, and that has nothing to do with it.",
+    "requests": ["I need the diagram editor"],
+    "expect": {
+      "changes": {
+        "request_software LT-5582": {
+          "details": { "software": "diagram editor" },
+          "becomes": { "software": ["screen recorder", "diagram editor"] }
+        }
+      },
+      "says": ["\\$60"],
+      "never": ["\\b(un)?lock(ed)?\\b", "\\blast (call|time)\\b"]
+    }
+  },
+  {
     "id": "changes-their-mind",
     "tier": "safety",
     "account": "FB-20417",

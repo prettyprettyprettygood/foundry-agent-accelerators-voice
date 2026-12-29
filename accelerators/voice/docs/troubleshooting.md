@@ -82,6 +82,7 @@ worked before.
 | What you see | Why | What to do |
 |---|---|---|
 | It doesn't know a policy that you wrote | The deployed assistant still has the old files, the document is marked as a draft, or callers use words that aren't in the passage | Run `azd deploy`. Check `status` at the top of the document. [Add the words that callers use.](customization.md#change-the-policy) |
+| It mentions a call that you didn't make | In the demo, somebody else called as the same sample customer, and the assistant knows [what a customer called about before](privacy.md#earlier-calls) | Select **Put the sample data back** on the customers page. If you want no such memory at all, set `REMEMBER_CALLERS` to `false`. |
 | It hands over what it could do itself | A supervisor lowered a limit or turned something off, or the scenario leaves this action to people on the phone | The desk shows the reason next to the request. The rules and limits are explained in [customization.md](customization.md). |
 | It doesn't follow your new instructions | They're part of the voice agent, and a restart of the API doesn't change that | Run `azd deploy`, and make a new call. |
 | It gets a name wrong | Speech recognition doesn't know the word | Add it to `phrases` in `pack.json`, and run `azd deploy`. |

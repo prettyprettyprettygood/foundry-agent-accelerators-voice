@@ -20,6 +20,7 @@
     "demoMode": { "value": "${DEMO_MODE=true}" },
     "retentionDays": { "value": "${RETENTION_DAYS=30}" },
     "transcriptRetentionDays": { "value": "${TRANSCRIPT_RETENTION_DAYS=0}" },
+    "rememberCallers": { "value": "${REMEMBER_CALLERS=true}" },
     "maxLiveCalls": { "value": "${MAX_LIVE_CALLS=20}" },
     "maxAiMinutes": { "value": "${MAX_AI_MINUTES=20}" },
     "telephonyProvider": { "value": "${TELEPHONY_PROVIDER=}" },

@@ -68,6 +68,9 @@ async def live(options: argparse.Namespace) -> dict[str, Any]:
         if not center.demo:
             calls = [(pack, call) for pack, call in calls if not (call.get("account") or call["expect"].get("handoff"))]
             print("  DEMO_MODE is off, so this makes only the calls that need no customer and no associate.")
+        if not center.remembers:
+            calls = [(pack, call) for pack, call in calls if not call.get("after")]
+            print("  REMEMBER_CALLERS is off, so this leaves out the customers who call again.")
         calls *= options.repeat
         for pack, call in calls:
             try:

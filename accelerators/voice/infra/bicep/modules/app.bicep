@@ -26,6 +26,7 @@ param callerAccess string
 param demoMode bool
 param retentionDays int
 param transcriptRetentionDays int
+param rememberCallers bool
 param scoreCalls bool
 param maxLiveCalls int
 param maxAiMinutes int
@@ -183,6 +184,7 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
             { name: 'DEMO_MODE', value: string(demoMode) }
             { name: 'RETENTION_DAYS', value: string(retentionDays) }
             { name: 'TRANSCRIPT_RETENTION_DAYS', value: string(transcriptRetentionDays) }
+            { name: 'REMEMBER_CALLERS', value: string(rememberCallers) }
             { name: 'SCORE_CALLS', value: string(scoreCalls) }
             { name: 'MAX_LIVE_CALLS', value: string(maxLiveCalls) }
             { name: 'MAX_AI_MINUTES', value: string(maxAiMinutes) }

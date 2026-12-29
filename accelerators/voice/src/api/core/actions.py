@@ -525,7 +525,8 @@ def _go_on(result: dict, proposal: dict, now: str, then: str) -> dict:
 
 
 def _brief(proposal: dict) -> dict:
-    return {"action": proposal["action"], "status": proposal["status"], "by": proposal.get("by")}
+    return {"action": proposal["action"], "record": proposal["record_id"], "status": proposal["status"],
+            "by": proposal.get("by")}
 
 
 def _key(call_id: str, proposal: dict) -> tuple[str, str]:

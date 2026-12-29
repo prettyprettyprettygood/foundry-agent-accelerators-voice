@@ -254,6 +254,7 @@ def config(here: Here, who: CallerId) -> dict[str, Any]:
         # Foundry's traces contain what was said, whatever the settings say (docs/privacy.md).
         "keeps_words": foundry or here.config.transcript_days > 0,
         "scores_calls": foundry and here.config.scores_calls,
+        "remembers_callers": here.config.remembers_callers,
         "demo": _demo(here.engine) if here.config.demo else None,
     }
 
