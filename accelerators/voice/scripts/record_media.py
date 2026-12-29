@@ -1,7 +1,7 @@
 """Make the pictures in docs/media again, from the real pages with the simulator behind them. Needs no Azure.
 
     python scripts/record_media.py              # everything, light and dark
-    python scripts/record_media.py call desk    # only some of: call, handoff, caller, desk, supervisor, admin
+    python scripts/record_media.py call desk    # only some of them. PICTURES at the end has all names
 
 Run it after a change to the pages. Besides the development requirements it needs Pillow (`pip install pillow`) and
 Chromium (`playwright install chromium`). The two GIFs show one picture per step, so they say nothing about speed.
@@ -35,13 +35,16 @@ sys.path[:0] = [str(ROOT / folder) for folder in ("src/api", "tests", "evals")]
 from running import Running, running, signed_in_as  # noqa: E402
 
 from core.links.simulator import Simulator  # noqa: E402
-from core.people import ASSOCIATE, SUPERVISOR, User  # noqa: E402
+from core.people import ADMIN, ASSOCIATE, SUPERVISOR, TESTER, User  # noqa: E402
 from core.report import Report  # noqa: E402
 from core.samples import Samples  # noqa: E402
 
 MEDIA = ROOT / "docs" / "media"
 KIM = User("a1", "Kim Akers", frozenset({ASSOCIATE}))
 SAM = User("s1", "Sam Centrell", frozenset({ASSOCIATE, SUPERVISOR}))
+ALLAN = User("d1", "Allan Deyoung", frozenset({ADMIN}))
+DEBRA = User("t1", "Debra Berger", frozenset({TESTER}))
+OTHERS = ["insurance-claims", "card-services", "it-service-desk"]
 MICROPHONE = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--disable-audio-output"]
 COLORS = {"light": ("#e3e9f2", "#1b2333", "#2459c4"), "dark": ("#0f1420", "#e6ebf5", "#2f63d6")}
 FILM, CAPTION = (1240, 700), 64
@@ -324,6 +327,22 @@ async def admin_page(browser: Browser, center: Running, theme: str) -> None:
         await still(page, "admin", theme)
 
 
+async def start_page(browser: Browser, center: Running, theme: str) -> None:
+    async with window(browser, theme, (1280, 750), DEBRA) as page:
+        await page.goto(center.origin + "/start?as=miriam")
+        await expect(page.get_by_role("radio", name="Miriam Graham")).to_be_checked()
+        await expect(page.locator(".center")).to_have_count(1 + len(OTHERS))
+        await still(page, "start", theme)
+
+
+async def customers_page(browser: Browser, center: Running, theme: str) -> None:
+    async with window(browser, theme, (1440, 860), ALLAN) as page:
+        await page.goto(center.base + "/customers")
+        await page.locator("#people .ticket", has_text="Casey Jensen").click()
+        await expect(page.locator("#one h2")).to_have_text("Casey Jensen")
+        await still(page, "customers", theme)
+
+
 async def play(page: Page, center: Running, time: Afternoon, request: str, account: str, code: str,
                lines: list[str]) -> None:
     await page.goto(center.base)
@@ -342,7 +361,7 @@ async def play(page: Page, center: Running, time: Afternoon, request: str, accou
 
 PICTURES = {
     "call": call, "handoff": handoff, "caller": caller_page, "desk": desk_page, "supervisor": supervisor_page,
-    "admin": admin_page,
+    "admin": admin_page, "customers": customers_page, "start": start_page,
 }
 
 
@@ -358,7 +377,8 @@ async def main() -> None:
         browser = await playwright.chromium.launch(args=MICROPHONE)
         for name in options.pictures or PICTURES:
             for theme in [options.theme] if options.theme else COLORS:
-                async with running(backend=partial(Simulator, pace=0.01), scenario="retail-orders") as center:
+                others = OTHERS if name == "start" else ()
+                async with running(backend=partial(Simulator, pace=0.01), others=others) as center:
                     await PICTURES[name](browser, center, theme)
         await browser.close()
 

@@ -152,7 +152,7 @@ function overview() {
       h("span", {}, event === "demo_reset" ? "The sample data was put back" : [
         event === "customer_deleted" ? detail.account : h("button", { type: "button", class: "link", onclick: () => choose(detail.account) }, detail.account),
         `: ${CHANGED[event](detail)}`], h("span", { class: "mute" }, `, by ${who(actor)}`)))))
-      : h("p", { class: "empty" }, `Nobody has changed anything yet. Choose a ${person} to see their records, or add a new one.`),
+      : h("p", { class: "empty" }, `Nobody has changed anything yet. Choose ${article(person)} to see their records, or add a new one.`),
   ];
 }
 

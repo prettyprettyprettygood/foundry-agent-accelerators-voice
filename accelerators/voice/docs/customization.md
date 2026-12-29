@@ -18,7 +18,7 @@ need an edit are in [options.md](options.md). For a call center about something 
 | What it knows about your policy | `<pack>/knowledge/*.md` | [Policy](#change-the-policy) |
 | What it can do | the pack, or `src/api/core/` | [An action](#add-an-action) changes a record. [A tool](#add-a-tool) does something else. |
 | The model | `VOICE_MODEL` | [Models](#use-another-model) |
-| Customers and their records | `src/api/core/records.py` | [Your own system](#connect-your-own-system) |
+| Customers and their records | Nothing: use the [customers page](operations.md#the-customers-page) | `<pack>/samples.py` makes up the sample customers. [Your own system](#connect-your-own-system) can take the place of both. |
 | Pages, colors, icon | `src/api/static/` | Plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`, for light and dark. You can also [write your own](#write-your-own-page-for-callers). |
 
 If you work with a coding agent, `.claude/skills/` at the root of the repository has instructions for the longer tasks.
@@ -403,8 +403,9 @@ Then:
 1. Test the guarantees in the table. Add a `System` to `SYSTEMS` in `tests/test_records.py`. It says how to connect to a
    test system, which two customers and records are there, and what the tests may change. Then run
    `pytest tests/test_records.py`.
-2. Use your class in `main`, in `src/api/app.py`. In demo mode the call center keeps its sample customers, which the
-   [live evaluations](evaluation.md) need:
+2. Use your class in `main`, in `src/api/app.py`. Your system has the customers of one business, so only one scenario
+   can run in that deployment. In demo mode the call center keeps its sample customers, which the [live
+   evaluations](evaluation.md) need:
 
    ```python
    app = create_app(config, records=None if config.demo else OurSystem(os.environ["SHOP_DATABASE"]))
@@ -489,20 +490,42 @@ back. [`line.js`](../src/api/static/line.js) does that for our page, and yours c
 When the caller leaves your page, close the WebSocket with the code 1000. Otherwise it looks like a broken connection,
 and the API keeps the line open for 30 seconds.
 
-## Switch to another scenario
+## Run another scenario, or several
 
 ```bash
-python scripts/select_scenario.py                    # lists them
-python scripts/select_scenario.py insurance-claims
+python scripts/select_scenario.py                                   # lists them
+python scripts/select_scenario.py insurance-claims                  # only this one
+python scripts/select_scenario.py insurance-claims card-services    # these two, side by side
+python scripts/select_scenario.py --all
 azd deploy
 ```
 
-The assistant has the name that's in the pack, so this creates a second agent in your Foundry project. The first one
-stays there, without calls, until you delete it. The desk, the supervisor page and the admin page show the new scenario
-only. Calls and tickets from before are deleted when their time is up.
+Each scenario has a voice agent of its own in your Foundry project, with the name that's in its pack. If you run more
+than one, each has its own pages too: `/insurance-claims/` for callers, `/insurance-claims/desk` for associates, and so
+on. The [start page](../README.md#the-pages) at `/start` links to all of them.
 
-If the first agent answers a phone number, the deployment stops before it changes anything, because azd can't give the
-number to another agent. There are two ways to go on:
+| The scenarios share | Each has its own |
+|---|---|
+| The address, the sign-in, and the people with their roles | Customers, records, calls, requests and audit trail |
+| The number of lines, `MAX_LIVE_CALLS` | Desk, queues, supervisor page, and admin page |
+| The container, and the table in storage | Limits and switches that supervisors set |
+| The settings in [options](options.md) | Voice agent, voice, policy and rules |
+
+A role counts everywhere: an associate can take calls of every scenario. If different people should work for different
+scenarios, use [an environment for each](deployment.md#more-than-one-environment). That also keeps an update of one from
+ending the web calls of the others.
+
+If there's a phone number, the first scenario in the list answers it. The others only take calls from the web page.
+
+When you take a scenario away, its agent stays in Foundry, without calls, until you delete it. Its customers and open
+requests stay in the table, and they're back when you choose the scenario again. Its calls are deleted when their time
+is up, like all others.
+
+### When the number belongs to another agent
+
+azd can't give a phone number to another agent. So if the first scenario in the list has a new agent, the deployment
+stops before it changes anything. With several scenarios, put the one with the number first. With a single one, there
+are two ways to go on:
 
 - Keep the agent and its number, and only change what it does:
 
@@ -516,8 +539,6 @@ number to another agent. There are two ways to go on:
 
 - [Disconnect the number](telephony.md#disconnect-a-line), run `azd deploy`, and connect it to the new agent the way you
   did the first time.
-
-To run two scenarios at the same time, use [two environments](deployment.md#more-than-one-environment).
 
 ## Other languages
 
@@ -543,8 +564,8 @@ This is what to translate for one other language:
 Take the most time for `replies.py`, with somebody who speaks the language. It decides whether a caller agreed to a
 change. Translate `tests/test_replies.py` first.
 
-A pack has one language. For two, use two packs and two environments, each with its own address or phone number. Foundry
-also has [a tool that changes the
-language](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-system-tools#choose-the-tools) in the
+A pack has one language. The files in `src/` are the same for every scenario of a deployment, so for a second language
+use a second pack and a second environment, with its own address or phone number. Foundry also has [a tool that changes
+the language](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-system-tools#choose-the-tools) in the
 middle of a call. It isn't used here, because the API would go on in English: it couldn't word its questions in the
 other language or recognize a yes.

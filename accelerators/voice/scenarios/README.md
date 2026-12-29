@@ -14,14 +14,18 @@ them.
 Each page says who decides what, and what to say as which sample customer. Companies, customers and policies are made
 up. The policies show how rules work, so don't take them as advice for your industry.
 
-The file `ACTIVE` names the scenario that runs. This changes it:
+The file `ACTIVE` names the ones that run, one on each line. The first answers the phone. This changes it:
 
 ```bash
-python scripts/select_scenario.py insurance-claims
+python scripts/select_scenario.py insurance-claims card-services    # or --all
 ```
 
-Restart the app afterwards. In Azure it takes [another command](../docs/customization.md#switch-to-another-scenario),
-and you have to think of the phone number if there is one.
+Restart the app afterwards. In Azure it takes [another
+command](../docs/customization.md#run-another-scenario-or-several), and you have to think of the phone number if there
+is one.
+
+`team.py` has the [test users](../docs/security.md#test-users) of the demo, from an associate to an admin. They're the
+same for all scenarios.
 
 To change one of these scenarios, see [customization.md](../docs/customization.md). To write your own, follow
 [adapt-to-your-scenario.md](../docs/adapt-to-your-scenario.md), which has a small example from the first file to the
@@ -45,8 +49,8 @@ scripts/select_scenario.py --check` does the same for every scenario without sta
 calls. It finds typos, dates that aren't dates and names that don't match. Whether the rules say what the policy says is
 up to [your tests](../docs/customization.md#add-an-action).
 
-Customers and their records aren't files. They're in the call center's own table, where calls change them and admins look
-after them on the customers page, until you [connect your own
+Customers and their records aren't files. They're in the call center's own table, where calls change them and admins
+look after them on the customers page, until you [connect your own
 system](../docs/customization.md#connect-your-own-system).
 
 ## pack.json
@@ -126,8 +130,8 @@ ones they are. These fields are always there:
 | `date` | When a record is from. If a customer has many, the assistant sees only the newest, and any other when the caller says its number. |
 | `desk_note` | A note about a customer or a record that only associates see. It can be left out. |
 
-`example` in a record's class is a number like it has, such as `BL-6021`. Every other field is for your rules. Give it one
-of these types from `core.models`:
+`example` in a record's class is a number like it has, such as `BL-6021`. Every other field is for your rules. Give it
+one of these types from `core.models`:
 
 | Type | What fits |
 |---|---|
@@ -141,23 +145,23 @@ of these types from `core.models`:
 | `int`, `float`, `bool` | Numbers, or whether something applies |
 | `list[Item]`, `dict[Text, Text]` | Several of one type or of a `Shape` with fields of its own, or names with a text for each |
 
-A field can be left out if it ends with `| None = None`. If two fields depend on each other, add a validator: "A delivered
-order needs the day it was delivered." Whoever makes that mistake reads the sentence. There's an example of that, of a
-list and of names with a text in [`retail-orders/models.py`](retail-orders/models.py).
+A field can be left out if it ends with `| None = None`. If two fields depend on each other, add a validator: "A
+delivered order needs the day it was delivered." Whoever makes that mistake reads the sentence. There's an example of
+that, of a list and of names with a text in [`retail-orders/models.py`](retail-orders/models.py).
 
 If you add a field, records that are already in the table don't have it, so rules should read it with `record.get(…)`.
 
 ## samples.py
 
-`build` returns the customers that everybody can call as in the demo. Each `Sample` has a `customer`, their `records` and
-the six digits in `code` that prove who they are. The API stores only a hash of them. `day(-3)` is the day three days ago,
-and `day.working(5)` is in five days, or on the Monday after that if it's a weekend.
+`build` returns the customers that everybody can call as in the demo. Each `Sample` has a `customer`, their `records`
+and the six digits in `code` that prove who they are. The API stores only a hash of them. `day(-3)` is the day three
+days ago, and `day.working(5)` is in five days, or on the Monday after that if it's a weekend.
 
 - The API puts them into its table when it starts with [`DEMO_MODE`](../docs/options.md), next to the customers that
   admins added.
 - Their dates move along every day, until a call or an admin changes a record. That one stays as it is.
-- **Put the sample data back**, on the customers page and on the supervisor's page, undoes all of these changes. Customers
-  that admins added stay.
+- **Put the sample data back**, on the customers page and on the supervisor's page, undoes all of these changes.
+  Customers that admins added stay.
 - Without `DEMO_MODE` the API deletes them. Otherwise people could get in with a code from a public repository.
 
 ## demo.json

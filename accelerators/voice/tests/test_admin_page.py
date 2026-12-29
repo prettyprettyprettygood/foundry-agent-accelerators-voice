@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 import pytest
 from browsing import accessible, held, someone, too_wide
-from conftest import KIM, PACKS, SAM
+from conftest import ALLAN, KIM, PACKS, SAM
 from playwright.async_api import Page, expect
 from running import eventually, running
 from traced import Traced, trace
@@ -115,6 +115,16 @@ async def test_a_call_has_what_foundry_recorded_and_what_people_did(browser):
         link = dialog.get_by_role("link", name="Open in Azure")
         await expect(link).to_have_attribute("href", f"https://portal.azure.com/{found.id}")
         await accessible(page)
+
+
+async def test_an_admin_sees_the_numbers_of_a_call_but_not_what_was_done_in_it(browser):
+    async with running(traces=Traced()) as center, someone(browser, ALLAN) as page:  # a refused request fails the test
+        await (await center.call()).hears()
+        await page.goto(f"{center.base}/admin")
+        await page.locator("#rows .link").click()
+        await expect(page.locator("#call-facts")).to_contain_text("Call ")
+        await expect(page.locator("#happened")).to_have_text(
+            "Only a supervisor can see what was requested in this call, and who did what.")
 
 
 async def test_a_call_that_is_still_going_on(browser):

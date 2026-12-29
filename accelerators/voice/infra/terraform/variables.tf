@@ -101,7 +101,7 @@ variable "pipeline_client_id" {
 variable "voice_agent_name" {
   type        = string
   default     = ""
-  description = "Name of the voice agent in Foundry. Empty = the name in the active scenario."
+  description = "Name of the voice agent in Foundry, if one scenario runs here. Empty = the name in the scenario."
 }
 
 variable "caller_access" {

@@ -72,7 +72,8 @@ minute](https://learn.microsoft.com/azure/communication-services/concepts/intero
 as well. The assistant's part is the same.
 
 **Evaluations** with `--live` are real calls. The 17 of the retail scenario cost about $1.10, and the 5 of its smoke
-tier about $0.30. Offline evaluations cost nothing.
+tier about $0.30. If several scenarios run in your deployment, each one's calls are made. Offline evaluations cost
+nothing.
 
 ### What scores cost
 
@@ -88,8 +89,8 @@ tokens](https://azure.microsoft.com/pricing/details/foundryobservability/), and 
 
 The prices are for `gpt-5.4-mini` in East US 2, on December 27, 2026. The tokens are the average of 17 test calls of
 about a minute, and longer calls cost more. A call that Foundry skips, because the caller typed for example, costs
-nothing. Foundry scores up to 100 calls an hour. For calls like these, that's $0.50 an hour, or $360 a month if the
-phones never stop.
+nothing. Foundry scores up to 100 calls an hour for each voice agent. For calls like these, that's $0.50 an hour, or
+$360 a month if the phones never stop.
 
 ## Measure your own calls
 

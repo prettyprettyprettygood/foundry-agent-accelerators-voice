@@ -22,7 +22,7 @@ voice agent, so everything but the model runs without Azure.
 
 | Path | What is there |
 |---|---|
-| [`scenarios/<pack>/`](scenarios/README.md) | One business: settings, what its records consist of, instructions, rules, policy, sample data and test calls. `scenarios/ACTIVE` names the one that runs. |
+| [`scenarios/<pack>/`](scenarios/README.md) | One business: settings, what its records consist of, instructions, rules, policy, sample data and test calls. `scenarios/ACTIVE` names the ones that run, and `scenarios/team.py` has the test users of the demo. |
 | [`src/agent/`](src/agent) | The assistant, for every scenario: its definition (`voice-agent.yaml`), its common instructions (`base_instructions.md`) and the tools it may call (`tools.json`) |
 | [`app.py`](src/api/app.py), [`routes.py`](src/api/routes.py), [`guards.py`](src/api/guards.py), [`config.py`](src/api/config.py) | How the API is put together, its routes and who may use them, checks for every request, and settings from the environment |
 | [`tools.py`](src/api/core/tools.py), [`engine.py`](src/api/core/engine.py) | The assistant's tools: how the model sees them, and what they do |
@@ -32,7 +32,7 @@ voice agent, so everything but the model runs without Azure.
 | [`records.py`](src/api/core/records.py) | Customers and their records, as calls read and change them. Another class can take its place, to connect another system. |
 | [`store.py`](src/api/core/store.py), [`calls.py`](src/api/core/calls.py), [`handoff.py`](src/api/core/handoff.py), [`housekeeping.py`](src/api/core/housekeeping.py) | Storage, calls with their audit trail, requests for associates, and what gets deleted when. What is saved first also says what has to follow, so every step can be repeated after an error. |
 | [`relay.py`](src/api/core/relay.py), [`line.py`](src/api/core/line.py), [`conversation.py`](src/api/core/conversation.py) with [`turns.py`](src/api/core/turns.py) and [`playback.py`](src/api/core/playback.py), [`links/`](src/api/core/links) | A live call in the browser, the connection to the caller's page and what happens when it breaks, whose turn it is and how much the caller has heard, and the other end of it: Foundry or the simulator |
-| [`people.py`](src/api/core/people.py), [`auth.py`](src/api/core/auth.py) | Who works here, with which roles, and how the API finds that out |
+| [`people.py`](src/api/core/people.py), [`auth.py`](src/api/core/auth.py), [`team.py`](src/api/core/team.py) | Who works here, with which roles, how the API finds that out, and the test users that a tester can work as |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
 | [`report.py`](src/api/core/report.py), with [`traces.py`](src/api/core/traces.py) and [`samples.py`](src/api/core/samples.py) | What the admin page counts. It gets the calls from Foundry's traces, or makes up sample calls. |
 | [`src/api/static/`](src/api/static) | The pages, in plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`. |

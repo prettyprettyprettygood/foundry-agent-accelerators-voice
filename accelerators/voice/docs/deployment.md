@@ -10,7 +10,7 @@ Run every command from `accelerators/voice`, the folder with `azure.yaml`.
 | You need | Why |
 |---|---|
 | An Azure subscription where you're **Owner**, or **Contributor** together with **User Access Administrator** or **Role Based Access Control Administrator** | The deployment creates resources and gives their identities access to each other. |
-| The role **Application Developer** in Microsoft Entra ID, or [an app registration that somebody else made](security.md#your-own-app-registration) | People sign in to the call center with an app registration, and the deployment creates it together with its enterprise application. Where every member may register applications, it might work without the role. Nobody has tried that yet. |
+| The role **Application Developer** in Microsoft Entra ID, or [an app registration that somebody else made](security.md#your-own-app-registration) | People sign in to the call center with an app registration, and the deployment creates it together with its enterprise application. Where every member may register applications, you don't need the role. Some organizations also want to know which service an application belongs to. If yours does, set [`SERVICE_MANAGEMENT_REFERENCE`](options.md#people) first. |
 | [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) (`azd`) 1.37.0 or later | It runs the deployment. The first time, it offers to install the `azure.ai.agents` extension, 1.2.0 or later. If you have an older one, run `azd extension upgrade azure.ai.agents`. |
 | Python 3.11 or later | The deployment runs a few Python scripts. They don't need any packages. |
 
@@ -47,11 +47,15 @@ azd up
 `contoso-calls` is the name of your environment. It becomes part of the resource names and can have up to 40 characters.
 azd asks for a subscription and a region, and then:
 
-1. writes the definition of the assistant from the active scenario and your settings,
+1. writes the definition of the assistant from the scenario and your settings,
 2. creates the resources in a new resource group, `rg-contoso-calls`,
-3. builds the image of the API in Azure Container Registry, with only the active scenario in it,
+3. builds the image of the API in Azure Container Registry, with only the scenario that you chose in it,
 4. starts the API, and creates the voice agent that calls its tools,
-5. waits until the new version answers, checks that the API turns away a made-up sign-in, and prints the addresses.
+5. waits until the new version answers, checks that the API turns away a made-up sign-in, and prints the address.
+
+To have [several scenarios](customization.md#run-another-scenario-or-several) in one deployment, choose them first, for
+example with `python scripts/select_scenario.py --all`. Each gets its own voice agent. That costs nothing extra until
+somebody calls.
 
 The first time takes about seven minutes. You can run `azd up` again at any time. Provisioning doesn't change which
 version of the API is running, only the deployment step does. Now and then Azure takes a quarter of an hour to update
@@ -63,22 +67,25 @@ Storage keeps (`STORAGE_SKU`). For everything else, see [options](options.md).
 
 ## Check that it works
 
-Open the first address that azd printed and sign in. The sample customers of the retail scenario are ready:
+Open the start page that azd printed, and sign in. In the retail scenario, a first round takes about ten minutes:
 
-1. Under **Call as a sample customer**, pick Casey Jensen.
+1. Choose **Call Ava**. Under **Call as a sample customer**, pick Casey Jensen.
 2. Choose **Start call** and allow the microphone, or choose **Type instead**.
 3. Say "Cancel my helmet order". Give the account number that the page shows, and type the code on the keypad.
-4. Listen to what Ava reads back, and say yes.
-5. Open `/desk` in a second window. In the call, ask for a person, then choose **Take this call** at the desk. You're
-   now talking to yourself.
-6. Open `/supervisor` to see the call, what was decided and why.
-7. Wait five minutes and open `/admin`. Your call is in the list, with the time that each step took and what it cost. To
-   see the page with more in it, turn on **Sample calls**.
+4. Listen to what Ava reads back, and say yes. Then ask for a person, and stay on the line.
+5. Back on the start page, pick **Alex Wilber** and open **Desk**. Choose **Take this call**. You're now talking to
+   yourself, as an associate. Finish the call.
+6. Pick **Miriam Graham** and open **Supervisor**. It has the call, what was decided and why, and the limits.
+7. Pick **Irvin Sayers** and open **Customers**. Add somebody with an order, and note the code that you get. Then call
+   as that customer.
+8. Pick **Patti Fernandez** and open **Desk**. She has no role, so the page says who to ask for one.
+9. Five minutes later, open **Admin** as Irvin or Miriam. Your calls are in the list, with the time that each step took
+   and what they cost. To see the page with more in it, turn on **Sample calls**.
 
-`azd env get-value API_URL` prints the address again.
+`azd env get-value API_URL` prints the address again. The start page is at `/start`.
 
-You can use all of these pages because the deployment made you a supervisor, and supervisors can do everything that
-associates can. To check the model as well, let a script make a few calls:
+The deployment gave you the roles **Supervisor**, **Admin** and **Tester**, so you can also open every page as yourself.
+To check the model as well, let a script make a few calls:
 
 ```bash
 pip install -r requirements-dev.txt
@@ -90,12 +97,18 @@ what you changed by hand. [Evaluation](evaluation.md) explains the results.
 
 ### Let colleagues in
 
-Everyone in your tenant can make calls. The other pages need a role. **Associate** opens the desk, and **Supervisor**
-opens the supervisor and admin pages too:
+Everyone in your tenant can sign in and make calls. The other pages need a role:
+
+| Role | Opens |
+|---|---|
+| **Associate** | The desk |
+| **Supervisor** | The desk, the supervisor page and the admin page |
+| **Admin** | The customers page and the admin page |
+| **Tester** | In demo mode, all pages as one of the [test users](security.md#test-users). That's the one for colleagues who want to look around. |
 
 1. In the [Microsoft Entra admin center](https://entra.microsoft.com), open **Enterprise applications** and find **Call
    center (contoso-calls)**.
-2. Open **Users and groups**, add your colleagues, and give them the role **Associate** or **Supervisor**.
+2. Open **Users and groups**, add your colleagues, and give them a role. For a second role, add them again.
 3. Ask them to sign out and in again. A role only counts from the next sign-in.
 
 [Assigning a group](https://learn.microsoft.com/entra/identity/enterprise-apps/assign-user-or-group-access-portal) needs
@@ -110,16 +123,17 @@ steps.
 
 In December 2026, we deployed this version to Azure, into three new environments. Those are the test deployment that the
 other pages mention: Bicep, East US 2, `gpt-realtime-2.1`, and azd 1.40.1 with version 1.2.0 of its
-`azure.ai.agents` extension.
+`azure.ai.agents` extension. One of them now runs all four scenarios at one address.
 
-Our tenant doesn't let `azd up` register an application, so we gave it the client ID of a managed identity. People can't
-sign in with that. The test calls used a token of the identity, and we opened the pages through a tunnel into the
-container.
+`azd up` created the app registration there too. Our tenant wanted a service reference for it, but no role from the
+person who ran it. The test calls came from scripts, with a token of that person or of the API's identity. For the
+sign-in in a browser, we ran the same container behind the same sign-in settings once more, with a small stand-in for
+Microsoft Entra ID that lets made-up people in. Nobody has signed in with a real account in a browser yet.
 
 | Part | Tried in Azure | Not tried in Azure |
 |---|---|---|
-| Deployment | Three new environments, more than 50 updates, every hook, all four scenarios, and `azd down` | [Terraform](#bicep-or-terraform), which has only passed its own tests. Newer versions of the azd extension |
-| Sign-in | Roles, made-up headers, broken tokens, and a program with its own token | The app registration that `azd up` creates, and people who sign in with a browser |
+| Deployment | Three new environments, more than 50 updates, every hook, each scenario alone and all four together, and `azd down` | [Terraform](#bicep-or-terraform), which has only passed its own tests. Newer versions of the azd extension |
+| Sign-in | The app registration that `azd up` creates, roles, test users, made-up headers, broken tokens, and a program with its own token. In a browser, with the stand-in: signing in and out, links to a page, the end of a session, and changes on every page | A real account in a browser. We checked that Entra knows the address to send people back to, and that the API's identity can act for the registration without a secret |
 | Web calls | All 70 test calls, [typed and by voice](evaluation.md#what-our-test-deployment-scored). Broken connections, ten minutes in the queue, and 10 calls at once | More calls at once. On Linux without Azure, the container managed 100 |
 | Phone calls | The assistant's side of them, with typed callers and no phone: how a call begins and ends | Twilio, Teams Phone, how it sounds, transfers, and codes typed on a phone |
 | Speech | Synthetic voices, also with background noise | Real callers, strong accents, bad lines, other languages |
@@ -187,8 +201,8 @@ store it in Azure before the first `azd up`:
 
 4. Set the three values with `azd env set`, for example `azd env set RS_CONTAINER_NAME tfstate`.
 
-Then let one person or the pipeline do all the deployments. Terraform gives the roles **Supervisor** and **Foundry
-User** to whoever deploys, and takes them away from whoever deployed before.
+Then let one person or the pipeline do all the deployments. Terraform gives the roles **Supervisor**, **Admin**,
+**Tester** and **Foundry User** to whoever deploys, and takes them away from whoever deployed before.
 
 ## Check your changes before you deploy
 
@@ -267,7 +281,7 @@ With Bicep:
    `VOICE_DEPLOY_ENABLED` with the value `true`. Then start **Voice deploy** on the **Actions** page.
 
 From then on, a push to `main` that changes the accelerator deploys it. A change to its docs doesn't. To change a
-setting, change its variable. The scenario is the one in `scenarios/ACTIVE`.
+setting, change its variable. Which scenarios run is what `scenarios/ACTIVE` says in the repository.
 
 If another accelerator deploys from the same repository, move the variables of this one to its environment, except for
 `VOICE_DEPLOY_ENABLED`. GitHub reads that one before it opens the environment.
@@ -289,8 +303,8 @@ azd env select contoso-calls
 ```
 
 Each environment has its own resources, app registration, settings and data. A second one is the place to try a change
-with the real model. The scenario and the choice between Bicep and Terraform are files in your working copy, so they
-apply to whichever environment you deploy next.
+with the real model. The scenarios that run and the choice between Bicep and Terraform are files in your working copy,
+so they apply to whichever environment you deploy next.
 
 To continue on another computer, create an environment with the same name, subscription and region, run `azd env
 refresh`, and set your options again. A team can share them with [remote

@@ -18,7 +18,7 @@ default.
 | Setting | Default | Values | What it changes |
 |---|---|---|---|
 | `CALLER_ACCESS` | `authenticated` | `authenticated`, `public`, `off` | Who can call from the web page. `authenticated`: anyone who can sign in to your tenant. `public`: anyone with the address, so strangers can use minutes that you pay for ([what to add first](security.md#a-caller-page-for-the-public)). `off`: nobody, for a line that only takes phone calls. |
-| `DEMO_MODE` | `true` | `true`, `false` | `true` loads the scenario's sample customers, shows callers their numbers and codes, and adds the "Behind the call" panel. Set it to `false` for anything real. The sample customers are then removed at the next start, and callers are looked up in [the system you connect](customization.md#connect-your-own-system). |
+| `DEMO_MODE` | `true` | `true`, `false` | `true` loads the sample customers, shows callers their numbers and codes, adds the "Behind the call" panel, and lets testers work as one of the [test users](security.md#test-users). Set it to `false` for anything real. The sample customers are then removed at the next start. What's left is the customers that your admins [added](operations.md#the-customers-page), or the ones in [the system you connect](customization.md#connect-your-own-system). |
 | `EXISTING_ENTRA_CLIENT_ID` | none | client ID | Uses an app registration that you manage. Otherwise the deployment creates one. [What yours needs](security.md#your-own-app-registration). |
 | `SERVICE_MANAGEMENT_REFERENCE` | none | ID from your service catalog | For tenants that require this value on every new app registration. |
 
@@ -27,7 +27,7 @@ default.
 | Setting | Default | Values | What it changes |
 |---|---|---|---|
 | `VOICE_MODEL` | `gpt-realtime-2.1` | a managed speech-to-speech model, such as `gpt-realtime-2.1-mini` | The model that listens and answers. In `southcentralus`, `westcentralus`, `westus` and `westus3` the default is `gpt-realtime-2.1-datazone`, because those regions offer no other one. The choice affects [cost](cost.md#what-you-can-change) and [where speech is processed](privacy.md#where-speech-is-processed). |
-| `VOICE_AGENT_NAME` | none | up to 63 letters, digits and hyphens | The agent's name in Foundry. Empty means the scenario's own name, such as `adventure-works-voice`. With a name of your own, a [change of scenario](customization.md#switch-to-another-scenario) updates the same agent and keeps its phone number. |
+| `VOICE_AGENT_NAME` | none | up to 63 letters, digits and hyphens | The agent's name in Foundry. Empty means the scenario's own name, such as `adventure-works-voice`. With a name of your own, [another scenario](customization.md#when-the-number-belongs-to-another-agent) updates the same agent and keeps its phone number. That only works with one scenario, because several need an agent each. |
 | `MAX_AI_MINUTES` | `20` | 1 to 55 | How long a caller in the browser can talk to the assistant before a person is asked to take over. Foundry ends any session after 60 minutes. |
 | `MAX_LIVE_CALLS` | `20` | 1 to 200 | How many callers can be on the web page at once. The next one is told that all lines are busy. Phone calls don't count, because their audio doesn't pass through the API. Every call, phone or browser, uses a connection from your [Foundry resource's quota](operations.md#capacity). |
 
@@ -62,7 +62,7 @@ off](evaluation.md#score-real-calls).
 | `SCORING_MODEL` | `gpt-5.4-mini` | one of the [models that Learn lists for this](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/quality-rubric-evaluators#choose-a-judge-model) | The model that gives the scores. The assistant doesn't use it. Azure has none of them in `westcentralus`, so calls can't be scored there. |
 | `SCORING_MODEL_VERSION` | `2026-03-17` | the model's version | Belongs to the model, so change both together. |
 | `SCORING_MODEL_SKU` | `GlobalStandard` | `GlobalStandard`, `DataZoneStandard`, `Standard` | [Where the model may read calls](privacy.md#where-speech-is-processed): in any Azure region, in the data zone of yours, or only in yours. The default model isn't available as `Standard` anywhere, nor as `DataZoneStandard` in `canadacentral`, `canadaeast` and `uksouth`. For `Standard`, `gpt-5.1` in version `2025-11-13` is a choice in eight of the regions, such as `eastus2` and `swedencentral`. |
-| `SCORING_MODEL_CAPACITY` | `50` | thousands of tokens per minute | How much of your quota the model gets. The default is enough for 100 calls an hour, and Foundry doesn't score more than that. |
+| `SCORING_MODEL_CAPACITY` | `50` | thousands of tokens per minute | How much of your quota the model gets. The default is enough for 100 calls an hour. Foundry scores up to 100 for each voice agent, so several busy scenarios need more. |
 
 ## Azure
 
@@ -83,14 +83,14 @@ deployment [lets its test calls in](security.md#programs-that-call-the-api).
 
 | Choice | How | Where it's stored |
 |---|---|---|
-| Scenario | `python scripts/select_scenario.py insurance-claims`, then `azd deploy`. [What happens to the first one](customization.md#switch-to-another-scenario) | `scenarios/ACTIVE` |
+| One scenario or several | `python scripts/select_scenario.py insurance-claims card-services`, then `azd deploy`. [What they share, and what happens to earlier ones](customization.md#run-another-scenario-or-several) | `scenarios/ACTIVE` |
 | Bicep or Terraform | `python scripts/select_iac.py terraform`, before the first `azd up` | `azure.yaml` |
 | Voice, greeting, persona, rules, policy | edit the scenario pack | `scenarios/<name>/`, see [customization.md](customization.md) |
 
 ## What supervisors change while it runs
 
-These don't need a deployment. The supervisor page saves them for the active scenario, every change is in the audit
-trail, and none can go beyond what the scenario pack allows.
+These don't need a deployment. The supervisor page saves them for the scenario it belongs to, every change is in the
+audit trail, and none can go beyond what the scenario pack allows.
 
 | Control | Effect |
 |---|---|
@@ -108,7 +108,7 @@ everything in memory and needs no sign-in.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `SCENARIO` | what `scenarios/ACTIVE` says | Runs another scenario without changing the file. |
+| `SCENARIO` | what `scenarios/ACTIVE` says | Runs another scenario without changing the file. To run several, put commas between them. |
 | `PORT` | `8000` | The port to listen on. |
 | `HOST` | `127.0.0.1` | The address to listen on. Keep it: there's no sign-in on your machine, so anybody who can reach another address could use every page. |
 | `VOICE_BACKEND` | `simulator` | Who answers: the scripted simulator, or the voice agent in Foundry (`foundry`, the default once `FOUNDRY_PROJECT_ENDPOINT` is set). |

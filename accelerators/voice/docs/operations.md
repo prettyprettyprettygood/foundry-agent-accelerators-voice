@@ -8,11 +8,16 @@ app=$(azd env get-value API_CONTAINER_APP_NAME)
 group=$(azd env get-value AZURE_RESOURCE_GROUP)
 ```
 
+The addresses of the pages are for a deployment with one scenario. With [several
+scenarios](customization.md#run-another-scenario-or-several), each has its own pages under its name, such as
+`/card-services/supervisor`, and its own calls, tickets, limits and customers. The start page, `/start`, has links to
+all of them.
+
 ## Where to look
 
 | Question | Where |
 |---|---|
-| Is it up? | `/readyz` on the address of the call center. It says `ready` when the API runs and can read its storage. `/healthz` only says that the process is alive. |
+| Is it up? | `/readyz` on the address of the call center. It says `ready` when the API runs and can read its storage, and lists the scenarios. `/healthz` only says that the process is alive. |
 | Who is on the line now, and what happened in a call? | The supervisor page, `/supervisor`. |
 | Do calls go well? | The [admin page](#the-admin-page), `/admin`. It has every call of the last 30 days, the resolution rate, how callers felt, times and cost. |
 | Is something slow or failing? | The workbook **Call center operations**: open Application Insights in the Azure portal, then **Workbooks**. |
@@ -22,9 +27,9 @@ group=$(azd env get-value AZURE_RESOURCE_GROUP)
 ### The admin page
 
 `/admin` counts the calls of the last 24 hours, 7 days or 30 days, from the phone and from the web page. It needs the
-role **Supervisor**. It has the resolution rate, how many calls the assistant resolved alone, how callers felt, how long
-they waited for an answer, what the calls cost, and a list with every call. Select one to see it turn by turn. After a
-change to the agent, a table compares its last three versions.
+role **Supervisor** or **Admin**. It has the resolution rate, how many calls the assistant resolved alone, how callers
+felt, how long they waited for an answer, what the calls cost, and a list with every call. Select one to see it turn by
+turn. After a change to the agent, a table compares its last three versions.
 
 | On the page | Where it comes from |
 |---|---|
@@ -63,6 +68,55 @@ on right now.
 In `DEMO_MODE` the switch "Sample calls" adds a month of made-up calls, so that you can see the page before anyone has
 called. They say nothing about how good the assistant is.
 
+### The customers page
+
+`/customers` has the customers and what belongs to them, such as orders. It needs the role **Admin**. Here you can:
+
+- find somebody by name, number or phone number,
+- add a customer with records. They get a number and a code for the phone. The page shows the code once. After that
+  nobody can look it up, only replace it,
+- change or delete a customer or a record,
+- give somebody a new code. The old one stops working right away, and if the account was locked, it opens again.
+
+The assistant knows about a change the next time it looks something up, also in a call that's going on. Nothing gets
+saved that doesn't fit the classes in the scenario's `models.py`, and the page says which field is wrong. If two people
+change the same record, the second one is told to look at it again, so nobody overwrites the other.
+
+Each change is in the audit trail, with who made it and which fields it was in, but not what was in them. The page shows
+the last 20. They're deleted after `RETENTION_DAYS`.
+
+In demo mode, you can change the sample customers but not delete them, and they keep their codes, because everyone who
+tries the demo calls as one of them. **Put the sample data back** undoes all changes to them, also the ones from calls.
+Customers that you added stay.
+
+If you have [connected your own system](customization.md#connect-your-own-system), the customers are there, and this
+page only says so.
+
+#### Import customers
+
+A script can do what the page does, with the same checks and the same audit trail. This adds a customer with an order to
+the retail scenario, as you:
+
+```bash
+url=$(azd env get-value API_URL)
+token=$(azd auth token --scope "api://$(azd env get-value ENTRA_CLIENT_ID)/.default" --output json | jq -r .token)
+curl "$url/api/customers" -H "authorization: Bearer $token" -H "x-voice-page: 1" -H "content-type: application/json" -d '{
+  "customer": {"name": "Jordan Miller", "phone": "+1 425 555 0142", "addresses": {"home": "12 Pine Street, Seattle"}},
+  "records": [{"kind": "order", "date": "2026-12-28", "status": "processing", "total": 89.5, "arrives": "2027-01-05",
+               "items": [{"name": "Rain jacket", "price": 89.5}], "ship_to": "home", "payment": "Visa ending 4242"}]
+}'
+```
+
+The answer has the customer's new number and code. To choose them yourself, send `id` in the customer and `code` next to
+it. A customer can come with up to 99 records, and a request can have up to 32 KB. With several scenarios, the address
+is `$url/<scenario>/api/customers`.
+
+A job that runs without you needs [an identity of its own](security.md#programs-that-call-the-api) with the role
+**Admin**. The other requests are in `src/api/routes.py`, under "customers and their records".
+
+If another system stays in charge of the customers, don't copy them here every night. [Connect
+it](customization.md#connect-your-own-system), so that the assistant and the rules always see what's true now.
+
 ### Traces on your machine
 
 The admin page on your machine can show the traces of a call center in Azure. Sign in with `az login`, as somebody who
@@ -91,7 +145,8 @@ something went to a person. The API writes the same ID into its log when a call 
 
 The admin page goes back 30 days at most, and the list on the supervisor page a week or 200 calls. If you keep calls for
 longer and have the ID of an older one, open `/api/supervisor/calls/<call ID>` on the address of the call center while
-you're signed in as a supervisor. It has the same details, as JSON.
+you're signed in as a supervisor. It has the same details, as JSON. With several scenarios, that's
+`/<scenario>/api/supervisor/calls/<call ID>`.
 
 To see everything that the model did, select **Open in Azure** in the call. It runs a query for this trace in
 Application Insights, so you need the role **Log Analytics Reader** there. You can also run one yourself under **Logs**,
@@ -111,7 +166,7 @@ call](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-teleph
 ## Switch the assistant off, or hold it back
 
 A supervisor does this on the supervisor page, under **Controls** and **Limits**. Nothing has to be deployed, and every
-change is in the audit trail.
+change is in the audit trail. With several scenarios, it only counts for the one whose page it is.
 
 | To | Do this | What happens |
 |---|---|---|
@@ -271,8 +326,8 @@ The alert reads two times from Foundry's traces, for web and phone calls alike:
 
 - How long each tool takes. The caller has to wait for it.
 - How long it takes from the moment the assistant notices that the caller has finished to the first sound of the answer.
-  "Let me check." is already a sound, so a slow tool doesn't show up in this one. Typed lines don't count. The answers to
-  a spoken account number are missing, because Foundry writes no time for an answer that starts with
+  "Let me check." is already a sound, so a slow tool doesn't show up in this one. Typed lines don't count. The answers
+  to a spoken account number are missing, because Foundry writes no time for an answer that starts with
   `digit_recognition`. In our test deployment they took 1.0 to 2.4 seconds.
 
 It counts the slow ones, because an average can look fine while one caller in ten waits for five seconds. "Reply time"
@@ -341,7 +396,7 @@ it.
 
 | You changed | Run |
 |---|---|
-| Code, pages, the scenario, or `VOICE_MODEL` | `azd deploy` |
+| Code, pages, a scenario, which scenarios run, or `VOICE_MODEL` | `azd deploy` |
 | Another setting, or the infrastructure | `azd provision` |
 | `VOICE_AGENT_NAME` or the phone line, which the API and the assistant both need to know | `azd up` |
 
@@ -417,8 +472,9 @@ use, and **Request quota** next to it asks for more. There's a limit on tokens t
 
 ## Data and backup
 
-Calls, tickets, decisions, settings, the audit trail and the sample records are in one table, `voicecalls`, in the
-storage account. Every hour the API deletes what is older than `RETENTION_DAYS`.
+Customers, their records, calls, tickets, decisions, settings and the audit trail are in one table, `voicecalls`, in the
+storage account. Every hour the API deletes calls, and what belongs to them, that are older than `RETENTION_DAYS`.
+Customers and their records stay until somebody deletes them.
 
 **There's no backup.** `STORAGE_SKU` can add copies in other data centers, but a copy doesn't help when somebody deletes
 the table. Table Storage has [no point-in-time
@@ -427,8 +483,8 @@ a scheduled export with Azure Data Factory. If you have to keep the audit trail,
 account with a [lock](https://learn.microsoft.com/azure/azure-resource-manager/management/lock-resources). With a lock,
 `azd down` fails until you remove it.
 
-If the table is lost, restart the API and it creates an empty one. **The switches and limits are then back to what the
-scenario says**, so a supervisor should check them before anyone calls.
+If the table is lost, restart the API and it creates an empty one. **Customers that you added are gone, and the switches
+and limits are back to what the scenario says**, so a supervisor should check them before anyone calls.
 
 ## Routine work
 

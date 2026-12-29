@@ -13,7 +13,7 @@ from running import running
 from core.people import TESTER, User
 
 BANK = "card-services"
-OSMAN = User("osman", "Osman Ipek", frozenset({TESTER}))
+DEBRA = User("debra", "Debra Berger", frozenset({TESTER}))
 PAT = User("pat", "Pat Doe", frozenset())
 CODE = "463829"  # Adele Vance, WB-61204
 
@@ -26,10 +26,10 @@ async def follow(page: Page, link) -> Page:
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 async def test_a_tester_plays_both_sides_of_a_call(browser, scheme):
-    async with (running(others=[BANK]) as center, someone(browser, OSMAN, color_scheme=scheme) as start):
+    async with (running(others=[BANK]) as center, someone(browser, DEBRA, color_scheme=scheme) as start):
         await start.goto(center.origin)
-        await expect(start.locator("#who")).to_have_text("Signed in as Osman Ipek")
-        await expect(start.get_by_role("radio", name="Osman Ipek")).to_be_checked()
+        await expect(start.locator("#who")).to_have_text("Signed in as Debra Berger")
+        await expect(start.get_by_role("radio", name="Debra Berger")).to_be_checked()
         bank = start.locator(".center", has_text="Woodgrove Bank")
         await expect(bank.get_by_role("link")).to_have_text(["Call Brian"])
         await start.keyboard.press("Tab")
@@ -77,7 +77,7 @@ async def test_a_tester_plays_both_sides_of_a_call(browser, scheme):
 
 
 async def test_a_test_user_without_a_role_can_go_back_and_be_somebody_else(browser):
-    async with (running(others=[BANK]) as center, someone(browser, OSMAN, expected="status of 403") as page):
+    async with (running(others=[BANK]) as center, someone(browser, DEBRA, expected="status of 403") as page):
         await page.goto(f"{center.origin}/{BANK}/desk?as=patti")
         main = page.get_by_role("main")
         await expect(main).to_contain_text("You're trying this as a test user.")
@@ -105,7 +105,7 @@ async def test_everybody_only_gets_links_that_work_for_them(browser, person, set
 
 
 async def test_a_single_business_puts_its_name_on_the_start_page(browser):
-    async with running() as center, someone(browser, OSMAN) as page:
+    async with running() as center, someone(browser, DEBRA) as page:
         await page.goto(f"{center.origin}/start")
         await expect(page.get_by_role("heading", level=1)).to_have_text("Adventure Works")
         await page.get_by_text("Irvin Sayers").click()
@@ -116,7 +116,7 @@ async def test_a_single_business_puts_its_name_on_the_start_page(browser):
 
 async def test_nothing_is_cut_off_on_the_start_page(browser):
     everybody = ["insurance-claims", BANK, "it-service-desk"]
-    async with running(others=everybody) as center, someone(browser, OSMAN) as page:
+    async with running(others=everybody) as center, someone(browser, DEBRA) as page:
         for width in (320, 480, 700, 1000, 1440):
             await page.set_viewport_size({"width": width, "height": 700})
             await page.goto(f"{center.origin}/?as=patti")
@@ -125,7 +125,7 @@ async def test_nothing_is_cut_off_on_the_start_page(browser):
 
 
 async def test_the_start_page_can_be_tried_again(browser):
-    async with running(others=[BANK]) as center, someone(browser, OSMAN, expected="status of 500") as page:
+    async with running(others=[BANK]) as center, someone(browser, DEBRA, expected="status of 500") as page:
         await page.route("**/api/start", lambda route: route.fulfill(status=500, body="{}"))
         await page.goto(center.origin)
         await page.unroute("**/api/start")

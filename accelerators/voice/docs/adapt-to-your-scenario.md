@@ -135,10 +135,10 @@ day is "today", because Azure's clocks run on UTC. [All keys](../scenarios/READM
 }
 ```
 
-`scenarios/city-power/models.py` says what a bill consists of. Nothing gets into the call center's table that doesn't fit,
-whether it's typed in on the customers page, sent by a script or part of the sample data. The page gets its forms from
-here, too. Every customer has a number, a name, a phone number and a note, and every record a number, a date and a note,
-so you only write what comes on top. [What there is to choose from](../scenarios/README.md#modelspy).
+`scenarios/city-power/models.py` says what a bill consists of. Nothing gets into the call center's table that doesn't
+fit, whether it's typed in on the customers page, sent by a script or part of the sample data. The page gets its forms
+from here, too. Every customer has a number, a name, a phone number and a note, and every record a number, a date and a
+note, so you only write what comes on top. [What there is to choose from](../scenarios/README.md#modelspy).
 
 ```python
 """What City Power & Light knows about its customers and their bills."""
@@ -263,8 +263,8 @@ sore subject, so never ask why somebody pays late, and never sound as if you jud
 ```
 
 `scenarios/city-power/samples.py` makes up the customers for the demo, each with the six digits that prove who they are.
-`day(5)` is five days from today, so there's always a bill that's due soon. Associates see `desk_note`, but the assistant
-doesn't. [What happens to them later](../scenarios/README.md#samplespy).
+`day(5)` is five days from today, so there's always a bill that's due soon. Associates see `desk_note`, but the
+assistant doesn't. [What happens to them later](../scenarios/README.md#samplespy).
 
 ```python
 """Made-up customers of City Power & Light."""
@@ -497,9 +497,9 @@ At http://localhost:8000/customers you can add customers and bills of your own, 
 Appointments, visits and deliveries differ from a bill in two ways: they start at a certain time, and the time that a
 caller would like may be taken.
 
-**The time of day.** In `models.py`, `at: Moment` is a day with a time. In `samples.py`, `at=f"{day.working(3)}T15:30"` is
-3:30 p.m. in three days, and never on a weekend. Rules find the time where your company is in `context.now`, for example
-to ask for a day's notice:
+**The time of day.** In `models.py`, `at: Moment` is a day with a time. In `samples.py`, `at=f"{day.working(3)}T15:30"`
+is 3:30 p.m. in three days, and never on a weekend. Rules find the time where your company is in `context.now`, for
+example to ask for a day's notice:
 
 ```python
 if datetime.fromisoformat(record["at"]) - context.now < timedelta(hours=24):
@@ -530,8 +530,8 @@ can therefore promise any time that the rules allow. Your calendar comes in twic
 ## From this example to your own
 
 1. **Take the nearest scenario.** For one or two kinds of requests, start with the files above. For more, copy one of
-   the included scenarios (`cp -r scenarios/card-services scenarios/<yours>`) and change its `id` and its `agentName`.
-   Two scenarios with the same `agentName` would share one voice agent.
+   the included scenarios (`cp -r scenarios/card-services scenarios/<yours>`) and change its `id` and its `agentName`,
+   because each scenario needs a voice agent of its own.
 2. **Go in this order:** the policy, the rules with their tests, the test calls, and the instructions at the end. Each
    step shows you what is missing in the one before.
 3. **Copy `knowledge/calls.md`** from one of the included scenarios. The assistant needs it to answer when somebody asks

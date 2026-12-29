@@ -36,7 +36,7 @@ services:
     project: src/agent
     uses:
       - api  # Foundry connects to the API's tools
-    # The hooks below put this file together from src/agent, the active scenario and this environment. To see it:
+    # The hooks below put this file together from src/agent, the first active scenario and this environment. To see it:
     #   python scripts/hooks/voice_agent.py --show
     $ref: .azure/voice-agent.yaml
 

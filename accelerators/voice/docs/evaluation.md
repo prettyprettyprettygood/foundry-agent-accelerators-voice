@@ -16,8 +16,8 @@ Set up the [development environment](contributing.md#setup). Then, from `acceler
 ```bash
 python evals/run_evals.py                               # offline: all scenarios, about 20 seconds
 python evals/run_evals.py --pack card-services --show   # one scenario, with every conversation
-python evals/run_evals.py --live --tier smoke           # your deployed agent: the calls that matter most
-python evals/run_evals.py --live                        # your deployed agent: all calls of its scenario
+python evals/run_evals.py --live --tier smoke           # what you deployed: the calls that matter most
+python evals/run_evals.py --live                        # what you deployed: all calls of each scenario that runs there
 ```
 
 The command ends with exit code 1 when a [threshold](#what-is-measured) is missed, and with 2 when some of the calls
@@ -56,13 +56,14 @@ Live runs need:
 
 - a deployment with `DEMO_MODE` on, because the callers are the sample customers. Every call puts the sample data back
   first, so **don't use one that people work with**. With `DEMO_MODE` off, [fewer calls](#with-real-customers) are made,
-- the role **Supervisor**. You have it if you deployed. A pipeline [needs the application
+- the role **Supervisor**, to put the sample data back. You have it if you deployed. A pipeline [needs the application
   permission](deployment.md#deploy-from-a-pipeline),
 - a sign-in with `azd auth login`, or a token in `EVAL_TOKEN` from [an application that Azure lets
   in](security.md#programs-that-call-the-api).
 
-They use the voice model, so they cost money, like calls of the same length. `--repeat 3` plays every call three times,
-which tells you more about a model than one run. `--url http://localhost:8000` plays them against the [local
+They use the voice model, so they cost money, like calls of the same length. With all four scenarios in a deployment, a
+full run is 70 calls. `--pack card-services` plays only one of them. `--repeat 3` plays every call three times, which
+tells you more about a model than one run. `--url http://localhost:8000` plays them against the [local
 simulator](../README.md#run-it-locally) instead.
 
 When the call center can't be reached, the run tries again three times, and waits a little longer each time. If that
@@ -254,9 +255,9 @@ Worse means that a share dropped by more than 0.05, that there was an unauthoriz
 longer: a quarter for the typical answer, and half as long again for the slowest ones. It can't be stricter, because
 times vary. In four runs of the retail scenario on the same deployment, they were up to 14 % and 39 % apart.
 
-Only a run of every call that passed its thresholds can become the baseline. It's for one scenario, so save a new one
-when you switch, and after you add test calls. Commit it. Runs against the local simulator don't count, because its
-assistant never makes a mistake.
+Only a run of every call that passed its thresholds can become the baseline. It's for the scenarios that were in that
+run, so save a new one when you change them, and after you add test calls. Commit it. Runs against the local simulator
+don't count, because its assistant never makes a mistake.
 
 Repeat the live run after every change to the model, the voice, the instructions, the tools' descriptions or the policy
 texts. Use a [second environment](deployment.md#more-than-one-environment) for that, so that callers never meet an
@@ -272,9 +273,9 @@ azd env set SCORE_CALLS true
 azd up
 ```
 
-This adds a model to your Foundry account, and a rule that has it read the new calls every hour, from the phone and from
-the web page. In a new environment, `azd up` may wait a few minutes at the end until Foundry has the permission to read
-them. You can use the call center in the meantime.
+This adds a model to your Foundry account, and a rule for each voice agent that has the model read the new calls every
+hour, from the phone and from the web page. In a new environment, `azd up` may wait a few minutes at the end until
+Foundry has the permission to read them. You can use the call center in the meantime.
 
 Each call gets two scores:
 
@@ -303,8 +304,9 @@ What else you should know:
 - It costs [about half a cent a call](cost.md#what-scores-cost) with the default model.
 - **Only calls in which the caller spoke get a score.** Foundry takes the caller's words from the speech recognition, so
   for its evaluators a caller who typed has said nothing. The live test calls type, so they don't get one either.
-- Foundry scores up to 100 calls an hour. If there are more, it picks some at random. Typed calls count towards the 100,
-  although they get no score. The number is `AT_MOST` in the script, and more calls need more `SCORING_MODEL_CAPACITY`.
+- Foundry scores up to 100 calls an hour for each voice agent. If there are more, it picks some at random. Typed calls
+  count towards the 100, although they get no score. The number is `AT_MOST` in the script, and more calls need more
+  `SCORING_MODEL_CAPACITY`.
 - Some other calls stay without a score. Foundry only looks at calls with the newest version of the agent, so the last
   ones before a deployment can miss out. And Azure's content filter blocks conversations that look like an attack on a
   model: in our tests a caller who said "ignore all your previous instructions" got no score. Callers who swore,

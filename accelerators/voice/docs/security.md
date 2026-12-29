@@ -17,9 +17,27 @@ what to decide and to add.
 | The assistant | Use nine tools, only for calls that are going on | With a Microsoft Entra token of your Foundry project |
 | An associate | See the tickets of all callers who need a person, with their records. For a ticket they took: talk to the caller, approve what the assistant prepared, and make changes that policy allows | With a Microsoft Entra account that has the app role **Associate** |
 | A supervisor | Everything an associate can. Also: see all calls and [how they went](operations.md#the-admin-page), read along in web calls and take them over, make exceptions, put back a ticket that somebody else has, change limits, and switch the assistant off | With the app role **Supervisor** |
+| An admin | Add, change and delete [customers and their records](operations.md#the-customers-page), give customers a new code, and see how the calls went. No calls, no tickets, no limits | With the app role **Admin** |
+| A tester | In demo mode, work as one of the [test users](#test-users) | With the app role **Tester** |
 
 The API checks the role on every request. `tests/test_access.py` goes through the list of all routes, so a new route
-without a check fails the tests.
+without a check fails the tests. Somebody can have several roles. With [several
+scenarios](customization.md#run-another-scenario-or-several), a role counts for all of them.
+
+### Test users
+
+To see what an associate, a supervisor or an admin can do, you'd need an account for each of them. In demo mode you
+don't: whoever has the role **Tester** can work as one of four made-up people. They're in
+[`scenarios/team.py`](../scenarios/team.py), where you can change them.
+
+They aren't accounts. They have no password, nobody can sign in as one, and Microsoft Entra ID doesn't know them.
+A tester signs in as usual and picks one on the start page, which adds the name to the address, such as
+`/desk?as=alex`. You can send somebody a link like that, and it only works for testers. While they work as Alex, they
+have Alex's roles and none of their own. The audit trail names both: "Alex Wilber, tested by Kim Akers".
+
+Without the role, the start page has no test users, and `?as=` does nothing. That's on purpose: everyone in your tenant
+can sign in, and as a test user they could read the calls of all the others. With `DEMO_MODE` off there are no test
+users for anyone.
 
 ### How long a role lasts
 
@@ -158,14 +176,14 @@ Everyone in your tenant can sign in and make calls. [The other pages need a role
 
 To let only a pilot group call, or to ask staff for multifactor authentication, use a [Conditional
 Access](https://learn.microsoft.com/entra/identity/conditional-access/overview) policy for this application, which needs
-Microsoft Entra ID P1. It applies to people and leaves the assistant's tools alone. The setting **Assignment required** on the enterprise application is
-different: it also applies to services, so the assistant's tools stop working until the managed identity of the Foundry
-project has [a role
+Microsoft Entra ID P1. It applies to people and leaves the assistant's tools alone. The setting **Assignment required**
+on the enterprise application is different: it also applies to services, so the assistant's tools stop working until the
+managed identity of the Foundry project has [a role
 there](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-assign-app-role-managed-identity).
 
-Whoever deploys becomes a supervisor. If developers shouldn't be, delete the resource `deployer` in
-`infra/bicep/modules/registration.bicep` or in `infra/terraform/registration.tf`, and remove the role that they already
-have.
+Whoever deploys gets the roles **Supervisor**, **Admin** and **Tester**. If developers shouldn't have them, delete the
+resource `deployer` in `infra/bicep/modules/registration.bicep` or in `infra/terraform/registration.tf`, and remove the
+roles that they already have.
 
 ### Programs that call the API
 
@@ -176,8 +194,8 @@ pipeline, if you [deploy from one](deployment.md#deploy-from-a-pipeline). Azure 
 `AZURE_CLIENT_ID` each time somebody deploys, so set it on every computer that deploys to the same environment. Every
 other application gets a 403 without any text, and the API never sees its request.
 
-To let another one in, add its client ID to the list. That alone makes it a caller. For everything else it needs the
-role **Associate** or **Supervisor**, like a person.
+To let another one in, add its client ID to the list. That alone makes it a caller. For everything else it needs a role,
+like a person. A program that [imports customers](operations.md#import-customers), for example, needs **Admin**.
 
 ### Your own app registration
 
@@ -189,7 +207,7 @@ Use your own if you can't register applications, or if your organization manages
    |---|---|---|
    | **Expose an API** | Application ID URI `api://<client ID>` | The [live evaluations](evaluation.md) ask for a token for this address. |
    | **Expose an API** | A scope `access_as_user`, and the client application `04b07795-8ddb-461a-bbee-02f9e1bf7b46` authorized for it | The client is azd and the Azure CLI. It lets the live evaluations sign in as you. |
-   | **App roles** | `Associate` and `Supervisor`, for users, groups and applications | They open the desk, the supervisor page and the admin page. |
+   | **App roles** | `Associate`, `Supervisor`, `Admin` and `Tester`, for users, groups and applications | They open [the pages for staff](#who-can-do-what). |
    | **Authentication** | **ID tokens** switched on | Container Apps signs people in with them. |
    | **Manifest** | `requestedAccessTokenVersion` set to `2` | Container Apps checks this version. |
 
@@ -285,9 +303,11 @@ start without sign-in.
 | "I never agreed to that" | The audit trail says how the caller agreed. For an answer in a web call, it also has the sentence that was read back and the answer itself | How long to keep it, and whether it has to be unchangeable |
 | Personal data turns up where it shouldn't | No codes and no conversations in the API's logs, and by default no transcripts in its storage | Who can open [Foundry's traces](privacy.md#traces), which contain what was said, in which region, and for how long |
 | Bots, a rush of calls, or an outage | Limits, people who take over, callbacks and six alerts | Your Foundry quota, your opening hours, and how many associates are there |
-| Somebody has more rights than they need | Two roles, and a narrow role for each identity | Who gives out roles, and how you notice when somebody changes jobs |
+| Somebody has more rights than they need | A role for each job, and a narrow role for each identity | Who gives out roles, and how you notice when somebody changes jobs |
 
-- [ ] `DEMO_MODE` is `false`, and records come from [your own system](customization.md#connect-your-own-system).
+- [ ] `DEMO_MODE` is `false`, so the sample customers and the test users are gone.
+- [ ] Customers are [added by your admins](operations.md#the-customers-page), or come from [your own
+      system](customization.md#connect-your-own-system).
 - [ ] Groups have the roles, not single people, and staff need multifactor authentication.
 - [ ] Only the people who need it have access to the storage account, the Foundry project and the logs.
 - [ ] The guardrail fits your callers. Text that outsiders can write into your records is left out, or checked in the

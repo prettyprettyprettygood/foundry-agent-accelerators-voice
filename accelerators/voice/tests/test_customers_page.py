@@ -12,7 +12,7 @@ from conftest import ALLAN, PACKS, ROOT
 from made_up import made_up
 from own_system import OurSystem
 from playwright.async_api import Locator, Page, expect
-from running import running
+from running import running, signed_in_as
 
 from core.pack import load
 from core.people import User
@@ -217,6 +217,25 @@ async def test_a_mistake_is_explained_and_what_was_typed_stays(browser):
         await button(third, "Remove").click()
         await expect(button(page, "Add to saved addresses")).to_be_focused()
         await finish(page)
+
+
+async def test_a_half_filled_form_outlives_the_sign_in(browser):
+    async with running() as center, someone(browser, ALLAN, expected="401", viewport=WIDE) as page:
+        await page.context.route("**/.auth/**", lambda route: route.fulfill(body="Sign in"))
+        dialog = page.get_by_role("dialog")
+        await choose(page, center.base, "Casey Jensen")
+        await button(page, "Edit").first.click()
+        await dialog.get_by_label("Name", exact=True).first.fill("Casey Jensen-Lee")
+        await page.context.set_extra_http_headers({})
+        await button(dialog, "Save").click()
+        await expect(dialog).to_contain_text("You need to sign in again. Open the sign-in page in a new tab, then try")
+        await page.context.set_extra_http_headers(signed_in_as(ALLAN))
+        await button(dialog, "Save").click()
+        await expect(page.locator("#one h2")).to_have_text("Casey Jensen-Lee")
+
+        await page.context.set_extra_http_headers({})
+        await page.locator("#people .ticket", has_text="Morgan Lee").click()
+        await expect(page).to_have_url(re.compile(r"/\.auth/login/aad\?post_login_redirect_uri=%2Fcustomers"))
 
 
 async def test_nobody_overwrites_what_happened_in_the_meantime(browser):

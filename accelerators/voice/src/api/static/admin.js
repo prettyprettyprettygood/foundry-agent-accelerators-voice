@@ -238,7 +238,7 @@ function openCall(call) {
   open($("#call"));
   $("#turns").scrollTop = $("#done").scrollTop = 0;
   if (call.trace) get("story", `/admin/traces/${call.trace}`);
-  if (call.id && !call.sample) get("record", `/supervisor/calls/${call.id}`);
+  if (call.id && !call.sample && setup.user.supervisor) get("record", `/supervisor/calls/${call.id}`);
 }
 
 function renderCall() {
@@ -266,6 +266,7 @@ function renderCall() {
     if (record?.problem) return h("p", { class: "error" }, record.problem);
     if (call.sample) return h("p", { class: "empty" }, "A made-up call has no requests and no events.");
     if (!call.id) return h("p", { class: "empty" }, "This app has no record of the call, so there are no requests and no events.");
+    if (!setup.user.supervisor) return h("p", { class: "empty" }, "Only a supervisor can see what was requested in this call, and who did what.");
     if (!record) return null;
     steps.replace(record.timeline, details.started_at);
     return [h("h3", {}, "What happened"), steps.element];

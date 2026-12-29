@@ -12,9 +12,13 @@ from contextlib import asynccontextmanager
 from copy import copy
 from functools import partial
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 import uvicorn
+from starlette.datastructures import Headers
+from starlette.responses import Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app import create_app
 from config import CONTAINER_APPS, FOUNDRY, PUBLIC, SIMULATOR, Config
@@ -37,6 +41,18 @@ def signed_in_as(user: User | None) -> dict[str, str]:
     claims = [("oid", user.id), ("name", user.name), *(("roles", role) for role in user.roles)]
     principal = {"role_typ": "roles", "claims": [{"typ": kind, "val": value} for kind, value in claims]}
     return {"x-ms-client-principal": base64.b64encode(json.dumps(principal).encode()).decode()}
+
+
+def behind_container_apps(app: ASGIApp) -> ASGIApp:
+    """Its sign-in turns a browser's POST away, without a word, if the Referer doesn't show one of this site's pages."""
+    async def answer(scope: Scope, receive: Receive, send: Send) -> None:
+        headers = Headers(scope=scope) if scope["type"] == "http" and scope["method"] == "POST" else {}
+        signed_in_browser = "x-ms-client-principal" in headers and "Mozilla/" in headers.get("user-agent", "")
+        if signed_in_browser and urlsplit(headers.get("referer", "")).netloc != headers["host"]:
+            await Response(status_code=403)(scope, receive, send)
+        else:
+            await app(scope, receive, send)
+    return answer
 
 
 class Page:
@@ -210,7 +226,7 @@ async def running(*, backend: Any = None, patience: Patience | None = None, scen
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", port))
-    server = uvicorn.Server(uvicorn.Config(app, log_level=logging.WARNING, ws_max_size=65536,
+    server = uvicorn.Server(uvicorn.Config(behind_container_apps(app), log_level=logging.WARNING, ws_max_size=65536,
                                            timeout_graceful_shutdown=5))
     server.install_signal_handlers = lambda: None
     task = asyncio.create_task(server.serve(sockets=[listener]))

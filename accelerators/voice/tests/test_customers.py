@@ -24,8 +24,8 @@ from core.people import User
 from core.store import content
 
 CASEY, MORGAN = "AW-10427", "AW-20981"
-OSMAN = User("osman", "Osman Ipek", frozenset({"Tester"}))
-LEE_AS_ADMIN = User("test-lee", "Lee Gu", frozenset({"Admin"}), tester=OSMAN)
+DEBRA = User("debra", "Debra Berger", frozenset({"Tester"}))
+LEE_AS_ADMIN = User("test-lee", "Lee Gu", frozenset({"Admin"}), tester=DEBRA)
 JONI = {"name": "Joni Sherman", "phone": "+1 555 0163", "addresses": {"home": "1 Elm Street, Redmond"}}
 BELL = {"kind": "order", "date": "2026-06-12", "status": "shipped", "arrives": "2026-06-18", "total": 12,
         "items": [{"name": "brass bell", "price": 12}], "ship_to": "home", "payment": "Visa ending in 4242"}
@@ -334,13 +334,13 @@ def test_the_trail_says_who_and_where_but_never_what(center, customers):
     allan = {"account": number, "by": "allan"}
     assert [(line["event"], line["detail"]) for line in reversed(trail)] == [
         ("customer_added", {**allan, "records": 1}),
-        ("customer_changed", {"account": number, "by": "osman", "fields": ["desk_note", "phone"]}),
+        ("customer_changed", {"account": number, "by": "debra", "fields": ["desk_note", "phone"]}),
         ("code_given", allan),
         ("record_changed", {**allan, "record": record["id"], "fields": ["payment", "total"]}),
         ("record_added", {**allan, "record": "SO-90002"}),
         ("record_deleted", {**allan, "record": record["id"]}),
         ("customer_deleted", allan)]
-    assert {line["actor"] for line in trail} == {"admin:Allan Deyoung", "admin:Lee Gu, tested by Osman Ipek"}
+    assert {line["actor"] for line in trail} == {"admin:Allan Deyoung", "admin:Lee Gu, tested by Debra Berger"}
     stored = json.dumps(center.store.query("audit:customers:retail-orders"))
     for secret in ("Joni", "555 016", "Elm", "Bothell", "gift card", "bell", "135790", "246813"):
         assert secret not in stored

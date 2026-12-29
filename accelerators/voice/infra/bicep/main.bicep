@@ -62,7 +62,7 @@ param serviceManagementReference string = ''
 @description('Client id of the pipeline that deploys, if one does, so that its test calls get past sign-in. The workflow sets AZURE_CLIENT_ID.')
 param pipelineClientId string = ''
 
-@description('Name of the voice agent in Foundry. Empty = the name in the active scenario.')
+@description('Name of the voice agent in Foundry, if one scenario runs here. Empty = the name in the scenario.')
 param voiceAgentName string = ''
 
 @allowed([ 'authenticated', 'public', 'off' ])

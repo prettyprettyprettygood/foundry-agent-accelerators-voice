@@ -67,8 +67,9 @@ made up, so its numbers say nothing about how good Ava is.
    change, and get a person.
 2. **The API decides.** It checks the caller's identity, the rules and the limits, and it words the sentence that the
    caller has to agree to, with every detail that counts. Right before the change it checks the rules again. The model
-   can't skip any of that, whatever a caller talks it into. In the browser the API also makes sure that the caller really
-   agreed. On the phone it [has to believe the assistant](docs/telephony.md#what-is-different-on-the-phone) about that.
+   can't skip any of that, whatever a caller talks it into. In the browser the API also makes sure that the caller
+   really agreed. On the phone it [has to believe the assistant](docs/telephony.md#what-is-different-on-the-phone) about
+   that.
 3. **People own the exceptions.** The desk shows an associate who is calling, why, and what is ready to approve. In the
    browser they join the same call. On the phone, callers are transferred or called back, depending on the [phone
    line](docs/telephony.md#choose-a-line).
@@ -97,18 +98,40 @@ python src/api/app.py
 
 Open <http://localhost:8000>, pick Casey Jensen, start the call and choose "Cancel my helmet order". Then call as Morgan
 Lee and choose "I want to send back the touring wheelset". That one ends at the associate desk, so open
-<http://localhost:8000/desk> in a second window and take the call. <http://localhost:8000/supervisor> shows what was
-decided in each call, and has the switches and limits. <http://localhost:8000/admin> counts the calls, and starts with a
-month of made-up ones.
+<http://localhost:8000/desk> in a second window and take the call.
 
 You type instead of talking, because a simulator with scripted answers takes the place of the AI model. There is no
 sign-in, and everything is gone when you stop the app.
 
+### The pages
+
+<http://localhost:8000/start> links to all of them. In a demo it also has four test users, so that you can see what each
+role is for:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/start-dark.png">
+  <img alt="The start page. At the top you choose who you are: yourself, Alex Wilber the associate, Miriam Graham the supervisor, Irvin Sayers the admin, or Patti Fernandez without a role. Below are four call centers, each with a button to call its assistant and links to the pages that Miriam can open. The customers page has a lock, because it's for admins." src="docs/media/start-light.png" width="100%">
+</picture>
+
+| Page | Open it as | What to try |
+|---|---|---|
+| Associate desk, `/desk` | Alex Wilber, Associate | Take a call that Ava passed on, and approve what Ava prepared |
+| Supervisor page, `/supervisor` | Miriam Graham, Supervisor | Read along in a call, lower a limit, or switch Ava off |
+| Admin page, `/admin` | Miriam Graham, or Irvin Sayers, Admin | See how many calls were resolved, how long they took and what they cost. It starts with a month of made-up ones |
+| Customers page, `/customers` | Irvin Sayers | Add a customer with a code and an order, then call as that customer |
+| Any of these | Patti Fernandez, who has no role | See what somebody gets who isn't allowed in |
+
+A test user can't sign in. In Azure you sign in as yourself, and [whoever has the role
+Tester](docs/security.md#test-users) can then work as one of them. The audit trail names both.
+
+The picture shows all four scenarios at one address. You start with retail alone, and can [add the
+others](docs/customization.md#run-another-scenario-or-several).
+
 ### Deploy it to Azure
 
-You need a subscription where you can create resources and assign roles, the role Application Developer in Microsoft
-Entra ID, [azd](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) 1.37.0 or later, and
-Python. You don't need Docker. [Before you start](docs/deployment.md#before-you-start) has the details.
+You need a subscription where you can create resources and assign roles, the right to register an application in
+Microsoft Entra ID, [azd](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) 1.37.0 or later,
+and Python. You don't need Docker. [Before you start](docs/deployment.md#before-you-start) has the details.
 
 ```bash
 azd auth login
@@ -116,13 +139,13 @@ azd env new contoso-calls
 azd up
 ```
 
-Open the first address that azd prints, sign in and talk to Ava. [Check that it
+Open the start page that azd prints, sign in and talk to Ava. [Check that it
 works](docs/deployment.md#check-that-it-works) has a first call to try, and shows how to let colleagues in. To connect a
 phone number, see [telephony](docs/telephony.md). [Take it down](docs/deployment.md#take-it-down) shows how to remove it
 all again.
 
 We deployed it to Azure in December 2026 and made all 70 test calls there, typed and by voice. Terraform, a real phone
-number and the app registration that `azd up` creates [haven't been tried there
+number and signing in with a real account in a browser [haven't been tried there
 yet](docs/deployment.md#what-has-been-tested).
 
 **What it costs.** At list prices in East US 2, the deployment costs about **$37 a month when nobody calls**, mostly for
@@ -134,20 +157,24 @@ See [Cost](docs/cost.md) for how this was measured and calculated.
 
 Everything about one kind of call is in one folder in [`scenarios/`](scenarios/README.md): the company, the assistant,
 the policy, the rules that enforce it, sample customers and test calls. Four are included: **retail orders**, **car
-insurance claims**, an **IT service desk** and **card services**. To switch to another one, run this and restart the
-app:
+insurance claims**, an **IT service desk** and **card services**. Choose one or several, and restart the app:
 
 ```bash
 python scripts/select_scenario.py insurance-claims
+python scripts/select_scenario.py --all
 ```
 
-In Azure, [`azd deploy`](docs/customization.md#switch-to-another-scenario) does the rest.
+With several, each has its own address, assistant, customers and desk. In Azure, [`azd
+deploy`](docs/customization.md#run-another-scenario-or-several) does the rest.
 
 To write your own, follow the [guide](docs/adapt-to-your-scenario.md), which builds a small scenario from the first file
 to the last test. Or ask your coding assistant for a new scenario: the repository has a skill for that,
-**voice-new-scenario**. The sample records stand in for your order system or CRM until you [connect
-it](docs/customization.md#connect-your-own-system). That takes one class, and the assistant, the rules and the pages
-stay the same.
+**voice-new-scenario**.
+
+Customers and their records are in Azure Table Storage, behind an API that checks every value and every role, and writes
+down who changed what. Admins look after them on the customers page. If you have an order system or a CRM, [connect
+it](docs/customization.md#connect-your-own-system) instead. That takes one class, and the assistant, the rules and the
+desk stay the same.
 
 Each scenario comes with test calls that try to get around its rules, too. They run without Azure in less than a minute,
 or [against the real voice agent](docs/evaluation.md) before you release a change.
@@ -161,6 +188,7 @@ or [against the real voice agent](docs/evaluation.md) before you release a chang
 | Deploy or change settings | [Deployment](docs/deployment.md), [options](docs/options.md) and [troubleshooting](docs/troubleshooting.md) |
 | Answer a phone number | [Telephony](docs/telephony.md) |
 | See how calls go | [The admin page](docs/operations.md#the-admin-page) and [scores for real calls](docs/evaluation.md#score-real-calls) |
+| Add customers, or connect my own system | [The customers page](docs/operations.md#the-customers-page) and [connect your own system](docs/customization.md#connect-your-own-system) |
 | Change what the assistant may do | [Scenarios](scenarios/README.md), [customization](docs/customization.md) and [evaluation](docs/evaluation.md) |
 | Prepare for real customers | [Production readiness](docs/production-readiness.md), [security](docs/security.md), [privacy](docs/privacy.md), [operations](docs/operations.md) and [cost](docs/cost.md) |
 

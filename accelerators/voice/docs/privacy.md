@@ -13,18 +13,19 @@ they asked for, what was decided, and who agreed.
 
 | What | Where | How long | Who can see it |
 |---|---|---|---|
-| Customers and their records | Table Storage, or [your own system](customization.md#connect-your-own-system) | Until you delete them | Associates, for every caller who needs a person. The assistant and the caller, after verification |
+| Customers and their records | Table Storage, or [your own system](customization.md#connect-your-own-system) | Until you delete them | Admins, on the [customers page](operations.md#the-customers-page). Associates, for every caller who needs a person. The assistant and the caller, after verification |
 | Each call: time, account, how the caller was verified, the assistant's one-sentence summary, response times | Table Storage | `RETENTION_DAYS`, 30 by default | Supervisors. Associates see it on tickets |
 | The audit trail of the call: every lookup, decision, change and person. It includes the first 200 characters of questions about policy, and up to 400 characters each of what the assistant read back and what the caller answered | Table Storage | Same as the call | Supervisors. Associates see it on tickets |
 | Requests for a person, with the notes of associates, and the number that a caller leaves for a callback | Table Storage | Same as the call | Associates and supervisors |
 | Transcripts that the app keeps | Nowhere by default. With `TRANSCRIPT_RETENTION_DAYS`, in Table Storage, for calls from the browser | That many days | Supervisors |
 | Audio | Nowhere | | |
 | Changes to the supervisor's settings, with names | Table Storage | `RETENTION_DAYS` | Supervisors |
+| Changes that admins make to customers: who, when, which customer and which fields, but not what was in them | Table Storage | `RETENTION_DAYS` | Admins |
 | How often a wrong code was entered for an account | Table Storage | One day | Nobody, on the pages |
 | Log messages of the API: call IDs, errors and technical details. No names, no conversations, no codes | Log Analytics and Application Insights | 30 days in the first, 90 days in the second | People with access to the workspace or to Application Insights |
-| Foundry's trace of each call: **what was said**, what the tools were asked and answered, how long each step took, errors and cost | Application Insights | 90 days | People with access to Application Insights or the workspace. Supervisors see the times, errors and costs on the admin page, but not the words |
+| Foundry's trace of each call: **what was said**, what the tools were asked and answered, how long each step took, errors and cost | Application Insights | 90 days | People with access to Application Insights or the workspace. Supervisors and admins see the times, errors and costs on the admin page, but not the words |
 | Traces and numbers from the API | Application Insights | 90 days | The same people |
-| With `SCORE_CALLS`: how content the caller was and whether the task was completed, each with the model's reason, which can quote the caller | Application Insights. Foundry also keeps the results, with the text that the model read | 90 days. In Foundry, until you delete the evaluation | Supervisors, on the admin page. People with access to Application Insights, the workspace or the Foundry project |
+| With `SCORE_CALLS`: how content the caller was and whether the task was completed, each with the model's reason, which can quote the caller | Application Insights. Foundry also keeps the results, with the text that the model read | 90 days. In Foundry, until you delete the evaluation | Supervisors and admins, on the admin page. People with access to Application Insights, the workspace or the Foundry project |
 
 The API deletes what is past its date once an hour, for as long as it runs. If you shorten a period, that also applies
 to what is already there. Codes are stored only as salted hashes, and the call reference that the assistant uses only as
@@ -176,9 +177,9 @@ account number. No page deletes them, or shows older ones.
 All calls of an account are in the table `voicecalls` of the storage account, under `call:<date>`. The column `data` of
 each call has its account number, as `account` in the JSON. The table can't be filtered by it, so go through all calls.
 
-- **To delete a customer**, delete the account and the records in your system. The calls disappear after
-  `RETENTION_DAYS`. If you need it sooner, delete the entries of each call. `purge` in `src/api/core/calls.py` shows
-  which ones belong to a call.
+- **To delete a customer**, delete them on the [customers page](operations.md#the-customers-page) or in your own system.
+  Their records go with them. The calls disappear after `RETENTION_DAYS`. If you need it sooner, delete the entries of
+  each call. `purge` in `src/api/core/calls.py` shows which ones belong to a call.
 - **To answer a request for access**, collect the same entries. The supervisor page shows a call as people can read it.
   For a call that's older than a week, [open it by its ID](operations.md#find-one-call).
 - **For traces**, which contain what the customer said, Azure Monitor has [its own ways to find and delete personal

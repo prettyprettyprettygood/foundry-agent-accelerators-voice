@@ -23,9 +23,10 @@ decisions](design-decisions.md) gives the reasons.
 | Scenario | The API | `scenarios/<name>/` | The company's policy as text and as code, its limits, and the kinds of changes. |
 | Call relay | The API | `relay.py`, `conversation.py` | Carries a browser call to the agent and back, and lets an associate join it. |
 | Desk | The API | `desk.py`, `switchboard.py`, and the pages in `static/` | The queue, what associates and supervisors may do, and the live view. |
+| Customers page | The API | `customers.py`, `models.py` | Lets an admin [look after the customers and their records](operations.md#the-customers-page). |
 | Admin page | The API | `report.py`, with `traces.py` and `samples.py` | [Counts all calls](#how-calls-get-onto-the-admin-page): how many were resolved, how callers felt, how long things took, and what they cost. |
 | Data | Azure Table Storage | `store.py`, `records.py`, `calls.py` | Customers, records, calls, requests and the audit trail. |
-| Sign-in | Microsoft Entra ID, with Container Apps in front of the API | `auth.py`, `routes.py` | Says who a person is. The API looks at their role for every request. |
+| Sign-in | Microsoft Entra ID, with Container Apps in front of the API | `auth.py`, `routes.py`, and `team.py` for the [test users](security.md#test-users) | Says who a person is. The API looks at their role for every request. |
 | Monitoring | Log Analytics and Application Insights | `telemetry.py`, `infra/shared/` | Metrics, traces, a workbook and six alerts. |
 | Scores, if you [turn them on](evaluation.md#score-real-calls) | The Foundry project | `scripts/hooks/score_calls.py` | Every hour, a second model reads the new calls. It says how the callers felt and whether they got what they called for. |
 
@@ -121,10 +122,11 @@ Everything is in one table, `voicecalls`, as JSON documents:
 | The audit trail | `audit:<call>` | As long as the call |
 | What was said in a web call | `transcript:<call>` | Not here, unless you set `TRANSCRIPT_RETENTION_DAYS` |
 | Open requests for a person | `ticket:<scenario>` | Until they are resolved. Then the call keeps a short version. |
-| Customers, and their codes as hashes | `account` | Until you delete them |
-| A customer's records, with a list of the changes already made | `record:<account>` | Until you delete them |
-| Wrong codes for each account | `attempts` | One day |
+| Customers, and their codes as hashes | `account:<scenario>` | Until you delete them |
+| A customer's records, with a list of the changes already made | `record:<scenario>:<account>` | Until you delete them |
+| Wrong codes for each account | `attempts:<scenario>` | One day |
 | Limits and switches that supervisors set | `settings` | Until they change |
+| Who changed limits and switches, or customers | `audit:settings:<scenario>`, `audit:customers:<scenario>` | For `RETENTION_DAYS` |
 
 A change and the note that it was made are written together or not at all, and only if nobody else has changed the
 customer's records in the meantime. That's why a second "yes", a retry after a timeout, or two calls at once can't
@@ -174,6 +176,12 @@ The active scenario ends up in two places, and `azd deploy` updates both:
 
 When the API starts, it checks the scenario and stops with a list of what's wrong. In `DEMO_MODE` it also loads the
 sample customers.
+
+With [several scenarios](customization.md#run-another-scenario-or-several), each is a call center of its own: it has its
+own engine, voice agent, pages and tools, at `/<scenario>` and `/mcp/<scenario>`. They're all in the same process and
+share the sign-in, the table and the limit on calls at the same time. azd creates the agent of the first one, and
+[`postdeploy.py`](../scripts/hooks/postdeploy.py) makes the others like it, with their own instructions, voice and
+greeting.
 
 On your machine, a [simulator](../src/api/core/links/simulator.py) takes the place of the voice agent. It sends the same
 kinds of events as Foundry and calls the same tools, so only the model and the speech are missing.

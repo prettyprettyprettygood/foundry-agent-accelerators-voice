@@ -46,6 +46,7 @@ center that worked before.
 | `AADSTS50011` | The registration doesn't know the address that you came from: it's your own registration, or a new domain | Add `https://<address>/.auth/login/aad/callback` as a redirect URI for the platform **Web**. |
 | `AADSTS50105` | **Assignment required** is turned on for the enterprise application | Assign the person or their group. The assistant's tools [need a role as well](security.md#sign-in) then. |
 | An error page after the password, with your own registration | It lacks something that Container Apps needs | Compare it with [these settings](security.md#your-own-app-registration), the federated credential above all. |
+| "The call center answered with error 403." for every change, although the pages open | Container Apps only takes changes from a signed-in browser if the request says which page it comes from, in the header `Referer`. A privacy extension, a setting of the browser or a proxy removes it. | Allow the header for this address, or use a browser without the extension. |
 | "You need to sign in again.", or "Your sign-in has ended." at the top of the desk | A sign-in lasts eight hours | Load the page again. During a call, use the link **Sign in again** instead: it opens another tab, and the call goes on. |
 
 ## Calls from the web page
@@ -90,7 +91,7 @@ center that worked before.
 
 | What you see | Why | What to do |
 |---|---|---|
-| "… turned us away (403)" | You aren't a supervisor, or azd's token is older than your role | `azd auth logout`, then `azd auth login`. For a pipeline, see [its permissions](deployment.md#deploy-from-a-pipeline). |
+| "… turned us away (403)" | You don't have the role **Supervisor**, or azd's token is older than your role | `azd auth logout`, then `azd auth login`. For a pipeline, see [its permissions](deployment.md#deploy-from-a-pipeline). |
 | "Azure turned us away at …" | The token in `EVAL_TOKEN` comes from an application that isn't on the list | [Add it to the list](security.md#programs-that-call-the-api), and run `azd provision`. A pipeline that deploys with `voice-deploy.yml` puts itself on it. If somebody has deployed from a computer since, it's off again until `AZURE_CLIENT_ID` is [set there too](deployment.md#deploy-from-a-pipeline). |
 | "No test call matches.", although there are some | `DEMO_MODE` is off, and these need a sample customer or an associate | Run them against [another environment](deployment.md#more-than-one-environment), or write a test call [that needs neither](evaluation.md#with-real-customers). |
 | The workbook is empty | Measurements take a few minutes to arrive, or you may not read them | Make a call and wait five minutes. You need the role **Log Analytics Reader**. |

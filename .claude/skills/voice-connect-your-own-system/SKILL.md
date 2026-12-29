@@ -28,8 +28,9 @@ each has to guarantee, and `tests/own_system.py` is a complete example with a SQ
 4. **Run the contract.** Add a `System` to `SYSTEMS` in `tests/test_records.py`, with customers and records of the test
    system, and run that file with pytest. Leave the tests themselves alone. They make sure that nothing is changed
    twice, that customers see only what is theirs, and that nobody can find out who is a customer.
-5. **Use it** in `main`, in `src/api/app.py`, with the line from the guide, and make a call on your machine. The sample
-   customers have to stay for demo mode, because tests and live evaluations call with them.
+5. **Use it** in `main`, in `src/api/app.py`, with the line from the guide, and make a call on your machine. Only one
+   scenario can run with it, so choose that one with `scripts/select_scenario.py`. The sample customers have to stay for
+   demo mode, because tests and live evaluations call with them.
 6. **Match the scenario.** The fields in `models.py` and `pack.json`, and what `rules.py` reads, have to be what your
    system delivers. Then run `python scripts/select_scenario.py --check` and all tests.
 7. **Before it's deployed**, `DEMO_MODE` has to be `false`, and the API's identity needs access to the system. Add

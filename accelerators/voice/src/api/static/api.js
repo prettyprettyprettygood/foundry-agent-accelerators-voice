@@ -3,9 +3,10 @@
 import { address, signInPage } from "./places.js";
 
 const signIn = () => location.assign(signInPage());
-let signedOut = signIn;
+/** An open dialog keeps what was typed into it, and says how to sign in without losing that. */
+let signedOut = () => document.querySelector("dialog[open]") || signIn();
 
-/** The sign-in page takes the place of this one. Where that would do harm, `decide` gets `signIn` and chooses when to call it. */
+/** The sign-in page takes the place of this one. Where that would do more harm, `decide` gets `signIn` and chooses when to call it. */
 export function whenSignedOut(decide) {
   signedOut = () => decide(signIn);
 }
