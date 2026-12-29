@@ -105,6 +105,24 @@ param telephonyIdentifier string = ''
 @description('Teams Phone only: where the assistant transfers callers who need a person, +<number> or a Teams user id.')
 param transferTo string = ''
 
+@description('The call center\'s own account at a SIP service, name@domain, to ring associates\' phones. Empty = no phones (docs/associate-phones.md).')
+param sipAccount string = ''
+
+@secure()
+@description('The password of that account. azd env set-secret SIP_PASSWORD keeps it in a key vault.')
+param sipPassword string = ''
+
+@description('Domains where associates\' phones may be, with commas between them. Empty = only the domain of the account.')
+param sipDomains string = ''
+
+@description('A phone that rings for every caller who needs a person, name@domain, such as the queue of a contact center. Empty = none.')
+param sipRingAddress string = ''
+
+@minValue(5)
+@maxValue(60)
+@description('Seconds that a phone rings before the call center gives up.')
+param sipRingSeconds int = 20
+
 @description('Let a model in Foundry score calls every hour: how callers felt, and whether they got what they called for (docs/evaluation.md).')
 param scoreCalls bool = false
 
@@ -220,6 +238,11 @@ module api 'modules/app.bicep' = {
     telephonyProvider: telephonyProvider
     telephonyIdentifier: telephonyIdentifier
     transferTo: transferTo
+    sipAccount: sipAccount
+    sipPassword: sipPassword
+    sipDomains: sipDomains
+    sipRingAddress: sipRingAddress
+    sipRingSeconds: sipRingSeconds
   }
 }
 

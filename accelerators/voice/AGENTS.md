@@ -34,6 +34,7 @@ voice agent, so everything but the model runs without Azure.
 | [`relay.py`](src/api/core/relay.py), [`line.py`](src/api/core/line.py), [`conversation.py`](src/api/core/conversation.py) with [`turns.py`](src/api/core/turns.py) and [`playback.py`](src/api/core/playback.py), [`links/`](src/api/core/links) | A live call in the browser, the connection to the caller's page and what happens when it breaks, whose turn it is and how much the caller has heard, and the other end of it: Foundry or the simulator |
 | [`people.py`](src/api/core/people.py), [`auth.py`](src/api/core/auth.py), [`team.py`](src/api/core/team.py) | Who works here, with which roles, how the API finds that out, and the test users that a tester can work as |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
+| [`phones.py`](src/api/core/phones.py), with [`sip.py`](src/api/core/sip.py) and [`rates.py`](src/api/core/rates.py) | Associates' phones. `sip.py` runs in a process of its own and is the only file that uses the SIP library. |
 | [`report.py`](src/api/core/report.py), with [`traces.py`](src/api/core/traces.py) and [`samples.py`](src/api/core/samples.py) | What the admin page counts. It gets the calls from Foundry's traces, or makes up sample calls. |
 | [`drafts.py`](src/api/core/drafts.py) | A test call from a real one, without the customer |
 | [`profile.py`](src/api/core/profile.py) | What the assistant can do, for people who don't read the scenario's files |
@@ -93,7 +94,8 @@ Run the small test first, and everything before you finish.
    build text with `h()` from `static/dom.js`.
 7. **Only a scenario knows its business.** `src/` and `infra/` name no company, action or limit.
 8. **Bicep and Terraform create the same things**, with the same options, defaults and outputs. Change both.
-9. **No keys and no secrets.** Everything signs in with a managed identity or with Entra ID.
+9. **No keys and no secrets.** Everything signs in with a managed identity or with Entra ID. The one exception is
+   `SIP_PASSWORD`, for a phone service that knows neither.
 10. **The docs are right.** Every setting is in `docs/options.md`, and quoted code is still in the file it comes from.
 
 Tests check all ten as far as they can. If one fails, look for the mistake in the change, and don't loosen the test.

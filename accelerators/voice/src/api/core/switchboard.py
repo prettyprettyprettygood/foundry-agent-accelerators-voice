@@ -157,6 +157,8 @@ class Headset:
                 await self._join(ticket)
             case {"type": "text", "text": str(text)} if text.strip() and self._call:
                 self._call.from_associate(self._line, text.strip()[:1000])
+            case {"type": "talk_here"} if self._call:
+                self._call.talk_here(self._line)
             case {"type": "watch", "call_id": str(call_id)}:
                 await self._watch(call_id)
             case {"type": "leave"}:
@@ -175,7 +177,7 @@ class Headset:
         self._leave()
         self._call = call
         self._line.send("joined", ticket=ticket_id, call_id=call.id, caller=call.caller_sound, away=call.away,
-                        captions=call.join(self._line, ticket_id, self._user.name))
+                        phone=call.on_a_phone, captions=call.join(self._line, ticket_id, self._user.name))
 
     async def _watch(self, call_id: str) -> None:
         """A supervisor reads along. Callers are told that calls may be monitored, and every look is audited."""

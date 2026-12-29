@@ -35,6 +35,13 @@ def test_calls_are_transferred_only_where_there_is_a_phone():
     assert not Config.from_env(to).transfer_target
 
 
+def test_the_password_of_the_sip_account_stays_out_of_logs():
+    config = Config.from_env({"SIP_ACCOUNT": "center@sip.example.com", "SIP_PASSWORD": "a secret, isn't it",
+                              "SIP_DOMAINS": "SIP.example.com, phones.example.com"})
+    assert config.sip_password == "a secret, isn't it" and "a secret" not in repr(config)
+    assert config.sip_domains == ("sip.example.com", "phones.example.com")
+
+
 @pytest.mark.parametrize(("changes", "says"), [
     ({**HOSTED, "AUTH_MODE": "none"}, "AUTH_MODE=none is for your own machine"),
     ({**HOSTED, "MCP_CALLER_OBJECT_IDS": " , "}, "MCP_CALLER_OBJECT_IDS"),
@@ -49,6 +56,14 @@ def test_calls_are_transferred_only_where_there_is_a_phone():
     ({"MAX_AI_MINUTES": "90"}, "from 1 to 55"),
     ({"RETENTION_DAYS": "7", "TRANSCRIPT_RETENTION_DAYS": "30"}, "can't be longer than RETENTION_DAYS"),
     ({"APPLICATIONINSIGHTS_RESOURCE_ID": "InstrumentationKey=0"}, "providers/microsoft.insights/components"),
+    ({"SIP_ACCOUNT": "center"}, "SIP_ACCOUNT is 'center'. A SIP address looks like"),
+    ({"SIP_ACCOUNT": "center@sip.example.com;transport=udp"}, "A SIP address looks like"),
+    ({"SIP_ACCOUNT": "center@sip.example.com", "SIP_RING_ADDRESS": "+14255550123"}, "SIP_RING_ADDRESS is"),
+    ({"SIP_ACCOUNT": "center@sip.example.com", "SIP_DOMAINS": "https://sip.example.com"}, "SIP_DOMAINS has"),
+    ({"SIP_ACCOUNT": "center@sip.example.com", "SIP_PASSWORD": 'one"two'}, "can't have quotation marks"),
+    ({"SIP_ACCOUNT": "center@sip.example.com", "SIP_PASSWORD": "one\ntwo"}, "line breaks"),
+    ({"SIP_RING_ADDRESS": "desk@sip.example.com"}, "need SIP_ACCOUNT"),
+    ({"SIP_RING_SECONDS": "90"}, "from 5 to 60"),
 ])
 def test_a_wrong_value_is_explained(changes, says):
     with pytest.raises(ConfigError, match=says):

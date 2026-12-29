@@ -20,13 +20,14 @@ from .drafts import draft
 from .engine import Engine
 from .errors import DeskError, Refusal
 from .handoff import ACTIVE, CALLBACK, RESOLVED, WAITING
-from .people import User
+from .people import PHONE_LINE, User
 from .store import content
 
 log = logging.getLogger("voice.desk")
 
 RESOLUTIONS = {"completed": "Completed", "declined": "Declined", "called_back": "Called back", "no_answer": "No answer",
-               "not_needed": "No longer needed", "caller_left": "Caller left"}
+               "not_needed": "No longer needed", "caller_left": "Caller left", "by_phone": "Handled on the phone"}
+BY_ITSELF = {"by_phone"}  # a ticket ends like this when the caller leaves, and nobody can choose it
 MOST_CALLS = 200  # in the list for supervisors. The numbers above it cover every call
 SCORES_CHECKED = "scores_checked"  # with a note, and only supervisors may read that
 _NOT_OPEN = "That request isn't open anymore. Start it again from the record."
@@ -109,12 +110,33 @@ class Desk:
             return self._card(claimed)
 
         def take(ticket: dict) -> None:
-            owner = ticket["claimed_by"]
-            if owner and owner["id"] != user.id:
-                raise DeskError(409, f"{owner['name']} already has this one.")
+            self._check_free(ticket, user)
             ticket.update(status=ACTIVE, claimed_by={"id": user.id, "name": user.name},
                           claimed_at=ticket["claimed_at"] or self._calls.now())
         return self._card(self._handoffs.change(ticket_id, take, user.actor, "ticket_claimed"))
+
+    def free(self, ticket_id: str, user: User) -> dict:
+        """The ticket, if they can have it. Their phone rings before they claim it."""
+        ticket = self._handoffs.get(ticket_id)
+        self._check_free(ticket, user)
+        return ticket
+
+    @staticmethod
+    def _check_free(ticket: dict, user: User) -> None:
+        """Whoever picked up the phone that rings for everybody can claim the ticket afterwards, to work on it."""
+        owner = ticket["claimed_by"]
+        if owner and owner["id"] not in (user.id, PHONE_LINE.id):
+            raise DeskError(409, f"{owner['name']} already has this one.")
+        if user == PHONE_LINE and ticket["status"] != WAITING:
+            raise DeskError(409, "Nobody is waiting on this ticket anymore.")
+
+    def on_the_phone(self, ticket: dict) -> tuple[str, dict[str, str]]:
+        """What a phone shows while it rings, and how a contact center finds the ticket. It says nothing about the
+        caller: the phone service gets to see this, and phones keep lists of their calls."""
+        number = ticket["id"]
+        return (f"{self._pack.meta['company']}: {self._pack.label('reasons', ticket['reason'])}",
+                {"X-Ticket": number, "X-Scenario": self._pack.id, "X-Queue": ticket["queue"],
+                 "X-Reason": ticket["reason"], "User-to-User": f"{number.encode().hex()};encoding=hex"})
 
     def release(self, ticket_id: str, user: User) -> dict:
         """Put it back in the queue. A supervisor can do that for a colleague who left without finishing."""
@@ -150,8 +172,9 @@ class Desk:
         return call["status"] == "active" and call["channel"] == BROWSER
 
     def resolve(self, ticket_id: str, user: User, resolution: str, note: str) -> None:
-        if resolution not in RESOLUTIONS:
-            raise DeskError(422, f"Choose one of: {', '.join(RESOLUTIONS)}.")
+        choices = [name for name in RESOLUTIONS if name not in BY_ITSELF]
+        if resolution not in choices:
+            raise DeskError(422, f"Choose one of: {', '.join(choices)}.")
         if resolution == "declined" and not note.strip():
             raise DeskError(422, "Write down why this was declined. A person owns that decision.")
         if self._handoffs.again(ticket_id, "ticket_resolved", user.actor, user.id):

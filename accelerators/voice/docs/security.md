@@ -64,7 +64,10 @@ no switch that locks out one person immediately.
 
 ## How each connection signs in
 
-There's no password, key or client secret in the code, in the API's settings or in the azd environment.
+There's no password, key or client secret in the code, in the API's settings or in the azd environment. The one
+exception is the password for a [phone service](associate-phones.md), if you connect one, because SIP has no better way
+to sign in. The API gets it as a secret of the container app, and azd can keep it in a key vault. With Terraform it's
+also in the state, so [keep that in Azure](deployment.md#bicep-or-terraform).
 
 | Connection | Signs in as | What it may do |
 |---|---|---|
@@ -79,6 +82,7 @@ There's no password, key or client secret in the code, in the API's settings or 
 | Application Insights → the model that scores calls, with `SCORE_CALLS` | The managed identity of the Foundry project | **Reader** on Application Insights, and **Foundry User** on the Foundry account, to use the model |
 | azd → Foundry | You, or your pipeline | **Foundry User**, to create the voice agent |
 | Twilio or Teams Phone → Foundry | A connection in your Foundry project | Twilio's auth token is stored there. The API never gets it. |
+| API → your phone service, with `SIP_ACCOUNT` | That account, always encrypted | Whatever the phone service allows. The API only calls phones at the domains that you list, never a phone number, and takes no calls. |
 
 Keys are switched off for Foundry, Storage, Log Analytics and Application Insights, and so is the registry's admin user.
 The API's settings do contain the connection string of Application Insights, but without a token it's only an address.

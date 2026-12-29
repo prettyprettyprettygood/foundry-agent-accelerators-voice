@@ -26,6 +26,7 @@ from core.line import MAX_AUDIO
 from core.links.simulator import Simulator
 from core.pack import Pack, load
 from core.people import User
+from core.phones import Phones
 from core.records import Records
 from core.relay import Patience
 from core.store import Store
@@ -215,14 +216,14 @@ class Running:
 async def running(*, backend: Any = None, patience: Patience | None = None, scenario: str | Pack = "retail-orders",
                   others: Sequence[str] = (), gate: Any = None, speaks: bool = False, store: Store | None = None,
                   port: int = 0, records: Records | None = None, traces: Traces | None = None,
-                  **settings: Any) -> AsyncIterator[Running]:
+                  phones: Phones | None = None, **settings: Any) -> AsyncIterator[Running]:
     """`speaks` makes the caller's page expect a voice, as it does with Foundry. The same `store` and `port` again make
     it a restart. With `others`, more scenarios run beside the first one."""
     config = Config(**{"backend": FOUNDRY if speaks else SIMULATOR, "sign_in": CONTAINER_APPS, "caller_access": PUBLIC,
                        **settings})
     packs = [scenario if isinstance(scenario, Pack) else load(scenario), *map(load, others)]
     app = create_app(config, records=records, store=store, packs=packs, gate=gate, patience=patience, traces=traces,
-                     backend=backend or partial(Simulator, pace=0))
+                     phones=phones, backend=backend or partial(Simulator, pace=0))
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", port))

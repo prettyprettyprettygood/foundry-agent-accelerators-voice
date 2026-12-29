@@ -67,6 +67,27 @@ resource "azurerm_monitor_diagnostic_setting" "env_logs" {
   }
 }
 
+# azd env set-secret keeps a password in a key vault and leaves akvs://<subscription>/<vault>/<secret> in its place. azd
+# replaces that for Bicep, but not for Terraform. The password is then in Terraform's state, as a sensitive value.
+locals {
+  sip_reference = nonsensitive(try(regex("^akvs://([^/]+)/([^/]+)/([^/]+)$", var.sip_password), null))
+  sip_password  = local.sip_reference == null ? var.sip_password : data.azurerm_key_vault_secret.sip[0].value
+  sip_secret    = nonsensitive(local.sip_password == "") ? [] : ["sip-password"] # the platform refuses an empty one
+}
+
+data "azapi_resource_list" "vaults" {
+  count                  = local.sip_reference == null ? 0 : 1
+  type                   = "Microsoft.KeyVault/vaults@2023-07-01"
+  parent_id              = "/subscriptions/${local.sip_reference[0]}"
+  response_export_values = { id = "value[?name=='${local.sip_reference[1]}'] | [0].id" }
+}
+
+data "azurerm_key_vault_secret" "sip" {
+  count        = local.sip_reference == null ? 0 : 1
+  name         = local.sip_reference[2]
+  key_vault_id = data.azapi_resource_list.vaults[0].output.id
+}
+
 locals {
   settings = {
     AUTH_MODE                       = "container-apps"
@@ -87,6 +108,10 @@ locals {
     TELEPHONY_PROVIDER              = var.telephony_provider
     TELEPHONY_IDENTIFIER            = var.telephony_identifier
     TRANSFER_TO                     = var.transfer_to
+    SIP_ACCOUNT                     = var.sip_account
+    SIP_DOMAINS                     = var.sip_domains
+    SIP_RING_ADDRESS                = var.sip_ring_address
+    SIP_RING_SECONDS                = tostring(var.sip_ring_seconds)
     APPLICATIONINSIGHTS_RESOURCE_ID = azurerm_application_insights.appi.id
     AZURE_AI_PROJECT_ID             = azapi_resource.project.id
     OTEL_SERVICE_NAME               = "call-center-api"
@@ -115,6 +140,13 @@ resource "azurerm_container_app" "api" {
   secret {
     name  = "override-use-mi-fic-assertion-client-id"
     value = azurerm_user_assigned_identity.api.client_id
+  }
+  dynamic "secret" {
+    for_each = local.sip_secret
+    content {
+      name  = secret.value
+      value = local.sip_password
+    }
   }
 
   ingress {
@@ -159,6 +191,13 @@ resource "azurerm_container_app" "api" {
       env { # on its own: the provider treats it as sensitive, which would hide every setting in a plan
         name  = "APPLICATIONINSIGHTS_CONNECTION_STRING"
         value = azurerm_application_insights.appi.connection_string
+      }
+      dynamic "env" {
+        for_each = local.sip_secret
+        content {
+          name        = "SIP_PASSWORD"
+          secret_name = env.value
+        }
       }
     }
   }

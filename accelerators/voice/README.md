@@ -70,9 +70,9 @@ made up, so its numbers say nothing about how good Ava is.
    can't skip any of that, whatever a caller talks it into. In the browser the API also makes sure that the caller
    really agreed. On the phone it [has to believe the assistant](docs/telephony.md#what-is-different-on-the-phone) about
    that.
-3. **People own the exceptions.** The desk shows an associate who is calling, why, and what is ready to approve. In the
-   browser they join the same call. On the phone, callers are transferred or called back, depending on the [phone
-   line](docs/telephony.md#choose-a-line).
+3. **People own the exceptions.** The desk shows an associate who is calling, why, and what is ready to approve. They
+   join a call from the browser at the desk or [on their phone](docs/associate-phones.md). Callers on the phone are
+   transferred or called back, depending on the [phone line](docs/telephony.md#choose-a-line).
 
 [Architecture](docs/architecture.md) shows what runs where, and what happens when something fails. The [call
 walkthrough](docs/call-walkthrough.md) follows one call through the code and links every rule to its test. [Design
@@ -189,6 +189,7 @@ or [against the real voice agent](docs/evaluation.md) before you release a chang
 | Understand what runs where | [Architecture](docs/architecture.md) and the [call walkthrough](docs/call-walkthrough.md) |
 | Deploy or change settings | [Deployment](docs/deployment.md), [options](docs/options.md) and [troubleshooting](docs/troubleshooting.md) |
 | Answer a phone number | [Telephony](docs/telephony.md) |
+| Hand callers to a phone or a contact center | [Phones for associates](docs/associate-phones.md) |
 | See how calls go | [The admin page](docs/operations.md#the-admin-page) and [scores for real calls](docs/evaluation.md#score-real-calls) |
 | Add customers, or connect my own system | [The customers page](docs/operations.md#the-customers-page) and [connect your own system](docs/customization.md#connect-your-own-system) |
 | Change what the assistant may do | [Scenarios](scenarios/README.md), [customization](docs/customization.md) and [evaluation](docs/evaluation.md) |

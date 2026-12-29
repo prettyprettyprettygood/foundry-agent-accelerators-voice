@@ -207,7 +207,10 @@ store it in Azure before the first `azd up`:
 
 4. Set the three values with `azd env set`, for example `azd env set RS_CONTAINER_NAME tfstate`.
 
-Then let one person or the pipeline do all the deployments. Terraform gives the roles **Supervisor**, **Admin**,
+If associates [use phones](associate-phones.md), the state has the password for the phone service in it. Then few people
+should be able to read that container.
+
+Let one person or the pipeline do all the deployments. Terraform gives the roles **Supervisor**, **Admin**,
 **Tester** and **Foundry User** to whoever deploys, and takes them away from whoever deployed before.
 
 ## Check your changes before you deploy
@@ -250,7 +253,8 @@ With Bicep:
 
 2. Run `azd pipeline config`. You need admin rights on the repository. azd creates an identity for the pipeline, gives
    it **Contributor** and **User Access Administrator** on the subscription, and stores your settings as variables of
-   the repository. There's no secret: GitHub signs in with a federated credential. Answer its questions like this:
+   the repository. The only secret is `SIP_PASSWORD`, if you [use phones](associate-phones.md): GitHub signs in with a
+   federated credential. Answer its questions like this:
 
    - How to authenticate: **Federated Service Principal (SP + OIDC)**. Step 4 needs an app registration, and the managed
      identity that azd recommends doesn't have one.

@@ -33,3 +33,6 @@ class User:
     def acting_as(self, role: str) -> str:
         """How the audit trail names them."""
         return f"{role.lower()}:{self.name}" + (f", tested by {self.tester.name}" if self.tester else "")
+
+
+PHONE_LINE = User("phone", "Phone line", frozenset({ASSOCIATE}))  # whoever picks up the phone that rings for everybody

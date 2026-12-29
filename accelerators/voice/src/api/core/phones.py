@@ -1,0 +1,241 @@
+"""Rings people's phones over SIP and carries the sound between them and a caller.
+
+Any SIP phone will do: an app such as Linphone, a desk phone, or the queue of a contact center. The call center has its
+own account at your SIP service. It only makes calls, so it needs no open port.
+
+The SIP stack is native code with threads of its own, so it runs in a separate process (sip.py). If that breaks, the
+calls with phones end, and people can ring again. Everybody else's calls go on.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import json
+import logging
+import re
+import socket
+import struct
+import sys
+import time
+from collections.abc import AsyncIterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import anyio
+
+from .errors import DeskError
+
+log = logging.getLogger("voice.phones")
+
+BUSY, DECLINED, NO_ANSWER, OFFLINE, UNKNOWN = "busy", "declined", "no answer", "offline", "unknown"
+REFUSED, NOT_ENCRYPTED, UNREACHABLE = "refused", "not encrypted", "unreachable"
+LOST = "lost"
+HUNG_UP = "hung up"  # after somebody answered
+
+SAY = {
+    BUSY: "Your phone is busy.",
+    DECLINED: "The call was declined on your phone.",
+    NO_ANSWER: "Nobody answered your phone.",
+    OFFLINE: "Your phone isn't connected. Open its app and try again.",
+    UNKNOWN: "There's no phone with that address.",
+    REFUSED: "The phone service turned our call down. The reason is in the app's log.",
+    NOT_ENCRYPTED: "Your phone doesn't encrypt calls. Turn on SRTP in its settings.",
+    UNREACHABLE: "We can't reach the phone service right now.",
+    LOST: "The connection to your phone was lost.",
+    HUNG_UP: "Your phone has stopped ringing.",
+}
+
+_ADDRESS = re.compile(r"(?:sips?:)?([a-z0-9][\w.~-]{0,63})@([a-z0-9-]+(?:\.[a-z0-9-]+)+)", re.IGNORECASE | re.ASCII)
+_NUMBER = re.compile(r"[\d.~_-]{7,}")
+
+_API = Path(__file__).resolve().parents[1]
+STARTING, CLOSING = 20, 5  # seconds the process gets for that
+MARGIN = 10                # seconds after which a phone that should have stopped ringing means that it's stuck
+PAUSE, LONGEST_PAUSE = 1, 60
+TOO_MUCH = 64_000          # bytes on their way to the other process: more than a second of sound, so it's too late
+
+
+class NotReached(Exception):
+    """Nobody answered. `why` is for the log, and the text for the person whose phone it is."""
+
+    def __init__(self, why: str):
+        super().__init__(SAY[why])
+        self.why = why
+
+
+def own_phone(address: str, domains: Sequence[str]) -> str:
+    """The address of somebody's phone, as they typed it. Nothing that could cost money or leave the company: no phone
+    numbers, no other domains, and none of the options that an address can have."""
+    match = _ADDRESS.fullmatch(address.strip())
+    if not match:
+        raise DeskError(422, f"That isn't the address of a SIP phone. It looks like name@{domains[0]}.")
+    name, domain = match[1], match[2].lower()
+    if domain not in domains:
+        raise DeskError(422, f"Your phone needs an address at {' or '.join(domains)}.")
+    if _NUMBER.fullmatch(name):
+        raise DeskError(422, "That's a phone number. Use the name of your SIP account.")
+    return f"sip:{name}@{domain}"
+
+
+class PhoneCall:
+    """A call to one phone, from the first ring until somebody hangs up."""
+
+    def __init__(self, phones: Phones, number: int):
+        self._phones, self._number = phones, number
+        self._sound: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self.ended = ""  # why, once it has
+
+    async def answered(self) -> None:
+        """Wait until somebody picks up. Raises `NotReached` if nobody does, or if it's over again by now."""
+        with anyio.move_on_after(self._phones.seconds + MARGIN) as waiting:
+            await self._sound.get()
+            if self.ended:
+                raise NotReached(self.ended)
+        if waiting.cancelled_caught:
+            self._phones.restart()
+            raise NotReached(UNREACHABLE)
+
+    async def heard(self) -> AsyncIterator[bytes]:
+        """What the person says, until the call ends."""
+        while (pcm := await self._sound.get()) is not None:
+            yield pcm
+
+    def say(self, pcm: bytes) -> None:
+        self._phones.wire.sound(self._number, pcm)
+
+    def hang_up(self) -> None:
+        self._phones.forget(self._number)
+        if not self.ended:
+            self.end(HUNG_UP)
+
+    def happened(self, message: bytes | Mapping[str, Any]) -> None:
+        match message:
+            case bytes():
+                self._sound.put_nowait(message)
+            case {"type": "answered"}:
+                self._sound.put_nowait(b"")
+            case {"type": "ended", "why": str(why)}:
+                self.end(why)
+
+    def end(self, why: str) -> None:
+        self.ended = why
+        self._sound.put_nowait(None)
+
+
+class Phones:
+    def __init__(self, account: str, password: str = "", *, domains: Sequence[str] = (), shared: str = "",
+                 seconds: int = 20):
+        self._settings = {"account": account, "password": password}
+        self.domains = tuple(domains) or (account.rpartition("@")[2].partition(":")[0].lower(),)
+        self.shared = shared    # a phone that rings for every handoff, such as a contact center's queue
+        self.seconds = seconds  # to ring
+        self.wire = Wire()
+        self.ready = False
+        self._process: asyncio.subprocess.Process | None = None
+        self._calls: dict[int, PhoneCall] = {}
+        self._numbers = itertools.count(1)
+
+    def ring(self, address: str, name: str, headers: Mapping[str, str]) -> PhoneCall:
+        """Make a phone ring. It shows the name, and the headers are for a contact center that wants to know more."""
+        number = next(self._numbers)
+        call = PhoneCall(self, number)
+        if self.ready:
+            self._calls[number] = call
+            self.wire.send(number, "ring", address=address, name=_shown(name), headers=dict(headers),
+                           seconds=self.seconds)
+        else:
+            call.end(UNREACHABLE)
+        return call
+
+    def forget(self, number: int) -> None:
+        if self._calls.pop(number, None):
+            self.wire.send(number, "hang_up")
+
+    async def run(self) -> None:
+        """Keep the process with the SIP stack going. While it's down, no phone rings, but the desk works as always."""
+        pause = PAUSE
+        while True:
+            began = time.monotonic()
+            try:
+                await self._live()
+            except Exception:
+                log.exception("phones: the process for SIP calls failed")
+            pause = PAUSE if time.monotonic() - began > LONGEST_PAUSE else min(pause * 2, LONGEST_PAUSE)
+            log.warning("phones: starting the process for SIP calls again in %s s", pause)
+            await anyio.sleep(pause)
+
+    def restart(self) -> None:
+        if self._process and self._process.returncode is None:
+            log.error("phones: the process for SIP calls is stuck")
+            self._process.kill()
+
+    async def _live(self) -> None:
+        """One life of the process."""
+        ours, theirs = socket.socketpair()
+        with theirs:
+            process = self._process = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "core.sip", stdin=theirs, cwd=_API)
+        self.wire = Wire(*await asyncio.open_connection(sock=ours))
+        try:
+            self.wire.send(0, "settings", **self._settings)
+            messages = self.wire.messages()
+            with anyio.fail_after(STARTING):
+                self.ready = await anext(messages, None) is not None
+            if self.ready:
+                log.info("phones: ready")
+            async for number, message in messages:
+                if call := self._calls.get(number):
+                    call.happened(message)
+                    if call.ended:
+                        del self._calls[number]
+        finally:
+            self.ready = False
+            for call in self._calls.values():
+                call.end(LOST)
+            self._calls.clear()
+            self.wire.close()  # which tells the process to hang up and leave
+            with anyio.move_on_after(CLOSING, shield=True):
+                await process.wait()
+            if process.returncode is None:
+                process.kill()
+
+
+class Wire:
+    """The connection between the two processes. Everything on it is about one call, and either sound or an object."""
+
+    _HEADER = struct.Struct("!?II")  # whether it's sound, the number of the call, and how many bytes follow
+
+    def __init__(self, reader: asyncio.StreamReader | None = None, writer: asyncio.StreamWriter | None = None):
+        self._reader, self._writer = reader, writer
+
+    def send(self, call: int, kind: str, **fields: Any) -> None:
+        self._put(False, call, json.dumps({"type": kind, **fields}).encode())
+
+    def sound(self, call: int, pcm: bytes) -> None:
+        if self._writer and self._writer.transport.get_write_buffer_size() < TOO_MUCH:
+            self._put(True, call, pcm)
+
+    def _put(self, is_sound: bool, call: int, data: bytes) -> None:
+        if self._writer and not self._writer.is_closing():
+            self._writer.write(self._HEADER.pack(is_sound, call, len(data)) + data)
+
+    async def messages(self) -> AsyncIterator[tuple[int, bytes | dict[str, Any]]]:
+        """What the other process says, until it's gone."""
+        try:
+            while True:
+                is_sound, call, length = self._HEADER.unpack(await self._reader.readexactly(self._HEADER.size))
+                data = await self._reader.readexactly(length)
+                yield call, data if is_sound else json.loads(data)
+        except (asyncio.IncompleteReadError, ConnectionError):
+            return
+
+    def close(self) -> None:
+        if self._writer:
+            self._writer.close()
+
+
+def _shown(name: str) -> str:
+    """What a phone can show: 70 characters at most, and none that have a meaning in SIP."""
+    plain = re.sub(r"[\\\x00-\x1f\x7f]+", " ", name.replace('"', "'")).strip()
+    return plain.encode("utf-16-le")[:140].decode("utf-16-le", "ignore")

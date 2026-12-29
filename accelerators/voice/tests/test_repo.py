@@ -85,8 +85,8 @@ def test_the_api_gets_every_setting_it_reads():
         Config.from_env(Watched(TELEPHONY_PROVIDER=provider))
     read -= {"VOICE_BACKEND", "CODESPACE_NAME", "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN"}  # only on your own machine
     read -= {"CONTAINER_APP_NAME"}  # set by Azure
-    for name, pattern in (("bicep/modules/app.bicep", r"\{ name: '([A-Z_]+)', value"),
-                          ("terraform/app.tf", r'(?:^    |name  = ")([A-Z][A-Z_]+)')):
+    for name, pattern in (("bicep/modules/app.bicep", r"\{ name: '([A-Z_]+)', (?:value|secretRef)"),
+                          ("terraform/app.tf", r'(?:^    |name += ")([A-Z][A-Z_]+)')):
         assert set(re.findall(pattern, text(f"infra/{name}"), re.M)) - {"OTEL_SERVICE_NAME"} == read, name
 
 
@@ -97,6 +97,19 @@ def test_no_keys_are_read_or_accepted():
                             if path.suffix in (".bicep", ".tf"))
         assert not re.search(r"listKeys\(|primary_access_key|primary_shared_key|admin_password|ApiKey", written), folder
         assert all(line in written for line in off), folder
+
+
+def test_the_one_password_is_only_passed_on_as_a_secret():
+    """It's for the SIP service, which has no other way to sign in. Everything else uses an identity."""
+    main, app = text("infra/bicep/main.bicep"), text("infra/bicep/modules/app.bicep")
+    secure = re.compile(r"^@secure\(\)\n(@description.+\n)?param sipPassword string", re.MULTILINE)
+    assert secure.search(main) and secure.search(app)
+    assert not re.search(r"name: 'SIP_PASSWORD', value", app)
+    variables, app = text("infra/terraform/variables.tf"), text("infra/terraform/app.tf")
+    assert re.search(r'^variable "sip_password" \{[^}]*^  sensitive   = true$', variables, re.M)
+    assert not re.search(r'"SIP_PASSWORD"\s+value ', app)
+    pipeline = yaml.safe_load(text("azure.yaml"))["pipeline"]
+    assert pipeline["secrets"] == ["SIP_PASSWORD"] and "SIP_PASSWORD" not in pipeline["variables"]
 
 
 def test_test_calls_get_past_sign_in():
@@ -114,10 +127,12 @@ def test_terraform_keeps_its_state_where_azd_expects_it():
 def test_a_pipeline_deploys_with_the_same_settings():
     """azd copies the ones that azure.yaml lists to the repository, and the workflow hands them back to azd."""
     settings = {re.match(r"\$\{(\w+)", value)[1] for value in options().values()} - BY_AZD | BY_HOOKS
-    listed = yaml.safe_load(text("azure.yaml"))["pipeline"]["variables"]
+    pipeline = yaml.safe_load(text("azure.yaml"))["pipeline"]
     given = yaml.safe_load(DEPLOY.read_text(encoding="utf-8"))["jobs"]["deploy"]["env"]
-    assert sorted(settings) == listed
-    assert not [name for name in settings if given.get(name) != f"${{{{ vars.{name} }}}}"]
+    assert pipeline["variables"] == sorted(pipeline["variables"])
+    assert settings == {*pipeline["variables"], *pipeline["secrets"]}
+    for kind, names in (("vars", pipeline["variables"]), ("secrets", pipeline["secrets"])):
+        assert not [name for name in names if given.get(name) != f"${{{{ {kind}.{name} }}}}"]
 
 
 # ---- docs ------------------------------------------------------------------------------------------------------------

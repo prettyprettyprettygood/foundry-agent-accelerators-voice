@@ -188,6 +188,41 @@ variable "transfer_to" {
   description = "Teams Phone only: where the assistant transfers callers who need a person, +<number> or a Teams user id."
 }
 
+variable "sip_account" {
+  type        = string
+  default     = ""
+  description = "The call center's own account at a SIP service, name@domain, to ring associates' phones. Empty = no phones (docs/associate-phones.md)."
+}
+
+variable "sip_password" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "The password of that account. azd env set-secret SIP_PASSWORD keeps it in a key vault."
+}
+
+variable "sip_domains" {
+  type        = string
+  default     = ""
+  description = "Domains where associates' phones may be, with commas between them. Empty = only the domain of the account."
+}
+
+variable "sip_ring_address" {
+  type        = string
+  default     = ""
+  description = "A phone that rings for every caller who needs a person, name@domain, such as the queue of a contact center. Empty = none."
+}
+
+variable "sip_ring_seconds" {
+  type        = number
+  default     = 20
+  description = "Seconds that a phone rings before the call center gives up."
+  validation {
+    condition     = var.sip_ring_seconds >= 5 && var.sip_ring_seconds <= 60
+    error_message = "sip_ring_seconds must be 5-60."
+  }
+}
+
 variable "score_calls" {
   type        = bool
   default     = false

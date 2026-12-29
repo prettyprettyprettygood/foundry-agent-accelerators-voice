@@ -11,6 +11,7 @@ lines, and the test users of a demo.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import logging
 import mimetypes
 import os
@@ -43,6 +44,7 @@ from core.links import Backend
 from core.mcp import PATH as MCP
 from core.mcp import McpEndpoint
 from core.pack import Pack, PackError, active, load, scenarios_root
+from core.phones import Phones
 from core.records import Records
 from core.relay import Patience, Services
 from core.report import Report
@@ -77,17 +79,20 @@ class _Shared:
     records: Records | None
     traces: Traces | None
     patience: Patience | None
+    phones: Phones | None
 
 
 def create_app(config: Config, *, packs: Sequence[Pack] = (), records: Records | None = None,
                store: Store | None = None, backend: MakeBackend | None = None, gate: AgentGate | None = None,
-               traces: Traces | None = None, patience: Patience | None = None) -> FastAPI:
+               traces: Traces | None = None, patience: Patience | None = None,
+               phones: Phones | None = None) -> FastAPI:
     """`records` connects your own system. Without it, the customers are those of the scenario, in our own table."""
     packs = packs or [load(name) for name in active()]
     _check(config, records, packs)
     shared = _Shared(config=config, store=store or _store(config), lines=Lines(config.max_live_calls),
                      gate=gate or _gate(config), in_thread=_on_worker_threads(),
-                     make_backend=backend or _backend(config), records=records, traces=traces, patience=patience)
+                     make_backend=backend or _backend(config), records=records, traces=traces, patience=patience,
+                     phones=phones or _phones(config))
     centers = [_open_center(shared, pack, f"/{pack.id}" if len(packs) > 1 else "", has_phone=pack is packs[0])
                for pack in packs]
     app = FastAPI(title="Voice call center", lifespan=lambda app: _keep_open(shared, centers),
@@ -118,7 +123,7 @@ def _open_center(shared: _Shared, pack: Pack, path: str, *, has_phone: bool) -> 
                     transfer_target=config.transfer_target)
     tools, desk = Toolbox(engine), Desk(engine)
     services = Services(engine, desk, shared.make_backend(pack, tools, in_thread), hub, in_thread, demo=config.demo,
-                        keep_transcripts=config.transcript_days > 0,
+                        keep_transcripts=config.transcript_days > 0, phones=shared.phones,
                         patience=shared.patience or Patience(assistant=config.max_ai_minutes * 60))
     report = Report(engine, shared.traces or _traces(config, pack), longest=config.retention_days,
                     samples=Samples(pack, engine.calls.clock) if config.demo else None)
@@ -147,6 +152,8 @@ async def _keep_open(shared: _Shared, centers: Sequence[routes.Center]) -> Async
                 tasks.start_soon(meters.follow, center.board.services.hub, center.engine.pack.id)
             tasks.start_soon(partial(housekeeping.run, list(engines.values()), in_thread,
                                      retention_days=config.retention_days, transcript_days=config.transcript_days))
+            if shared.phones:
+                tasks.start_soon(shared.phones.run)
             log.info("ready: %s, %s, sign-in %s", ", ".join(engines), config.backend, config.sign_in)
             yield
             tasks.cancel_scope.cancel()
@@ -195,6 +202,16 @@ def _backend(config: Config) -> MakeBackend:
                       else DefaultAzureCredential())                                          # each closes its own
         return Foundry(config.project_endpoint, config.agent_name or pack.meta["agentName"], credential)
     return connect
+
+
+def _phones(config: Config) -> Phones | None:
+    if not config.sip_account:
+        return None
+    if importlib.util.find_spec("baresip") is None:
+        raise ConfigError("SIP_ACCOUNT needs the package baresip-python from requirements.txt. It runs on Linux and "
+                          "macOS, but not on Windows.")
+    return Phones(config.sip_account, config.sip_password, domains=config.sip_domains, shared=config.sip_ring_address,
+                  seconds=config.sip_ring_seconds)
 
 
 def _traces(config: Config, pack: Pack) -> Traces | None:

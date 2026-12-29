@@ -60,7 +60,7 @@ def test_azd_finds_nothing_to_install_for_the_hooks():
 ])
 def test_a_hook_starts_on_its_own(tmp_path, name, says):
     """azd runs each of them as a process of its own, in which nobody has imported anything yet."""
-    for part in ("azure.yaml", "scripts", "scenarios", "src/agent"):
+    for part in ("azure.yaml", "scripts", "scenarios", "src"):
         (shutil.copytree if (ROOT / part).is_dir() else shutil.copy)(ROOT / part, tmp_path / part)
     script = yaml.safe_load((ROOT / "azure.yaml").read_text(encoding="utf-8"))["hooks"][name]["run"]
     outside = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
@@ -322,6 +322,25 @@ def test_a_call_center_that_runs_stays_in_its_network(monkeypatch, deployed, wan
     written = []
     monkeypatch.setattr(sys, "argv", ["voice_agent.py"])
     monkeypatch.setattr(voice_agent, "env", lambda: values)
+    monkeypatch.setattr(voice_agent, "write", lambda values, allow_missing: written.append(values))
+    if says:
+        with pytest.raises(SystemExit, match=says):
+            voice_agent.main()
+    else:
+        voice_agent.main()
+    assert bool(written) is not bool(says)
+
+
+@pytest.mark.parametrize(("settings", "says"), [
+    ({"SIP_ACCOUNT": "callcenter"}, "SIP address looks like"),
+    ({"SIP_ACCOUNT": "callcenter@sip.example.com", "SIP_RING_SECONDS": "90"}, "whole number from 5 to 60"),
+    ({"SIP_ACCOUNT": "callcenter@sip.example.com", "SIP_PASSWORD": "akvs://a-subscription/a-vault/a-secret"}, ""),
+    ({"RETENTION_DAYS": "a lot"}, ""),  # the infrastructure checks the others
+])
+def test_a_mistake_in_the_phone_settings_shows_before_anything_is_deployed(monkeypatch, settings, says):
+    written = []
+    monkeypatch.setattr(sys, "argv", ["voice_agent.py"])
+    monkeypatch.setattr(voice_agent, "env", lambda: settings)
     monkeypatch.setattr(voice_agent, "write", lambda values, allow_missing: written.append(values))
     if says:
         with pytest.raises(SystemExit, match=says):

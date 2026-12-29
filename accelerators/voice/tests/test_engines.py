@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from browsing import SAMPLE, out_of_line, say, someone, take_call, too_wide
+from browsing import SAMPLE, out_of_line, say, someone, take_call, too_wide, use_phone
+from exchange import Exchange
 from playwright.async_api import expect
 from running import running
 
@@ -17,7 +18,7 @@ OTHERS = ["insurance-claims", "card-services", "it-service-desk"]
 @pytest.mark.parametrize("browser", ["chromium", "firefox", "webkit"], indirect=True)
 async def test_nothing_is_cut_off_or_out_of_line_at_any_width(browser, name):
     others = () if name in ("desk", "supervisor", "admin", "customers", "assistant") else OTHERS
-    async with running(sign_in="none", others=others) as center, someone(browser) as page:
+    async with running(sign_in="none", others=others, phones=Exchange()) as center, someone(browser) as page:
         caller = await center.call()
         await caller.verify()
         await caller.send("person")
@@ -27,10 +28,13 @@ async def test_nothing_is_cut_off_or_out_of_line_at_any_width(browser, name):
             assert await out_of_line(page) == []
             await page.get_by_role("button", name="Behind the call").click()
         if name == "desk":
-            await page.locator(".ticket").click()
+            await take_call(page, center.base)
+            await use_phone(page)
+            await expect(page.get_by_role("button", name="Move to my phone")).to_be_visible()
             await expect(page.locator("#details")).to_contain_text("What happened")
-            # The most that the top bar has to hold
-            await page.evaluate("document.querySelector('#expired').hidden = false")
+            # The most that the top bar has to hold. The page takes this away as soon as it hears from the server
+            await page.evaluate("""const note = document.querySelector("#expired"); note.hidden = false;
+                                   Object.defineProperty(note, "hidden", { set() {} });""")
         for width in range(375, 1500, 15):
             await page.set_viewport_size({"width": width, "height": 900})
             assert (await too_wide(page), await out_of_line(page)) == ([], []), width

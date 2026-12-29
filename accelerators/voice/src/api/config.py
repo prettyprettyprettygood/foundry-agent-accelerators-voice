@@ -1,7 +1,8 @@
 """Everything the app reads from its environment, checked once at startup.
 
 A wrong or missing value stops the process with a sentence that says what to fix. That is easier to deal with than a
-call that fails halfway.
+call that fails halfway. Standard library only, because scripts/hooks/voice_agent.py checks some of it before a
+deployment.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ AUTHENTICATED, PUBLIC, OFF = "authenticated", "public", "off"
 TEAMS_PHONE, TWILIO = "acs", "twilio"  # azd's names
 TRANSFER_TARGET = "associates"  # what scripts/hooks/voice_agent.py calls the place in TRANSFER_TO
 _TRUE, _FALSE = {"1", "true", "yes", "on"}, {"", "0", "false", "no", "off"}
+_DOMAIN = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*", re.IGNORECASE)
+_SIP_ADDRESS = re.compile(rf"(sip:)?[\w.!~*'()&=+$/-]+@{_DOMAIN.pattern}(:\d{{1,5}})?", re.IGNORECASE | re.ASCII)
 _INSIGHTS = re.compile(r"/subscriptions/[\w-]+/resourceGroups/[^/?#]+/providers/microsoft\.insights/components/[^/?#]+",
                        re.IGNORECASE)
 
@@ -42,6 +45,11 @@ class Config:
     phone: bool = False
     phone_number: str = ""
     transfer_target: str = ""
+    sip_account: str = ""             # the call center's own address at a SIP service, to ring associates' phones
+    sip_password: str = field(default="", repr=False)
+    sip_domains: tuple[str, ...] = ()  # where those phones may be. Without any, at the same domain as the account
+    sip_ring_address: str = ""        # a phone that rings for every caller who needs a person
+    sip_ring_seconds: int = 20
     demo: bool = True                 # sample callers, and the panel that shows tools and decisions
     retention_days: int = 30
     transcript_days: int = 0
@@ -74,6 +82,11 @@ class Config:
             phone_number=env.get("TELEPHONY_IDENTIFIER", "").strip() if phone == TWILIO else "",  # Teams: an object id
             # Foundry's transfer tool works on Teams Phone only. Elsewhere associates call people back.
             transfer_target=TRANSFER_TARGET if phone == TEAMS_PHONE and env.get("TRANSFER_TO", "").strip() else "",
+            sip_account=env.get("SIP_ACCOUNT", "").strip(),
+            sip_password=env.get("SIP_PASSWORD", ""),
+            sip_domains=tuple(domain.lower() for domain in _list(env, "SIP_DOMAINS")),
+            sip_ring_address=env.get("SIP_RING_ADDRESS", "").strip(),
+            sip_ring_seconds=_number(env, "SIP_RING_SECONDS", 20, 5, 60),
             demo=_flag(env, "DEMO_MODE", True),
             retention_days=_number(env, "RETENTION_DAYS", 30, 1, 365),
             transcript_days=_number(env, "TRANSCRIPT_RETENTION_DAYS", 0, 0, 365),
@@ -98,6 +111,7 @@ class Config:
         if self.transcript_days > self.retention_days:
             raise ConfigError("TRANSCRIPT_RETENTION_DAYS can't be longer than RETENTION_DAYS, because a transcript is "
                               "deleted with its call.")
+        self._check_sip()
         if not self.hosted:
             if self.table_endpoint:
                 raise ConfigError("STORAGE_TABLE_ENDPOINT is for the API in Azure. On your own machine everything "
@@ -109,6 +123,19 @@ class Config:
         if not (self.mcp_audiences and self.mcp_callers and self.tenant_id):
             raise ConfigError("Container Apps needs AZURE_TENANT_ID, MCP_AUDIENCE and MCP_CALLER_OBJECT_IDS, so that "
                               "only your Foundry project can call the tools.")
+
+    def _check_sip(self) -> None:
+        for name, address in (("SIP_ACCOUNT", self.sip_account), ("SIP_RING_ADDRESS", self.sip_ring_address)):
+            if address and not _SIP_ADDRESS.fullmatch(address):
+                raise ConfigError(f"{name} is {address!r}. A SIP address looks like callcenter@sip.example.com.")
+        for domain in self.sip_domains:
+            if not _DOMAIN.fullmatch(domain):
+                raise ConfigError(f"SIP_DOMAINS has {domain!r}. Use names such as sip.example.com, with commas between "
+                                  "them.")
+        if not self.sip_account and (self.sip_password or self.sip_domains or self.sip_ring_address):
+            raise ConfigError("The SIP settings need SIP_ACCOUNT, the call center's own address at your SIP service.")
+        if set(self.sip_password) & {'"', "\\"} or not self.sip_password.isprintable():
+            raise ConfigError("SIP_PASSWORD can't have quotation marks, backslashes or line breaks.")
 
     @property
     def local(self) -> bool:

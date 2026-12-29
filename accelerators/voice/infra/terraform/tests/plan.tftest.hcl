@@ -30,6 +30,9 @@ mock_provider "azapi" {
       identity = { principal_id = "77777777-7777-7777-7777-777777777777", tenant_id = "00000000-0000-0000-0000-000000000002" }
     }
   }
+  mock_data "azapi_resource_list" {
+    defaults = { output = { id = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/shared/providers/Microsoft.KeyVault/vaults/kv-team" } }
+  }
 }
 
 mock_provider "azurerm" {
@@ -41,6 +44,9 @@ mock_provider "azurerm" {
   }
   mock_data "azurerm_resource_group" {
     defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/shared-rg" }
+  }
+  mock_data "azurerm_key_vault_secret" {
+    defaults = { value = "from the vault" }
   }
   mock_resource "azurerm_resource_group" {
     defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-callcenter" }
@@ -142,6 +148,10 @@ run "a_new_environment" {
     condition     = length(azurerm_virtual_network.vnet) == 0 && azurerm_storage_account.st.public_network_access == "Enabled" && azurerm_container_app_environment.env.infrastructure_subnet_id == null
     error_message = "Nobody gets a network that they didn't ask for."
   }
+  assert {
+    condition     = nonsensitive([for secret in azurerm_container_app.api.secret : secret.name]) == ["override-use-mi-fic-assertion-client-id"] && !contains(azurerm_container_app.api.template[0].container[0].env[*].name, "SIP_PASSWORD")
+    error_message = "Without phones there's no password, and Azure refuses an empty secret."
+  }
 }
 
 run "a_shared_resource_group_and_difficult_values" {
@@ -237,6 +247,46 @@ run "a_network_of_its_own" {
   assert {
     condition     = azurerm_subnet.api[0].address_prefixes == tolist(["10.50.0.0/26"]) && azurerm_subnet.private_endpoints[0].address_prefixes == tolist(["10.50.0.64/27"])
     error_message = "The subnets mustn't overlap."
+  }
+}
+
+run "phones_for_associates" {
+  command   = apply
+  state_key = "phones"
+  variables {
+    environment_name = "callcenter"
+    location         = "eastus2"
+    sip_account      = "callcenter@sip.example.com"
+    sip_password     = "akvs://00000000-0000-0000-0000-000000000003/kv-team/sip-password"
+    sip_ring_seconds = 15
+  }
+
+  assert {
+    condition     = data.azapi_resource_list.vaults[0].parent_id == "/subscriptions/00000000-0000-0000-0000-000000000003" && data.azurerm_key_vault_secret.sip[0].name == "sip-password" && endswith(data.azurerm_key_vault_secret.sip[0].key_vault_id, "/vaults/kv-team")
+    error_message = "azd leaves a reference, and the vault can be in another subscription."
+  }
+  assert {
+    condition     = nonsensitive({ for secret in azurerm_container_app.api.secret : secret.name => secret.value })["sip-password"] == "from the vault"
+    error_message = "The API gets the password, not the reference to it."
+  }
+  assert {
+    condition     = { for env in azurerm_container_app.api.template[0].container[0].env : env.name => env.secret_name }["SIP_PASSWORD"] == "sip-password" && local.settings.SIP_RING_SECONDS == "15"
+    error_message = "The API reads the password from the secret."
+  }
+}
+
+run "a_password_as_it_is" {
+  command = plan
+  variables {
+    environment_name = "callcenter"
+    location         = "eastus2"
+    sip_account      = "callcenter@sip.example.com"
+    sip_password     = "from a pipeline"
+  }
+
+  assert {
+    condition     = nonsensitive(local.sip_password) == "from a pipeline" && length(data.azurerm_key_vault_secret.sip) == 0
+    error_message = "A pipeline gets the password from its own secrets, so there's no vault to ask."
   }
 }
 

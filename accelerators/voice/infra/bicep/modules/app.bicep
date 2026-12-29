@@ -32,6 +32,12 @@ param maxAiMinutes int
 param telephonyProvider string
 param telephonyIdentifier string
 param transferTo string
+param sipAccount string
+@secure()
+param sipPassword string
+param sipDomains string
+param sipRingAddress string
+param sipRingSeconds int
 
 var appName = length(name) <= 25 ? 'ca-${name}-api' : 'ca-${token}-api' // 32 characters at most
 var signInPath = '/.auth/login/aad/callback'
@@ -153,8 +159,10 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
       activeRevisionsMode: 'Single'
       ingress: { external: true, targetPort: 8080, transport: 'auto', allowInsecure: false }
       registries: [ { server: acr.properties.loginServer, identity: identity.id } ]
-      // Not a secret: the name tells the platform to sign in with this identity instead of a client secret.
-      secrets: [ { name: 'override-use-mi-fic-assertion-client-id', value: identity.properties.clientId } ]
+      secrets: concat([
+        // Not a secret: the name tells the platform to sign in with this identity instead of a client secret.
+        { name: 'override-use-mi-fic-assertion-client-id', value: identity.properties.clientId }
+      ], empty(sipPassword) ? [] : [ { name: 'sip-password', value: sipPassword } ]) // the platform refuses an empty one
     }
     template: {
       containers: [
@@ -162,7 +170,7 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
           name: 'api'
           image: image.outputs.name
           resources: { cpu: json('1.0'), memory: '2Gi' } // sized for 20 live calls, see scripts/perf/README.md
-          env: [
+          env: concat([
             { name: 'AUTH_MODE', value: 'container-apps' }
             { name: 'AZURE_CLIENT_ID', value: identity.properties.clientId }
             { name: 'AZURE_TENANT_ID', value: tenant().tenantId }
@@ -181,11 +189,15 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
             { name: 'TELEPHONY_PROVIDER', value: telephonyProvider }
             { name: 'TELEPHONY_IDENTIFIER', value: telephonyIdentifier }
             { name: 'TRANSFER_TO', value: transferTo }
+            { name: 'SIP_ACCOUNT', value: sipAccount }
+            { name: 'SIP_DOMAINS', value: sipDomains }
+            { name: 'SIP_RING_ADDRESS', value: sipRingAddress }
+            { name: 'SIP_RING_SECONDS', value: string(sipRingSeconds) }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
             { name: 'APPLICATIONINSIGHTS_RESOURCE_ID', value: appi.id }
             { name: 'AZURE_AI_PROJECT_ID', value: project.id }
             { name: 'OTEL_SERVICE_NAME', value: 'call-center-api' }
-          ]
+          ], empty(sipPassword) ? [] : [ { name: 'SIP_PASSWORD', secretRef: 'sip-password' } ])
           probes: [
             { type: 'Liveness', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 30, failureThreshold: 5, initialDelaySeconds: 10 }
           ]

@@ -3,7 +3,8 @@
 The same voice agent that answers in the browser can answer a phone number. Foundry connects the number, so there's no
 extra service to run: the phone provider sends the audio to Foundry, and the assistant uses the same tools in our API.
 
-Get a call in the browser to work first. Then add the phone line.
+Get a call in the browser to work first. Then add the phone line. To let associates talk on a phone, see [phones for
+associates](associate-phones.md). That's independent of this.
 
 ## Choose a line
 
@@ -103,7 +104,7 @@ doesn't use.
 | Verification code | Typed on the page's keypad, straight to the API | Typed on the phone's keypad. Foundry keeps it from the model and fills it in when it calls our tool |
 | The caller's yes | The API checks what the assistant read back and what the caller answered | The assistant reports the yes. The API only refuses one that comes in the first two seconds |
 | Changes | As the scenario and the supervisor allow | Actions that the pack marks with `"phone": "assist"` always go to an associate, such as sending an order to another address |
-| Getting a person | An associate joins the same call | A transfer or a callback |
+| Getting a person | An associate joins the same call, at the desk or [on a phone](associate-phones.md) | A transfer or a callback |
 | Supervisor | Can read along and take over | Sees the steps and decisions. The conversation itself doesn't pass through the API |
 | A caller who says nothing | The assistant asks "Are you still there?" after 30 seconds, and hangs up after 30 more | Nobody asks, and nobody hangs up, not even after the goodbye. The line stays open until the caller hangs up, or until the 60 minutes below are over |
 | A caller who didn't catch the goodbye | Hears it again | Usually hears it again. In our tests, the assistant [hung up on 11 of 70](design-decisions.md#when-both-have-said-goodbye) |

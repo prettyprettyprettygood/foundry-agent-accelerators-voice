@@ -1,0 +1,143 @@
+# Phones for associates
+
+Associates can talk to callers on a phone instead of in the browser: with an app such as
+[Linphone](https://www.linphone.org), on a desk phone, or through the queue of your contact center. Any phone or phone
+system that makes encrypted SIP calls will do.
+
+The phone rings while the assistant is still with the caller. Whoever picks up gets the ticket, and the two people talk.
+If nobody picks up, nothing changes for the caller, and an associate can still take the call at the desk.
+
+This is for callers in the browser. For [callers on the phone](telephony.md#transfer-callers-to-a-person), there's a
+transfer or a callback, because the API isn't in between there.
+
+## Two ways to use it
+
+| | Somebody's own phone | One phone for everybody |
+|---|---|---|
+| It rings when | an associate takes a call at the desk | a caller needs a person, even if nobody is at the desk |
+| Good for | people who would rather talk on their phone | a contact center's queue, or a small team that shares a phone |
+| Who has the ticket | the associate | "Phone line", until somebody selects **I picked up** at the desk |
+| When the call is over | the associate finishes the ticket, as always | the ticket closes as "Handled on the phone", unless somebody has it by then |
+| How to turn it on | **Use my phone** at the desk | `SIP_RING_ADDRESS` |
+
+Both work at the same time. The first one who answers gets the caller, and the other phone stops ringing.
+
+## Try it with Linphone
+
+Linphone is a free app for computers and mobile phones, and it comes with a free phone service. You need two accounts
+there, one for the call center and one for your phone. Linphone's [terms](https://www.linphone.org/en/terms-of-use/)
+want each account to be used by one person only, and promise no particular quality. So this is a way to try it yourself.
+A team needs [its own phone system](#connect-your-phone-system), and can use the app with that.
+
+1. [Create the two accounts](https://subscribe.linphone.org/register/email), for example `kims-call-center` and
+   `kim-akers`.
+2. [Install Linphone](https://www.linphone.org/en/getting-started/) and sign in as `kim-akers`.
+3. Tell azd about the other account, and deploy:
+
+   ```bash
+   azd env set SIP_ACCOUNT "kims-call-center@sip.linphone.org"
+   azd env set-secret SIP_PASSWORD
+   azd up
+   ```
+
+   The second command asks for the password and saves it in a key vault. It can create one for you. The azd environment
+   only gets the address of the secret.
+4. At the desk, select **Use my phone** and enter `kim-akers@sip.linphone.org`.
+5. Call as a customer in another tab, and ask for a person.
+6. Back at the desk, select **Take this call**. Your phone rings and shows "Adventure Works: Caller asked for a person".
+   Until you pick up, the assistant stays with the caller.
+
+During the call, the desk shows the ticket and what the caller types. **Talk here instead** brings the call back to the
+browser, and **Move to my phone** does the opposite. If you hang up, the call ends, and the ticket waits for you to
+finish it.
+
+To have the phone ring for every caller who needs a person, without anybody at the desk:
+
+```bash
+azd env set SIP_RING_ADDRESS "kim-akers@sip.linphone.org"
+azd up
+```
+
+## Connect your phone system
+
+The call center signs in to your phone system, session border controller or contact center like a phone, with an account
+of its own. It only makes calls, so it doesn't register and needs no open port. The other side has to offer this:
+
+| What | Details |
+|---|---|
+| An address | The domain in `SIP_ACCOUNT`, on port 5061. For another port, add it: `callcenter@sip.example.com:5071`. It has to be reachable from the internet, or from the network that you connect the app to. |
+| Encrypted signaling | TLS, with a certificate for that domain. If your own authority issued it, add its certificate to the container image, and set `SIP_CA_FILE` to that file in the `Dockerfile`. |
+| Encrypted sound | SRTP, with the keys in the SIP messages (SDES). |
+| A sign-in | A user name with a password. Or your system knows the call center by its IP address: Azure can change that, so give the app [a fixed one](#a-fixed-ip-address). |
+| A codec | Opus, G.722 or G.711. The first two sound better. |
+| Symmetric RTP | The system sends the sound back to where ours comes from, because the app is behind Azure's address translation. Some systems call this media latching, or a setting for NAT. |
+
+Then set `SIP_ACCOUNT` and `SIP_PASSWORD` as above. If the associates' phones are at another domain, list it in
+`SIP_DOMAINS`.
+
+### A contact center's queue
+
+Set `SIP_RING_ADDRESS` to the address of the queue. Your contact center then decides who gets the caller, by its own
+rules and with its own reports. Each call has headers for that:
+
+| Header | Example | What it's good for |
+|---|---|---|
+| `X-Ticket` | `T-4k7m2p` | Opens the ticket on the screen of whoever picks up: `https://<address>/desk?ticket=T-4k7m2p` |
+| `X-Scenario` | `card-services` | Which business it is. With several scenarios, it's a part of the address: `https://<address>/card-services/desk?ticket=…` |
+| `X-Queue`, `X-Reason` | `disputes`, `caller_request` | Sends the caller to the right team. The queues are in the scenario's `pack.json`. So are some of the reasons, and the ones that every scenario has are in [`pack.py`](../src/api/core/pack.py). |
+| `User-to-User` | the ticket's number, as hex | The same as `X-Ticket`, for systems that only pass on the [standard header](https://www.rfc-editor.org/rfc/rfc7433) |
+
+The headers say nothing about the caller. That's on the ticket, which only opens for associates who sign in.
+
+If nobody answers, the phone rings again after 30 seconds, for as long as the caller waits. It doesn't if somebody
+declines the call.
+
+### A fixed IP address
+
+Azure can change the address that the app's calls come from. With
+[`ENABLE_PRIVATE_NETWORKING`](security.md#private-networking), the app is in a network of yours. Put a [NAT
+gateway](https://learn.microsoft.com/azure/container-apps/custom-virtual-networks#azure-nat-gateway-integration) on its
+subnet, and its calls always come from the gateway's address.
+
+## Good to know
+
+- **Voicemail picks up too.** Then the caller talks to a machine. Set `SIP_RING_SECONDS` to less than the time after
+  which your phones go to voicemail.
+- **The phone service hears the conversation.** The sound is encrypted on its way, but the service is one end of that.
+  Use one that you'd trust with your customers' calls, and [tell them](privacy.md#what-callers-are-told) if it records.
+- **It doesn't learn who is calling.** The phone shows your company's name and the reason, and that's all.
+- **It never calls a phone number.** Associates enter a name at one of your domains, such as `kim@sip.example.com`, or
+  an extension of up to six digits. So nobody can make the call center dial an expensive number.
+- **The person who takes the call answers for it**, also when they enter the address of a colleague's phone. The audit
+  trail has their name, and never the phone's address.
+- **A phone can't pass the caller on.** The call center ignores a transfer. Use **Put back** at the desk, and somebody
+  else takes the ticket.
+- **An update of the app ends these calls**, like all calls from the web page.
+
+It costs nothing in Azure, because it runs in the container that's already there. Your phone service may charge for
+calls.
+
+## When a phone doesn't ring
+
+| What you see | Why, and what to do |
+|---|---|
+| There's no **Use my phone** at the desk | `SIP_ACCOUNT` isn't set. |
+| "Your phone isn't connected. Open its app and try again." | No phone is signed in with this address. On a mobile phone, the app may be asleep. |
+| "There's no phone with that address." | Somebody mistyped it. Select **Use my phone** twice to correct it. |
+| "Nobody answered your phone." | It rang for `SIP_RING_SECONDS`, or as long as the phone system allows. |
+| "Your phone doesn't encrypt calls. Turn on SRTP in its settings." | The phone or the phone system refused SRTP. |
+| "The phone service turned our call down. The reason is in the app's log." | Usually the password, or the account may not call this address. Set `SIP_PASSWORD` again and run `azd up`. |
+| "We can't reach the phone service right now." | The domain, the port or the certificate is wrong, or the service is down. [The app's log](operations.md#the-api-is-silent) says more. |
+| You pick up and hear nothing, and after 30 seconds the call is gone | The phone system sends the sound to the wrong address. It needs symmetric RTP. |
+
+## Turn it off
+
+```bash
+azd env set SIP_ACCOUNT ""
+azd env set SIP_PASSWORD ""
+azd env set SIP_DOMAINS ""
+azd env set SIP_RING_ADDRESS ""
+azd up
+```
+
+If azd created a key vault for the password, delete the secret there.

@@ -42,6 +42,20 @@ Leave these empty for browser calls only. [telephony.md](telephony.md) has the s
 | `TELEPHONY_CONNECTION` | none | connection name | The connection in your Foundry project that holds the provider's credentials. The Foundry portal creates it when you add the number. |
 | `TRANSFER_TO` | none | `+14255550123`, or the object ID of a Teams user or resource account | Teams Phone only: where the assistant transfers callers who need a person. Without it, and always with Twilio, the assistant arranges a callback. |
 
+## Phones for associates
+
+With these, associates can take callers from the web page on a phone, such as the app Linphone, and callers can go to
+the queue of your contact center. Without them, associates talk to callers at the desk only.
+[associate-phones.md](associate-phones.md) has the steps.
+
+| Setting | Default | Values | What it changes |
+|---|---|---|---|
+| `SIP_ACCOUNT` | none | `callcenter@sip.example.com` | The call center's own account at your SIP service. The other four need it. |
+| `SIP_PASSWORD` | none | set it with `azd env set-secret SIP_PASSWORD` | The password of that account. azd keeps it in a key vault, and the API gets it as a secret. Leave it empty if your phone system knows the call center by its IP address. |
+| `SIP_DOMAINS` | none | `sip.example.com,example.org` | Where the phones of associates may be. Empty means only at the domain of `SIP_ACCOUNT`. The call center never calls any other address, and no phone numbers. |
+| `SIP_RING_ADDRESS` | none | `desk@sip.example.com` | A phone that rings for every caller who needs a person, such as a contact center's queue. Whoever answers gets the caller. |
+| `SIP_RING_SECONDS` | `20` | 5 to 60 | How long a phone rings. Stay below the time after which voicemail answers, or [the caller gets the voicemail](associate-phones.md#good-to-know). |
+
 ## Data
 
 | Setting | Default | Values | What it changes |

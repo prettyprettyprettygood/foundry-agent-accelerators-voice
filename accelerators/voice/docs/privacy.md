@@ -100,7 +100,10 @@ If you [score calls](evaluation.md#score-real-calls), Foundry keeps each result 
 Microsoft names no period after which they're deleted. They go when you delete the evaluation **Real calls** in the
 Foundry portal, and the next `azd up` creates a new one.
 
-Twilio or your phone company keeps its own records of phone calls. Their settings apply, not the ones here.
+Twilio or your phone company keeps its own records of phone calls. Their settings apply, not the ones here. The same is
+true for the [phone service of your associates](associate-phones.md), if you connect one. It carries the conversation,
+so it could record it. It sees when a call was, how long it took, and why the caller needed a person, but not who
+called.
 
 ## Where speech is processed
 

@@ -17,6 +17,7 @@
     <span id="offline" class="tag warn" role="status" hidden>Reconnecting</span>
     <span id="expired" class="tag bad" role="status" hidden><span>Your sign-in has ended.&nbsp;</span><a target="_blank">Sign in again</a></span>
     <button type="button" id="ring" class="pill" aria-pressed="false" title="Ring for new calls"></button>
+    <button type="button" id="phone" class="pill" aria-pressed="false" title="Use my phone" hidden></button>
     <div class="group"><nav id="links" aria-label="Pages"></nav></div>
   </header>
   <main id="desk">
@@ -33,6 +34,7 @@
       <div id="conversation"></div>
       <form id="say" hidden>
         <button type="button" id="microphone" class="btn"></button>
+        <span id="to-phone"></span>
         <input id="message" aria-label="Message to the caller" placeholder="Type to the caller" maxlength="1000" autocomplete="off">
         <button class="btn" id="send" aria-label="Send"></button>
       </form>

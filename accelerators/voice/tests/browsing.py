@@ -144,6 +144,13 @@ async def take_call(desk: Page, base: str) -> None:
     await expect(desk.locator("#message")).to_be_visible()
 
 
+async def use_phone(desk: Page, address: str = "kim@sip.example.com") -> None:
+    await desk.locator("#phone").click()
+    dialog = desk.get_by_role("dialog")
+    await dialog.get_by_label("SIP address of your phone").fill(address)
+    await dialog.get_by_role("button", name="Use my phone").click()
+
+
 @asynccontextmanager
 async def held(page: Page, url: str, **answer: Any):
     """The next answer to `url` takes until the end of this block to arrive. What it says was decided at the start, or

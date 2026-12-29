@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote
@@ -26,13 +27,14 @@ from starlette.requests import HTTPConnection
 from config import AUTHENTICATED, FOUNDRY, OFF, Config
 from core.auth import LOCAL_USER, signed_in
 from core.customers import Customers
-from core.desk import RESOLUTIONS, Desk
+from core.desk import BY_ITSELF, RESOLUTIONS, Desk
 from core.engine import Engine
 from core.errors import DeskError
 from core.line import Line
 from core.mcp import McpEndpoint
 from core.pack import ASSIST
 from core.people import ADMIN, ASSOCIATE, SUPERVISOR, TESTER, User
+from core.phones import HUNG_UP, NotReached, Phones, own_phone
 from core.profile import profile
 from core.report import Report
 from core.switchboard import Headset, Switchboard
@@ -290,6 +292,10 @@ class Body(BaseModel):
 Name = Annotated[str, Field(max_length=80)]
 
 
+class Phone(Body):
+    phone: str = Field(max_length=200)
+
+
 class Resolve(Body):
     resolution: str = Field(max_length=40)
     note: str = Field("", max_length=1000)
@@ -323,9 +329,10 @@ def _person(user: User) -> dict[str, Any]:
 
 @api.get("/desk")
 def desk_setup(here: Here, user: Associate) -> dict[str, Any]:
-    meta = here.engine.pack.meta
+    meta, phones = here.engine.pack.meta, here.board.services.phones
     return {"user": _person(user), "company": meta["company"], "assistant": meta["assistant"],
             "time_zone": meta["timeZone"], "account": meta["account"], "resolutions": RESOLUTIONS,
+            "by_itself": sorted(BY_ITSELF), "phones": {"domains": phones.domains} if phones else None,
             "queues": _labels(meta["queues"]), "reasons": _labels(here.engine.pack.reasons), "demo": here.config.demo,
             "actions": {name: {"label": spec["label"], "params": spec.get("params", {})}
                         for name, spec in meta["actions"].items()}}
@@ -360,6 +367,48 @@ def ticket(ticket_id: str, here: Here, user: Associate) -> dict[str, Any]:
 def claim(ticket_id: str, here: Here, every: Everywhere, user: Associate) -> dict[str, Any]:
     _only_call(here, every, user, here.engine.handoffs.get(ticket_id)["call_id"])
     return here.desk.claim(ticket_id, user)
+
+
+@api.post("/desk/phone")
+def check_phone(body: Phone, here: Here, user: Associate) -> dict[str, str]:
+    """The address of an associate's phone. A typing mistake shows up before a caller waits for it."""
+    return {"phone": own_phone(body.phone, _phones(here).domains).removeprefix("sip:")}
+
+
+def _phones(here: Center) -> Phones:
+    if (phones := here.board.services.phones) is None:
+        raise HTTPException(404, "No phones are connected to this call center.")
+    return phones
+
+
+@api.post("/desk/tickets/{ticket_id}/ring")
+async def ring(ticket_id: str, body: Phone, here: Here, every: Everywhere, user: Associate) -> dict[str, Any] | None:
+    """Connect the caller with an associate's phone. This takes until they pick up, and then the ticket is theirs.
+    There's no answer if they stopped it."""
+    services, address = here.board.services, own_phone(body.phone, _phones(here).domains)
+    ticket = await services.in_thread(here.desk.free, ticket_id, user)
+    call = here.board.calls.get(ticket["call_id"])
+    if call is None:
+        raise DeskError(409, "Only live browser calls can be taken on a phone.")
+    await services.in_thread(_only_call, here, every, user, call.id)
+    _stop_ringing(every, user)  # for another caller, say
+    try:
+        return await call.ring(ticket, user, address, partial(claim, ticket_id, here, every, user))
+    except NotReached as missed:
+        if missed.why == HUNG_UP:
+            return None
+        raise DeskError(409, str(missed)) from missed
+
+
+@api.post("/desk/stop-ringing", status_code=204)
+async def stop_ringing(every: Everywhere, user: Associate) -> None:
+    _stop_ringing(every, user)
+
+
+def _stop_ringing(every: dict[str, Center], user: User) -> None:
+    for each in every.values():
+        for call in tuple(each.board.calls.values()):
+            call.stop_ringing(user.id)
 
 
 @api.post("/desk/tickets/{ticket_id}/release")

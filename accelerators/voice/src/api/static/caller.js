@@ -134,7 +134,7 @@ class Call {
     const before = this.status;
     this.status = status;
     if (status.stage === "associate" && before.stage !== "associate") this.hush();
-    if (status.on_the_line && !before.on_the_line) this.captions.note(`${status.associate} joined the call.`);
+    if (status.on_the_line && !before.on_the_line) this.captions.note(`${status.associate ?? "An associate"} joined the call.`);
   }
 
   caption(line) {
@@ -241,7 +241,7 @@ class Call {
   floor() {
     const { stage, associate, on_the_line: here } = this.status;
     if (this.line.away) return ["think", "Reconnecting"];
-    if (stage === "associate") return here ? ["person", `You're talking with ${associate}`] : ["wait", `${associate} is joining the call`];
+    if (stage === "associate") return here ? ["person", `You're talking with ${associate ?? "an associate"}`] : ["wait", `${associate ?? "An associate"} is joining the call`];
     if (this.speaking) return ["speak", `${setup.assistant} is speaking`];
     if (this.working) return ["think", "One moment"];
     if (this.keypad.open) return ["listen", "Enter your code"];

@@ -1,0 +1,415 @@
+"""Callers who are connected with an associate's phone. Here a test plays the phone; test_phones.py rings real ones."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from conftest import ALLAN, KIM, LEE, SAM
+from exchange import Exchange, waits
+from running import SILENCE, eventually, running
+
+from core.phones import BUSY, DECLINED, HUNG_UP, LOST, NO_ANSWER, SAY, UNREACHABLE, PhoneCall
+from core.relay import Patience
+
+MINE = {"phone": "kim@sip.example.com"}
+ANYONE = "sip:queue@pbx.example.com"
+WORDS = b"\1\0" * 960  # 40 ms
+
+
+@pytest.fixture
+def phones() -> Exchange:
+    return Exchange()
+
+
+def ring(center, ticket: dict, user=KIM, body=None) -> asyncio.Future:
+    path = f"/api/desk/tickets/{ticket['id']}/ring"
+    return asyncio.ensure_future(center.api(user, "POST", path, body or MINE))
+
+
+async def claimed(asked: asyncio.Future) -> str:
+    """The name of whoever has the ticket now that the phone was answered."""
+    status, ticket = await asked
+    assert status == 200, ticket
+    return ticket["claimed_by"]["name"]
+
+
+async def taken(center, phones: Exchange, ticket: dict) -> PhoneCall:
+    asked = ring(center, ticket)
+    call = await phones.picked_up()
+    assert await claimed(asked) == "Kim Akers"
+    return call
+
+
+async def one(center, ticket: dict) -> dict:
+    return next(t for t in await center.ask(SAM, "GET", "/api/desk/queue") if t["id"] == ticket["id"])
+
+
+async def history(center, ticket: dict) -> list[dict]:
+    return (await center.ask(SAM, "GET", f"/api/supervisor/calls/{ticket['call_id']}"))["timeline"]
+
+
+async def notes(center, ticket: dict, event: str) -> list[dict]:
+    return [entry for entry in await history(center, ticket) if entry["event"] == event]
+
+
+async def outcome(center, ticket: dict) -> tuple[str, str | None]:
+    call = (await center.ask(SAM, "GET", f"/api/supervisor/calls/{ticket['call_id']}"))["call"]
+    return call["ended_because"], (call["handoff"] or {}).get("resolution")
+
+
+# ---- somebody's own phone --------------------------------------------------------------------------------------------
+
+async def test_an_associate_answers_on_their_phone(phones):
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        asked = ring(center, ticket)
+        call = await phones.rings()
+        order = phones.orders[1]
+        assert order["address"] == "sip:kim@sip.example.com"
+        assert order["name"] == "Adventure Works: Caller asked for a person"
+        assert order["headers"] == {"X-Ticket": ticket["id"], "X-Scenario": "retail-orders", "X-Queue": ticket["queue"],
+                                    "X-Reason": ticket["reason"],
+                                    "User-to-User": f"{ticket['id'].encode().hex()};encoding=hex"}
+        assert "within 30 days" in await caller.says("What's your return policy?"), "the assistant is still there"
+        assert (await one(center, ticket))["status"] == "waiting"
+
+        call.happened({"type": "answered"})
+        assert await claimed(asked) == "Kim Akers"
+        await caller.until("status", stage="associate", associate="Kim Akers", on_the_line=True, assistant=False)
+        assert (await one(center, ticket))["claimed_by"]["name"] == "Kim Akers"
+        await caller.connection.send_bytes(SILENCE)
+        await eventually(lambda: phones.played[1] == SILENCE)
+        call.happened(WORDS)
+        assert await caller.audio() == WORDS
+        await caller.send("text", text="My number is on the box")
+        assert "can't read this" in (await caller.until("notice"))["text"]
+
+        phones.over(1, HUNG_UP)
+        await caller.until("ended")
+        assert await outcome(center, ticket) == ("associate hung up", None)
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/resolve", {"resolution": "completed"})
+
+
+async def test_the_page_shows_a_call_that_is_on_the_phone(phones):
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        desk, call = await center.desk(KIM), await taken(center, phones, ticket)
+        await desk.send("join", ticket=ticket["id"])
+        assert (await desk.until("joined"))["phone"] is True
+        heard = caller.samples
+        await caller.connection.send_bytes(SILENCE)
+        await desk.connection.send_bytes(SILENCE)
+        await desk.send("text", text="Your return number is R-1")
+        assert (await caller.until("caption", speaker="associate"))["text"] == "Your return number is R-1"
+        await caller.send("text", text="Thanks")
+        await desk.until("caption", speaker="caller", text="Thanks")
+        assert phones.played[1] == SILENCE and not desk.samples, "they'd hear the caller twice"
+        assert caller.samples == heard, "what the page's microphone hears is already on the phone"
+        await desk.connection.close()
+        call.happened(WORDS)
+        assert await caller.audio() == WORDS, "the page isn't needed for the call"
+        assert not [m for m in caller.seen if m["type"] == "notice"]
+
+
+@pytest.mark.parametrize("why", [BUSY, DECLINED, NO_ANSWER])
+async def test_a_phone_that_nobody_answers_changes_nothing_for_the_caller(phones, why):
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        for attempt in (1, 2):
+            asked = ring(center, ticket)
+            await phones.rings(attempt)
+            phones.over(attempt, why)
+            assert await asked == (409, {"detail": SAY[why]})
+        assert "within 30 days" in await caller.says("What's your return policy?")
+        assert (await one(center, ticket))["status"] == "waiting"
+        assert not [m for m in caller.seen if m["type"] == "status" and m["stage"] == "associate"]
+        missed = await notes(center, ticket, "phone_not_answered")
+        assert [(entry["actor"], entry["detail"]) for entry in missed] == [("associate:Kim Akers", {"why": why})]
+
+
+async def test_somebody_at_the_desk_is_faster_than_the_phone(phones):
+    async with running(phones=phones) as center:
+        _, ticket = await waits(center)
+        asked = ring(center, ticket)
+        await phones.rings()
+        await center.ask(LEE, "POST", f"/api/desk/tickets/{ticket['id']}/claim")
+        assert await asked == (409, {"detail": "Lee Gu already has this one."})
+        assert phones.stopped == {1}
+        assert not await notes(center, ticket, "phone_not_answered")
+
+
+async def test_two_people_pick_up_at_the_same_moment(phones):
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        asked = ring(center, ticket)
+        await phones.picked_up()
+        center.center.desk.claim(ticket["id"], LEE)
+        assert await asked == (409, {"detail": "Lee Gu already has this one."})
+        assert phones.stopped == {1}
+        await caller.until("status", stage="associate", associate="Lee Gu", on_the_line=False)
+
+
+async def test_the_caller_leaves_while_the_phone_rings(phones):
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        asked = ring(center, ticket)
+        await phones.rings()
+        await caller.send("hang_up")
+        assert await asked == (409, {"detail": "The caller has left."})
+        assert phones.stopped == {1}
+
+
+async def test_nobody_has_to_let_it_ring(phones):
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        kims, lees = ring(center, ticket), ring(center, ticket, LEE)
+        await phones.rings(2)
+        mine = next(number for number, call in phones.calls.items() if call in {
+            phone for user, phone in center.center.board.calls[ticket["call_id"]]._ringing if user == "kim"})
+        await center.ask(KIM, "POST", "/api/desk/stop-ringing")
+        assert await kims == (200, None)
+        assert phones.stopped == {mine}
+        await phones.picked_up(3 - mine)
+        assert await claimed(lees) == "Lee Gu"
+        await caller.until("status", associate="Lee Gu", on_the_line=True)
+
+
+async def test_a_phone_that_loses_its_connection_leaves_the_caller_to_the_next_associate(phones):
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        await taken(center, phones, ticket)
+        await caller.until("status", on_the_line=True)
+        phones.over(1, LOST)
+        assert (await caller.until("notice", aloud=True, seconds=2))["text"].startswith("Kim Akers had to leave")
+        assert (await one(center, ticket))["status"] == "waiting"
+        assert [entry["actor"] for entry in await notes(center, ticket, "phone_lost")] == ["associate:Kim Akers"]
+
+
+async def test_a_phone_that_loses_its_connection_leaves_the_caller_to_the_page(phones):
+    async with running(phones=phones, patience=Patience(associate=0.3)) as center:
+        caller, ticket = await waits(center)
+        desk = await center.desk(KIM)
+        await taken(center, phones, ticket)
+        await desk.send("join", ticket=ticket["id"])
+        await desk.until("joined", phone=True)
+        phones.over(1, LOST)
+        assert (await desk.until("phone", on=False))["text"] == SAY[LOST]
+        await asyncio.sleep(0.6)
+        await desk.connection.send_bytes(SILENCE)
+        assert await caller.audio() == SILENCE
+        assert (await one(center, ticket))["claimed_by"]["name"] == "Kim Akers"
+
+
+async def test_an_associate_moves_the_call_to_their_phone_and_back(phones):
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        desk = await center.desk(KIM)
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/claim")
+        await desk.send("join", ticket=ticket["id"])
+        assert (await desk.until("joined"))["phone"] is False
+        asked = ring(center, ticket)
+        await phones.rings()
+        await desk.connection.send_bytes(SILENCE)
+        assert await caller.audio() == SILENCE, "until they pick up, they talk on the page"
+        await phones.picked_up()
+        assert await claimed(asked) == "Kim Akers"
+        await desk.until("phone", on=True, call_id=ticket["call_id"])
+        await caller.connection.send_bytes(SILENCE)
+        await eventually(lambda: phones.played[1])
+
+        await desk.send("talk_here")
+        await desk.until("phone", on=False, text="")
+        assert phones.stopped == {1}
+        await desk.connection.send_bytes(SILENCE)
+        assert await caller.audio() == SILENCE
+        await caller.connection.send_bytes(SILENCE)
+        assert await desk.audio() == SILENCE
+        assert not [m for m in caller.seen if m["type"] == "notice"]
+
+
+@pytest.mark.parametrize(("how", "then"), [("release", "waiting"), ("resolve", "ended")])
+async def test_the_phone_is_put_down_with_the_ticket(phones, how, then):
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        await taken(center, phones, ticket)
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/{how}",
+                         {"resolution": "completed"} if how == "resolve" else None)
+        await (caller.until("ended") if then == "ended" else caller.until("status", stage="waiting", on_the_line=False))
+        assert phones.stopped == {1}
+
+
+async def test_a_supervisor_steps_in_while_the_associate_is_on_the_phone(phones):
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        call = await taken(center, phones, ticket)
+        status, answer = await center.api(SAM, "POST", f"/api/supervisor/calls/{ticket['call_id']}/take-over")
+        assert (status, answer["detail"]) == (409, "Kim Akers already has this one.")
+        assert not call.ended
+
+
+async def test_whoever_answers_and_hangs_up_at_once_has_no_caller_to_keep(phones):
+    async with running(phones=phones, patience=Patience(associate=0.2)) as center:
+        caller, ticket = await waits(center)
+        asked = ring(center, ticket)
+        call = await phones.rings()
+        claim, relay = center.center.desk.claim, center.center.board.calls[ticket["call_id"]]
+
+        def hangs_up_meanwhile(*arguments):
+            call.end(HUNG_UP)
+            return claim(*arguments)
+
+        center.center.desk.claim = hangs_up_meanwhile
+        call.happened({"type": "answered"})
+        assert await claimed(asked) == "Kim Akers"
+        assert "had to leave" in (await caller.until("notice", aloud=True))["text"]
+        assert not relay.on_a_phone
+
+
+@pytest.mark.parametrize(("phone", "status", "says"), [
+    ("kim@elsewhere.example.com", 422, "Your phone needs an address at sip.example.com."),
+    ("+14255550100@sip.example.com", 422, "looks like name@sip.example.com"),
+    ("14255550100@sip.example.com", 422, "That's a phone number"),
+])
+async def test_only_phones_of_this_company_ring(phones, phone, status, says):
+    async with running(phones=phones) as center:
+        _, ticket = await waits(center)
+        answer = await ring(center, ticket, body={"phone": phone})
+        assert answer[0] == status and says in answer[1]["detail"]
+        assert await center.api(KIM, "POST", "/api/desk/phone", {"phone": phone}) == answer, "they know that earlier"
+        assert not phones.calls
+
+
+async def test_who_can_have_their_phone_ring(phones):
+    async with running(phones=phones) as center:
+        _, first = await waits(center)
+        _, second = await waits(center, "198.51.100.8")
+        assert (await ring(center, first, None))[0] == 401
+        assert (await ring(center, first, ALLAN))[0] == 403
+        await taken(center, phones, first)
+        assert await ring(center, second) == (409, {"detail": "You're on a call. Finish it or put it back first."})
+        assert await ring(center, first, LEE) == (409, {"detail": "Kim Akers already has this one."})
+        assert len(phones.calls) == 1
+        assert (await center.ask(KIM, "GET", "/api/desk"))["phones"] == {"domains": ["sip.example.com"]}
+        kims = await center.ask(KIM, "POST", "/api/desk/phone", {"phone": " sip:kim@SIP.example.com"})
+        assert kims == {"phone": "kim@sip.example.com"}
+
+
+async def test_without_a_sip_account_there_are_no_phones():
+    async with running() as center:
+        _, ticket = await waits(center)
+        assert (await center.ask(KIM, "GET", "/api/desk"))["phones"] is None
+        assert (await ring(center, ticket))[0] == 404
+        assert (await center.api(KIM, "POST", "/api/desk/phone", MINE))[0] == 404
+
+
+async def test_the_desk_works_while_the_phones_are_down(phones):
+    phones.ready = False
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        assert await ring(center, ticket) == (409, {"detail": SAY[UNREACHABLE]})
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/claim")
+        await caller.until("status", stage="associate")
+
+
+# ---- a phone that rings for everybody --------------------------------------------------------------------------------
+
+async def test_a_shared_phone_rings_when_somebody_waits():
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones, patience=Patience(ring_again=0.2)) as center:
+        caller, ticket = await waits(center)
+        for attempt, why in enumerate((NO_ANSWER, BUSY, UNREACHABLE), 1):
+            await phones.rings(attempt)
+            phones.over(attempt, why)
+        assert phones.orders[1]["address"] == ANYONE
+        call = await phones.picked_up(4)
+        await caller.until("status", stage="associate", associate=None, on_the_line=True)
+        call.happened(WORDS)
+        assert await caller.audio() == WORDS
+        assert (await one(center, ticket))["claimed_by"]["name"] == "Phone line"
+        await caller.send("hang_up")
+        await caller.until("ended")
+        await eventually(lambda: 4 in phones.stopped)
+        assert await outcome(center, ticket) == ("caller hung up", "by_phone")
+        assert not await center.ask(KIM, "GET", "/api/desk/queue"), "nobody at the desk has to finish it"
+
+
+async def test_whoever_picked_up_the_shared_phone_works_on_the_ticket():
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        await phones.picked_up()
+        await caller.until("status", stage="associate", on_the_line=True)
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/claim")
+        await caller.until("status", associate="Kim Akers", on_the_line=True)
+        desk = await center.desk(KIM)
+        await desk.send("join", ticket=ticket["id"])
+        await desk.until("joined", phone=True)
+        assert (await center.api(LEE, "POST", f"/api/desk/tickets/{ticket['id']}/claim"))[0] == 409
+        phones.over(1, HUNG_UP)
+        await caller.until("ended")
+        assert await outcome(center, ticket) == ("associate hung up", None)
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/resolve", {"resolution": "completed"})
+
+
+async def test_a_lost_shared_phone_rings_again():
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones) as center:
+        caller, _ = await waits(center)
+        await phones.picked_up()
+        await caller.until("status", on_the_line=True)
+        phones.over(1, LOST)
+        assert (await caller.until("notice", aloud=True))["text"].startswith("The associate had to leave the call.")
+        await phones.picked_up(2)
+        await caller.until("status", stage="associate", on_the_line=True)
+
+
+async def test_a_shared_phone_that_was_declined_stays_quiet():
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones, patience=Patience(ring_again=0.1)) as center:
+        _, ticket = await waits(center)
+        await phones.rings()
+        phones.over(1, DECLINED)
+        await asyncio.sleep(1)
+        assert len(phones.calls) == 1
+        assert (await one(center, ticket))["status"] == "waiting"
+
+
+async def test_a_shared_phone_is_for_callers_who_can_talk():
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones) as center:
+        caller = await center.call()
+        await caller.hears()
+        await caller.send("sound", on=True, hears=True, talks=False)
+        await caller.send("person")
+        await caller.until("status", stage="waiting")
+        await asyncio.sleep(1.2)
+        assert not phones.calls, "nobody on a phone can read what a caller types"
+        await caller.send("sound", on=True, hears=True, talks=True)
+        await phones.rings()
+
+
+async def test_a_shared_phone_stops_when_somebody_at_the_desk_is_faster():
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones) as center:
+        _, ticket = await waits(center)
+        await phones.rings()
+        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/claim")
+        await eventually(lambda: phones.stopped == {1})
+
+
+async def test_a_ticket_that_nobody_could_close_is_closed_by_housekeeping():
+    """Storage was away at the moment when the caller left."""
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        await phones.picked_up()
+        await caller.until("status", stage="associate", on_the_line=True)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(center.engine.handoffs, "caller_left", lambda *_: 1 / 0)
+            await caller.send("hang_up")
+            await caller.until("ended")
+            await caller.closed()
+        assert (await one(center, ticket))["status"] == "active"
+        center.engine.after_call(center.engine.calls.get(ticket["call_id"]))
+        assert (await outcome(center, ticket))[1] == "by_phone"

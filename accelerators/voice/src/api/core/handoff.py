@@ -23,6 +23,7 @@ from typing import Any
 from .calls import BROWSER, Calls, ticket_number
 from .errors import DeskError
 from .pack import Pack
+from .people import PHONE_LINE
 from .store import Store, StoreError, update
 
 log = logging.getLogger("voice.handoff")
@@ -184,10 +185,13 @@ class Handoffs:
     # ---- when nobody is on the line anymore ------------------------------------------------------------------------
 
     def caller_left(self, call: dict, has_number: bool) -> None:
-        """Nobody is forgotten: an unanswered request becomes a callback, or is closed when there's no number."""
+        """Nobody is forgotten: an unanswered request becomes a callback, or is closed when there's no number. If it was
+        answered on the phone that rings for everybody, there's nobody who could still finish it at the desk."""
         number = ticket_number(call["id"])
         with self._calls.turn(number):
             ticket = self._store.get(self._partition, number)
+            if ticket and ticket["status"] == ACTIVE and ticket["claimed_by"]["id"] == PHONE_LINE.id:
+                self.change(number, self._resolve("by_phone"), "system", "ticket_resolved", resolution="by_phone")
             if ticket is None or ticket["status"] not in (WAITING, CALLBACK):
                 return
             if not has_number and not ticket["callback_number"]:

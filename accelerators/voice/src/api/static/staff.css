@@ -8,7 +8,7 @@
 .ago { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--mute); white-space: nowrap; }
 .ago.late { color: var(--bad-fg); font-weight: 600; }
 .remark { padding: 7px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-fg); font-size: 13px; }
-#ring[aria-pressed="true"] { background: var(--sel); border-color: var(--acc); }
+.pill[aria-pressed="true"] { background: var(--sel); border-color: var(--acc); }
 #expired a { color: inherit; }
 .later { animation: appear 0s .6s both; }  /* what's usually there sooner than anybody could read this */
 @keyframes appear { from { visibility: hidden; } }
@@ -52,7 +52,7 @@ details.item { display: block; }
 #caller:empty { display: none; }
 #caller .top { flex-wrap: wrap; }
 #caller h2, #caller p.row { overflow-wrap: anywhere; }
-#caller h2 { display: flex; align-items: center; gap: 9px; font-size: 19px; color: var(--txt); text-transform: none; letter-spacing: 0; }
+#caller h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 9px; font-size: 19px; color: var(--txt); text-transform: none; letter-spacing: 0; }
 #caller h2 .tag { max-width: 44ch; overflow: hidden; text-overflow: ellipsis; display: block; }
 #caller p.row { column-gap: 14px; }
 #caller .summary { font-size: 14.5px; max-width: 80ch; }
@@ -63,6 +63,7 @@ details.item { display: block; }
 .phone a { font-size: 24px; font-weight: 600; text-decoration: none; }
 #say { display: flex; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line2); }
 #say .btn { flex: none; }
+#to-phone { display: contents; }
 #say input { min-height: 40px; }
 
 #details { overflow-y: auto; display: grid; align-content: start; gap: 18px; padding: 14px; }
@@ -74,8 +75,8 @@ details.item { display: block; }
   #queue { grid-row: 1 / 3; max-height: calc(100dvh - 82px); position: sticky; top: 70px; }
   #details { grid-column: 2; }
 }
-@media (min-width: 761px) and (max-width: 1000px) {
-  header :is(#ring, #expired) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (min-width: 761px) and (max-width: 1100px) {
+  header :is(#ring, #phone, #expired) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (max-width: 760px) {
   header { position: static; }
@@ -85,7 +86,7 @@ details.item { display: block; }
   #details { grid-column: auto; }
   #caller .top .grow { flex-basis: 100%; }
   #say { padding: 10px 12px; }
-  #microphone span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #say .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 /* ---- the supervisor's page ---- */

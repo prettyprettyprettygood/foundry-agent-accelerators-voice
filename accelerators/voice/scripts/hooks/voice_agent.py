@@ -29,6 +29,10 @@ from xml.sax.saxutils import escape
 
 from _common import ROOT, env, log, stop
 
+sys.path.insert(0, str(ROOT / "src" / "api"))
+
+from config import Config, ConfigError  # noqa: E402
+
 AGENT, SCENARIOS, TARGET = ROOT / "src" / "agent", ROOT / "scenarios", ROOT / ".azure" / "voice-agent.yaml"
 MODEL = "gpt-realtime-2.1"
 DATA_ZONE_ONLY = ("southcentralus", "westcentralus", "westus", "westus3")  # offer it as {MODEL}-datazone, and only so
@@ -209,6 +213,15 @@ def keep_the_network(values: Mapping[str, str]) -> None:
              f"(azd env set ENABLE_PRIVATE_NETWORKING {back}), or start a new environment (azd env new <name>).")
 
 
+def check_the_phones(values: Mapping[str, str]) -> None:
+    """The API reads these settings when it starts. A mistake would only show after the deployment, as a new version
+    that doesn't start. A password that's still a reference to a key vault is fine here."""
+    try:
+        Config.from_env({name: value for name, value in values.items() if name.startswith("SIP_")})
+    except ConfigError as why:
+        stop(str(why))
+
+
 def active_scenarios() -> list[str]:
     """The scenarios that run, as src/api/core/pack.py reads them. The first one has the phone line."""
     return list(dict.fromkeys(re.split(r"[\s,]+", (SCENARIOS / "ACTIVE").read_text(encoding="utf-8").strip())))
@@ -246,6 +259,7 @@ def main() -> None:
     else:
         values = env()
         keep_the_network(values)
+        check_the_phones(values)
         write(values, allow_missing=True)
 
 

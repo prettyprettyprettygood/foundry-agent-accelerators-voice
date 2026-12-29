@@ -18,6 +18,18 @@ const NOT_A_YES = {
   more: (d) => `There was more than a yes in the answer${said(d.caller_said)}`,
 };
 
+const NOT_REACHED = {
+  busy: "It was busy.",
+  declined: "The call was declined.",
+  "no answer": "Nobody picked up.",
+  offline: "It isn't connected to the phone service.",
+  unknown: "There's no phone with that address.",
+  refused: "The phone service turned the call down.",
+  "not encrypted": "It doesn't encrypt calls.",
+  unreachable: "The phone service can't be reached.",
+  lost: "The connection was lost.",
+};
+
 /** For each audit event: title, note and tone. `names` has the assistant's name, and turns IDs into labels. */
 const EVENTS = {
   call_started: (d) => ["Call started", d.channel === "phone" ? "By phone" : "In the browser"],
@@ -48,6 +60,9 @@ const EVENTS = {
   ticket_claimed: () => ["Took the call", "", "ok"],
   ticket_released: () => ["Put the call back in the queue", "", "warn"],
   ticket_resolved: (d, names) => [`Finished: ${names.resolution(d.resolution)}`, d.note, "ok"],
+  phone_answered: () => ["Answered on the phone", "", "ok"],
+  phone_not_answered: (d) => ["Didn't answer on the phone", NOT_REACHED[d.why], "warn"],
+  phone_lost: () => ["Lost the connection on the phone", "", "bad"],
   call_watched: () => ["Started reading along"],
   scores_checked: ({ completed, sentiment, note }) => {
     const answers = [completed !== null && `Task completed: ${completed ? "yes" : "no"}`, sentiment !== null && `Sentiment: ${sentiment} of 5`].filter(Boolean);
