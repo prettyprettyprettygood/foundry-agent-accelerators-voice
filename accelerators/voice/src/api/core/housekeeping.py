@@ -112,4 +112,5 @@ def delete_old(engine: Engine, retention_days: int, transcript_days: int) -> dic
             "transcripts": calls.forget_transcripts(before=calls.clock() - timedelta(days=transcript_days)),
             "attempts": engine.identity.forgive(before=calls.later(-FORGET_ATTEMPTS)),
             "setting_changes": calls.forget_changes("settings", before),
-            "customer_changes": calls.forget_changes("customers", before)}
+            "customer_changes": calls.forget_changes("customers", before),
+            "test_runs": calls.forget_changes("tests", before)}

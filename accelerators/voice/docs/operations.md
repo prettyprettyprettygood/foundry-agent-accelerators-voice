@@ -30,13 +30,15 @@ all of them.
 `/admin` counts the calls of the last 24 hours, 7 days or 30 days, from the phone and from the web page. It needs the
 role **Supervisor** or **Admin**. It has the resolution rate, how many calls the assistant resolved alone, how callers
 felt, how long they waited for an answer, what the calls cost, and a list with every call. Select one to see it turn by
-turn. After a change to the agent, a table compares its last three versions.
+turn. After a change to the agent, a table compares its last three versions. Next to it is how the last three runs of
+the test calls went, and a warning if callers have reached a version that nobody has tested.
 
 | On the page | Where it comes from |
 |---|---|
 | The calls, the time that each step took, errors, cost | [The traces that Foundry writes](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-observability) for every conversation with a voice agent. The API reads them from Application Insights and keeps no copy. |
 | Who called, why a person was needed, and what that person did | The API's own call records. |
 | Sentiment, and whether the task was completed | A model in Foundry that reads the calls. It's off until you [turn it on](evaluation.md#score-real-calls). A supervisor's own answers count instead. |
+| Test calls | `evals/run_evals.py --live` sends [its results](evaluation.md#live) at the end of a run, from your computer or from the pipeline. |
 
 Once a call is over, a supervisor can do two more things with it:
 
@@ -86,6 +88,11 @@ called. They say nothing about how good the assistant is.
 - change or delete a customer or a record,
 - give somebody a new code. The old one stops working right away, and if the account was locked, it opens again.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/customers-dark.png">
+  <img alt="The customers page. On the left are a search field and three sample customers, with buttons to add a customer and to put the sample data back. On the right is Casey Jensen with an account number, a phone number and two addresses. Below are Casey's three orders. Each one shows what Ava would say about it, its details, and buttons to edit or delete it." src="media/customers-light.png" width="100%">
+</picture>
+
 The assistant knows about a change the next time it looks something up, also in a call that's going on. Nothing gets
 saved that doesn't fit the classes in the scenario's `models.py`, and the page says which field is wrong. If two people
 change the same record, the second one is told to look at it again, so nobody overwrites the other.
@@ -131,6 +138,11 @@ it](customization.md#connect-your-own-system), so that the assistant and the rul
 who they are, what it answers, looks up and changes, and when a person takes over. It needs the role **Supervisor** or
 **Admin**. The page is for people who have to know this without reading the scenario's files, such as new colleagues or
 somebody from compliance.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/assistant-dark.png">
+  <img alt="The assistant page, with four columns in the order of a call. A call comes in: Ava's greeting, and that people can call from the browser, but no phone number is connected. Who's calling: the account number, the code, and what callers get without one. What Ava does: the policy it answers from, the records it looks up, three kinds of changes that it makes on its own, and two limits. A person takes over: three queues with the time in which an associate should be there, and how often each reason came up." src="media/assistant-light.png" width="100%">
+</picture>
 
 Everything on it is what the API goes by at that moment. If a supervisor has just lowered a limit or turned something
 off, the page shows it. Next to each step are numbers from the last 7 days, such as how many callers were verified and
@@ -190,6 +202,11 @@ call](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-teleph
 
 A supervisor does this on the supervisor page, under **Controls** and **Limits**. Nothing has to be deployed, and every
 change is in the audit trail. With several scenarios, it only counts for the one whose page it is.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/supervisor-dark.png">
+  <img alt="The supervisor page. At the top is a call that's going on, with buttons to read along and to take it over. Below are eight tiles with numbers from the last 24 hours, why callers needed a person, and the last calls. On the right are the controls: two switches for answering calls and for making changes, a choice for each kind of change, and two limits." src="media/supervisor-light.png" width="100%">
+</picture>
 
 | To | Do this | What happens |
 |---|---|---|
@@ -517,7 +534,7 @@ and limits are back to what the scenario says**, so a supervisor should check th
 | Every day | Empty the group "To call back" at the desk. If somebody claimed a callback and went home, a supervisor can put it back. On the [admin page](#the-admin-page), set the list of calls to "Not resolved" and read a few. |
 | Every week | Look at the workbook. On the admin page, see which way the resolution rate and the sentiment went over the last 30 days, and look at "Why callers needed a person". Check the scores of a few calls, and make [a test](evaluation.md#make-a-test-from-a-real-call) from each one that went wrong. |
 | Every month | Check [who has a role](security.md#who-can-do-what), what the call center [cost](cost.md#measure-your-own-calls), and whether the policy documents are still in force. |
-| With each update of a package or the model | Run the offline and the live test calls, and compare them with the last run. |
+| With each update of a package or the model | Run the offline and the live test calls, and compare them with the last run. The admin page has the last three live ones. |
 
 There are no passwords or keys to rotate, with one exception: Twilio's auth token is stored in the connection of the
 Foundry project. If you change it at Twilio, change it there too.

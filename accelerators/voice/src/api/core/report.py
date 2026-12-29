@@ -34,7 +34,7 @@ log = logging.getLogger("voice.report")
 
 PERIODS = (1, 7, 30)  # days
 ON_A_PAGE = 50        # calls in the list
-COMPARED = 3          # versions of the agent
+COMPARED = 3          # versions of the agent, and runs of the test calls
 STILL_FRESH, KEPT = 60, 600  # seconds. The list goes with the numbers above it, so it uses what they were counted from
 # What came of a call. A ticket's resolution says it for calls that went to a person.
 ASSISTANT, PEOPLE, UNRESOLVED, LEFT, OPEN = "assistant", "people", "unresolved", "left", "open"
@@ -256,6 +256,8 @@ class Report:
             "steps": [asdict(step) for step in sorted(steps.answers.steps, key=lambda step: -step.runs)],
             "steps_are_samples": steps is made_up,
             "versions": _versions(compared.rows), "versions_are_samples": compared is made_up,
+            "runs": [{"at": run["at"], "by": run["actor"].split(":", 1)[1], **run["detail"]}
+                     for run in self._engine.calls.changes("tests", COMPARED)],
         }
         return _Counted(began, numbers, rows)
 

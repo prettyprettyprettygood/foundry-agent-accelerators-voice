@@ -108,6 +108,11 @@ The desk shows who is calling and whether they were verified, the reason, the ch
 records, and the policy passages behind it. Records, policy and decisions come from the API's own data. The model wrote
 the short summary and filled in the details of each request, and the desk says so.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/desk-dark.png">
+  <img alt="The associate desk while Kim talks to Morgan. On the left is the queue. In the middle are Morgan's name and account, a tag that says how the caller was verified, the reason for the call, the assistant's summary, a note about the customer, and the conversation so far. On the right is a return that waits for Kim's approval, because the refund of $640 is above the limit of $300. It names the two policy passages behind that. Below it are Morgan's orders." src="media/desk-light.png" width="100%">
+</picture>
+
 While a web caller waits, the assistant keeps talking to them and can still help. Once an associate takes the call, the
 assistant is out of it and doesn't come back, even if the associate has to leave.
 
@@ -128,6 +133,7 @@ Everything is in one table, `voicecalls`, as JSON documents:
 | Wrong codes for each account | `attempts:<scenario>` | One day |
 | Limits and switches that supervisors set | `settings` | Until they change |
 | Who changed limits and switches, or customers | `audit:settings:<scenario>`, `audit:customers:<scenario>` | For `RETENTION_DAYS` |
+| Who ran the test calls, and how they went | `audit:tests:<scenario>` | For `RETENTION_DAYS` |
 
 A change and the note that it was made are written together or not at all, and only if nobody else has changed the
 customer's records in the meantime. That's why a second "yes", a retry after a timeout, or two calls at once can't

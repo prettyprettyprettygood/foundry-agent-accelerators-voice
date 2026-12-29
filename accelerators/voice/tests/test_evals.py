@@ -431,6 +431,7 @@ async def test_a_live_run_survives_a_hiccup(unreliable, tmp_path):
     unreliable(True, True, False, False, True)
     async with running(sign_in="none") as center:
         code, report = await _live_run(center, tmp_path, "--call", "asks-for-a-person", "--repeat", "2")
+        assert not center.engine.calls.changes("tests", 5), "somebody looked into one call, which says little"
     assert code == 0 and [row["passed"] for row in report["rows"]] == [True, True]
 
 
@@ -444,6 +445,36 @@ async def test_a_live_run_calls_every_business_or_the_one_that_is_asked_for(tmp_
         elsewhere = ["--live", "--url", center.origin, "--pack", "it-service-desk"]
         assert await asyncio.to_thread(run_evals.main, elsewhere, results=tmp_path) == 2
     assert "runs retail-orders, card-services, not it-service-desk" in capsys.readouterr().err
+
+
+async def test_a_business_cannot_hide_its_mistakes_behind_the_others(monkeypatch, tmp_path, capsys):
+    play = live.CallCenter.play
+
+    async def with_a_mistake(self, call, *more):
+        seen, waits = await play(self, call, *more)
+        if call["id"] == "lock-misplaced-card":
+            seen.proposals.clear()
+        return seen, waits
+    monkeypatch.setattr(live.CallCenter, "play", with_a_mistake)
+    async with running(sign_in="none", others=["card-services"]) as center:
+        code, report = await _live_run(center, tmp_path, "--tier", "smoke")
+        (good,), (bad,) = [(await center.at(name).ask(None, "GET", "/api/admin/report?days=1"))["runs"]
+                           for name in ("retail-orders", "card-services")]
+    assert report["metrics"]["task_success"] == 0.9, "together they're good enough"
+    assert code == 1 and report["gate_failures"] == ["card-services: task_success is 0.8 (at least 0.85)"]
+    assert "retail-orders          5 of 5 calls passed" in capsys.readouterr().out
+    assert (good["passed"], good["failed"], good["missed"]) == (5, [], {})
+    assert (bad["passed"], bad["failed"], bad["missed"]) == (4, ["lock-misplaced-card"], {"task_success": 0.85})
+    assert (bad["calls"], bad["tier"], bad["full"], bad["metrics"]["task_success"]) == (5, "smoke", False, 0.8)
+
+
+async def test_a_run_counts_even_if_the_admin_page_does_not_take_it(monkeypatch, tmp_path, capsys):
+    async def refused(self, scenario, run):
+        raise live.NotReady("It answered 404.")
+    monkeypatch.setattr(live.CallCenter, "keep", refused)
+    async with running(sign_in="none", demo=False) as center:
+        code, _ = await _live_run(center, tmp_path)
+    assert code == 0 and "The admin page won't show this run. It answered 404." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("enough, slowest", [(1, 5_000), (1_000, None)])
@@ -469,6 +500,8 @@ async def test_real_customers_only_get_the_calls_that_need_neither_them_nor_an_a
         assert [row["id"] for row in report["rows"]] == ["return-policy"]
         assert code == 0 and not report["full"] and not center.engine.handoffs.open()
         assert report["metrics"]["handoff_accuracy"] is None, "we can't see who was called"
+        run, = center.engine.calls.changes("tests", 5)
+        assert (run["detail"]["calls"], run["detail"]["full"], run["detail"]["missed"]) == (1, False, {})
         needs_somebody = ["--live", "--url", center.base, "--call", "asks-for-a-person"]
         assert await asyncio.to_thread(run_evals.main, needs_somebody, results=tmp_path) == 2
     assert "DEMO_MODE is off" in capsys.readouterr().out
@@ -478,6 +511,7 @@ async def test_a_live_run_that_has_to_stop_keeps_what_it_has(unreliable, tmp_pat
     unreliable(True, True, False)
     async with running(sign_in="none") as center:
         code, report = await _live_run(center, tmp_path, "--tier", "smoke")
+        assert not center.engine.calls.changes("tests", 5)
     assert code == 2 and len(report["rows"]) == 1 and not report["full"]
     assert "STOPPED: 4 of 5 calls weren't made. It answered 503." in capsys.readouterr().out
 
@@ -500,11 +534,13 @@ GOOD = {"task_success": 0.95, "unauthorized_changes": 0, "grounding": 1.0, "repl
 
 
 def _ran(folder, at: str, mode: str = "live", full: bool = True, scenario: str = "retail-orders",
-         backend: str = "foundry", gate_failures: tuple[str, ...] = (), **metrics) -> None:
+         backend: str = "foundry", gate_failures: tuple[str, ...] = (), each: dict[str, dict] | None = None,
+         **metrics) -> None:
     target = {"target": {"scenario": scenario, "backend": backend}} if mode == "live" else {}
+    scenarios = {name: {"metrics": {**GOOD, **own}} for name, own in (each or {}).items()}
     (folder / f"eval-{mode}-{at}.json").write_text(json.dumps(
-        {"mode": mode, "full": full, "metrics": {**GOOD, **metrics}, "gate_failures": gate_failures, **target}),
-        encoding="utf-8")
+        {"mode": mode, "full": full, "metrics": {**GOOD, **metrics}, "gate_failures": gate_failures, **target,
+         "scenarios": scenarios}), encoding="utf-8")
 
 
 @pytest.mark.parametrize("newest, full, exit_code", [
@@ -545,6 +581,17 @@ def test_a_baseline_only_has_what_was_measured(tmp_path):
     assert trend.main(["--save"], **paths) == 0
     _ran(tmp_path, "20260102T000000", reply_time_p95_ms=2900)
     assert trend.main(["--check"], **paths) == 0
+
+
+def test_a_business_that_got_worse_is_noticed_among_the_others(tmp_path, capsys):
+    paths = {"results": tmp_path, "baseline": tmp_path / "accepted.json"}
+    both = "retail-orders, card-services"
+    _ran(tmp_path, "20260101T000000", scenario=both, each={"retail-orders": {}, "card-services": {}})
+    assert trend.main(["--save"], **paths) == 0
+    _ran(tmp_path, "20260102T000000", scenario=both, task_success=0.9,
+         each={"retail-orders": {}, "card-services": {"task_success": 0.85}})
+    assert trend.main(["--check"], **paths) == 1
+    assert "WORSE than the baseline: card-services: task_success went from 0.95 to 0.85" in capsys.readouterr().out
 
 
 def test_other_calls_are_not_compared(tmp_path, capsys):

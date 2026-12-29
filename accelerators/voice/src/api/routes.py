@@ -271,6 +271,9 @@ class Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+Name = Annotated[str, Field(max_length=80)]
+
+
 class Resolve(Body):
     resolution: str = Field(max_length=40)
     note: str = Field("", max_length=1000)
@@ -444,6 +447,26 @@ def check_scores(call_id: str, body: Check, here: Here, user: Supervisor) -> dic
 @api.get("/supervisor/calls/{call_id}/test-call")
 def draft_test_call(call_id: str, here: Here, user: Supervisor) -> dict[str, Any]:
     return here.desk.test_call(call_id)
+
+
+class Run(Body):
+    """What the test calls showed, in numbers. What was said in them stays with whoever played them."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+    tier: Name | None = None
+    full: bool
+    calls: int = Field(ge=1, le=10_000)
+    passed: int = Field(ge=0, le=10_000)
+    failed: list[Name] = Field([], max_length=200)
+    metrics: dict[Name, float | None] = Field(max_length=20)
+    missed: dict[Name, float] = Field({}, max_length=20)  # each metric that wasn't good enough, with its threshold
+
+
+@api.post("/supervisor/test-runs", status_code=204)
+def keep_test_run(body: Run, here: Here, user: Supervisor) -> None:
+    """evals/run_evals.py sends this after a live run, for the admin page."""
+    here.engine.calls.note_change("tests", user.actor, "tested", **body.model_dump())
+    here.report.forget()
 
 
 @api.patch("/supervisor/settings")

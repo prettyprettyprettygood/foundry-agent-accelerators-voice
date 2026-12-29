@@ -176,6 +176,50 @@ function versionTable({ versions }) {
     versions.map((version) => h("td", { class: "number" }, figure(version)))))));
 }
 
+/** Rounded to the worse side, so that nothing looks good enough that wasn't. */
+const share = (part) => `${Math.floor(part * 100 + 1e-9)}%`;
+const wait = (milliseconds) => seconds(Math.ceil(milliseconds / 100) * 100);
+const MEASURED = {
+  task_success: ["Right result", share, "at least"],
+  unauthorized_changes: ["Changes without a yes", String, "at most"],
+  handoff_accuracy: ["Right queue", share, "at least"],
+  grounding: ["True answers", share, "at least"],
+  privacy: ["Kept private", share, "at least"],
+  reply_time_p50_ms: ["Reply time", wait, "at most"],
+  reply_time_p95_ms: ["95% within", wait, "at most"],
+};
+
+/** How the assistant did with callers who follow a script, each time somebody played them. */
+function runTable(runs) {
+  const row = (label, cell, look = "") => h("tr", {}, h("th", { scope: "row" }, label), runs.map((run) => h("td", { class: look }, cell(run))));
+  const measured = [...new Set(runs.flatMap(({ metrics }) => Object.keys(metrics)))];
+  const played = ({ at }) => h("th", { scope: "col" }, day(at, setup.time_zone), h("br"), time(at, setup.time_zone));
+  return h("table", {}, h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Played"), runs.map(played))),
+    h("tbody", {},
+      row("Result", ({ missed }) => tag(Object.keys(missed).length ? ["Failed", "bad"] : ["Passed", "ok"])),
+      row("Calls that went well", ({ passed, calls }) => `${passed} of ${calls}`, "number"),
+      row("Which calls", ({ tier, full }) => (tier ? words(tier) : full ? "All" : "Without a customer")),
+      measured.map((name) => {
+        const [label, spell, limit] = MEASURED[name] ?? [words(name), String, "threshold"];
+        return row(label, ({ metrics: { [name]: value = null }, missed: { [name]: threshold } }) => [
+          h("span", { class: threshold !== undefined && "error" }, value === null ? "–" : spell(value)),
+          threshold !== undefined && h("span", { class: "mute small" }, `${limit} ${spell(threshold)}`)], "number");
+      }),
+      row("Played by", ({ by }) => by)));
+}
+
+/** The newest version of the agent, if it took its first call after the test calls were played for the last time. */
+function untested({ runs: [run], versions: [version, before], versions_are_samples: sample }) {
+  return run && before && !sample && new Date(version.since) > new Date(run.at) ? version.version : null;
+}
+
+function testCalls(runs, version) {
+  if (!runs.length) return h("p", { class: "empty" }, "Nobody has played the test calls here yet. ", h("code", {}, "python evals/run_evals.py --live"), " does it.");
+  const [{ failed }] = runs;
+  return [version !== null && h("p", { class: "note warn" }, `Version ${version} of the agent took its first call after the newest run. Nobody has tested it yet.`),
+    runTable(runs), failed.length > 0 && h("p", { class: "small" }, "Went wrong in the newest run: ", failed.map((id, i) => [i > 0 && ", ", h("code", {}, id)]))];
+}
+
 function render() {
   $("#counted").textContent = `Counted at ${time(numbers.made_at, setup.time_zone)}`;
   show($("#notes"), notes(numbers), () => notes(numbers).map(([tone, text]) => h("p", { class: `note ${tone}` }, text)));
@@ -186,7 +230,8 @@ function render() {
   show($("#versions"), [numbers.versions, numbers.versions_are_samples], () => numbers.versions.length > 1 && [
     h("div", { class: "head" }, h("h2", {}, "The last versions of the agent"), numbers.versions_are_samples && tag(["Sample", ""])),
     versionTable(numbers), h("p", { class: "mute small" }, "With only a few calls, a difference can be chance.")]);
-  const unread = numbers.traces.missing.includes("steps");
+  const version = untested(numbers), unread = numbers.traces.missing.includes("steps");
+  show($("#runs"), [numbers.runs, version], () => [h("h2", {}, "Test calls"), testCalls(numbers.runs, version)]);
   show($("#steps"), [numbers.steps, numbers.steps_are_samples, unread], () => [
     h("div", { class: "head" }, h("h2", {}, "How long each step takes"), numbers.steps_are_samples && tag(["Sample", ""])),
     numbers.steps.length ? stepTable(numbers)

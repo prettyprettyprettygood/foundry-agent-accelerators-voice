@@ -22,6 +22,7 @@ they asked for, what was decided, and who agreed.
 | Audio | Nowhere | | |
 | Changes to the supervisor's settings, with names | Table Storage | `RETENTION_DAYS` | Supervisors |
 | Changes that admins make to customers: who, when, which customer and which fields, but not what was in them | Table Storage | `RETENTION_DAYS` | Admins |
+| Runs of the [test calls](evaluation.md#live): who started them, how they went, and the names of the test calls that went wrong | Table Storage | `RETENTION_DAYS` | Supervisors and admins |
 | How often a wrong code was entered for an account | Table Storage | One day | Nobody, on the pages |
 | Log messages of the API: call IDs, errors and technical details. No names, no conversations, no codes | Log Analytics and Application Insights | 30 days in the first, 90 days in the second | People with access to the workspace or to Application Insights |
 | Foundry's trace of each call: **what was said**, what the tools were asked and answered, how long each step took, errors and cost | Application Insights | 90 days | People with access to Application Insights or the workspace. Supervisors and admins see the times, errors and costs on the admin page, but not the words |

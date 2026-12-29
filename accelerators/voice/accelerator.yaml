@@ -36,10 +36,10 @@ demoClips:
       Morgan's return costs more than the assistant may approve. An associate joins the same call,
       reads what the assistant prepared, and decides.
 highlights:
-  - "Four scenario packs: retail orders, car insurance claims, IT service desk, card services"
+  - "Four scenario packs in one deployment: retail orders, car insurance claims, IT service desk, card services"
   - Identity, rules and limits are enforced in code, not in the prompt
-  - A desk for associates, an audit trail, and an admin page with every call, resolution rate, sentiment and cost
-  - Runs on your machine without Azure, with a scripted assistant and 61 offline test calls
+  - Pages for associates, supervisors and admins, with an audit trail and the result, sentiment and cost of each call
+  - Runs on your machine without Azure, with a test user for each role and 61 offline test calls
 useCases: [customer-service, voice-assistant, human-in-the-loop]
 industries: [retail, insurance, financial-services, it-operations]
 agentPattern: real-time
@@ -49,7 +49,7 @@ languages: [python]
 iac: [bicep, terraform]
 maturity: experimental
 owners: [prettyprettyprettygood]
-updated: 2026-12-27
+updated: 2026-12-29
 estimatedCost: About $37/month idle; about $0.07 for each minute of a call
 deployTime: TBD
 related: [event-driven]

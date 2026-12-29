@@ -37,7 +37,7 @@ def signed_in(headers: Mapping[str, str]) -> User | None:
     person = next((value for kind, value in claims if kind in _OBJECT_ID), None)
     if not person:
         return None
-    name = next((value for kind, value in claims if kind == "name"), "Unknown")
+    name = next((value for kind, value in claims if kind == "name"), "A program")  # only people have one
     role_kinds = {*_ROLE, principal.get("role_typ")}
     return User(person, name, frozenset(value for kind, value in claims if kind in role_kinds))
 

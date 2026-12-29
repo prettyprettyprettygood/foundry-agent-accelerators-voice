@@ -162,6 +162,16 @@ def test_errors_are_sentences_and_never_details(site, monkeypatch):
         assert "division" not in broken.text and "content-security-policy" in broken.headers
 
 
+def test_a_test_run_with_a_number_that_is_none_is_refused(site):
+    """JSON has no word for it. If we kept it, the admin page would break for everybody."""
+    run = '{"full": true, "calls": 1, "passed": 1, "metrics": {"task_success": NaN}}'
+    with site() as client:
+        headers = {**signed_in_as(SAM), "origin": HERE, "x-voice-page": "1", "content-type": "application/json"}
+        answer = client.post("/api/supervisor/test-runs", content=run, headers=headers)
+        assert answer.status_code == 422 and answer.json()["detail"].startswith("metrics.task_success: ")
+        assert client.get("/api/admin/report?days=1", headers=headers).json()["runs"] == []
+
+
 # ---- other websites --------------------------------------------------------------------------------------------------
 
 LOCAL = {**OURS, "host": "localhost:8000", "origin": "http://localhost:8000"}

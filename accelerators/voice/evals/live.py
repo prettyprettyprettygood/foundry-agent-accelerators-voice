@@ -73,6 +73,11 @@ class CallCenter:
         if self.demo:
             await _ask(self.http, "POST", f"{self.url}{self.paths[scenario]}/api/supervisor/reset", json={})
 
+    async def keep(self, scenario: str, run: dict[str, Any]) -> None:
+        """Put how it did on its admin page."""
+        await _sign_in(self.http, self.token)
+        await _ask(self.http, "POST", f"{self.url}{self.paths[scenario]}/api/supervisor/test-runs", json=run)
+
 
 @asynccontextmanager
 async def call_center(url: str, token: Callable[[], str | None] = lambda: None, *,

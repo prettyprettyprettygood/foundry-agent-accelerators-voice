@@ -46,7 +46,7 @@ Leave these empty for browser calls only. [telephony.md](telephony.md) has the s
 
 | Setting | Default | Values | What it changes |
 |---|---|---|---|
-| `RETENTION_DAYS` | `30` | 1 to 365 | Days to keep a call with its audit trail, requests and ticket. When callers ask, the assistant tells them the number in passage CAL-1.2 of the scenario's `knowledge/calls.md`, so change it there too. |
+| `RETENTION_DAYS` | `30` | 1 to 365 | Days to keep a call with its audit trail, requests and ticket. Who changed a setting or a customer, and how test runs went, is kept as long. When callers ask, the assistant tells them the number in passage CAL-1.2 of the scenario's `knowledge/calls.md`, so change it there too. |
 | `TRANSCRIPT_RETENTION_DAYS` | `0` | 0 to 365 | Days that the app keeps what was said in browser calls, for supervisors to read. `0` means that the app keeps nothing. Foundry's traces contain the words anyway, [for 90 days](privacy.md#traces). A transcript is deleted with its call, so a deployment uses `RETENTION_DAYS` if this is more. The app on your machine doesn't start then. |
 | `STORAGE_SKU` | `Standard_LRS` | `Standard_LRS`, `Standard_ZRS` | Copies of your data in one datacenter, or in three availability zones. Set it before the first `azd up`. An existing account needs a [conversion](https://learn.microsoft.com/azure/storage/common/redundancy-migration#perform-a-conversion), which Azure does separately. |
 

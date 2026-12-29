@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from browsing import accessible, held, someone, too_wide
@@ -220,6 +220,42 @@ async def test_a_call_without_a_trace_can_be_scored_too(browser):
         await form.get_by_label("How did the caller take it?").select_option("4, happy")
         await form.get_by_role("button", name="Save").click()
         await expect(judged).to_have_text("ScoresChangeSentiment4 of 5Sam Centrell gave this one.")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+async def test_how_the_test_calls_went(browser, scheme):
+    good = {"full": True, "calls": 17, "passed": 17,
+            "metrics": {"task_success": 1, "unauthorized_changes": 0, "reply_time_p95_ms": 2280}}
+    bad = {"full": True, "calls": 17, "passed": 14, "failed": ["return-jacket", "asks-for-a-person"],
+           "metrics": {"task_success": 0.8499, "unauthorized_changes": 1, "reply_time_p95_ms": 3010},
+           "missed": {"task_success": 0.85, "unauthorized_changes": 0, "reply_time_p95_ms": 3000}}
+    traces, narrow = Traced(), {"width": 375, "height": 800}
+    async with running(traces=traces) as center, someone(browser, ALLAN, color_scheme=scheme, viewport=narrow) as page:
+        async def play(run: dict) -> None:
+            await center.ask(SAM, "POST", "/api/supervisor/test-runs", run)
+            await page.get_by_role("button", name="Refresh").click()
+
+        await page.goto(f"{center.base}/admin")
+        runs = page.locator("#runs")
+        await expect(runs).to_contain_text("Nobody has played the test calls here yet.")
+        await play(good)
+        await play(bad)
+        for name, cells in {"Result ": "FailedPassed", "Right result": "84%at least 85%100%",
+                            "Changes without a yes": "1at most 00",
+                            "95% within": "3.1 sat most 3.0 s2.3 s"}.items():  # a miss never looks like enough
+            row = runs.get_by_role("row", name=re.compile(f"^{name}"))
+            await expect(row).to_have_text(name.strip() + cells)
+        await expect(runs).to_contain_text("Went wrong in the newest run: return-jacket, asks-for-a-person")
+        assert await too_wide(page) == []
+        await accessible(page)
+
+        now = datetime.now(UTC)
+        traces.traces = [trace((now - timedelta(hours=1)).isoformat(), version="3"),
+                         trace(now.isoformat(), version="4")]
+        await page.locator("#days").select_option("7")  # counted at once, unlike a second look at the same period
+        await expect(runs).to_contain_text("Version 4 of the agent took its first call after the newest run.")
+        await play(good)
+        await expect(runs.locator(".note")).to_have_count(0)
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

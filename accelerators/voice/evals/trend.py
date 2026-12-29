@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from callbox import ROOT
-from run_evals import AT_MOST, SLOW, TYPICAL
+from run_evals import AT_MOST, SLOW, TYPICAL, parts
 
 BASELINE = Path(__file__).parent / "baseline-live.json"
 SLOWER = {TYPICAL: 1.25, SLOW: 1.5}  # how much a time may grow. Four good runs differed by up to 1.14 and 1.39
@@ -35,15 +35,16 @@ def newest(history: list[tuple[str, dict[str, Any]]]) -> dict[str, Any] | None:
                  if report["mode"] == "live" and report["target"]["backend"] != "simulator"), None)
 
 
-def worse(latest: dict[str, Any], accepted: dict[str, float], tolerance: float) -> list[str]:
-    """What got worse. A run of some of the calls is compared on what it measured."""
-    problems = []
-    for metric, before in accepted.items():
-        now = latest["metrics"].get(metric)
-        if now is None:
-            problems += [f"{metric} wasn't measured"] if latest["full"] and metric != SLOW else []
-        elif now > before * SLOWER.get(metric, 1) if metric in AT_MOST else now < before - tolerance - 1e-9:
-            problems.append(f"{metric} went from {before:g} to {now:g}")
+def worse(latest: dict[str, Any], accepted: dict[str, Any], tolerance: float) -> list[str]:
+    """What got worse, in all calls together or in one scenario. A run of some calls is compared on what it measured."""
+    problems, measured = [], parts(latest)
+    for where, metrics in parts(accepted).items():
+        for metric, before in metrics.items():
+            now = measured[where].get(metric)
+            if now is None:
+                problems += [f"{where}{metric} wasn't measured"] if latest["full"] and metric != SLOW else []
+            elif now > before * SLOWER.get(metric, 1) if metric in AT_MOST else now < before - tolerance - 1e-9:
+                problems.append(f"{where}{metric} went from {before:g} to {now:g}")
     return problems
 
 
@@ -65,11 +66,15 @@ def _accept(latest: dict[str, Any], baseline: Path) -> int:
     if latest["gate_failures"]:  # also when a metric wasn't measured
         print(f"Not saved: this run failed the gate. {'; '.join(latest['gate_failures'])}.")
         return 1
-    measured = {metric: value for metric, value in latest["metrics"].items() if value is not None}
-    baseline.write_text(json.dumps({"scenario": latest["target"]["scenario"], "metrics": measured}, indent=2) + "\n",
-                        encoding="utf-8")
+    scenarios = {name: _measured(scenario) for name, scenario in latest.get("scenarios", {}).items()}
+    accepted = {"scenario": latest["target"]["scenario"], **_measured(latest), "scenarios": scenarios}
+    baseline.write_text(json.dumps(accepted, indent=2) + "\n", encoding="utf-8")
     print(f"Saved as {baseline}.")
     return 0
+
+
+def _measured(of: dict[str, Any]) -> dict[str, Any]:
+    return {"metrics": {metric: value for metric, value in of["metrics"].items() if value is not None}}
 
 
 def main(argv: Sequence[str] | None = None, *, results: Path = ROOT / "results", baseline: Path = BASELINE) -> int:
@@ -98,7 +103,7 @@ def main(argv: Sequence[str] | None = None, *, results: Path = ROOT / "results",
         print(f"The baseline is for {accepted['scenario']}, and the newest live run is of "
               f"{latest['target']['scenario']}. Other calls can't be compared. Accept a run of it with --save.")
         return 1
-    problems = worse(latest, accepted["metrics"], options.tolerance)
+    problems = worse(latest, accepted, options.tolerance)
     print("WORSE than the baseline: " + "; ".join(problems) if problems else "No worse than the baseline.")
     return 1 if problems else 0
 

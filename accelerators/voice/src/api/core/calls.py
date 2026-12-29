@@ -224,7 +224,7 @@ class Calls:
         return [content(entry) for entry in self._store.query(f"audit:{call_id}").values()]
 
     def note_change(self, to: str, actor: str, event: str, **detail: Any) -> None:
-        """What people do outside of calls has a trail too: one for the settings, and one for the customers."""
+        """What people do outside of calls has a trail too: the settings, the customers, and the test calls."""
         self._append(f"{to}:{self._scenario}", self.entry(actor, event, **detail))
 
     def changes(self, to: str, most: int) -> list[dict]:

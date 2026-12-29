@@ -55,7 +55,7 @@ python3 -m venv .venv && source .venv/bin/activate    # Windows: python -m venv 
 pip install -r requirements-dev.txt
 python -m playwright install chromium firefox webkit  # the browser tests are skipped without them
 
-python -m pytest -q                                   # all tests, about seven minutes
+python -m pytest -q                                   # all tests, about ten minutes
 python evals/run_evals.py                             # the test calls and over 400 attacks, about 20 seconds
 ruff check .
 python src/api/app.py                                 # the call center, at http://localhost:8000

@@ -221,7 +221,8 @@ details.item { display: block; }
 #side table { margin: -6px -5px -4px; width: calc(100% + 10px); }
 #report #side :is(th, td) { padding-inline: 5px; }
 #report #versions:empty { display: none; }
-#report #versions :is(th, td) { padding-block: 4px; }
+#report :is(#versions, #runs) :is(th, td) { padding-block: 4px; }
+#report #runs :is(td, th + th) { text-align: right; }
 #report #side thead th { white-space: normal; vertical-align: bottom; }
 #steps code { color: var(--code-fg); font-size: 11.5px; overflow-wrap: anywhere; }
 #side { display: grid; gap: 12px; }
@@ -236,7 +237,7 @@ details.item { display: block; }
 .wide { overflow-x: auto; margin: 0 -8px; }
 #rows tr:not(:has(.empty)) { cursor: pointer; }
 #rows tr:not(:has(.empty)):hover { background: var(--hover); }
-#rows td > .small { display: block; }
+:is(#rows, #runs) td > .small { display: block; }
 .link { padding: 0; border: 0; background: none; color: var(--link); text-align: left; white-space: nowrap; cursor: pointer; }
 .tag.acc { background: var(--sel); color: var(--link); }
 

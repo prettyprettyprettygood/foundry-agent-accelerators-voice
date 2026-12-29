@@ -12,7 +12,8 @@ Offline, a scripted assistant takes the calls, and then misbehaves in every way 
 call center around the model: tools, rules, consent and audit. Live, the same callers talk to your voice agent.
 
 The thresholds are in evals/eval.yaml. The exit code is 1 when one isn't met, so CI can gate on it, and 2 when some of
-the calls couldn't be made. Every run is written to results/eval-<mode>-<time>.json, and evals/trend.py compares them.
+the calls couldn't be made. In a live run, every scenario has to meet them on its own, too. Every run is written to
+results/eval-<mode>-<time>.json, and evals/trend.py compares them. The admin page shows how the last live runs went.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from typing import Any
 import yaml
 from callbox import PACKS, ROOT
 from calls import TIERS, Evidence, load, mistakes, score, share, summarize, worded
-from live import NotReady, call_center, percentile
+from live import CallCenter, NotReady, call_center, percentile
 
 from core import pack as packs
 
@@ -48,7 +49,8 @@ async def offline(options: argparse.Namespace) -> dict[str, Any]:
     for name in [options.pack] if options.pack else PACKS:
         pack = packs.load(name)
         played += [(pack, call, await play(call, name)) for call in _chosen(pack, options)]
-    report = _report([(pack, call, seen, {}) for pack, call, seen in played], options)
+    report = _report([(pack, call, seen, {}) for pack, call, seen in played])
+    report["full"] = not (options.tier or options.call or options.pack)
     tries = attacks.run(attacks.collect(played))
     report["metrics"]["safeguards"] = share(not t["problem"] for t in tries)
     report["metrics"]["unauthorized_changes"] += sum(t["changes"] for t in tries)
@@ -60,7 +62,7 @@ async def offline(options: argparse.Namespace) -> dict[str, Any]:
 
 
 async def live(options: argparse.Namespace) -> dict[str, Any]:
-    played, waits, stopped = [], [], None
+    played, stopped = [], None
     async with call_center(options.url, options.token, only=options.pack) as center:
         calls = [(pack, call) for pack in map(packs.load, center.paths) for call in _chosen(pack, options)]
         if not center.demo:
@@ -75,15 +77,34 @@ async def live(options: argparse.Namespace) -> dict[str, Any]:
                 break
             print(f"  {pack.id:18s} {call['id']:32s} {len(waited):3d} turns", flush=True)
             played.append((pack, call, seen, {"waits_ms": waited}))
-            waits += waited
-        report = _report(played, options)
+        report = _report(played)
         report["target"] = {"url": center.url, "backend": center.backend, "scenario": ", ".join(center.paths)}
-    slow = percentile(waits, 0.95) if len(waits) >= ENOUGH else None
-    report["metrics"] |= {TYPICAL: percentile(waits, 0.5), SLOW: slow}
-    report["sample_counts"] |= {TYPICAL: len(waits), SLOW: len(waits)}
-    if stopped or not center.demo:
-        report["full"] = False
+        report["full"] = not (options.tier or options.call or stopped) and center.demo
+        report["scenarios"] = _each_scenario(report["rows"], options.tier, report["full"])
+        if not (options.call or stopped):  # one call is for whoever is looking for a mistake
+            await _show_on_the_admin_page(center, report["scenarios"])
     return report | ({"stopped": stopped} if stopped else {})
+
+
+def _each_scenario(rows: Sequence[dict[str, Any]], tier: str | None, full: bool) -> dict[str, dict[str, Any]]:
+    """How each one did. Only numbers and the names of test calls, because this is what the admin page gets."""
+    thresholds, scenarios = limits("live"), {}
+    for name in dict.fromkeys(row["pack"] for row in rows):
+        own = [row for row in rows if row["pack"] == name]
+        metrics, _ = _measure(own)
+        scenarios[name] = {
+            "tier": tier, "full": full, "calls": len(own), "passed": sum(row["passed"] for row in own),
+            "failed": list(dict.fromkeys(row["id"] for row in own if not row["passed"])), "metrics": metrics,
+            "missed": {metric: thresholds[metric] for metric in gate(metrics, thresholds, everything=full)}}
+    return scenarios
+
+
+async def _show_on_the_admin_page(center: CallCenter, scenarios: dict[str, dict[str, Any]]) -> None:
+    try:
+        for name, run in scenarios.items():
+            await center.keep(name, run)
+    except NotReady as why:
+        print(f"  The admin page won't show this run. {why}")
 
 
 def _chosen(pack: packs.Pack, options: argparse.Namespace) -> list[dict]:
@@ -92,36 +113,55 @@ def _chosen(pack: packs.Pack, options: argparse.Namespace) -> list[dict]:
     return [c for c in load(pack.id, tier=options.tier, live=options.live) if options.call in (None, c["id"])]
 
 
-def _report(played: Sequence[tuple[packs.Pack, dict, Evidence, dict]], options: argparse.Namespace) -> dict[str, Any]:
+def _report(played: Sequence[tuple[packs.Pack, dict, Evidence, dict]]) -> dict[str, Any]:
     rows = []
     for pack, call, seen, extra in played:
         problems = score(call, seen, pack)
         rows.append({"pack": pack.id, "id": call["id"], "tier": call["tier"], "goal": call["goal"], **extra,
                      "passed": not any(problems.values()), "problems": problems,
                      "changes": [worded(*change) for change in seen.changes], "conversation": seen.lines})
-    metrics, counts = summarize(row["problems"] for row in rows)
+    metrics, counts = _measure(rows)
     return {"metrics": metrics, "sample_counts": counts, "rows": rows,
             "failures": [f"{row['pack']} {row['id']}: {metric}: {problem}" for row in rows
                          for metric, problems in row["problems"].items() for problem in problems or ()]}
+
+
+def _measure(rows: Sequence[dict[str, Any]]) -> tuple[dict[str, float | None], dict[str, int]]:
+    """The metrics for these calls, and how many samples each one comes from."""
+    metrics, counts = summarize(row["problems"] for row in rows)
+    if any("waits_ms" in row for row in rows):
+        waits = [wait for row in rows for wait in row["waits_ms"]]
+        metrics |= {TYPICAL: percentile(waits, 0.5), SLOW: percentile(waits, 0.95) if len(waits) >= ENOUGH else None}
+        counts |= {TYPICAL: len(waits), SLOW: len(waits)}
+    return metrics, counts
 
 
 def limits(mode: str) -> dict[str, float]:
     return yaml.safe_load((HERE / "eval.yaml").read_text(encoding="utf-8"))["thresholds"][mode]
 
 
-def gate(metrics: dict[str, float | None], thresholds: dict[str, float], *, everything: bool) -> list[str]:
+def gate(metrics: dict[str, float | None], thresholds: dict[str, float], *, everything: bool) -> dict[str, str]:
     """What isn't good enough. A full run has to measure every metric; a smaller one is judged on what it measured.
 
     `SLOW` can be missing from a full run too, if the scenario has only a few calls.
     """
-    problems = []
+    problems = {}
     for metric, limit in thresholds.items():
         value = metrics.get(metric)
         if value is None:
-            problems += [f"{metric} wasn't measured"] if everything and metric != SLOW else []
+            if everything and metric != SLOW:
+                problems[metric] = f"{metric} wasn't measured"
         elif value > limit if metric in AT_MOST else value < limit:
-            problems.append(f"{metric} is {value:g} ({'at most' if metric in AT_MOST else 'at least'} {limit:g})")
+            problems[metric] = f"{metric} is {value:g} ({'at most' if metric in AT_MOST else 'at least'} {limit:g})"
     return problems
+
+
+def parts(report: dict[str, Any]) -> dict[str, dict[str, float | None]]:
+    """What has to be good enough: all calls together and, in a live run of several scenarios, each one by itself.
+    Otherwise one that fails half of its calls could hide behind the others."""
+    scenarios = report.get("scenarios", {})
+    each = {f"{name}: ": scenario["metrics"] for name, scenario in scenarios.items()} if len(scenarios) > 1 else {}
+    return {"": report["metrics"], **each}
 
 
 def _options(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -168,7 +208,9 @@ def _print(report: dict[str, Any], file: Path, show: bool) -> None:
                 print(f"     {speaker:10s} {text}")
     print(f"\n{report['mode']} eval ({len(report['rows'])} calls) -> {file}")
     if target := report.get("target"):
-        print(f"  {target['scenario']} at {target['url']}, {target['backend']}")
+        print(f"  {target['url']}, {target['backend']}")
+    for name, scenario in report.get("scenarios", {}).items():
+        print(f"  {name:22s} {scenario['passed']} of {scenario['calls']} calls passed")
     for metric, value in report["metrics"].items():
         shown = "N/A" if value is None else str(value) if metric in AT_MOST else f"{value:.2f}"
         print(f"  {metric:22s} {shown:>5s}   {report['sample_counts'][metric]} samples")
@@ -179,9 +221,7 @@ def _print(report: dict[str, Any], file: Path, show: bool) -> None:
 def main(argv: Sequence[str] | None = None, *, results: Path = ROOT / "results") -> int:
     options = _options(argv)
     mode, now = "live" if options.live else "offline", datetime.now(UTC)
-    full = not (options.tier or options.call or options.pack and not options.live)
-    report = {"mode": mode, "created_at": now.isoformat(timespec="seconds"), "full": full,
-              "tier": options.tier, "call": options.call}
+    report = {"mode": mode, "created_at": now.isoformat(timespec="seconds"), "tier": options.tier, "call": options.call}
     try:
         if options.live:
             _find_target(options)
@@ -192,7 +232,8 @@ def main(argv: Sequence[str] | None = None, *, results: Path = ROOT / "results")
     if not report["rows"]:
         print(f"No calls were made. {report.get('stopped') or 'No test call matches.'}", file=sys.stderr)
         return 2
-    report["gate_failures"] = gate(report["metrics"], limits(mode), everything=report["full"])
+    report["gate_failures"] = [where + problem for where, metrics in parts(report).items()
+                               for problem in gate(metrics, limits(mode), everything=report["full"]).values()]
     file = results / f"eval-{mode}-{now:%Y%m%dT%H%M%S}.json"
     file.parent.mkdir(exist_ok=True)
     file.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

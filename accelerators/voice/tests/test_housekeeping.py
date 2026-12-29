@@ -161,14 +161,17 @@ def test_a_call_from_another_scenario_cannot_go_on(center, make_center):
     assert delete_old(cards.engine, 30, 0)["calls"] == 3 and cut_off.id not in repr(center.store._rows)
 
 
-def test_who_changed_the_settings_is_kept_as_long_as_calls(center):
-    center.desk.change_settings(SAM, {"ai_actions": False})
-    center.clock.tick(days=20)
-    center.desk.change_settings(SAM, {"ai_actions": True})
-    center.clock.tick(days=11)
-    assert delete_old(center.engine, 30, 0)["setting_changes"] == 1
+def test_who_changed_the_settings_and_who_tested_is_kept_as_long_as_calls(center):
+    calls = center.engine.calls
+    for number, actions in enumerate((False, True)):
+        center.desk.change_settings(SAM, {"ai_actions": actions})
+        calls.note_change("tests", SAM.actor, "tested", passed=number)
+        center.clock.tick(days=20 - 9 * number)
+    deleted = delete_old(center.engine, 30, 0)
+    assert (deleted["setting_changes"], deleted["test_runs"]) == (1, 1)
     change, = center.desk.overview(24)["setting_changes"]
     assert (change["actor"], change["detail"]) == ("supervisor:Sam Centrell", {"ai_actions": True})
+    assert [run["detail"] for run in calls.changes("tests", 5)] == [{"passed": 1}]
 
 
 @pytest.mark.parametrize("fails, deleted", [

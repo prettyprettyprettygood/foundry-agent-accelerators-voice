@@ -31,7 +31,7 @@ python evals/run_evals.py
 python scripts/select_scenario.py --check
 ```
 
-This takes about eight minutes. The tests of the storage need
+This takes about ten minutes. The tests of the storage need
 [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite), Microsoft's emulator, and are skipped
 without it. To run them too, start this in another terminal:
 

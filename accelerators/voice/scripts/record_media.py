@@ -47,7 +47,7 @@ DEBRA = User("t1", "Debra Berger", frozenset({TESTER}))
 OTHERS = ["insurance-claims", "card-services", "it-service-desk"]
 MICROPHONE = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--disable-audio-output"]
 COLORS = {"light": ("#e3e9f2", "#1b2333", "#2459c4"), "dark": ("#0f1420", "#e6ebf5", "#2f63d6")}
-FILM, CAPTION = (1240, 700), 64
+FILM, WIDE, SMALL, CAPTION = (1240, 700), (1440, 860), (560, 800), 64
 
 
 @asynccontextmanager
@@ -247,7 +247,7 @@ async def caller_page(browser: Browser, center: Running, theme: str) -> None:
 
 
 async def desk_page(browser: Browser, center: Running, theme: str) -> None:
-    async with window(browser, theme, (560, 800)) as caller, window(browser, theme, (1440, 860), KIM) as desk:
+    async with window(browser, theme, SMALL) as caller, window(browser, theme, WIDE, KIM) as desk:
         await desk.goto(center.base + "/desk")
         await call_in(caller, center, "I want to send back the touring wheelset", "AW-20981", "730264")
         await caller.get_by_role("button", name="Submit").click()
@@ -263,17 +263,21 @@ async def desk_page(browser: Browser, center: Running, theme: str) -> None:
 
 
 class Afternoon:
-    """The API's clock, moved on between typed lines. Typing takes a script two seconds, a real call a minute or two."""
+    """The API's clock, up to three o'clock, whenever this runs. It moves on between typed lines, because typing takes a
+    script two seconds, and a real call a minute or two."""
 
     def __init__(self, center: Running, minutes: int):
+        now = datetime.now(ZoneInfo(center.engine.pack.meta["timeZone"]))
+        since_three = (now - now.replace(hour=15, minute=0)) % timedelta(days=1)
         self.behind = timedelta(minutes=minutes)
-        center.engine.calls.clock = lambda: datetime.now(UTC) - self.behind
+        center.engine.calls.clock = lambda: datetime.now(UTC) - since_three - self.behind
 
     def passes(self, **time: float) -> None:
         self.behind = max(self.behind - timedelta(**time), timedelta())
 
 
-async def supervisor_page(browser: Browser, center: Running, theme: str) -> None:
+async def an_afternoon(browser: Browser, center: Running, theme: str, desk: Page) -> None:
+    """Four calls that Ava finishes alone, and one that Kim takes over."""
     time = Afternoon(center, minutes=50)
     alone = [
         ("Please cancel my helmet order", "AW-10427", "482915", ["Yes, go ahead", "No, that's all"]),
@@ -281,35 +285,46 @@ async def supervisor_page(browser: Browser, center: Running, theme: str) -> None
         ("What's your return policy?", "", "", ["No, that's all"]),
         ("I'd like to return the rain jacket", "AW-10427", "482915", ["It's the wrong size", "Yes", "No, that's all"]),
     ]
-    small = (560, 800)
-    async with window(browser, theme, (1440, 860), SAM) as page, window(browser, theme, (1440, 860), KIM) as desk:
-        await desk.goto(center.base + "/desk")
-        for index, (request, account, code, lines) in enumerate(alone):
-            async with window(browser, theme, small) as caller:
-                await play(caller, center, time, request, account, code, lines)
-            time.passes(minutes=4 + 3 * index)
-        async with window(browser, theme, small) as caller:
-            await play(caller, center, time, "I want to send back the touring wheelset", "AW-20981", "730264",
-                       ["It's the wrong size", "Yes please"])
-            await expect(desk.locator(".ticket")).to_be_visible()
-            time.passes(seconds=18)
-            await desk.get_by_role("button", name="Take the next call").click()
-            await expect(caller.locator("#state")).to_have_text("You're talking with Kim Akers")
-            time.passes(seconds=70)
-            await desk.get_by_role("button", name="Approve").first.click()
-            await desk.get_by_role("dialog").get_by_role("button", name="Approve").click()
-            await expect(caller.locator(".receipt")).to_contain_text("reference")
-            await desk.get_by_role("button", name="Finish").click()
-            await desk.get_by_role("dialog").get_by_role("button", name="Finish").click()
-            await expect(caller.locator("#ended")).to_be_visible()
-        time.behind = timedelta()
-        async with window(browser, theme, small) as caller:
-            await call_in(caller, center, "Cancel the mountain bike", "AW-20981", "730264")
-            await caller.get_by_role("button", name="Submit").click()
-            await heard(caller, "Would you like me to connect you?")
-            await page.goto(center.base + "/supervisor")
-            await expect(page.locator("#now")).to_contain_text("AW-20981")
-            await still(page, "supervisor", theme)
+    await desk.goto(center.base + "/desk")
+    for index, (request, account, code, lines) in enumerate(alone):
+        async with window(browser, theme, SMALL) as caller:
+            await play(caller, center, time, request, account, code, lines)
+        time.passes(minutes=4 + 3 * index)
+    async with window(browser, theme, SMALL) as caller:
+        await play(caller, center, time, "I want to send back the touring wheelset", "AW-20981", "730264",
+                   ["It's the wrong size", "Yes please"])
+        await expect(desk.locator(".ticket")).to_be_visible()
+        time.passes(seconds=18)
+        await desk.get_by_role("button", name="Take the next call").click()
+        await expect(caller.locator("#state")).to_have_text("You're talking with Kim Akers")
+        time.passes(seconds=70)
+        await desk.get_by_role("button", name="Approve").first.click()
+        await desk.get_by_role("dialog").get_by_role("button", name="Approve").click()
+        await expect(caller.locator(".receipt")).to_contain_text("reference")
+        await desk.get_by_role("button", name="Finish").click()
+        await desk.get_by_role("dialog").get_by_role("button", name="Finish").click()
+        await expect(caller.locator("#ended")).to_be_visible()
+    time.behind = timedelta()
+
+
+async def supervisor_page(browser: Browser, center: Running, theme: str) -> None:
+    async with (window(browser, theme, WIDE, SAM) as page, window(browser, theme, WIDE, KIM) as desk,
+                window(browser, theme, SMALL) as caller):
+        await an_afternoon(browser, center, theme, desk)
+        await call_in(caller, center, "Cancel the mountain bike", "AW-20981", "730264")
+        await caller.get_by_role("button", name="Submit").click()
+        await heard(caller, "Would you like me to connect you?")
+        await page.goto(center.base + "/supervisor")
+        await expect(page.locator("#now")).to_contain_text("AW-20981")
+        await still(page, "supervisor", theme)
+
+
+async def assistant_page(browser: Browser, center: Running, theme: str) -> None:
+    async with window(browser, theme, (1440, 950), SAM) as page, window(browser, theme, WIDE, KIM) as desk:
+        await an_afternoon(browser, center, theme, desk)
+        await page.goto(center.base + "/assistant")
+        await expect(page.get_by_text("last 7 days, with 5 calls")).to_be_visible()
+        await still(page, "assistant", theme)
 
 
 async def admin_page(browser: Browser, center: Running, theme: str) -> None:
@@ -336,7 +351,7 @@ async def start_page(browser: Browser, center: Running, theme: str) -> None:
 
 
 async def customers_page(browser: Browser, center: Running, theme: str) -> None:
-    async with window(browser, theme, (1440, 860), ALLAN) as page:
+    async with window(browser, theme, WIDE, ALLAN) as page:
         await page.goto(center.base + "/customers")
         await page.locator("#people .ticket", has_text="Casey Jensen").click()
         await expect(page.locator("#one h2")).to_have_text("Casey Jensen")
@@ -361,7 +376,7 @@ async def play(page: Page, center: Running, time: Afternoon, request: str, accou
 
 PICTURES = {
     "call": call, "handoff": handoff, "caller": caller_page, "desk": desk_page, "supervisor": supervisor_page,
-    "admin": admin_page, "customers": customers_page, "start": start_page,
+    "admin": admin_page, "customers": customers_page, "assistant": assistant_page, "start": start_page,
 }
 
 

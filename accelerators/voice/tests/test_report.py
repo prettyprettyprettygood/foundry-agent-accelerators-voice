@@ -237,6 +237,15 @@ def test_the_last_versions_of_the_agent_can_be_compared(center):
         ("9", "2026-06-11", {"yes": 1, "of": 1})]
 
 
+def test_the_last_runs_of_the_test_calls_are_there_whatever_the_period(center):
+    for passed in range(4):
+        center.engine.calls.note_change("tests", "supervisor:A program", "tested", passed=passed)
+        center.clock.tick(days=10)
+    runs = Report(center.engine, None, None).numbers(1, False)["runs"]
+    assert [(run["by"], run["passed"], run["at"][:10]) for run in runs] == [
+        ("A program", 3, "2026-07-15"), ("A program", 2, "2026-07-05"), ("A program", 1, "2026-06-25")]
+
+
 # ---- periods ---------------------------------------------------------------------------------------------------------
 
 def test_days_are_the_companys(center):
