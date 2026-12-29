@@ -2,8 +2,9 @@
 
 A deployment succeeds as soon as Container Apps has accepted it. If the new version can't start, the old one keeps
 answering, so without this check a broken deployment would look like a good one. The same goes for sign-in: the API
-trusts the ingress to say who someone is, so this also makes sure that nobody else can. Last, it turns the scoring of
-calls on or off, because that needs the assistant to be there.
+trusts the ingress to say who someone is, so this also makes sure that nobody else can. azd has deployed the assistant
+of the first scenario by then, and this deploys those of the others. Last, it turns the scoring of calls on or off,
+because that needs the assistants to be there.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import Any
 
 import score_calls
 import voice_agent
-from _common import ARM, NoToken, env, fetch, log, sign_in, stop
+from _common import ARM, FOUNDRY, NoToken, agent_url, call, env, fetch, log, sign_in, stop
 
 STARTING, ANSWERING = 300, 600  # seconds. New role assignments can take minutes to work.
 
@@ -43,10 +44,10 @@ def wait_until_started(values: Mapping[str, str]) -> None:
              f"{show} console\n{show} system")
 
 
-def wait_until_answering(url: str, scenario: str) -> None:
+def wait_until_answering(url: str, scenarios: list[str]) -> None:
     def answering() -> str:
-        found = fetch(f"{url}/readyz")
-        return "" if found.get("scenario") == scenario else f"it still answers for {found.get('scenario')}"
+        found = list(fetch(f"{url}/readyz")["scenarios"])
+        return "" if found == scenarios else f"it still answers for {', '.join(found)}"
 
     if problem := wait(answering, ANSWERING):
         stop(f"{url} isn't ready: {problem}.")
@@ -74,10 +75,26 @@ def refuse_forged_sign_in(values: Mapping[str, str], url: str) -> None:
         stop(f"Couldn't check that {url} turns strangers away: {problem}.")
 
 
-def score_the_calls(values: Mapping[str, str], scenario: str) -> None:
+def deploy_the_others(values: Mapping[str, str], scenarios: list[str]) -> None:
+    """The assistants of all scenarios but the first. If nothing has changed, Foundry keeps the version it has."""
+    first, *others = (voice_agent.agent_name(scenario, values) for scenario in scenarios)
+    if not others:
+        return
+    try:
+        project, bearer = values["AZURE_AI_PROJECT_ENDPOINT"].rstrip("/"), sign_in(FOUNDRY, values)
+        deployed = fetch(f"{agent_url(project, first)}?api-version=v1", bearer)["versions"]["latest"]["definition"]
+        for scenario, name in zip(scenarios[1:], others, strict=True):
+            made = call(f"{agent_url(project, name)}/versions?api-version=v1", bearer, "POST",
+                        {"definition": voice_agent.like(deployed, scenario, values)})[1]
+            log(f"voice agent for {scenario}: {name}, version {json.loads(made)['version']}")
+    except (NoToken, OSError, ValueError, KeyError) as why:
+        stop(f"The assistants of {', '.join(scenarios[1:])} aren't all deployed: {why}. Run azd deploy again.")
+
+
+def score_the_calls(values: Mapping[str, str], scenarios: list[str]) -> None:
     """Callers don't need it, so a problem with it doesn't fail the deployment."""
     try:
-        score_calls.set_up(values, voice_agent.agent_name(scenario, values))
+        score_calls.set_up(values, [voice_agent.agent_name(scenario, values) for scenario in scenarios])
     except (NoToken, OSError, ValueError, KeyError) as why:
         problem = "Foundry can't score the calls" if score_calls.wanted(values) else (
             "couldn't check that Foundry has stopped scoring calls")
@@ -100,18 +117,15 @@ def wait(check: Any, seconds: float, pause: float = 10) -> str:
         time.sleep(pause)
 
 
-def next_steps(values: Mapping[str, str], url: str, scenario: str) -> str:
+def next_steps(values: Mapping[str, str], url: str, scenarios: list[str]) -> str:
     line = voice_agent.phone_line(values)
     phone = {None: "none yet: docs/telephony.md", voice_agent.TWILIO: line and line["identifier"],
              voice_agent.TEAMS_PHONE: "the number of your Teams resource account (docs/telephony.md)"}
     return f"""
-The call center is running: {scenario}
+The call center is running: {', '.join(scenarios)}
 
-  Call it         {url}/
-  Associate desk  {url}/desk
-  Supervisor      {url}/supervisor
-  Admin           {url}/admin
-  Phone number    {phone[line and line["provider"]]}
+  Start page    {url}/start
+  Phone number  {phone[line and line["provider"]]}
 
 Check it with a few real calls: python evals/run_evals.py --live --tier smoke
 """
@@ -119,14 +133,15 @@ Check it with a few real calls: python evals/run_evals.py --live --tier smoke
 
 def main() -> None:
     values = env()
-    url, scenario = values.get("API_URL", "").rstrip("/"), voice_agent.active_scenario()
+    url, scenarios = values.get("API_URL", "").rstrip("/"), voice_agent.active_scenarios()
     if not url:
         stop("API_URL isn't set. Run azd provision.")
     wait_until_started(values)
-    wait_until_answering(url, scenario)
-    refuse_forged_sign_in(values, url)
-    print(next_steps(values, url, scenario), flush=True)
-    score_the_calls(values, scenario)  # last, because in a new environment it can take a few minutes
+    wait_until_answering(url, scenarios)
+    refuse_forged_sign_in(values, url + voice_agent.path(scenarios[0]))
+    deploy_the_others(values, scenarios)
+    print(next_steps(values, url, scenarios), flush=True)
+    score_the_calls(values, scenarios)  # last, because in a new environment it can take a few minutes
 
 
 if __name__ == "__main__":

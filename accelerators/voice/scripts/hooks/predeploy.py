@@ -2,7 +2,7 @@
 
 A phone number stays with the agent it's connected to. If a change of scenario brings a new agent, azd would replace the
 API first and then fail to connect the number. Callers would reach the old assistant with the tools of the new scenario,
-so this looks for the number before anything changes.
+so this looks for the number before anything changes. With several scenarios, the first one answers the phone.
 """
 
 from __future__ import annotations
@@ -14,7 +14,8 @@ from _common import FOUNDRY, NoToken, env, log, phone_lines, sign_in, stop, voic
 
 
 def keep_the_number(values: Mapping[str, str]) -> None:
-    line, new = voice_agent.phone_line(values), voice_agent.agent_name(voice_agent.active_scenario(), values)
+    first, *others = voice_agent.active_scenarios()
+    line, new = voice_agent.phone_line(values), voice_agent.agent_name(first, values)
     if not line:
         return
     try:
@@ -23,9 +24,11 @@ def keep_the_number(values: Mapping[str, str]) -> None:
         log(f"couldn't check which agent has {line['identifier']}: {why}")
         return
     if holder:
+        keep = (f"put the scenario of {holder} first in scenarios/ACTIVE, because that one answers the phone." if others
+                else "keep the agent and change what it does:\n"
+                     f"  azd env set VOICE_AGENT_NAME {holder}\n  azd up")
         stop(f"{line['identifier']} belongs to the agent {holder}, and azd can't give it to {new}. Nothing was "
-             f"deployed.\nTo keep the number, keep the agent and change what it does:\n"
-             f"  azd env set VOICE_AGENT_NAME {holder}\n  azd up\n"
+             f"deployed.\nTo keep the number, {keep}\n"
              "Or disconnect the number first: docs/telephony.md#disconnect-a-line")
 
 

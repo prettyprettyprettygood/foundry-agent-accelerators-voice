@@ -1,11 +1,16 @@
 """Puts the voice agent's definition together and writes .azure/voice-agent.yaml, which azure.yaml points to.
 
-    python scripts/hooks/voice_agent.py --show    print the definition, with placeholders for what isn't deployed yet
+    python scripts/hooks/voice_agent.py --show                    print the definition, with placeholders for what isn't
+                                                                  deployed yet
+    python scripts/hooks/voice_agent.py --show insurance-claims   the same for another scenario
 
 It has three parts: how the assistant works (src/agent), the active scenario (voice, greeting and persona) and the azd
 environment (where the tools are, the model, the phone line). azd reads the file before each of its steps and doesn't
 replace variables in it, so azure.yaml runs this script first. Before the first deployment it writes placeholders, which
 predeploy.py refuses to deploy.
+
+azure.yaml can't have a service for each active scenario, so azd deploys the assistant of the first one. postdeploy.py
+makes the others from it, with like().
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ import re
 import sys
 from base64 import b64encode
 from collections.abc import Mapping
+from copy import deepcopy
 from string import Template
 from textwrap import indent
 from typing import Any
@@ -32,28 +38,58 @@ FROM_BASE = tuple(name for name in PROMPT if name not in FROM_SCENARIO)
 TEAMS_PHONE, TWILIO = "acs", "twilio"  # azd's names
 NUMBER = r"\+[1-9][0-9]{6,14}"
 OBJECT_ID = r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+LOCALE = r"[a-z]{2,3}(-[A-Z][a-z]{3})?-([A-Z]{2,3}|[0-9]{3})(?=-)"  # at the start of an Azure voice's name
 
 
 def definition(scenario: str, values: Mapping[str, str], *, allow_missing: bool = False) -> str:
-    folder = SCENARIOS / scenario
-    pack = json.loads((folder / "pack.json").read_text(encoding="utf-8"))
-    prompt = instructions((AGENT / "base_instructions.md").read_text(encoding="utf-8"),
-                          (folder / "instructions.md").read_text(encoding="utf-8"), scenario)
-    greeting = {"type": "template", "text": pack["greeting"]}
-    line = phone_line(values)
+    """What azd deploys, as YAML with azd's names."""
+    pack, line = _pack(scenario), phone_line(values)
     return "\n".join((
         f"# Written by scripts/hooks/voice_agent.py for {scenario}. Changes to this copy are lost.\n#",
         settings(pack["voice"], model(values)),
         f"name: {_json(agent_name(scenario, values))}\n",
-        _block("greeting", greeting),
-        _block("tools", tools(values, allow_missing=allow_missing)),
+        _block("greeting", greeting(pack)),
+        _block("tools", tools(scenario, values, allow_missing=allow_missing)),
         *([_block("telephony", {"bindings": [line]})] if line else []),
-        f"instructions: |-\n{indent(prompt, '  ')}\n"))
+        f"instructions: |-\n{indent(prompt(scenario), '  ')}\n"))
+
+
+def like(first: Mapping[str, Any], scenario: str, values: Mapping[str, str]) -> dict[str, Any]:
+    """The assistant of a further scenario: the first one as Foundry has it, with another voice, prompt and tools.
+
+    It uses Foundry's names, which aren't always azd's. The phone line stays with the first one."""
+    pack, made = _pack(scenario), deepcopy(dict(first))
+    voice, hears, speaks = pack["voice"], made["audio"]["input"], made["audio"]["output"]
+    made.update(greeting=greeting(pack), instructions=prompt(scenario),
+                tools=tools(scenario, {**values, "TELEPHONY_PROVIDER": ""}))
+    hears["turn_detection"]["languages"] = [voice["language"]]
+    hears["transcription"].update(language=voice["language"], phrase_list=voice["phrases"])
+    locale = re.match(LOCALE, voice["name"])
+    own = {"voice": voice["name"], "voice_locale": locale and locale[0],
+           "custom_lexicon_url": lexicon(voice) if voice.get("pronounce") else None}
+    made["audio"]["output"] = {key: value for key, value in {**speaks, **own}.items() if value is not None}
+    return made
 
 
 def agent_name(scenario: str, values: Mapping[str, str]) -> str:
-    pack = json.loads((SCENARIOS / scenario / "pack.json").read_text(encoding="utf-8"))
-    return _value(values, "VOICE_AGENT_NAME") or pack["agentName"]
+    own = _value(values, "VOICE_AGENT_NAME")
+    if own and len(active_scenarios()) > 1:
+        stop("VOICE_AGENT_NAME names one voice agent, but every scenario needs its own. Clear it, or choose only one "
+             "scenario: python scripts/select_scenario.py retail-orders")
+    return own or _pack(scenario)["agentName"]
+
+
+def _pack(scenario: str) -> dict[str, Any]:
+    return json.loads((SCENARIOS / scenario / "pack.json").read_text(encoding="utf-8"))
+
+
+def greeting(pack: Mapping[str, Any]) -> dict[str, str]:
+    return {"type": "template", "text": pack["greeting"]}
+
+
+def prompt(scenario: str) -> str:
+    return instructions((AGENT / "base_instructions.md").read_text(encoding="utf-8"),
+                        (SCENARIOS / scenario / "instructions.md").read_text(encoding="utf-8"), scenario)
 
 
 def settings(voice: Mapping[str, Any], model_name: str) -> str:
@@ -98,7 +134,7 @@ def _sections(text: str, source: str, expected: tuple[str, ...]) -> dict[str, st
     return dict(zip(names, bodies, strict=True))
 
 
-def tools(values: Mapping[str, str], *, allow_missing: bool = False) -> list[dict[str, Any]]:
+def tools(scenario: str, values: Mapping[str, str], *, allow_missing: bool = False) -> list[dict[str, Any]]:
     url, connection = _value(values, "API_URL"), _value(values, "MCP_CONNECTION_NAME")
     if not (url and connection):
         if not allow_missing:
@@ -106,7 +142,7 @@ def tools(values: Mapping[str, str], *, allow_missing: bool = False) -> list[dic
         url, connection = "https://not-provisioned.invalid", "not-provisioned"
     sets = json.loads((AGENT / "tools.json").read_text(encoding="utf-8"))
     chosen = sets["always"]
-    chosen[0].update(server_url=f"{url.rstrip('/')}/mcp", project_connection_id=connection)
+    chosen[0].update(server_url=f"{url.rstrip('/')}/mcp{path(scenario)}", project_connection_id=connection)
     if phone_line(values):
         chosen += sets["phone"]
     destination = transfer_destination(values)
@@ -163,26 +199,40 @@ def _block(key: str, value: Any) -> str:
     return f"{key}:\n{indent(_json(value, 2), '  ')}\n"
 
 
-def active_scenario() -> str:
-    return (SCENARIOS / "ACTIVE").read_text(encoding="utf-8").strip()
+def active_scenarios() -> list[str]:
+    """The scenarios that run, as src/api/core/pack.py reads them. The first one has the phone line."""
+    return list(dict.fromkeys(re.split(r"[\s,]+", (SCENARIOS / "ACTIVE").read_text(encoding="utf-8").strip())))
+
+
+def path(scenario: str) -> str:
+    """Where a scenario is in the app: only several of them need a path of their own."""
+    return f"/{scenario}" if len(active_scenarios()) > 1 else ""
 
 
 def write(values: Mapping[str, str], *, allow_missing: bool = False) -> None:
-    scenario = active_scenario()
-    text = definition(scenario, values, allow_missing=allow_missing)
+    first, *others = active_scenarios()
+    text = definition(first, values, allow_missing=allow_missing)
+    for scenario in others:
+        definition(scenario, values, allow_missing=True)  # only to find a mistake before anything is deployed
     TARGET.parent.mkdir(exist_ok=True)
     draft = TARGET.with_suffix(".new")
     draft.write_bytes(text.encode())
     draft.replace(TARGET)  # azd may be reading the file while it packages and provisions at the same time
-    log(f"voice agent: {scenario}, {model(values)}, {'browser and phone' if phone_line(values) else 'browser only'}")
+    calls = "browser only"
+    if phone_line(values):
+        calls = "browser and phone" + (f" (phone only for {first})" if others else "")
+    log(f"voice agent{'s' if others else ''}: {', '.join([first, *others])}, {model(values)}, {calls}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--show", action="store_true", help="print the definition instead of writing it")
-    if parser.parse_args().show:
+    parser.add_argument("--show", nargs="?", const=active_scenarios()[0], metavar="scenario",
+                        choices=sorted(file.parent.name for file in SCENARIOS.glob("*/pack.json")),
+                        help="print the definition instead of writing it, of the first active scenario or this one")
+    show = parser.parse_args().show
+    if show:
         sys.stdout.reconfigure(encoding="utf-8")
-        print(definition(active_scenario(), env(), allow_missing=True), end="")
+        print(definition(show, env(), allow_missing=True), end="")
     else:
         write(env(), allow_missing=True)
 

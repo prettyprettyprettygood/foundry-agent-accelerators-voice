@@ -33,13 +33,22 @@ def run(monkeypatch, *arguments: str) -> int:
 
 
 def test_switching_scenarios_changes_one_file(scenarios, monkeypatch, capsys):
+    def marked() -> list[str]:
+        capsys.readouterr()
+        assert run(monkeypatch) == 0
+        return [line.split()[1] for line in capsys.readouterr().out.splitlines() if line.startswith("*")]
+
     assert run(monkeypatch, "insurance-claims") == 0
     assert (scenarios / "ACTIVE").read_bytes() == b"insurance-claims\n"
-    assert run(monkeypatch) == 0
-    assert "* insurance-claims" in capsys.readouterr().out
-    assert run(monkeypatch, "insurance") == 2
+    assert marked() == voice_agent.active_scenarios() == ["insurance-claims"]
+    assert run(monkeypatch, "retail-orders", "insurance") == 2
     assert ", ".join(PACKS) in capsys.readouterr().err
-    assert select_scenario.active() == "insurance-claims"
+    assert marked() == ["insurance-claims"]
+    assert run(monkeypatch, "retail-orders", "card-services") == 0
+    assert voice_agent.active_scenarios() == ["retail-orders", "card-services"], "the first one answers the phone"
+    assert marked() == ["card-services", "retail-orders"]
+    assert run(monkeypatch, "it-service-desk", "--all") == 0
+    assert voice_agent.active_scenarios() == ["it-service-desk", "card-services", "insurance-claims", "retail-orders"]
 
 
 def test_the_check_finds_mistakes_in_a_scenario(scenarios, monkeypatch, capsys):

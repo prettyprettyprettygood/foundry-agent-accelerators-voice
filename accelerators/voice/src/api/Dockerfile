@@ -1,8 +1,9 @@
-# Build from the accelerator's root folder, because the scenario is next to src: docker build -f src/api/Dockerfile .
+# Build from the accelerator's root folder, because the scenarios are next to src: docker build -f src/api/Dockerfile .
 # Pinned by digest; Dependabot proposes updates.
 FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS scenario
-COPY scenarios /all
-RUN mkdir /active && cp -r /all/ACTIVE "/all/$(cat /all/ACTIVE)" /active
+WORKDIR /all
+COPY scenarios ./
+RUN mkdir /active && cp -r ACTIVE team.py $(tr , ' ' <ACTIVE) /active
 
 FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 WORKDIR /app

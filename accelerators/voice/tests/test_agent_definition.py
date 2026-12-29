@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
 import sys
 from base64 import b64decode
 from xml.etree import ElementTree
@@ -29,6 +31,21 @@ ALWAYS = ["call_center", "digit_recognition", "end_conversation"]
 
 def built(values=BROWSER, scenario: str = "retail-orders", **options) -> dict:
     return yaml.safe_load(voice_agent.definition(scenario, values, **options))
+
+
+def in_foundry(agent: dict) -> dict:
+    """How Foundry returns what azd has deployed: with its own names, a flatter voice and the overlay merged in."""
+    def renamed(part):
+        if not isinstance(part, dict):
+            return part
+        return {re.sub("[A-Z]", lambda letter: f"_{letter[0].lower()}", key): renamed(one) for key, one in part.items()}
+
+    made = renamed({key: part for key, part in agent.items() if key not in ("name", "telephony", "definitionOverlay")})
+    more, voice = agent["definitionOverlay"]["audio"], made["audio"]["output"].pop("voice")
+    made["audio"]["input"]["transcription"] |= more["input"]["transcription"]
+    made["audio"]["output"] |= {**more["output"], "voice": voice["name"], "voice_type": voice["type"],
+                                "voice_locale": voice["name"][:5]}
+    return made
 
 
 def tool_names(agent: dict) -> list[str]:
@@ -148,4 +165,37 @@ def test_the_file_azd_reads(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         voice_agent.write({})
     voice_agent.write(BROWSER)
-    assert yaml.safe_load(voice_agent.TARGET.read_bytes()) == built(scenario=voice_agent.active_scenario())
+    assert yaml.safe_load(voice_agent.TARGET.read_bytes()) == built(scenario=voice_agent.active_scenarios()[0])
+
+
+@pytest.fixture
+def two(tmp_path, monkeypatch):
+    """A call center for two businesses that don't even speak the same language. Returns their folder."""
+    folder = shutil.copytree(voice_agent.SCENARIOS, tmp_path / "scenarios")
+    pack = json.loads((folder / "insurance-claims" / "pack.json").read_text(encoding="utf-8"))
+    pack["voice"] = {"name": "de-DE-Seraphina:DragonHDLatestNeural", "language": "de-DE",
+                     "phrases": ["Selbstbeteiligung"], "pronounce": {"Contoso": "Kontoso"}}
+    (folder / "insurance-claims" / "pack.json").write_text(json.dumps(pack), encoding="utf-8")
+    (folder / "ACTIVE").write_text("retail-orders\ninsurance-claims\n")
+    monkeypatch.setattr(voice_agent, "SCENARIOS", folder)
+    monkeypatch.setattr(voice_agent, "TARGET", tmp_path / ".azure" / "voice-agent.yaml")
+    return folder
+
+
+@pytest.mark.parametrize(("first", "further"), [("retail-orders", "insurance-claims"),
+                                                ("insurance-claims", "retail-orders")])
+def test_a_further_assistant_is_the_one_that_azd_would_have_deployed(two, first, further):
+    """azd only deploys the first. The others come from what Foundry then has, and never answer the phone."""
+    made = voice_agent.like(in_foundry(built(TEAMS, first)), further, TEAMS)
+    assert made == in_foundry(built(scenario=further))
+    assert made["tools"][0]["server_url"] == f"https://ca-api.example/mcp/{further}"
+
+
+def test_a_mistake_in_a_further_scenario_stops_before_anything_is_deployed(two, capsys):
+    voice_agent.write(TWILIO)
+    assert "retail-orders, insurance-claims" in (said := capsys.readouterr().out) and "only for retail-orders" in said
+    with pytest.raises(SystemExit, match="VOICE_AGENT_NAME names one voice agent"):
+        voice_agent.write({**BROWSER, "VOICE_AGENT_NAME": "staging-voice"})
+    (two / "insurance-claims" / "instructions.md").write_text("# Personality\n\nYou are Emma.\n")
+    with pytest.raises(SystemExit, match="insurance-claims/instructions.md needs these headings"):
+        voice_agent.write(BROWSER)

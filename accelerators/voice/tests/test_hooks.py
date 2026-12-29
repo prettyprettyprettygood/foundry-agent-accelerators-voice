@@ -72,20 +72,20 @@ def test_a_hook_starts_on_its_own(tmp_path, name, says):
 class Cloud:
     """The deployed API and Azure's view of it, both changing over time. Waiting takes no time."""
 
-    def __init__(self, monkeypatch, revisions: list[tuple[str, str]], answers: list):
+    def __init__(self, monkeypatch, revisions: list[tuple[str, str]], answers: list, runs=("retail-orders",)):
         self.revisions, self.answers, self.now = revisions, answers, 0.0
         clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
         monkeypatch.setattr(postdeploy, "time", clock)
         monkeypatch.setattr(postdeploy, "fetch", self.fetch)
         monkeypatch.setattr(_common, "token", lambda scope, tenant: "a-token")
         monkeypatch.setattr(postdeploy, "env", lambda: dict(DEPLOYED))
-        monkeypatch.setattr(voice_agent, "active_scenario", lambda: "retail-orders")
+        monkeypatch.setattr(voice_agent, "active_scenarios", lambda: list(runs))
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
 
     def fetch(self, url: str, headers=None):
-        if url.endswith("/api/desk"):
+        if url == f"https://api.example{voice_agent.path('retail-orders')}/api/desk":
             raise HTTPError(url, 401, "Sign in first.", {}, None)
         source = self.revisions if url.startswith(postdeploy.ARM) else self.answers
         found = source.pop(0) if len(source) > 1 else source[0]
@@ -93,16 +93,18 @@ class Cloud:
             raise HTTPError(url, found, "not yet", {}, None)
         if source is self.revisions:
             return {"properties": {"latestRevisionName": found[0], "latestReadyRevisionName": found[1]}}
-        return {"status": "ready", "scenario": found}
+        return {"status": "ready", "scenarios": dict.fromkeys(found.split(), "/somewhere")}
 
 
-def test_a_deployment_is_done_when_the_new_version_answers(monkeypatch, capsys):
-    Cloud(monkeypatch, [("v2", "v1"), 429, ("v2", "v2")], [503, "card-services", "retail-orders"])
+@pytest.mark.parametrize("runs", ["retail-orders", "retail-orders card-services"])
+def test_a_deployment_is_done_when_the_new_version_answers(monkeypatch, capsys, runs):
+    Cloud(monkeypatch, [("v2", "v1"), 429, ("v2", "v2")], [503, "card-services", runs], runs.split())
+    monkeypatch.setattr(postdeploy, "deploy_the_others", lambda _, scenarios: print("the others of", *scenarios))
     monkeypatch.setattr(postdeploy, "score_the_calls", lambda *_: print("scoring, which can take minutes"))
     postdeploy.main()
     said = capsys.readouterr().out
     assert "v2 hasn't started" in said
-    assert 0 < said.find("https://api.example/desk") < said.find("scoring")
+    assert 0 < said.find(f"the others of {runs}") < said.find("https://api.example/start") < said.find("scoring")
 
 
 @pytest.mark.parametrize(("revisions", "answers", "says"), [
@@ -146,7 +148,7 @@ def test_without_a_token_the_page_still_has_to_answer(monkeypatch, capsys):
 ])
 def test_the_last_message_says_what_the_phone_line_needs(phone, says):
     values = {**DEPLOYED, **phone, "TELEPHONY_CONNECTION": "phone"}
-    assert says in postdeploy.next_steps(values, "https://api.example", "retail-orders")
+    assert says in postdeploy.next_steps(values, "https://api.example", ["retail-orders"])
 
 
 @pytest.mark.parametrize(("flavor", "mine", "mentioned"), [("bicep", "", True), ("bicep", "app-1", False),
@@ -169,6 +171,9 @@ TWILIO = {"TELEPHONY_PROVIDER": "twilio", "TELEPHONY_IDENTIFIER": "+14255550100"
 TEAMS = {**TWILIO, "TELEPHONY_PROVIDER": "acs", "TELEPHONY_IDENTIFIER": f"28:orgid:{ACCOUNT.upper()}"}
 
 
+FIRST = {"model": "gpt-first", "audio": {"input": {"turn_detection": {}, "transcription": {}}, "output": {}}}
+
+
 class Answers(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self.answer({
@@ -180,7 +185,15 @@ class Answers(BaseHTTPRequestHandler):
                 "data": [{"id": "b2", "resource_account_object_id": ACCOUNT}]},
             f"{NUMBER}?api-version=v1": {"id": "b1"},
             f"{AGENTS}/emma/telephony/bindings/b2?api-version=v1": {"id": "b2"},
+            f"{AGENTS}/adventure-works-voice?api-version=v1": {"versions": {"latest": {"definition": FIRST}}},
         }.get(self.path))
+
+    def do_POST(self) -> None:
+        name, last = self.path.removeprefix(f"{AGENTS}/").split("/")
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert last == "versions?api-version=v1" and list(body) == ["definition"]
+        self.server.made[name] = body["definition"]
+        self.answer({"version": "3"} if self.path not in self.server.refuses else None)
 
     def do_DELETE(self) -> None:
         path, version = self.path.split("?")[0], self.headers.get("If-Match")
@@ -205,16 +218,16 @@ class Answers(BaseHTTPRequestHandler):
 def foundry(monkeypatch) -> Iterator[ThreadingHTTPServer]:
     """Azure and Foundry as azd finds them: a project with two voice agents, one with a number and one with Teams."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), Answers)
-    server.deleted, server.refuses = [], set()
+    server.deleted, server.refuses, server.made = [], set(), {}
     real, base = _common.call, f"http://127.0.0.1:{server.server_port}"
 
-    def call(url, headers=None, method="GET"):
+    def call(url, headers=None, method="GET", body=None):
         for service in (predown.ARM, "https://ai-dev.services.ai.azure.com"):
             url = url.replace(service, base)
-        return real(url, headers, method)
+        return real(url, headers, method, body)
 
-    monkeypatch.setattr(_common, "call", call)
-    monkeypatch.setattr(predown, "call", call)
+    for hook in (_common, predown, postdeploy):
+        monkeypatch.setattr(hook, "call", call)
     monkeypatch.setattr(_common, "token", lambda scope, tenant: f"for {scope}")
     monkeypatch.setattr(voice_agent, "write", lambda values, allow_missing: None)
     monkeypatch.delenv("AZD_CONFIRM_FOUNDRY_CLEANUP", raising=False)
@@ -299,11 +312,27 @@ ENDPOINT = {"AZURE_AI_PROJECT_ENDPOINT": "https://ai-dev.services.ai.azure.com/a
 
 @pytest.mark.parametrize(("line", "holder"), [(TWILIO, "ava"), (TEAMS, "emma")])
 def test_a_new_assistant_does_not_leave_the_phone_line_with_the_old_one(monkeypatch, foundry, line, holder):
-    monkeypatch.setattr(voice_agent, "active_scenario", lambda: "retail-orders")
-    with pytest.raises(SystemExit) as stopped:
-        predeploy.keep_the_number({**ENDPOINT, **line})
-    assert f"belongs to the agent {holder}, and azd can't give it to adventure-works-voice" in str(stopped.value)
-    assert f"azd env set VOICE_AGENT_NAME {holder}\n" in str(stopped.value)
+    for runs, way_out in ((["retail-orders"], f"azd env set VOICE_AGENT_NAME {holder}\n"),
+                          (["retail-orders", "card-services"], f"put the scenario of {holder} first")):
+        monkeypatch.setattr(voice_agent, "active_scenarios", lambda runs=runs: runs)
+        with pytest.raises(SystemExit) as stopped:
+            predeploy.keep_the_number({**ENDPOINT, **line})
+        assert f"belongs to the agent {holder}, and azd can't give it to adventure-works-voice" in str(stopped.value)
+        assert way_out in str(stopped.value)
+
+
+def test_the_hook_deploys_the_assistants_that_azd_does_not(monkeypatch, foundry, capsys):
+    runs = ["retail-orders", "card-services", "insurance-claims"]
+    monkeypatch.setattr(voice_agent, "active_scenarios", lambda: runs)
+    values = {**DEPLOYED, **ENDPOINT, "MCP_CONNECTION_NAME": "call-center"}
+    postdeploy.deploy_the_others(values, runs)
+    assert list(foundry.made) == ["woodgrove-cards-voice", "contoso-insurance-voice"]
+    made = foundry.made["woodgrove-cards-voice"]
+    assert (made["model"], made["tools"][0]["server_url"]) == ("gpt-first", "https://api.example/mcp/card-services")
+    assert "card-services: woodgrove-cards-voice, version 3" in capsys.readouterr().out
+    foundry.refuses = {f"{AGENTS}/contoso-insurance-voice/versions?api-version=v1"}
+    with pytest.raises(SystemExit, match="aren't all deployed: HTTP Error 404"):
+        postdeploy.deploy_the_others(values, runs)
 
 
 @pytest.mark.parametrize("values", [
