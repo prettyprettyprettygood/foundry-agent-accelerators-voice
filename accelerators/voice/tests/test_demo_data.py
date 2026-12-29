@@ -158,10 +158,11 @@ def test_a_sample_always_has_the_code_from_the_repository(center, touched):
     assert center.engine.records.account(CASEY) == before
 
     first, *others = center.engine.pack.samples()
-    other = replace(center.engine.pack, build=lambda day: [replace(first, code="111222"), *others])
-    DemoData(other, center.store, center.engine.records).refresh()
     check = center.engine.records.check_code
-    assert check(CASEY, "111222") and not check(CASEY, "482915")
+    for code in ("111222", None):
+        other = replace(center.engine.pack, build=lambda day, code=code: [replace(first, code=code), *others])
+        DemoData(other, center.store, center.engine.records).refresh()
+        assert [bool(check(CASEY, each)) for each in ("482915", "111222")] == [False, bool(code)]
 
 
 def test_a_sample_that_left_the_code_leaves_the_table(center):

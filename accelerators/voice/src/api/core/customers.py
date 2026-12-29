@@ -35,6 +35,7 @@ LAST_CHANGES = 20
 _CONFLICT = "Someone else changed this in the meantime. Look at it again, then repeat your change."
 _NOT_WHOLE = "Adding or deleting this customer was interrupted. Delete them, and add them again if they should stay."
 _NO_CODE = ", but without a code. If adding them was interrupted, delete them, then add them again"
+_CODE_NOT_SEEN = ". If you added them just now and didn't see their code, give them a new one"
 _SAMPLE = "This customer comes with the demo, and everyone who tries it can call as them. So {} stays."
 
 
@@ -139,6 +140,14 @@ class Customers:
             raise DeskError(404, "There's no customer with that number.")
         return customer
 
+    def _get_whole(self, number: str) -> dict:
+        """For every change. Nobody interferes with whoever is just being added, or was added only in part: all that an
+        admin can do is delete them."""
+        customer = self._get(number)
+        if "code_hash" not in customer and SAMPLE not in customer:
+            raise DeskError(409, _NOT_WHOLE)
+        return customer
+
     def _summary(self, record: dict, records: tuple[dict, ...]) -> str | None:
         """What the assistant would say about it. That's None if the rules can't work with it."""
         try:
@@ -167,11 +176,11 @@ class Customers:
                 self._note(user, "customer_added", new["id"], records=len(made))
                 return {"code": secret, **self.open(new["id"])}
         there = self._store.get(self._records.accounts, identifier(new["id"])) or {}
-        hint = "" if "code_hash" in there else _NO_CODE
+        hint = _CODE_NOT_SEEN if "code_hash" in there else _NO_CODE
         raise DeskError(409, f"There already is a customer with the number {new['id']}{hint}.")
 
     def change(self, user: User, version: str, customer: dict) -> dict[str, Any]:
-        old = self._get(str(customer.get("id", "")))
+        old = self._get_whole(str(customer.get("id", "")))
         new = self._customer({**customer, "id": old["id"]})
         if fields := _differences(self._records.public(old), new):
             self._save(old, version, new | {name: value for name, value in old.items() if name.startswith("code_")})
@@ -180,7 +189,7 @@ class Customers:
 
     def give_code(self, user: User, number: str, code: str | None = None) -> dict[str, Any]:
         """A new one, which also ends a lockout. The old one stops working right away."""
-        old, secret = self._get(number), _new_code(code)
+        old, secret = self._get_whole(number), _new_code(code)
         _keep(old, "their code")
         if self._store.get(self._records.partition(old["id"]), LEDGER) is None:
             raise DeskError(409, _NOT_WHOLE)
@@ -193,7 +202,7 @@ class Customers:
         """With all their records. Their calls stay until those are deleted on their own date."""
         old = self._get(number)
         _keep(old, "the customer")
-        self._records.remove(old["id"])
+        self._records.remove(old)
         self._note(user, "customer_deleted", old["id"])
         self._identity.unlock(identifier(number))
 
@@ -244,7 +253,7 @@ class Customers:
                        change: Callable[[dict | None], dict | None]) -> dict[str, Any]:
         """`change` gets the record as it is now and returns what it becomes. This goes through the customer's ledger
         like every change on a call, so the two can't interleave."""
-        customer, key, ours = self._get(number), identifier(record_id), secrets.token_hex(8)
+        customer, key, ours = self._get_whole(number), identifier(record_id), secrets.token_hex(8)
         partition, detail = self._records.partition(customer["id"]), {"record": record_id}
         for attempt in tries():
             rows = self._store.query(partition)

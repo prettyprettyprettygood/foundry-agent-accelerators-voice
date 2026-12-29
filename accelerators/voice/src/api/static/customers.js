@@ -98,29 +98,31 @@ function render() {
 }
 
 function details({ customer, sample, can_call: canCall, records, changes: last }) {
-  const { name, id, desk_note: note } = customer, { forms } = setup;
+  const { name, id, desk_note: note } = customer, { forms } = setup, whole = sample || canCall;
   return [
     h("div", { class: "top" }, h("h2", {}, name), h("span", { class: "mute" }, id), tags(sample, canCall)),
     note && h("p", { class: "remark" }, note),
     written(besides(forms.customer, "id", "name", "desk_note"), customer),
-    h("div", { class: "row" }, button("Edit", editCustomer, { data: { key: "edit" } }),
+    h("div", { class: "row" }, whole && button("Edit", editCustomer, { data: { key: "edit" } }),
       sample ? h("p", { class: "mute small grow" }, "Everyone who tries this demo can call as this person, so the number and the code stay.")
-        : [button(canCall ? "New code" : "Give them a code", newCode, { data: { key: "code" } }), button("Delete", deleteCustomer, { data: { key: "delete" } })]),
+        : [whole && button("New code", newCode, { data: { key: "code" } }), button("Delete", deleteCustomer, { data: { key: "delete" } }),
+          !whole && h("p", { class: "mute small grow" }, "Adding them was interrupted, so nobody can call as them. Delete them, then add them again.")]),
     Object.entries(forms.records).map(([kind, form]) => h("section", {},
-      h("div", { class: "head" }, h("h3", {}, words(form.plural)), button("Add", () => addRecord(kind, form), { look: "small", data: { key: `add ${kind}` }, "aria-label": `Add ${article(form.label)}` })),
-      h("div", { class: "records" }, records.filter(({ record }) => record.kind === kind).map((record) => item(record, form))),
+      h("div", { class: "head" }, h("h3", {}, words(form.plural)),
+        whole && button("Add", () => addRecord(kind, form), { look: "small", data: { key: `add ${kind}` }, "aria-label": `Add ${article(form.label)}` })),
+      h("div", { class: "records" }, records.filter(({ record }) => record.kind === kind).map((record) => item(record, form, whole))),
       !records.some(({ record }) => record.kind === kind) && h("p", { class: "empty" }, "None."))),
     last.length > 0 && h("section", {}, h("h3", {}, "Last changes to these records"),
       h("ul", { class: "trail" }, last.map(({ record, by, at }) => h("li", {}, h("span", { class: "mute" }, moment(at, setup.time_zone)), h("span", {}, `${record}, by ${who(by)}`))))),
   ];
 }
 
-function item({ record, version, summary }, form) {
+function item({ record, version, summary }, form, whole) {
   const { id, desk_note: note } = record, called = `${form.label.toLowerCase()} ${id}`;
   return h("article", { class: "item", data: { tone: summary === null ? "bad" : "" } },
-    h("div", { class: "top" }, h("b", {}, id),
+    h("div", { class: "top" }, h("b", {}, id), whole && [
       button("Edit", () => editRecord(form, record, version), { look: "small", data: { key: `edit ${id}` }, "aria-label": `Edit ${called}` }),
-      button("Delete", () => deleteRecord(form, record, version), { look: "small", data: { key: `delete ${id}` }, "aria-label": `Delete ${called}` })),
+      button("Delete", () => deleteRecord(form, record, version), { look: "small", data: { key: `delete ${id}` }, "aria-label": `Delete ${called}` })]),
     h("p", {}, summary === null ? "The scenario's rules can't work with this record. The API's log says why." : `${setup.assistant} says: “${readable(summary)}”`),
     note && h("p", { class: "remark" }, note),
     written(besides(form.fields, "id", "desk_note"), record));
@@ -193,9 +195,9 @@ function editCustomer() {
 const saved = () => toast("Saved. The assistant knows it from now on.", "ok");
 
 function newCode() {
-  const { customer: { id, name }, can_call: canCall } = opened;
+  const { customer: { id, name } } = opened;
   ask({
-    title: `Give ${name} a new code?`, text: canCall && "The old one stops working right away. If their account is locked, it opens again.", submit: "Give a new code",
+    title: `Give ${name} a new code?`, text: "The old one stops working right away. If their account is locked, it opens again.", submit: "Give a new code",
     run: async () => {
       const given = await decide(api("POST", "/customers/code", { number: id }));
       return () => showCode(given);

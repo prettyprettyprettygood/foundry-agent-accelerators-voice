@@ -16,10 +16,11 @@ from collections.abc import Callable, Iterable
 from .decisions import Change
 from .errors import Refusal
 from .speech import identifier
-from .store import IN_ONE_GO, ConflictError, Store, content, in_pieces, tries, update
+from .store import ConflictError, Store, content, in_pieces, tries, update
 
 LEDGER = "-ledger"  # sorts before every record, so it is read first and guards everything read after it
 LEDGER_ENTRIES = 50
+ADDED = "_added"  # a mark on a customer and their ledger, because somebody else can have had that number before
 SAMPLE, UNTOUCHED, TOUCHED = "_sample", "untouched", "touched"  # on what comes from samples.py, see demo_data.py
 _SCRYPT = {"n": 2**13, "r": 8, "p": 1}
 
@@ -103,33 +104,59 @@ class Records:
         """A new customer. Returns False when there already is one with that number. Without a code, nobody can call as
         them. It comes last, so whoever isn't complete because of an error doesn't have one."""
         number, partition = identifier(account["id"]), self.partition(account["id"])
-        new = {**account, "_writes": [secrets.token_hex(8)]}  # so that we know it from one that says the same
-        rows = {LEDGER: {"applied": {}}} | {identifier(r["id"]): {**r, "account": account["id"]} for r in records}
+        new = {**account, ADDED: secrets.token_hex(8)}
+        rows = {LEDGER: {"applied": {}, ADDED: new[ADDED]}}
+        rows |= {identifier(r["id"]): {**r, "account": account["id"]} for r in records}
+
+        def complete(customer: dict) -> None:
+            if not _same(customer, new):
+                raise KeyError(number)
+            customer.update(hidden(code))
+
         for attempt in tries():
             with attempt:
                 if not self._store.insert(self.accounts, number, new):
                     return False
-                there = self._store.query(partition)
-                for piece in in_pieces({}, {key: row for key, row in rows.items() if key not in there}, {}):
-                    self._store.commit(partition, *piece)
+                if not _same(self._store.query(partition).get(LEDGER), new):
+                    self._clear(new)  # there's something if somebody was deleted while they were being added
+                    self._store.commit(partition, {}, rows)
                 break
         if code:
-            secret = hidden(code)
             try:
-                update(self._store, self.accounts, number, lambda customer: customer.update(secret))
+                update(self._store, self.accounts, number, complete)
             except KeyError:
+                self._clear(new)
                 raise ConflictError("They were deleted in the meantime.") from None
         return True
 
-    def remove(self, account_id: str) -> None:
-        """The records go first and the customer last, so whoever sees an error can still find them and try again. The
-        ledger is the last of the records: without it, a call can't add another one."""
-        partition = self.partition(account_id)
+    def remove(self, customer: dict) -> None:
+        """The records go first and the customer last, so whoever sees an error can still find them and try again."""
+        number = identifier(customer["id"])
         for attempt in tries():
+            there = self._store.get(self.accounts, number)
+            if not _same(there, customer):
+                return  # somebody else was faster
             with attempt:
-                while rows := self._store.query(partition):
-                    self._store.commit(partition, {}, removed=dict([*rows.items()][-IN_ONE_GO:]))
-                return self._store.delete(self.accounts, identifier(account_id))
+                self._clear(customer)
+                return self._store.commit(self.accounts, {}, removed={number: there})
+
+    def _clear(self, customer: dict) -> None:
+        """Delete what's under their number, but not if the number is somebody else's by now. The ledger goes last:
+        without it, a call can't add another record."""
+        number, partition = identifier(customer["id"]), self.partition(customer["id"])
+        for attempt in tries():
+            rows = self._store.query(partition)
+            if rows and not _same(rows.get(LEDGER), customer) \
+                    and not _same(self._store.get(self.accounts, number), customer):
+                raise ConflictError("Somebody else has that number now.")
+            with attempt:
+                for piece in in_pieces({}, {}, dict(reversed(rows.items()))):
+                    self._store.commit(partition, *piece)
+                return
+
+
+def _same(found: dict | None, customer: dict) -> bool:
+    return found is not None and found.get(ADDED) == customer.get(ADDED)
 
 
 def by_number(spoken: str, records: tuple[dict, ...]) -> dict | None:

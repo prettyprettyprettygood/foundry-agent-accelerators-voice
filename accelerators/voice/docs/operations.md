@@ -99,7 +99,7 @@ change the same record, the second one is told to look at it again, so nobody ov
 
 If you see an error because storage is away, wait a minute and look whether your change is there. If it isn't, repeat
 it. A new customer with the tag "No code" was added only in part, and nobody can call as them. Delete them, then add
-them again.
+them again. Without that tag, everything is there except that you haven't seen the code, so give them a new one.
 
 Each change is in the audit trail, with who made it and which fields it was in, but not what was in them. The page shows
 the last 20. They're deleted after `RETENTION_DAYS`.
@@ -131,8 +131,8 @@ it. A customer can come with up to 99 records, and a request can have up to 32 K
 is `$url/<scenario>/api/customers`.
 
 If a request fails or its answer gets lost, look for the customer on the page before you send it again. If you always
-send an `id`, you don't have to: the same customer can't be added twice. The answer is then 409, and it says so if they
-don't have a code.
+send an `id` and a `code`, you don't have to: the same customer can't be added twice, and the answer 409 means that they
+are there. If it says "but without a code", they were added only in part. Then delete them, and send the request again.
 
 A job that runs without you needs [an identity of its own](security.md#programs-that-call-the-api) with the role
 **Admin**. The other requests are in `src/api/routes.py`, under "customers and their records".

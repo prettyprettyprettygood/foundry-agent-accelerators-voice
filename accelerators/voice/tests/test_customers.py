@@ -22,7 +22,8 @@ from core.customers import MOST_FOUND, MOST_RECORDS, Customers
 from core.errors import DeskError
 from core.people import User
 from core.records import LEDGER
-from core.store import content
+from core.speech import identifier
+from core.store import content, update
 
 CASEY, MORGAN = "AW-10427", "AW-20981"
 DEBRA = User("debra", "Debra Berger", frozenset({"Tester"}))
@@ -284,17 +285,31 @@ def test_whoever_is_deleted_leaves_nothing_behind(center, customers):
     assert call.tool("request_handoff", reason="caller_request", summary="Asked for a person.")["status"] == "queued"
 
 
-def test_whoever_is_only_half_there_has_to_go_first(center, customers):
+@pytest.mark.parametrize("missing", ["ledger", "code"])
+def test_whoever_is_only_half_there_has_to_go_first(center, customers, missing):
     """There was an error while somebody added or deleted them. A new record would stay behind, and with a code they
     could call, but the assistant wouldn't know anything."""
-    number = customers.create(ALLAN, JONI, [])["customer"]["id"]
-    center.store.delete(center.engine.records.partition(number), LEDGER)
-    for change in (lambda: customers.add_record(ALLAN, number, BELL), lambda: customers.give_code(ALLAN, number)):
+    number, records = customers.create(ALLAN, JONI, [])["customer"]["id"], center.engine.records
+    changes = [lambda: customers.add_record(ALLAN, number, BELL), lambda: customers.give_code(ALLAN, number)]
+    if missing == "ledger":
+        center.store.delete(records.partition(number), LEDGER)
+    else:
+        update(center.store, records.accounts, identifier(number), lambda customer: customer.pop("code_hash"))
+        shown = customers.open(number)
+        changes.append(lambda: customers.change(ALLAN, shown["version"], {**shown["customer"], "name": "Joni Lee"}))
+    for change in changes:
         with refused(409, "was interrupted. Delete them, and add them again"):
             change()
     customers.delete(ALLAN, number)
     assert center.store.query(center.engine.records.partition(number)) == {}
     assert customers.create(ALLAN, {**JONI, "id": number}, [BELL])["can_call"]
+
+
+def test_nobody_gets_the_records_of_whoever_had_the_number_before(center, customers):
+    """The app stopped while Joni was being added, and somebody had just deleted her."""
+    number = customers.create(ALLAN, JONI, [BELL])["customer"]["id"]
+    center.store.delete(center.engine.records.accounts, identifier(number))
+    assert customers.create(ALLAN, {**JONI, "id": number, "name": "Adele Vance"}, [])["records"] == []
 
 
 def test_samples_keep_their_code_and_stay(center, customers):

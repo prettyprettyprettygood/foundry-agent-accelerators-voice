@@ -3,6 +3,8 @@ while. Every step that needs storage has to survive both, wherever it's interrup
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from core.store import MemoryStore, StoreError, _encode
 
 FAILURES = {                 # is the write saved, and does storage stay away?
@@ -18,15 +20,27 @@ class Shaky(MemoryStore):
         super().__init__()
         self.away = self.failed = False
         self._at, self._how = 0, "refused"
+        self._others_at = 0
 
     def fail(self, how: str, at: int = 1) -> None:
         """Go wrong at this write from now on, and only there."""
         self._how, self._at, self.failed = how, at, False
 
+    def meanwhile(self, others: Callable[[], None], at: int) -> None:
+        """Somebody else does something right before this request from now on. Reading counts too."""
+        self._others, self._others_at = others, at
+
+    @property
+    def others_came(self) -> bool:
+        return self._others_at <= 0
+
     def recover(self) -> None:
         self.away, self._at = False, 0
 
     def _ask(self) -> None:
+        self._others_at -= 1
+        if self._others_at == 0:
+            self._others()
         if self.away:
             raise StoreError("Table Storage: ServiceRequestError")
 

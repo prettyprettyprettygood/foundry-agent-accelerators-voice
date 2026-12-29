@@ -1,12 +1,14 @@
 """Storage goes wrong at every single write of every step, in each of four ways.
 
 Whoever tries again finishes the step, and it counts once. When nobody does, housekeeping puts things in order. What an
-admin does with customers goes through the same. The company's own system can be away too, and the caller still gets a
-person.
+admin does with customers goes through the same, and another admin can interfere at every moment. The company's own
+system can be away too, and the caller still gets a person.
 """
 
 from __future__ import annotations
 
+from contextlib import suppress
+from functools import partial
 from itertools import count
 
 import pytest
@@ -20,7 +22,7 @@ from core.customers import Customers
 from core.errors import DeskError
 from core.handoff import RESOLVED, _summary
 from core.housekeeping import close_quiet_calls, mend_tickets
-from core.store import StoreError
+from core.store import ConflictError, StoreError
 
 HELMET, BIKE = "SO-48215", "SO-48102"
 
@@ -445,11 +447,12 @@ def test_an_admin_does_not_notice_a_single_error(make_center, event, how):
 def test_a_new_customer_is_complete_or_has_no_code(make_center, how):
     """With one, they could call, and the assistant wouldn't find what they ordered."""
     for center, customers, interrupted in failures(make_center, admin, add_joni, how):
-        found = customers.search("Joni")["customers"]
-        if found and not found[0]["can_call"]:
-            with pytest.raises(DeskError, match="but without a code. If adding them was interrupted, delete"):
+        if found := customers.search("Joni")["customers"]:
+            complete = found[0]["can_call"]
+            with pytest.raises(DeskError, match="didn't see their code" if complete else "but without a code"):
                 add_joni(center, customers)
-            delete_joni(center, customers)
+            if not complete:
+                delete_joni(center, customers)
         if not customers.search("Joni")["customers"]:
             assert interrupted
             add_joni(center, customers)
@@ -463,6 +466,84 @@ def test_whoever_is_only_half_deleted_can_be_deleted_again(make_center, how):
             assert interrupted
             delete_joni(center, customers)
         nothing_left(center, customers)
+
+
+# ---- two admins at the same moment -----------------------------------------------------------------------------------
+
+def adding_joni(center):
+    return partial(add_joni, center, admin(center))
+
+
+def deleting_joni(center):
+    joni_is_here(center)
+    records = center.engine.records
+    return partial(records.remove, center.store.get(records.accounts, "AW90001"))
+
+
+def moments(make_center, start, others):
+    """The same step in a new call center each time, and somebody else does something right before its next request."""
+    for request in count(1):
+        center = make_center(store=Shaky())
+        customers, step = admin(center), start(center)
+        center.store.meanwhile(partial(others, center, customers), request)
+        try:
+            step()
+            refused = False
+        except (ConflictError, DeskError):
+            refused = True
+        if not center.store.others_came:
+            assert request > 4 and not refused
+            return
+        yield center, customers, refused
+
+
+def delete_joni_if_there(center, customers):
+    if center.engine.records.account(JONI["id"]):
+        delete_joni(center, customers)
+
+
+def adele_gets_her_number(center, customers):
+    delete_joni_if_there(center, customers)
+    customers.create(ALLAN, {**JONI, "name": "Adele Vance"}, [], "246802")
+
+
+def give_a_code_if_possible(center, customers):
+    with suppress(DeskError):
+        give_a_code(center, customers)
+
+
+@pytest.mark.parametrize("how, write", [("refused", 0), ("refused", 1), ("refused", 2), ("answer lost", 1),
+                                        ("answer lost", 2)])
+def test_whoever_is_deleted_while_being_added_is_gone_or_complete(make_center, how, write):
+    """Also when storage goes wrong at one of the next two writes."""
+    def others(center, customers):
+        delete_joni_if_there(center, customers)
+        center.store.fail(how, write)
+
+    for center, customers, refused in moments(make_center, adding_joni, others):
+        center.store.recover()
+        if center.engine.records.account(JONI["id"]):
+            assert not refused
+            joni_can_call(center, customers)
+        else:
+            nothing_left(center, customers)
+
+
+@pytest.mark.parametrize("start", [adding_joni, deleting_joni])
+def test_whoever_gets_the_number_next_has_only_what_is_theirs(make_center, start):
+    for center, customers, _ in moments(make_center, start, adele_gets_her_number):
+        adele = customers.open(JONI["id"])
+        assert (adele["customer"]["name"], adele["records"]) == ("Adele Vance", [])
+        customers.add_record(ALLAN, JONI["id"], BELL)
+        only_the_new_code_works(center, customers)
+
+
+def test_a_customer_who_is_being_added_gets_one_code(make_center):
+    """Somebody already sees her and wants to help. If they get a code, it's the one that works."""
+    for center, customers, refused in moments(make_center, adding_joni, give_a_code_if_possible):
+        assert not refused
+        given = "code_given" in {line["event"] for line in customers.changes()}
+        (only_the_new_code_works if given else joni_can_call)(center, customers)
 
 
 # ---- your own system -------------------------------------------------------------------------------------------------

@@ -37,16 +37,16 @@ class DemoData:
         today, samples = self._pack.today(), {identifier(s.customer.id): s for s in self._pack.samples()}
         for number, account in self._store.query(self._records.accounts).items():
             if SAMPLE in account and number not in samples:
-                self._records.remove(number)  # it was in an earlier samples.py
+                self._records.remove(account)  # it was in an earlier samples.py
         for number, sample in samples.items():
             self._refresh(number, sample, reset)
         self._day = today
 
     def remove(self) -> None:
         """Without demo mode, nobody may get in with a code from a public repository."""
-        for number, account in self._store.query(self._records.accounts).items():
+        for account in self._store.query(self._records.accounts).values():
             if SAMPLE in account:
-                self._records.remove(number)
+                self._records.remove(account)
         self._day = None
 
     def _refresh(self, number: str, sample: Sample, reset: bool) -> None:
@@ -66,7 +66,9 @@ class DemoData:
         if reset or account[SAMPLE] == UNTOUCHED:
             kept = {name: value for name, value in account.items() if name.startswith(("code_", "_"))}
             fresh = {**document(sample.customer), **kept, SAMPLE: UNTOUCHED}
-        if sample.code and not self._records.check_code(number, sample.code):  # changed, or never saved
+        if not sample.code:
+            fresh = {name: value for name, value in fresh.items() if not name.startswith("code_")}
+        elif not self._records.check_code(number, sample.code):  # it's another one now, or was never saved
             fresh = {**fresh, **hidden(sample.code)}
         if fresh != account:
             self._store.commit(self._records.accounts, {number: fresh})

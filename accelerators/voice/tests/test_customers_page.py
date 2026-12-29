@@ -324,7 +324,8 @@ async def test_a_lost_code_is_replaced_and_a_customer_can_go(browser):
 async def test_the_one_you_need_among_many(browser):
     async with running() as center, someone(browser, ALLAN, viewport=WIDE) as page:
         for number in range(101, 251):
-            center.engine.records.add({"id": f"AW-55{number}", "name": f"Customer {number}", "addresses": {}}, None)
+            center.engine.records.add({"id": f"AW-55{number}", "name": f"Customer {number}", "addresses": {}}, None, [
+                {"id": f"SO-55{number}", "kind": "order", "date": "2026-06-12", "status": "delivered", "items": []}])
         addresses, people = [], page.locator("#people .ticket")
         page.on("request", lambda request: addresses.append(request.url))
         await page.goto(f"{center.base}/customers")
@@ -335,7 +336,10 @@ async def test_the_one_you_need_among_many(browser):
         await expect(page.locator("#count")).to_have_text("1 of 153")
         await expect(page.locator("#more")).to_be_hidden()
         await people.click()
-        await expect(button(page, "Give them a code")).to_be_visible()
+        shown = page.locator("#one")
+        await expect(shown).to_contain_text("Delete them, then add them again.")
+        await expect(shown).to_contain_text("SO-55142")
+        await expect(shown.get_by_role("button")).to_have_text(["Delete"])
         await page.get_by_role("searchbox").fill("nobody like that")
         await expect(page.locator("#people")).to_have_text("Nobody fits that.")
         assert not any("142" in address for address in addresses), "logs and traces keep them"
