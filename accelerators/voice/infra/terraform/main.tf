@@ -227,5 +227,13 @@ resource "azurerm_storage_account" "st" {
   min_tls_version                 = "TLS1_2"
   https_traffic_only_enabled      = true
   default_to_oauth_authentication = true
+  public_network_access           = var.enable_private_networking ? "Disabled" : "Enabled"
   tags                            = local.tags
+  dynamic "network_rules" {
+    for_each = var.enable_private_networking ? [1] : []
+    content {
+      default_action = "Deny"
+      bypass         = ["None"]
+    }
+  }
 }

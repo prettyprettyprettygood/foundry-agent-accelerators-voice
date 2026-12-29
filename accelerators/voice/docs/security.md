@@ -263,17 +263,8 @@ its claims in `src/api/core/auth.py`, which only knows Microsoft Entra ID.
 
 ## Network
 
-Every resource has a public address and accepts only the identities above, over HTTPS. The API has to be reachable
-because callers, associates and the voice agent's tool calls come from outside.
-
-There's no option for private networking. Foundry doesn't support [Twilio or Teams
-Phone](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels) in a project whose
-resource isn't reachable from the internet. Storage is a good first candidate for a [private
-endpoint](https://learn.microsoft.com/azure/storage/common/storage-private-endpoints). For that, the Container Apps
-environment has to be created in your own virtual network; [it can't be moved into one
-later](https://learn.microsoft.com/azure/container-apps/networking). If you want the tools to be private too, start with
-[Microsoft's options for tools behind a virtual
-network](https://learn.microsoft.com/azure/foundry/agents/how-to/tools/toolbox-network-isolation).
+Every resource has a public address and accepts only the identities above, over HTTPS. If that isn't enough for your
+data, [close the storage account](#private-networking).
 
 Other websites can't use the sign-in of somebody who is visiting them. The API accepts changes and live connections only
 from its own pages, which also may not be embedded elsewhere and only load their own scripts. Requests are limited in
@@ -283,6 +274,41 @@ details.
 A caller's page that loses its connection can come back to its call. For that, it gets a random key when the call
 begins. The key is only in the memory of the page and of the API, in no address, log or record, and is worth nothing
 once the call is over.
+
+### Private networking
+
+Customers, calls, tickets and the audit trail are in Table Storage. You can close it to the internet:
+
+```bash
+azd env set ENABLE_PRIVATE_NETWORKING true
+azd up
+```
+
+The API then runs in a virtual network of its own, and only that network can reach the storage account, through a
+[private endpoint](https://learn.microsoft.com/azure/storage/common/storage-private-endpoints). Decide before the first
+`azd up`: Azure [can't move the API into a network later](https://learn.microsoft.com/azure/container-apps/networking),
+so for an environment that already runs, the deployment stops and says so.
+
+These still have a public address, and still accept only the identities above:
+
+| Resource | Why it stays public |
+|---|---|
+| The API, with the pages and the tools | Callers and associates come from the internet, and so do the voice agent's tool calls. If you want the tools to be private, start with [Microsoft's options for tools behind a virtual network](https://learn.microsoft.com/azure/foundry/agents/how-to/tools/toolbox-network-isolation). |
+| Foundry | [Twilio and Teams Phone](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels) don't work in a project whose resource can't be reached from the internet. |
+| Application Insights and its workspace | The admin page, the scores and the alerts read them, and so do people in the Azure portal. They have the [traces, with what was said](privacy.md#traces). To close them too, add an [Azure Monitor private link scope](https://learn.microsoft.com/azure/azure-monitor/fundamentals/private-link-security). |
+| Container Registry | It only has the API's image. Private access needs the Premium plan. |
+
+What's different for you:
+
+- From your computer, neither the Azure portal nor Storage Explorer can open the tables. Use the [customers
+  page](operations.md#the-customers-page) and the API, or a computer in the network.
+- The network has the range `10.50.0.0/24`. If you want to connect it with others and that range is taken, change it in
+  `infra/bicep/modules/network.bicep` or `infra/terraform/network.tf` before the first `azd up`.
+- Azure keeps the load balancer and the addresses of the environment in a second resource group, whose name starts with
+  `ME_`. Leave it alone. It goes away together with the environment.
+- It costs [about $33 a month more](cost.md#what-runs-all-the-time).
+- In a [resource group that you brought](deployment.md#use-an-existing-resource-group), only one environment can have
+  it, because the DNS zone for the private endpoint has a fixed name.
 
 ## Data
 

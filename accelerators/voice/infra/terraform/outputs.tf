@@ -19,3 +19,4 @@ output "API_IDENTITY_PRINCIPAL_ID" { value = azurerm_user_assigned_identity.api.
 output "ENTRA_CLIENT_ID" { value = local.client_id }
 output "SIGN_IN_REDIRECT_URI" { value = local.redirect_uri }
 output "MCP_CONNECTION_NAME" { value = azapi_resource.tools_connection.name }
+output "PRIVATE_NETWORKING" { value = var.enable_private_networking } # read by scripts/hooks/voice_agent.py

@@ -45,8 +45,9 @@ resource "azurerm_container_app_environment" "env" {
   location            = var.location
   resource_group_name = local.resource_group.name
   # Logs flow through the diagnostic setting below, so no workspace shared key is handed to the platform.
-  logs_destination = "azure-monitor"
-  tags             = local.tags
+  logs_destination         = "azure-monitor"
+  infrastructure_subnet_id = var.enable_private_networking ? azurerm_subnet.api[0].id : null
+  tags                     = local.tags
   workload_profile {
     name                  = "Consumption"
     workload_profile_type = "Consumption"
@@ -166,7 +167,7 @@ resource "azurerm_container_app" "api" {
   lifecycle {
     ignore_changes = [template[0].container[0].image]
   }
-  depends_on = [azurerm_role_assignment.api]
+  depends_on = [azurerm_role_assignment.api, azurerm_private_endpoint.table]
 }
 
 # The platform signs people in and tells the API who they are. The API decides what each of them may do, on every

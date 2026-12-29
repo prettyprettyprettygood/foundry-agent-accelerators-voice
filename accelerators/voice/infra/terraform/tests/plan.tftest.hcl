@@ -76,6 +76,15 @@ mock_provider "azurerm" {
       primary_table_endpoint = "https://st.table.core.windows.net/"
     }
   }
+  mock_resource "azurerm_virtual_network" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/vnet" }
+  }
+  mock_resource "azurerm_subnet" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/vnet/subnets/snet" }
+  }
+  mock_resource "azurerm_private_dns_zone" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Network/privateDnsZones/zone" }
+  }
   mock_resource "azurerm_monitor_action_group" {
     defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Insights/actionGroups/ag" }
   }
@@ -128,6 +137,10 @@ run "a_new_environment" {
   assert {
     condition     = alltrue([for alert in azurerm_monitor_scheduled_query_rules_alert_v2.alerts : alert.auto_mitigation_enabled])
     error_message = "An alert sends one email when it starts and one when it's over."
+  }
+  assert {
+    condition     = length(azurerm_virtual_network.vnet) == 0 && azurerm_storage_account.st.public_network_access == "Enabled" && azurerm_container_app_environment.env.infrastructure_subnet_id == null
+    error_message = "Nobody gets a network that they didn't ask for."
   }
 }
 
@@ -197,6 +210,33 @@ run "calls_get_scores" {
   assert {
     condition     = local.settings.SCORE_CALLS == "true"
     error_message = "The caller's page has to say that a model reads the calls."
+  }
+}
+
+run "a_network_of_its_own" {
+  command   = apply
+  state_key = "network"
+  variables {
+    environment_name          = "callcenter"
+    location                  = "eastus2"
+    enable_private_networking = true
+  }
+
+  assert {
+    condition     = azurerm_storage_account.st.public_network_access == "Disabled" && azurerm_storage_account.st.network_rules[0].default_action == "Deny" && azurerm_storage_account.st.network_rules[0].bypass == toset(["None"])
+    error_message = "Nothing outside the network reaches the storage account, not even another Azure service."
+  }
+  assert {
+    condition     = azurerm_private_endpoint.table[0].private_service_connection[0].private_connection_resource_id == azurerm_storage_account.st.id && azurerm_private_endpoint.table[0].private_dns_zone_group[0].private_dns_zone_ids == tolist([azurerm_private_dns_zone.table[0].id])
+    error_message = "The API needs a way to its tables, and has to find it under the usual address."
+  }
+  assert {
+    condition     = azurerm_container_app_environment.env.infrastructure_subnet_id == azurerm_subnet.api[0].id && azurerm_container_app.api.ingress[0].external_enabled
+    error_message = "The API runs in the network, and callers and Foundry still reach it."
+  }
+  assert {
+    condition     = azurerm_subnet.api[0].address_prefixes == tolist(["10.50.0.0/26"]) && azurerm_subnet.private_endpoints[0].address_prefixes == tolist(["10.50.0.64/27"])
+    error_message = "The subnets mustn't overlap."
   }
 }
 

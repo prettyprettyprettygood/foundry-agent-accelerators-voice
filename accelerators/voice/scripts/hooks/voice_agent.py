@@ -199,6 +199,16 @@ def _block(key: str, value: Any) -> str:
     return f"{key}:\n{indent(_json(value, 2), '  ')}\n"
 
 
+def keep_the_network(values: Mapping[str, str]) -> None:
+    """Azure can't move the API into a virtual network later, or out of it, and would only say so after it closed the
+    storage. The API would then run without its data."""
+    there, wanted = (_value(values, f"{name}PRIVATE_NETWORKING").lower() == "true" for name in ("", "ENABLE_"))
+    if _value(values, "API_URL") and there != wanted:
+        how, back = ("with", "true") if there else ("without", "false")
+        stop(f"This environment was created {how} private networking, and Azure can't change that later. Set it back "
+             f"(azd env set ENABLE_PRIVATE_NETWORKING {back}), or start a new environment (azd env new <name>).")
+
+
 def active_scenarios() -> list[str]:
     """The scenarios that run, as src/api/core/pack.py reads them. The first one has the phone line."""
     return list(dict.fromkeys(re.split(r"[\s,]+", (SCENARIOS / "ACTIVE").read_text(encoding="utf-8").strip())))
@@ -234,7 +244,9 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8")
         print(definition(show, env(), allow_missing=True), end="")
     else:
-        write(env(), allow_missing=True)
+        values = env()
+        keep_the_network(values)
+        write(values, allow_missing=True)
 
 
 if __name__ == "__main__":

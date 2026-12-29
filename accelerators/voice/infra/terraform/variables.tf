@@ -74,6 +74,12 @@ variable "storage_sku" {
   }
 }
 
+variable "enable_private_networking" {
+  type        = bool
+  default     = false
+  description = "Put the API in a virtual network, and close Table Storage to everything outside it. Only for a new environment (docs/security.md)."
+}
+
 variable "alert_email" {
   type        = string
   default     = ""

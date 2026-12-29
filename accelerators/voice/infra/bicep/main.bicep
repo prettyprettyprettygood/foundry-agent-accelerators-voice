@@ -47,6 +47,9 @@ param resourceTags string = ''
 @description('Redundancy of the storage account that keeps calls and tickets.')
 param storageSku string = 'Standard_LRS'
 
+@description('Put the API in a virtual network, and close Table Storage to everything outside it. Only for a new environment (docs/security.md).')
+param enablePrivateNetworking bool = false
+
 @description('Email for operational alerts. Empty = alerts without notifications.')
 param alertEmail string = ''
 
@@ -141,10 +144,25 @@ module monitoring 'modules/monitoring.bicep' = {
   dependsOn: [ rg ]
 }
 
+module network 'modules/network.bicep' = if (enablePrivateNetworking) {
+  scope: resourceGroup(rgName)
+  name: '${deploymentPrefix}network'
+  params: { name: name, location: location, tags: allTags }
+  dependsOn: [ rg ]
+}
+
 module storage 'modules/storage.bicep' = {
   scope: resourceGroup(rgName)
   name: '${deploymentPrefix}storage'
-  params: { name: name, token: token, location: location, tags: allTags, storageSku: storageSku }
+  params: {
+    name: name
+    token: token
+    location: location
+    tags: allTags
+    storageSku: storageSku
+    endpointSubnetId: enablePrivateNetworking ? network!.outputs.endpointSubnetId : ''
+    tableZoneId: enablePrivateNetworking ? network!.outputs.tableZoneId : ''
+  }
   dependsOn: [ rg ]
 }
 
@@ -182,6 +200,7 @@ module api 'modules/app.bicep' = {
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
     storageName: storage.outputs.storageName
     tableEndpoint: storage.outputs.tableEndpoint
+    subnetId: enablePrivateNetworking ? network!.outputs.apiSubnetId : ''
     accountName: foundry.outputs.accountName
     projectName: foundry.outputs.projectName
     projectEndpoint: foundry.outputs.projectEndpoint
@@ -249,3 +268,4 @@ output API_IDENTITY_PRINCIPAL_ID string = api.outputs.identityPrincipalId
 output ENTRA_CLIENT_ID string = api.outputs.clientId
 output SIGN_IN_REDIRECT_URI string = api.outputs.redirectUri
 output MCP_CONNECTION_NAME string = connection.outputs.name
+output PRIVATE_NETWORKING bool = enablePrivateNetworking // read by scripts/hooks/voice_agent.py

@@ -12,6 +12,7 @@ param appInsightsName string
 param appInsightsConnectionString string
 param storageName string
 param tableEndpoint string
+param subnetId string // empty without private networking
 param accountName string
 param projectName string
 param projectEndpoint string
@@ -103,11 +104,11 @@ resource env 'Microsoft.App/managedEnvironments@2025-07-01' = {
   name: 'cae-${name}-${token}'
   location: location
   tags: tags
-  properties: {
+  properties: union({
     workloadProfiles: [ { name: 'Consumption', workloadProfileType: 'Consumption' } ]
     // Logs flow through Azure Monitor diagnostic settings (below), so no workspace shared key is handed to the platform.
     appLogsConfiguration: { destination: 'azure-monitor' }
-  }
+  }, empty(subnetId) ? {} : { vnetConfiguration: { infrastructureSubnetId: subnetId, internal: false } })
 }
 
 resource envLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {

@@ -69,6 +69,7 @@ off](evaluation.md#score-real-calls).
 | Setting | Default | Values | What it changes |
 |---|---|---|---|
 | `EXISTING_RESOURCE_GROUP` | none | group name | Deploys into a group that you already have, without managing the group itself. Set it before the first `azd up`. [Details](deployment.md#use-an-existing-resource-group). |
+| `ENABLE_PRIVATE_NETWORKING` | `false` | `true`, `false` | `true` closes the storage account to the internet and puts the API in a virtual network, from which alone it can be reached. The pages stay public. Set it before the first `azd up`, because Azure can't change it later. [What it covers, and what it doesn't](security.md#private-networking). |
 | `RESOURCE_TAGS` | none | `Owner=me,CostCenter=123` | Extra tags for every resource, and for the resource group if the deployment creates it. |
 | `ALERT_EMAIL` | none | email address | Who gets an email when one of the [six alerts](operations.md#alerts) fires. Without an address, alerts only show in Azure Monitor. |
 

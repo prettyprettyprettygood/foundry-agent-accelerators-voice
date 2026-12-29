@@ -9,6 +9,7 @@
     "principalType": { "value": "${AZURE_PRINCIPAL_TYPE=}" },
     "resourceTags": { "value": "${RESOURCE_TAGS=}" },
     "storageSku": { "value": "${STORAGE_SKU=Standard_LRS}" },
+    "enablePrivateNetworking": { "value": "${ENABLE_PRIVATE_NETWORKING=false}" },
     "alertEmail": { "value": "${ALERT_EMAIL=}" },
     "apiExists": { "value": "${SERVICE_API_RESOURCE_EXISTS=false}" },
     "existingEntraClientId": { "value": "${EXISTING_ENTRA_CLIENT_ID=}" },

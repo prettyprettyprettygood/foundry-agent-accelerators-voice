@@ -27,7 +27,7 @@ provider "azurerm" {
   # takes rights on the whole subscription.
   resource_providers_to_register = var.existing_resource_group == "" ? [
     "Microsoft.App", "Microsoft.CognitiveServices", "Microsoft.ContainerRegistry", "microsoft.insights",
-    "Microsoft.ManagedIdentity", "Microsoft.OperationalInsights", "Microsoft.Storage",
+    "Microsoft.ManagedIdentity", "Microsoft.Network", "Microsoft.OperationalInsights", "Microsoft.Storage",
   ] : []
   features {
     resource_group {

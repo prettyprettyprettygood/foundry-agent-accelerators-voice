@@ -160,7 +160,8 @@ With Bicep you still need the permissions on the subscription, because that's wh
 With Terraform, these [resource
 providers](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-providers-and-types) have to be
 registered in the subscription already: `Microsoft.App`, `Microsoft.CognitiveServices`, `Microsoft.ContainerRegistry`,
-`microsoft.insights`, `Microsoft.ManagedIdentity`, `Microsoft.OperationalInsights` and `Microsoft.Storage`.
+`microsoft.insights`, `Microsoft.ManagedIdentity`, `Microsoft.OperationalInsights`, `Microsoft.Storage`, and for
+[private networking](security.md#private-networking) also `Microsoft.Network`.
 
 ## Bicep or Terraform
 
@@ -215,8 +216,8 @@ az bicep build --file infra/bicep/main.bicep --stdout > /dev/null
 ```
 
 None of these needs Azure. The browser tests are skipped until you run `playwright install chromium firefox webkit`, and
-the storage tests until [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) is running. For Terraform,
-run `terraform init -backend=false` and `terraform test` in `infra/terraform`.
+the storage tests until [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) is running. For
+Terraform, run `terraform init -backend=false` and `terraform test` in `infra/terraform`.
 
 `azd provision --preview` shows what Bicep would change, except for the app registration: previews [don't cover
 Microsoft Graph resources](https://learn.microsoft.com/graph/templates/bicep/limitations). In a new clone, run `python

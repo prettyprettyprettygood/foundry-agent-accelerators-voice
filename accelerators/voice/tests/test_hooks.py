@@ -310,6 +310,27 @@ def test_an_assistant_that_cannot_be_deleted_does_not_stop_azd_down(monkeypatch,
 ENDPOINT = {"AZURE_AI_PROJECT_ENDPOINT": "https://ai-dev.services.ai.azure.com/api/projects/proj-dev"}
 
 
+@pytest.mark.parametrize(("deployed", "wanted", "says"), [
+    ({}, "true", "created without private networking"),  # before the option existed
+    ({"PRIVATE_NETWORKING": "false"}, "true", "azd env set ENABLE_PRIVATE_NETWORKING false"),
+    ({"PRIVATE_NETWORKING": "true"}, "", "created with private networking"),
+    ({"PRIVATE_NETWORKING": "true"}, "true", ""), ({"PRIVATE_NETWORKING": "false"}, "", ""), (None, "true", ""),
+])
+def test_a_call_center_that_runs_stays_in_its_network(monkeypatch, deployed, wanted, says):
+    """Azure would refuse to move the API, but only after it had closed the storage that the API needs."""
+    values = {**(DEPLOYED if deployed is not None else {}), **(deployed or {}), "ENABLE_PRIVATE_NETWORKING": wanted}
+    written = []
+    monkeypatch.setattr(sys, "argv", ["voice_agent.py"])
+    monkeypatch.setattr(voice_agent, "env", lambda: values)
+    monkeypatch.setattr(voice_agent, "write", lambda values, allow_missing: written.append(values))
+    if says:
+        with pytest.raises(SystemExit, match=says):
+            voice_agent.main()
+    else:
+        voice_agent.main()
+    assert bool(written) is not bool(says)
+
+
 @pytest.mark.parametrize(("line", "holder"), [(TWILIO, "ava"), (TEAMS, "emma")])
 def test_a_new_assistant_does_not_leave_the_phone_line_with_the_old_one(monkeypatch, foundry, line, holder):
     for runs, way_out in ((["retail-orders"], f"azd env set VOICE_AGENT_NAME {holder}\n"),

@@ -27,6 +27,9 @@ calls](#measure-your-own-calls).
 | Foundry account and project, voice agent, workbook | Free while nobody calls | $0 |
 | **Total** | | **about $37** |
 
+[Private networking](security.md#private-networking) adds about $33: $18.25 for a load balancer, $7.30 for two public IP
+addresses, $7.30 for the private endpoint and $0.50 for its DNS zone.
+
 Azure [charges the idle rate](https://learn.microsoft.com/azure/container-apps/billing#consumption-plan) while the API
 handles no request, uses less than 1% of a core and receives less than 1,000 bytes a second. At rest, it uses about 0.4%
 and receives about 250 bytes. The short breaks between calls count too: on an evening with 1,400 test calls, Azure still
