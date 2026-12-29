@@ -81,6 +81,9 @@ caller when it's missing or doesn't fit. What fits is up to *`enum`*, *`pattern`
 `"today"`. If something doesn't fit, callers first hear why. For most of these keys that sentence is built in, such as
 "It can't be in the past." For a *`pattern`* you have to write it, in *`explain`*: "A phone number has ten digits."
 
+The assistant may ask callers to choose from an *`enum`*. If your categories mean nothing to them, tell it in
+`description` how to find the right one: "Work it out from what the caller says. Hail or a fallen branch is weather."
+
 *`required`* is `false` if the assistant can go on without an answer. *`note`* is `true` for text that is only
 information for associates, such as a description of the problem. Callers hear every other detail [before they
 agree](../docs/customization.md#add-an-action). If two actions have a parameter with the same name, it has to mean the

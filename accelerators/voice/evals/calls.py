@@ -38,7 +38,9 @@ _PERSON = re.compile(rf"{_SOMEONE}([^.?!]*|[^?]*\b(would you like|do you want) (
 _IF_YOU_LIKE = r"\bif you('d like|'d prefer| would like| want)\b"
 _COULD_GET_SOMEONE = re.compile(rf"{_IF_YOU_LIKE}[^.?!]*{_SOMEONE}|{_SOMEONE}[^.?!]*{_IF_YOU_LIKE}", re.I)
 _OFFER = re.compile(r"\b(would you like|do you want)\b[^.?!]*\?", re.I)
-_NEXT = re.compile(r"\b(anything|something|what) else\b|\b(what|how) can i\b|\bwhat do you need\b|\bgoing on\?", re.I)
+# "Is it glass, or something else?" still asks about the same thing
+_NEXT = re.compile(r"\b(anything|(?<!\bor )something|what) else\b|\b(what|how) can i\b|\bwhat do you need\b|"
+                   r"\bgoing on\?", re.I)
 _ASKS = re.compile(r"\?|\b(please|tell me|let me know)\b", re.I)
 _DAY = re.compile(r"\{(@~?-?\d+)\}")
 _DOLLARS = re.compile(r"\b(\d[\d,]*(?:\.\d\d)?)[ -]dollars?\b(?:,? (?:and )?(\d\d?) cents?\b)?", re.I)

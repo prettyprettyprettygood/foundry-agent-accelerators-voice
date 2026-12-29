@@ -203,6 +203,8 @@ def test_a_caller_goes_on_after_an_answer_that_asks_nothing():
     (["Find it"], "If you'd like an associate later, call us. Is there anything else?", "No, that's all. Thanks, bye."),
     (["Find it"], "An associate can trace it, but only from Monday.", "Thanks, that's all. Bye."),
     (["Return it"], "An associate will call you. Is there anything else?", "No, that's all. Thanks, bye."),
+    (["Return it"], "Can I help you with something else?", "No, that's all. Thanks, bye."),
+    (["Return it"], "Would you call it damaged, or something else?", "I'm not sure."),
     (["Cancel SO-48102"], "I can\u2019t find that number.", "Never mind, bye.")])
 def test_a_caller_understands_how_a_model_puts_it(requests, said, answer):
     call = {"account": "AW-10427", "requests": requests, "answers": {"can'?t find": "Never mind, bye."}}

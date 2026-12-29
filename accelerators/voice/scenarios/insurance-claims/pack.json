@@ -61,7 +61,7 @@
         "incident": {
           "type": "string",
           "enum": ["collision", "glass", "weather", "theft", "vandalism", "animal"],
-          "description": "What kind of damage it is.",
+          "description": "What kind of damage it is. Work it out from what the caller says. Hail, a storm, a flood or a fallen branch is weather.",
           "ask": "What happened to the car?"
         },
         "injuries": {
