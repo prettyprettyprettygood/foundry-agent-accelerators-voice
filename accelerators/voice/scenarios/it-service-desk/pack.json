@@ -12,7 +12,8 @@
     "label": "Employee number",
     "hint": "your employee number, which is F B and five digits",
     "example": "FB-20417",
-    "pattern": "FB\\d{5}"
+    "pattern": "FB\\d{5}",
+    "person": "employee"
   },
   "records": {
     "sign_in": {

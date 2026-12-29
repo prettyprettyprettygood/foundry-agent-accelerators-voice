@@ -9,6 +9,8 @@ from conftest import KIM
 from core.errors import DeskError, Refusal
 from core.store import StoreError
 
+OF_CASEY = "record:retail-orders:AW10427"
+
 
 def cancel(caller, record="48215"):
     return caller.tool("propose_action", action="cancel_order", record_id=record)
@@ -175,8 +177,8 @@ def test_two_calls_cannot_return_the_same_item(center):
 def test_the_decision_is_made_again_when_the_record_changes(center):
     caller = center.verified_call()
     proposal = cancel(caller)
-    order = center.store.get("record:AW10427", "SO48215")
-    center.store.put("record:AW10427", "SO48215", {**order, "status": "shipped"})
+    order = center.store.get(OF_CASEY, "SO48215")
+    center.store.put(OF_CASEY, "SO48215", {**order, "status": "shipped"})
     refused = caller.agrees_to(proposal)
     assert refused["code"] == "no_longer_allowed" and "already shipped" in refused["say"]
     assert caller.proposal()["status"] == "not_eligible"
@@ -196,8 +198,8 @@ def test_a_sentence_about_the_time_stays_the_same_until_the_yes(center, monkeypa
 def test_only_what_was_read_back_is_done(center):
     caller = center.verified_call()
     proposal = cancel(caller)
-    order = center.store.get("record:AW10427", "SO48215")
-    center.store.put("record:AW10427", "SO48215", {**order, "total": 64})
+    order = center.store.get(OF_CASEY, "SO48215")
+    center.store.put(OF_CASEY, "SO48215", {**order, "total": 64})
     refused = caller.agrees_to(proposal)
     assert (refused["code"], caller.proposal()["status"]) == ("read_back_changed", "superseded")
     assert caller.record("48215")["status"] == "processing"
@@ -209,7 +211,7 @@ def test_only_what_was_read_back_is_done(center):
 def test_a_record_that_disappears_is_a_normal_refusal(center):
     caller = center.verified_call()
     proposal = cancel(caller)
-    center.store.delete("record:AW10427", "SO48215")
+    center.store.delete(OF_CASEY, "SO48215")
     assert caller.agrees_to(proposal)["code"] == "not_found"
 
 

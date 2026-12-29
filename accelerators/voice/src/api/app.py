@@ -30,6 +30,7 @@ from config import FOUNDRY, Config, ConfigError
 from core import housekeeping, telemetry
 from core.auth import AgentGate
 from core.calls import random_id
+from core.customers import Customers
 from core.desk import Desk
 from core.engine import Engine
 from core.errors import DeskError
@@ -82,7 +83,7 @@ def create_app(config: Config, *, records: Records | None = None, store: Store |
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         hub.attach(asyncio.get_running_loop())
         if records is None:
-            await in_thread(engine.seed if config.demo else engine.remove_samples)
+            await in_thread(engine.demo.refresh if config.demo else engine.demo.remove)
         async with mcp.manager.run(), anyio.create_task_group() as tasks:
             tasks.start_soon(telemetry.Meters(lambda: len(board.calls)).follow, hub)
             tasks.start_soon(partial(housekeeping.run, engine, in_thread, retention_days=config.retention_days,
@@ -94,7 +95,8 @@ def create_app(config: Config, *, records: Records | None = None, store: Store |
         await link.close()
 
     app = FastAPI(title="Voice call center", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.center = routes.Center(config, engine, services.desk, board, report)
+    app.state.center = routes.Center(config, engine, services.desk, board, report,
+                                     None if records else Customers(engine, store))
     if config.telemetry:
         telemetry.configure(app, config.telemetry, _credential(config))
     for router in (routes.pages, routes.api, routes.sockets):

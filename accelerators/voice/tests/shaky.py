@@ -64,8 +64,8 @@ class Shaky(MemoryStore):
                 return True
             raise
 
-    def commit(self, pk, changed, created=None):
-        self._save(super().commit, pk, changed, created)
+    def commit(self, pk, changed, created=None, removed=None):
+        self._save(super().commit, pk, changed, created, removed)
 
     def delete(self, pk, rk):
         self._save(super().delete, pk, rk)

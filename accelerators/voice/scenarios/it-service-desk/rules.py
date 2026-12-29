@@ -94,7 +94,7 @@ def read_back(action: str, record: dict, details: dict, account: dict, context: 
 def apply(action: str, record: dict, details: dict, account: dict, context: Context, reference: str) -> Change:
     today = context.today.isoformat()
     if action == "unlock_account":
-        return Change({"status": "active", "locked_by": "", "last_unlock": today})
+        return Change({"status": "active", "locked_by": None, "last_unlock": today})
     if action == "reset_second_factor":
         return Change({"second_factor": "waiting for setup"})
     if action == "request_software":

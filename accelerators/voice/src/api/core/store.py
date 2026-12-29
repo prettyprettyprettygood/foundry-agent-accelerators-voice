@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from typing import Any, Protocol
 
 MAX_CHARACTERS = 32_000  # Azure Tables caps one string property at 64 KiB of UTF-16
+IN_ONE_GO = 100  # documents that Azure Tables changes in one transaction
 CONNECTIONS = 64  # as many as the API has worker threads; the SDK keeps ten and logs a warning for each one above
 CONNECT_SECONDS, ANSWER_SECONDS = 3, 5  # a caller is waiting; the SDK would wait five minutes for each
 _NOT_A_KEY = re.compile(r"[/\\#?\x00-\x1f\x7f-\x9f]|^.{400,}$", re.DOTALL)  # Azure Tables answers these with an error
@@ -42,7 +43,8 @@ class Store(Protocol):
     def get(self, pk: str, rk: str) -> dict | None: ...
     def put(self, pk: str, rk: str, doc: dict) -> None: ...
     def insert(self, pk: str, rk: str, doc: dict) -> bool: ...
-    def commit(self, pk: str, changed: dict[str, dict], created: dict[str, dict] | None = None) -> None: ...
+    def commit(self, pk: str, changed: dict[str, dict], created: dict[str, dict] | None = None,
+               removed: dict[str, dict] | None = None) -> None: ...
     def delete(self, pk: str, rk: str) -> None: ...
     def query(self, pk: str) -> dict[str, dict]: ...
     def keys(self, first: str, end: str) -> list[tuple[str, str]]: ...
@@ -51,6 +53,17 @@ class Store(Protocol):
 def content(doc: dict) -> dict:
     """A document without what is only there for the store."""
     return {key: value for key, value in doc.items() if not key.startswith("_")}
+
+
+def in_pieces(changed: dict[str, dict], created: dict[str, dict],
+              removed: dict[str, dict]) -> Iterator[tuple[dict[str, dict], dict[str, dict], dict[str, dict]]]:
+    """For `commit`, when it may be more than one transaction can hold. Then a crash in between leaves the rest out."""
+    steps = [(part, rk, doc) for part, docs in enumerate((changed, created, removed)) for rk, doc in docs.items()]
+    for start in range(0, len(steps), IN_ONE_GO):
+        piece: tuple[dict, dict, dict] = {}, {}, {}
+        for part, rk, doc in steps[start:start + IN_ONE_GO]:
+            piece[part][rk] = doc
+        yield piece
 
 
 def _encode(doc: dict) -> str:
@@ -165,16 +178,20 @@ class TableStore:
                 return False
             raise
 
-    def commit(self, pk: str, changed: dict[str, dict], created: dict[str, dict] | None = None) -> None:
-        """Write documents read earlier, plus new ones, in one transaction. Fails if any changed in the meantime."""
+    def commit(self, pk: str, changed: dict[str, dict], created: dict[str, dict] | None = None,
+               removed: dict[str, dict] | None = None) -> None:
+        """Write or delete documents read earlier, and add new ones, in one transaction. Fails if any of them changed in
+        the meantime."""
         from azure.core import MatchConditions
         from azure.data.tables import UpdateMode
 
-        steps: list[tuple] = [
-            ("update", self._entity(pk, rk, doc),
-             {"mode": UpdateMode.REPLACE, "etag": doc["_etag"], "match_condition": MatchConditions.IfNotModified})
-            for rk, doc in changed.items()]
+        def as_read(doc: dict) -> dict:
+            return {"etag": doc["_etag"], "match_condition": MatchConditions.IfNotModified}
+
+        steps: list[tuple] = [("update", self._entity(pk, rk, doc), {"mode": UpdateMode.REPLACE, **as_read(doc)})
+                              for rk, doc in changed.items()]
         steps += [("create", self._entity(pk, rk, doc)) for rk, doc in (created or {}).items()]
+        steps += [("delete", {"PartitionKey": pk, "RowKey": rk}, as_read(doc)) for rk, doc in (removed or {}).items()]
         try:
             with _explained():
                 self._table.submit_transaction(steps)
@@ -235,15 +252,18 @@ class MemoryStore:
             self._write((pk, rk), _encode(doc))
             return True
 
-    def commit(self, pk: str, changed: dict[str, dict], created: dict[str, dict] | None = None) -> None:
+    def commit(self, pk: str, changed: dict[str, dict], created: dict[str, dict] | None = None,
+               removed: dict[str, dict] | None = None) -> None:
         texts = {rk: _encode(doc) for rk, doc in {**changed, **(created or {})}.items()}
         with self._lock:
             stale = any((row := self._rows.get((pk, rk))) is None or str(row[0]) != doc["_etag"]
-                        for rk, doc in changed.items())
+                        for rk, doc in {**changed, **(removed or {})}.items())
             if stale or any((pk, rk) in self._rows for rk in created or {}):
                 raise ConflictError("Another writer was faster.")
             for rk, text in texts.items():
                 self._write((pk, rk), text)
+            for rk in removed or {}:
+                del self._rows[pk, rk]
 
     def delete(self, pk: str, rk: str) -> None:
         with self._lock:

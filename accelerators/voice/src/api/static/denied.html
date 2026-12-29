@@ -17,13 +17,18 @@
   </header>
   <main id="denied" class="panel">
     <h2>You don't have access to this page</h2>
-    <p>You're signed in, but the desk needs the <b>Associate</b> or <b>Supervisor</b> role, and the supervisor's page and the admin page need the
-      <b>Supervisor</b> role.</p>
-    <p>Whoever runs this call center can assign it in the Microsoft Entra admin center, under Enterprise applications. Sign out and in again
+    <p>You're signed in, but you don't have a role that it needs:</p>
+    <dl class="facts">
+      <dt>Desk</dt><dd>Associate or Supervisor</dd>
+      <dt>Supervisor</dt><dd>Supervisor</dd>
+      <dt>Admin</dt><dd>Supervisor or Admin</dd>
+      <dt>Customers</dt><dd>Admin</dd>
+    </dl>
+    <p>Whoever runs this call center can assign roles in the Microsoft Entra admin center, under Enterprise applications. Sign out and in again
       afterwards, because roles are only read when you sign in.</p>
     <div class="row">
       <a class="btn primary" href="/.auth/logout">Sign out</a>
-      <a class="btn" href="/">Call as a customer</a>
+      <a class="btn" href="./">Call as a customer</a>
     </div>
   </main>
 </body>

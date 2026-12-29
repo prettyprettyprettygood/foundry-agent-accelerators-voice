@@ -37,5 +37,6 @@ python -m pytest -q tests/test_packs.py tests/test_dialogue.py tests/test_agent_
 python evals/run_evals.py --pack <pack> --show
 ```
 
-If a rule needs something that the record doesn't have, add it to `records.json`, and tell the person you work for:
-their own system has to deliver it, too.
+If a rule needs something that the record doesn't have, add it to `models.py` and `samples.py`, and tell the person you
+work for: their own system has to deliver it, too. Records that are already in the table don't have it, so read it with
+`record.get(…)`.

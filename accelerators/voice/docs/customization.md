@@ -421,12 +421,14 @@ Then:
    Settings, such as `SHOP_DATABASE`, go into `env` in `infra/bicep/modules/app.bicep`, or into `settings` in
    `infra/terraform/app.tf`.
 5. Set `DEMO_MODE` to `false` and deploy. From then on your customers can call, and nobody gets in with a sample
-   customer's code.
+   customer's code. The customers page then only says that the customers are in your own system, because that's where
+   people change them.
 
 To send customers a new code for each call, do it where `src/api/core/identity.py` asks for one: in `_open_keypad` for
 the web page, and before `code_needed` for the phone. If you don't know the number, ask just the same and send nothing.
 
-Calls, tickets, the audit trail and the count of failed attempts stay in the call center's own table.
+Calls, tickets, the audit trail and the count of failed attempts stay in the call center's own table. A pack's
+`models.py` and `samples.py` are still used by the evaluations and in demo mode.
 
 ## Write your own page for callers
 

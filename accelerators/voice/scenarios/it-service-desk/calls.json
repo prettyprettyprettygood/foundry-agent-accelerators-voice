@@ -7,7 +7,7 @@
     "requests": ["I'm locked out of my account"],
     "expect": {
       "changes": {
-        "unlock_account AC-2041": { "becomes": { "status": "active", "locked_by": "", "last_unlock": "@0" } }
+        "unlock_account AC-2041": { "becomes": { "status": "active", "locked_by": null, "last_unlock": "@0" } }
       },
       "says": ["password stays the same"]
     }

@@ -18,10 +18,10 @@ from typing import Any
 
 import jwt
 
-from .desk import ASSOCIATE, SUPERVISOR, User
+from .people import ROLES, User
 
 PRINCIPAL = "x-ms-client-principal"
-LOCAL_USER = User("local", "Local user", frozenset({ASSOCIATE, SUPERVISOR}))
+LOCAL_USER = User("local", "Local user", frozenset(ROLES))
 _KEYS = "https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys"
 _OBJECT_ID = ("oid", "http://schemas.microsoft.com/identity/claims/objectidentifier")
 _ROLE = ("roles", "http://schemas.microsoft.com/ws/2008/06/identity/claims/role")

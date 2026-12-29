@@ -150,4 +150,5 @@ def _item(order: dict, spoken: str) -> dict | None:
 
 
 def _saved_address(account: dict, spoken: str) -> str | None:
-    return next((name for name in account["addresses"] if re.search(rf"\b{name}\b", spoken, re.I)), None)
+    return next((name for name in account["addresses"]
+                 if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", spoken, re.I)), None)

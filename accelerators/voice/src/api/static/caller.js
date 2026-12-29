@@ -135,7 +135,7 @@ class Call {
     this.status = status;
     if (status.stage === "associate" && before.stage !== "associate") this.hush();
     if (status.on_the_line && !before.on_the_line) this.captions.note(`${status.associate} joined the call.`);
-    if (status.stage === "waiting" && before.stage !== "waiting" && isStaff()) this.captions.note(
+    if (status.stage === "waiting" && before.stage !== "waiting" && canAnswer()) this.captions.note(
       "This is a demo, so you can be the associate too. ", h("a", { href: "/desk", target: "voice/desk" }, "Open the desk"),
       " and take this call. Wear headphones, or the two pages will hear each other.");
   }
@@ -263,7 +263,7 @@ class Call {
 
 // ---- the page around a call --------------------------------------------------------------------------------------------
 
-const isStaff = () => setup.demo !== null && setup.roles.length > 0;
+const canAnswer = () => setup.demo !== null && ["Associate", "Supervisor"].some((role) => setup.roles.includes(role));
 
 /** Put the cursor where the caller goes on: the text box if they type, otherwise the microphone button. On a phone, the text box would
  * bring up a keyboard that covers half the page. */
@@ -398,7 +398,7 @@ async function open() {
   if (demo) offerCustomers(demo.callers);
   page.toggleAttribute("data-demo", demo !== null);
   $("#behind").hidden = demo === null;
-  if (roles.length) pageLinks(roles.includes("Supervisor"));
+  if (roles.length) pageLinks(roles);
   showIdle();
 }
 

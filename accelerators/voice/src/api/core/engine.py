@@ -13,6 +13,7 @@ from typing import Any
 
 from .actions import NEEDS_PERSON, NOT_ELIGIBLE, Actions
 from .calls import BROWSER, PHONE, Calls, call_seconds
+from .demo_data import DemoData
 from .errors import Refusal
 from .handoff import ON_THE_WAY, WAITING, Handoffs
 from .identity import Identity
@@ -38,23 +39,19 @@ class Engine:
                  transfer_target: str = ""):
         self.pack, self.phone = pack, phone
         self.calls = Calls(pack.id, store, clock, publish)
-        self.records = records or Records(store, pack.today)
+        self.records = records or Records(store, pack.id)
+        self.demo = None if records else DemoData(pack, store, self.records)
         self.settings = Settings(pack, store, self.calls.now)
         self.identity = Identity(pack, store, self.calls, self.records)
         self.actions = Actions(pack, store, self.calls, self.records, self.settings)
         self.handoffs = Handoffs(pack, store, self.calls, transfer_target)
 
-    def seed(self) -> None:
-        self.records.seed(*self.pack.seed())
-
-    def remove_samples(self) -> None:
-        self.records.remove_samples(self.pack.seed()[0])
-
-    def reset_demo(self) -> None:
+    def reset_demo(self, actor: str) -> None:
         """Put the sample data back, drop the callbacks, and let locked accounts try again."""
-        self.records.reset(*self.pack.seed())
+        self.demo.refresh(reset=True)
         self.handoffs.drop_callbacks()
         self.identity.forgive()
+        self.calls.note_change("customers", actor, "demo_reset")
         self.calls.publish({"type": "refresh"})
 
     def end_call(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None) -> None:

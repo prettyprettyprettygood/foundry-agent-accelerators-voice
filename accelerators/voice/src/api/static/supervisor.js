@@ -2,8 +2,8 @@
 
 import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
-import { $, ask, attempt, button, clock, h, icon, open, pageLinks, show, toast, words } from "./dom.js";
-import { ago, bars, counted, dollars, known, moment, newest, percent, requests, seconds, soon, stayConnected, tiles } from "./staff.js";
+import { $, attempt, button, clock, h, icon, open, pageLinks, show, toast, words } from "./dom.js";
+import { ago, bars, counted, dollars, known, moment, newest, percent, requests, resetSamples, seconds, soon, stayConnected, tiles } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
@@ -308,7 +308,7 @@ function changesIn({ ai_calls: answers, ai_actions: acts, modes = {}, limits = {
 }
 
 function renderLog() {
-  const log = [...numbers.setting_changes].reverse();
+  const log = numbers.setting_changes;
   $("#log").hidden = !log.length;
   if (!log.length) return;
   $("#log summary").textContent = `Last changed by ${log[0].actor.split(":")[1]}, ${moment(log[0].at)}`;
@@ -325,18 +325,6 @@ function buildControls() {
   $("#limits").append(...Object.entries(limits).map(limit));
   $("#limits").hidden = !Object.keys(limits).length;
   $("#reset").hidden = !setup.demo;
-}
-
-function resetSamples() {
-  ask({
-    title: "Put the sample data back?",
-    text: "Records go back to how they were, callbacks are closed and locked accounts are open again. Calls, their logs and the settings stay.",
-    submit: "Put it back",
-    run: async () => {
-      await api("POST", "/supervisor/reset", {});
-      toast("The sample data is back.", "ok");
-    },
-  });
 }
 
 // ---- starting --------------------------------------------------------------------------------------------------------
@@ -377,7 +365,7 @@ async function start() {
   captions = new Captions({ assistant, caller: "Caller" });
   captions.announce = true;  // nothing on this page makes a sound
   steps = new Steps(setup);
-  pageLinks(true);
+  pageLinks(user.roles);
   buildControls();
   page = stayConnected("/desk?at_desk=false", FROM_CALLS);
   every(2000, loadLive);
@@ -386,7 +374,7 @@ async function start() {
 
 $("#hours").onchange = () => attempt(loadNumbers);
 $("#only").onchange = renderCalls;
-$("#reset").onclick = resetSamples;
+$("#reset").onclick = () => resetSamples();
 $("#close").onclick = () => $("#call").close();
 $("#call").onclose = closeCall;
 $("#call").onclick = (event) => { if (event.target === $("#call")) $("#call").close(); };  // a click beside it

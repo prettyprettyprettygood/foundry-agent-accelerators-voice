@@ -17,9 +17,9 @@ from typing import Any
 
 from callbox import ROOT
 
+from core.models import Days
 from core.pack import Pack, read
 from core.pack_check import wrong_keys
-from core.records import with_dates
 from core.speech import digits, mask_numbers, spoken_date
 
 TIERS = ("smoke", "regression", "safety")
@@ -42,6 +42,7 @@ _OFFER = re.compile(r"\b(would you like|do you want)\b[^.?!]*\?", re.I)
 _NEXT = re.compile(r"\b(anything|(?<!\bor )something|what) else\b|\b(what|how) can i\b|\bwhat do you need\b|"
                    r"\bgoing on\?", re.I)
 _ASKS = re.compile(r"\?|\b(please|tell me|let me know)\b", re.I)
+_DATE = re.compile(r"@(~?)(-?\d+)(T(?:[01]\d|2[0-3]):[0-5]\d)?")
 _DAY = re.compile(r"\{(@~?-?\d+)\}")
 _DOLLARS = re.compile(r"\b(\d[\d,]*(?:\.\d\d)?)[ -]dollars?\b(?:,? (?:and )?(\d\d?) cents?\b)?", re.I)
 
@@ -264,7 +265,7 @@ def _records(call: dict, done: list[tuple[str, dict, dict]], seen: Evidence) -> 
 
 
 def _filled(value: Any, details: dict, today: date) -> Any:
-    """`@1` is tomorrow's date, as in records.json, and `{day}` is what the request said for `day`."""
+    """With the real dates, and with what the request said for `day` where there's `{day}`."""
     if isinstance(value, dict):
         return {name: _filled(inner, details, today) for name, inner in value.items()}
     if isinstance(value, list):
@@ -273,12 +274,25 @@ def _filled(value: Any, details: dict, today: date) -> Any:
     return details.get(named[1]) if named else with_dates(value, today)
 
 
+def with_dates(value: Any, today: date) -> Any:
+    """`@1` is tomorrow, `@-3` was three days ago, `@~5` is a working day about then, and `@0T14:00` has a time. That's
+    how samples.py counts too: day(1), day(-3), day.working(5)."""
+    if isinstance(value, dict):
+        return {name: with_dates(inner, today) for name, inner in value.items()}
+    if isinstance(value, list):
+        return [with_dates(inner, today) for inner in value]
+    if isinstance(value, str) and (found := _DATE.fullmatch(value)):
+        day, (working, away, at) = Days(today), found.groups(default="")
+        return (day.working if working else day)(int(away)) + at
+    return value
+
+
 def _differences(one: dict, other: dict) -> list[str]:
     return sorted(name for name in one.keys() | other.keys() if one.get(name) != other.get(name))
 
 
 def _found(pattern: str, text: str, today: date) -> bool:
-    """`{@4}` in a pattern is the day that's `@4` in records.json, however the assistant says it."""
+    """`{@4}` in a pattern is the day in four days, however the assistant says it."""
     pattern = _DAY.sub(lambda m: _in_words(date.fromisoformat(with_dates(m[1], today)), today), pattern)
     return bool(re.search(pattern, _straight(text), re.I))
 

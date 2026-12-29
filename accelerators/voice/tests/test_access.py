@@ -8,10 +8,9 @@ import http.client
 import json
 import time
 from contextlib import nullcontext
-from datetime import date
 
 import pytest
-from conftest import KIM, SAM
+from conftest import ALLAN, KIM, SAM
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from running import running, signed_in_as
@@ -22,7 +21,7 @@ import routes
 from app import create_app
 from config import AUTHENTICATED, CONTAINER_APPS, OFF, PUBLIC, Config
 from core.auth import NotAllowed, signed_in
-from core.desk import User
+from core.people import User
 from core.records import Records
 from core.store import MemoryStore
 from guards import MAX_BODY, refusal
@@ -61,11 +60,11 @@ def _endpoints():
                 yield method, route.path
 
 
-FOR_SUPERVISORS = ("/api/supervisor", "/api/admin")
-FOR_STAFF = ("/api/desk", "/ws/desk", *FOR_SUPERVISORS)
-STAFF = [(method, path) for method, path in _endpoints() if path.startswith(FOR_STAFF)]
-OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/healthz", "/readyz",
-                                        "/api/config")}
+WHO = {"/api/supervisor/reset": {SAM, ALLAN}, "/api/supervisor": {SAM}, "/api/admin": {SAM, ALLAN},
+       "/api/customers": {ALLAN}, "/api/desk": {KIM, SAM}, "/ws/desk": {KIM, SAM}}  # the first that fits counts
+STAFF = [(method, path) for method, path in _endpoints() if path.startswith(tuple(WHO))]
+OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/customers", "/healthz", "/readyz",
+                                   "/api/config")}
 CALLS = ("/ws/call", "/ws/call/again")
 
 
@@ -75,17 +74,20 @@ def test_every_route_is_either_known_to_be_open_or_checked_below():
 
 @pytest.mark.parametrize(("method", "path"), STAFF)
 def test_staff_routes_need_a_role(site, method, path):
+    allowed = next(people for start, people in WHO.items() if path.startswith(start))
     with site() as client:
         path = path.replace("{ticket_id}", "T-00000").replace("{call_id}", "none").replace("{trace_id}", "0" * 32)
-        for user in (None, PAT, KIM) if path.startswith(FOR_SUPERVISORS) else (None, PAT):
+        for user in (None, PAT, KIM, SAM, ALLAN):
             headers = {**OURS, **signed_in_as(user)}
             headers.pop("content-length")
             if method == "WEBSOCKET":
-                with pytest.raises(WebSocketDisconnect), client.websocket_connect(path, headers=headers):
+                with (nullcontext() if user in allowed else pytest.raises(WebSocketDisconnect),
+                      client.websocket_connect(path, headers=headers)):
                     pass
             else:
                 body = {} if method == "GET" else {"json": {}}
-                assert client.request(method, path, headers=headers, **body).status_code == (403 if user else 401)
+                status = client.request(method, path, headers=headers, **body).status_code
+                assert status not in (401, 403, 500) if user in allowed else status == (403 if user else 401), user
 
 
 async def test_paths_that_need_no_sign_in_lead_nowhere_else():
@@ -105,12 +107,14 @@ async def test_paths_that_need_no_sign_in_lead_nowhere_else():
 
 def test_pages_send_people_to_sign_in_or_tell_them_they_lack_a_role(site):
     with site() as client:
-        for path in ("/", "/desk", "/supervisor", "/admin"):
+        for path, allowed in {"/desk": {KIM, SAM}, "/supervisor": {SAM}, "/admin": {SAM, ALLAN},
+                              "/customers": {ALLAN}}.items():
             assert client.get(path).headers["location"] == f"/.auth/login/aad?post_login_redirect_uri={path}"
-        assert client.get("/desk", headers=signed_in_as(KIM)).status_code == 200
-        for path in ("/supervisor", "/admin"):
-            assert client.get(path, headers=signed_in_as(KIM)).status_code == 403
-            assert client.get(path, headers=signed_in_as(SAM)).status_code == 200
+            for user in (PAT, KIM, SAM, ALLAN):
+                answer = client.get(path, headers=signed_in_as(user))
+                assert answer.status_code == (200 if user in allowed else 403), (path, user)
+                assert ("You don't have access" in answer.text) == (user not in allowed)
+        assert client.get("/").headers["location"] == "/.auth/login/aad?post_login_redirect_uri=/"
 
 
 @pytest.mark.parametrize(("access", "signed_in_user", "status"), [
@@ -135,8 +139,8 @@ def test_sample_data_and_codes_are_only_there_in_demo_mode(site):
 def test_turning_demo_mode_off_takes_away_the_customers_whose_codes_are_public(monkeypatch):
     monkeypatch.setenv("SCENARIO", "retail-orders")
     store = MemoryStore()
-    records = Records(store, date.today)
-    records.seed([{"id": "AW-20981", "name": "Somebody real", "code": "111111"}], [])
+    records = Records(store, "retail-orders")
+    records.add({"id": "AW-20981", "name": "Somebody real"}, "111111")
     with TestClient(create_app(Config(sign_in=CONTAINER_APPS), store=store)):
         assert records.check_code("AW-10427", "482915") and records.all("AW-10427")
     with TestClient(create_app(Config(sign_in=CONTAINER_APPS, demo=False), store=store)):

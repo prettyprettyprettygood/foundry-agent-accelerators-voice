@@ -9,11 +9,11 @@ from typing import Any
 
 import anyio
 
-from .desk import User
 from .errors import DeskError, Refusal
 from .events import Subscription
 from .handoff import ACTIVE
 from .line import CONNECT_AGAIN, Line
+from .people import User
 from .relay import CallRelay, Services
 
 log = logging.getLogger("voice.switchboard")

@@ -34,8 +34,8 @@ sys.path[:0] = [str(ROOT / folder) for folder in ("src/api", "tests", "evals")]
 
 from running import Running, running, signed_in_as  # noqa: E402
 
-from core.desk import ASSOCIATE, SUPERVISOR, User  # noqa: E402
 from core.links.simulator import Simulator  # noqa: E402
+from core.people import ASSOCIATE, SUPERVISOR, User  # noqa: E402
 from core.report import Report  # noqa: E402
 from core.samples import Samples  # noqa: E402
 

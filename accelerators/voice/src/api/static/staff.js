@@ -2,7 +2,7 @@
 
 import { api, connect } from "./api.js";
 import { readable } from "./captions.js";
-import { $, clock, grouped, h, toast, words } from "./dom.js";
+import { $, ask, clock, grouped, h, toast, words } from "./dom.js";
 
 const CONNECT_AGAIN = 4000;  // the API checks our role again now and then, which isn't worth a warning
 
@@ -101,10 +101,10 @@ export const bars = (all) => h("ul", { class: "bars" }, all.map(([label, count])
 export const known = (all) => h("dl", { class: "facts" }, Object.entries(all).filter(([, value]) => value)
   .map(([label, value]) => [h("dt", {}, label), h("dd", {}, value)]));
 
-const MONEY = " in dollars";
+export const MONEY = " in dollars";
 export const dollars = (amount) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
 export const date = (iso) => new Date(`${iso}T00:00`).toLocaleDateString("en-US", { dateStyle: "medium" });
-const dateAndTime = (iso) => new Date(iso).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+export const dateAndTime = (iso) => new Date(iso).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 
 function readableFact(label, value) {
   if (Array.isArray(value)) return value.map((each) => (each.name ? `${each.name} (${dollars(each.price)})` : words(each))).join(", ") || "None";
@@ -148,6 +148,19 @@ function request(proposal, call, todo) {
       reference && h("span", { class: "tag" }, `Reference ${grouped(reference)}`)),
     evidence?.caller_said && h("p", { class: "mute small" }, `The caller said: “${readable(evidence.caller_said)}”`),
     READY.includes(status) && !proposal.final && todo(proposal));
+}
+
+export function resetSamples(then) {
+  ask({
+    title: "Put the sample data back?",
+    text: "Records go back to how they were, callbacks are closed and locked accounts are open again. Calls, their logs and the settings stay.",
+    submit: "Put it back",
+    run: async () => {
+      await api("POST", "/supervisor/reset", {});
+      toast("The sample data is back.", "ok");
+      then?.();
+    },
+  });
 }
 
 /** What a record says, the way a person would write it. */

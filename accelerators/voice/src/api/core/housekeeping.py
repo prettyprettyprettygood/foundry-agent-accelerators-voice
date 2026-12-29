@@ -36,6 +36,7 @@ async def run(engine: Engine, in_thread: Callable[..., Awaitable[Any]], *, reten
     while True:
         await works(close_quiet_calls)
         await works(mend_tickets)
+        await works(keep_samples_fresh)
         if rest:
             rest -= 1
         elif await works(delete_old, retention_days, transcript_days):
@@ -97,10 +98,15 @@ def mend_tickets(engine: Engine) -> int:
     return _each(handoffs.stored(), mend)
 
 
+def keep_samples_fresh(engine: Engine) -> bool:
+    return bool(engine.demo and engine.demo.keep_fresh())
+
+
 def delete_old(engine: Engine, retention_days: int, transcript_days: int) -> dict[str, int]:
     """Everything past its date, no matter how long ago that was or how long it could stay when it was stored."""
-    calls = engine.calls
+    calls, before = engine.calls, engine.calls.later(-timedelta(days=retention_days))
     return {"calls": _each(calls.before(calls.clock() - timedelta(days=retention_days)), calls.purge),
             "transcripts": calls.forget_transcripts(before=calls.clock() - timedelta(days=transcript_days)),
             "attempts": engine.identity.forgive(before=calls.later(-FORGET_ATTEMPTS)),
-            "setting_changes": calls.forget_audit("settings", before=calls.later(-timedelta(days=retention_days)))}
+            "setting_changes": calls.forget_changes("settings", before),
+            "customer_changes": calls.forget_changes("customers", before)}

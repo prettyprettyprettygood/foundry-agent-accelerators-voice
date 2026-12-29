@@ -38,9 +38,10 @@ this order, because each step shows what is missing in the one before:
 
 1. `knowledge/*.md`, the policy in numbered passages, in the words that callers use. Copy `knowledge/calls.md` from
    another scenario. It answers what happens to the call and what callers say.
-2. `pack.json`. The `id` and the `agentName` have to be new ones.
+2. `pack.json` and `models.py`: names, and what a customer and each kind of record consist of. The `id` and the
+   `agentName` have to be new ones.
 3. `rules.py`, together with its rows in the four tables of `tests/test_packs.py`. Test each limit on both sides.
-4. `records.json`, with a sample customer for each kind of decision. All names are made up. Write days as `"@5"`, five
+4. `samples.py`, with a sample customer for each kind of decision. All names are made up. Write days as `day(5)`, five
    days from today, so that the demo never gets old.
 5. `calls.json`, with a [test call](../../../accelerators/voice/docs/evaluation.md#add-a-test-call) for each cell of the
    table. Add callers who get the code wrong, say no to the read-back, ask for a person, want something that isn't your

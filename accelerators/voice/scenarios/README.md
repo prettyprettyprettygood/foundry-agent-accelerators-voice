@@ -32,10 +32,11 @@ last test.
 | File | What it's for |
 |---|---|
 | `pack.json` | Names, records, actions, limits, queues and the voice. [All its keys](#packjson) are below. |
+| `models.py` | [What customers and their records consist of](#modelspy). The API checks everything that it stores against these classes, and the customers page gets its forms from them. |
 | `instructions.md` | Tells the model how to talk, what callers want and which tool to use for it. It has the headings `# Personality`, `# What callers want` and `# Good to know`. |
 | `knowledge/*.md` | The policy, in [numbered passages](../docs/customization.md#change-the-policy). The assistant answers questions from it, and associates see the passages behind a request. |
 | `rules.py` | The same policy as code. `evaluate` [decides](../docs/customization.md#change-a-rule-or-a-limit), `read_back` words what the caller agrees to, `apply` says what changes, and `summarize` turns a record into a sentence. |
-| `records.json` | [Sample customers](#recordsjson) and their records, until you [connect your own system](../docs/customization.md#connect-your-own-system) |
+| `samples.py` | [Made-up customers](#samplespy) and their records for the demo |
 | `demo.json` | What the caller page suggests, and [what the simulator understands](#demojson). A voice agent in Foundry doesn't need it. |
 | `calls.json` | [Test calls](../docs/evaluation.md#add-a-test-call) for the evaluations. |
 
@@ -43,6 +44,10 @@ The API checks these files when it starts, all but `calls.json`, and stops with 
 scripts/select_scenario.py --check` does the same for every scenario without starting anything, and includes the test
 calls. It finds typos, dates that aren't dates and names that don't match. Whether the rules say what the policy says is
 up to [your tests](../docs/customization.md#add-an-action).
+
+Customers and their records aren't files. They're in the call center's own table, where calls change them and admins look
+after them on the customers page, until you [connect your own
+system](../docs/customization.md#connect-your-own-system).
 
 ## pack.json
 
@@ -56,7 +61,7 @@ Keys in *italics* are optional.
 | `timeZone` | Where the company is, such as `America/New_York`. That decides which day is "today", and what time it is for the rules. |
 | `agentName` | The voice agent's name in Foundry, unless you set [`VOICE_AGENT_NAME`](../docs/options.md#the-assistant) |
 | `greeting` | The first thing callers hear. It has to say "AI assistant". |
-| `account` | How callers say who they are. `label` and `example` are what the pages and the model see, and `hint` goes into the question. `pattern` is a regular expression for the number without dashes. |
+| `account` | How callers say who they are. `label` and `example` are what the pages and the model see, and `hint` goes into the question. `pattern` is a regular expression for the number without dashes. *`person`* is what the customers page calls somebody, such as `employee`, if they aren't customers. |
 | `records` | The kinds of records, such as orders. Each has a `label`, a `plural` and `fields`, the fields that the model gets, with a name for each. Whatever isn't listed, such as `desk_note`, stays with associates. |
 | `actions` | [What can be changed](#actions) |
 | *`limits`* | Numbers that supervisors can change during operation, up to `max`. Each has a `label`, a `value` to start with and a *`unit`*, such as `USD` or `days`. `rules.py` reads them from `context.limits`. |
@@ -107,33 +112,53 @@ Add your own, or give one of these another text. A reason has a `label` and a `p
 a *`queue`* if one team takes all of these calls. Otherwise the last decision picks the team, or `defaultQueue` does.
 *`say`* is what the caller hears first, before they're told that somebody is on the way.
 
-## records.json
+## models.py
 
-`accounts` has the sample customers and `records` what they have. These keys mean something to the call center, and any
-others are for your rules:
+One class for customers and one for each kind of record. At the end, `CUSTOMER, RECORDS = Customer, (Bill,)` says which
+ones they are. These fields are always there:
 
-| Key | What it says |
+| Field | What it says |
 |---|---|
-| `id` | The number that callers say. Each customer and each record has its own. |
+| `id` | The number that callers say. A customer's has to look like the `example` in `pack.json`. If an admin leaves it empty, the API makes one up that looks like that. |
 | `name` | The customer's name |
-| `code` | Six digits with which the customer proves who they are. The API stores only a hash of them. |
-| *`phone`* | Where associates can call the customer back |
-| `account`, `kind` | Whose record it is, and which of the kinds in `pack.json` |
-| *`date`* | When a record is from. If a customer has many, the assistant sees only the newest, and any other when the caller says its number. |
-| *`desk_note`* | A note about a customer or a record that only associates see |
+| `phone` | Where associates can call the customer back. It can be left out. |
+| `kind` | Which of the kinds in `pack.json` a record is |
+| `date` | When a record is from. If a customer has many, the assistant sees only the newest, and any other when the caller says its number. |
+| `desk_note` | A note about a customer or a record that only associates see. It can be left out. |
 
-### Dates
+`example` in a record's class is a number like it has, such as `BL-6021`. Every other field is for your rules. Give it one
+of these types from `core.models`:
 
-So that the samples never get old, dates can count from today, here and in
-[test calls](../docs/evaluation.md#add-a-test-call). Your rules get the real date, such as `2026-06-30`.
-
-| You write | It means |
+| Type | What fits |
 |---|---|
-| `"@5"` | In five days |
-| `"@-3"` | Three days ago |
-| `"@~5"` | In five days, or on the Monday after that if it's a weekend. `"@~-3"` goes back to the Friday before. |
-| `"@5T15:30"`, `"@~5T15:30"` | The same days, at 3:30 p.m. |
-| `"2026-06-30"`, `"2026-06-30T15:30"` | Always this day. Other formats are an error, because rules compare dates as text. |
+| `Text`, `Note` | Up to 200 or 1,000 characters |
+| `Number` | Letters and digits, such as `VH-5512`, for the number of something else |
+| `Phone` | A phone number |
+| `Day`, `Moment` | `2026-06-30` or `2026-06-30T15:30`. Your rules get them as text in exactly this form, so they can compare them. |
+| `Money` | An amount in dollars, from zero to a million |
+| `YesNo` | `yes` or `no`, for something that a caller answers |
+| `Literal["open", "paid"]` | One of these |
+| `int`, `float`, `bool` | Numbers, or whether something applies |
+| `list[Item]`, `dict[Text, Text]` | Several of one type or of a `Shape` with fields of its own, or names with a text for each |
+
+A field can be left out if it ends with `| None = None`. If two fields depend on each other, add a validator: "A delivered
+order needs the day it was delivered." Whoever makes that mistake reads the sentence. There's an example of that, of a
+list and of names with a text in [`retail-orders/models.py`](retail-orders/models.py).
+
+If you add a field, records that are already in the table don't have it, so rules should read it with `record.get(…)`.
+
+## samples.py
+
+`build` returns the customers that everybody can call as in the demo. Each `Sample` has a `customer`, their `records` and
+the six digits in `code` that prove who they are. The API stores only a hash of them. `day(-3)` is the day three days ago,
+and `day.working(5)` is in five days, or on the Monday after that if it's a weekend.
+
+- The API puts them into its table when it starts with [`DEMO_MODE`](../docs/options.md), next to the customers that
+  admins added.
+- Their dates move along every day, until a call or an admin changes a record. That one stays as it is.
+- **Put the sample data back**, on the customers page and on the supervisor's page, undoes all of these changes. Customers
+  that admins added stay.
+- Without `DEMO_MODE` the API deletes them. Otherwise people could get in with a code from a public repository.
 
 ## demo.json
 

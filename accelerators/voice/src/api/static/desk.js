@@ -522,7 +522,7 @@ async function start() {
   $("#filter").value = localStorage.getItem("desk-queue") in queues ? localStorage.getItem("desk-queue") : "";
   captions = new Captions({ assistant, caller: "Caller", [user.name]: YOU });
   steps = new Steps(setup);
-  pageLinks(user.supervisor);
+  pageLinks(user.roles);
   desk = stayConnected("/desk", FROM_DESK);
 }
 

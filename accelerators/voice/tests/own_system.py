@@ -1,6 +1,6 @@
 """A company's own system, to copy from: its customers and their records are in a SQL database.
 
-It uses SQLite, which comes with Python. The tests in test_records.py check it like the sample data, and
+It uses SQLite, which comes with Python. The tests in test_records.py check it like our own table, and
 test_guides.py makes a call with it. See docs/customization.md#connect-your-own-system.
 """
 

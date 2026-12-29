@@ -213,12 +213,30 @@ class Calls:
         return {"key": _place(), "at": self.now(), "actor": actor, "event": event, "detail": detail}
 
     def write(self, call_id: str, entry: dict) -> None:
-        line = {name: value for name, value in entry.items() if name != "key"}
-        if self._store.insert(f"audit:{call_id}", entry["key"], line):
+        if line := self._append(call_id, entry):
             self.publish({"type": "activity", "call_id": call_id, **line})
+
+    def _append(self, trail: str, entry: dict) -> dict | None:
+        line = {name: value for name, value in entry.items() if name != "key"}
+        return line if self._store.insert(f"audit:{trail}", entry["key"], line) else None
 
     def audit(self, call_id: str) -> list[dict]:
         return [content(entry) for entry in self._store.query(f"audit:{call_id}").values()]
+
+    def note_change(self, to: str, actor: str, event: str, **detail: Any) -> None:
+        """What people do outside of calls has a trail too: one for the settings, and one for the customers."""
+        self._append(f"{to}:{self._scenario}", self.entry(actor, event, **detail))
+
+    def changes(self, to: str, most: int) -> list[dict]:
+        """The last ones, newest first."""
+        return self.audit(f"{to}:{self._scenario}")[:-most - 1:-1]
+
+    def forget_changes(self, to: str, before: str) -> int:
+        trail = f"audit:{to}:{self._scenario}"
+        old = [key for key, entry in self._store.query(trail).items() if entry["at"] < before]
+        for key in old:
+            self._store.delete(trail, key)
+        return len(old)
 
     def keep_line(self, call_id: str, speaker: str, text: str, name: str | None = None) -> None:
         line = {"at": self.now(), "speaker": speaker, "text": text[:4000]}
@@ -226,13 +244,6 @@ class Calls:
 
     def transcript(self, call_id: str) -> list[dict]:
         return [content(line) for line in self._store.query(f"transcript:{call_id}").values()]
-
-    def forget_audit(self, name: str, before: str) -> int:
-        """For a trail that belongs to no call, such as changes to the settings."""
-        old = [key for key, entry in self._store.query(f"audit:{name}").items() if entry["at"] < before]
-        for key in old:
-            self._store.delete(f"audit:{name}", key)
-        return len(old)
 
     def forget_transcripts(self, before: datetime) -> int:
         lines = self._store.keys("transcript:", f"transcript:{before:%y%m%d}")

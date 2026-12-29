@@ -42,6 +42,7 @@ def _other_account() -> Refusal:
 class Identity:
     def __init__(self, pack: Pack, store: Store, calls: Calls, records: Records):
         self._pack, self._store, self._calls, self._records = pack, store, calls, records
+        self._attempts = f"attempts:{pack.id}"
 
     def verified(self, reference: str) -> dict:
         call = self._calls.resolve(reference)
@@ -126,9 +127,9 @@ class Identity:
 
         self._calls.edit(call["id"], on_call)
         for _ in tries():
-            self._store.insert("attempts", account, {"failed": 0, "locked_until": None})
+            self._store.insert(self._attempts, account, {"failed": 0, "locked_until": None})
             try:
-                return update(self._store, "attempts", account, on_account)["open"]
+                return update(self._store, self._attempts, account, on_account)["open"]
             except KeyError:  # the right code on another call has just cleared the count
                 continue
         raise ConflictError("attempts stayed contended")
@@ -138,7 +139,7 @@ class Identity:
         account = self._records.check_code(account_number, code)
         if account and open_account:
             self._accept(call["id"], account["id"], method, only_first=True)
-            self._store.delete("attempts", account_number)
+            self.unlock(account_number)
             self._calls.log(call["id"], "caller", "verified", method=method, account=account["id"])
             first_name = account["name"].split()[0]
             # With only "Continue with the caller's request", one call in nine went silent here.
@@ -157,12 +158,16 @@ class Identity:
                 "next": "Confirm the account number with the caller, then call verify_caller again. "
                         f"They have {left} more {'try' if left == 1 else 'tries'}."}
 
+    def unlock(self, account: str) -> None:
+        """Forget the failed attempts for one account."""
+        self._store.delete(self._attempts, account)
+
     def forgive(self, before: str | None = None) -> int:
         """Forget failed attempts: all of them, or those from before a moment."""
-        old = [key for key, guard in self._store.query("attempts").items()
+        old = [account for account, guard in self._store.query(self._attempts).items()
                if before is None or guard.get("at", "") < before]
-        for key in old:
-            self._store.delete("attempts", key)
+        for account in old:
+            self.unlock(account)
         return len(old)
 
     def _accept(self, call_id: str, account_id: str, method: str, *, only_first: bool = False) -> None:

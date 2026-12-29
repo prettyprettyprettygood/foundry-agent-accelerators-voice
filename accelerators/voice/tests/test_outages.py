@@ -324,7 +324,7 @@ def test_a_wrong_code_never_counts_twice(make_center, how):
     def enter_a_wrong_code(center, caller):
         center.engine.identity.submit(caller.id, "000000")
     for center, caller, _ in failures(make_center, asked_for_the_code, enter_a_wrong_code, how):
-        guard = center.store.get("attempts", "AW10427") or {"failed": 0}
+        guard = center.store.get("attempts:retail-orders", "AW10427") or {"failed": 0}
         assert caller.doc["verification"]["attempts"] <= 1 and guard["failed"] <= 1
 
 

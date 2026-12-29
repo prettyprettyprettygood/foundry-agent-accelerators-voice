@@ -362,7 +362,7 @@ async function start() {
   $("#close").append(icon("close"));
   captions = new Captions({ assistant, caller: "Caller" });
   steps = new Steps(setup);
-  pageLinks(true);
+  pageLinks(user.roles);
   $("#days").append(...periods.map((days) => h("option", { value: days, selected: days === periods.at(-1) }, period(days))));
   $("#made-up").hidden = !setup.samples;
   $("#samples").checked = setup.samples_first;

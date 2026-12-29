@@ -14,7 +14,7 @@ from axe_playwright_python.async_playwright import Axe
 from playwright.async_api import Browser, Page, Route, expect
 from running import signed_in_as
 
-from core.desk import User
+from core.people import User
 
 # The microphone is Chromium's own beeping one, and the speaker is a silent one that still keeps time.
 FLAGS = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--disable-audio-output"]

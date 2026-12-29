@@ -243,7 +243,7 @@ def test_a_demo_can_start_over(center):
             locked.verify("AW-20981", code)
     assert center.records() != before and len(center.desk.queue()) == 2
 
-    center.engine.reset_demo()
+    center.engine.reset_demo(SAM.actor)
     assert center.events[-1] == {"type": "refresh"}, "open pages have to load everything again"
     assert center.records() == before
     assert [ticket["call_id"] for ticket in center.desk.queue()] == [helped.id]  # someone is talking to them

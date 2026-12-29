@@ -22,15 +22,17 @@ voice agent, so everything but the model runs without Azure.
 
 | Path | What is there |
 |---|---|
-| [`scenarios/<pack>/`](scenarios/README.md) | One business: settings, instructions, rules, policy, sample data and test calls. `scenarios/ACTIVE` names the one that runs. |
+| [`scenarios/<pack>/`](scenarios/README.md) | One business: settings, what its records consist of, instructions, rules, policy, sample data and test calls. `scenarios/ACTIVE` names the one that runs. |
 | [`src/agent/`](src/agent) | The assistant, for every scenario: its definition (`voice-agent.yaml`), its common instructions (`base_instructions.md`) and the tools it may call (`tools.json`) |
 | [`app.py`](src/api/app.py), [`routes.py`](src/api/routes.py), [`guards.py`](src/api/guards.py), [`config.py`](src/api/config.py) | How the API is put together, its routes and who may use them, checks for every request, and settings from the environment |
 | [`tools.py`](src/api/core/tools.py), [`engine.py`](src/api/core/engine.py) | The assistant's tools: how the model sees them, and what they do |
 | [`identity.py`](src/api/core/identity.py), [`actions.py`](src/api/core/actions.py), [`consent.py`](src/api/core/consent.py) with [`readback.py`](src/api/core/readback.py) and [`replies.py`](src/api/core/replies.py), [`settings.py`](src/api/core/settings.py) | What the API enforces: who is calling, whether a change is allowed, whether the caller agreed, and what a supervisor has restricted |
 | [`pack.py`](src/api/core/pack.py) with [`pack_check.py`](src/api/core/pack_check.py), [`knowledge.py`](src/api/core/knowledge.py) | Loads a scenario, and finds the mistakes in its files. The policy, with only what is in force today |
-| [`records.py`](src/api/core/records.py) | Customers and their records. Another class can take its place, to connect another system. |
+| [`models.py`](src/api/core/models.py), [`customers.py`](src/api/core/customers.py), [`demo_data.py`](src/api/core/demo_data.py) | What customers and records can consist of, how admins look after them, and the made-up ones for the demo |
+| [`records.py`](src/api/core/records.py) | Customers and their records, as calls read and change them. Another class can take its place, to connect another system. |
 | [`store.py`](src/api/core/store.py), [`calls.py`](src/api/core/calls.py), [`handoff.py`](src/api/core/handoff.py), [`housekeeping.py`](src/api/core/housekeeping.py) | Storage, calls with their audit trail, requests for associates, and what gets deleted when. What is saved first also says what has to follow, so every step can be repeated after an error. |
 | [`relay.py`](src/api/core/relay.py), [`line.py`](src/api/core/line.py), [`conversation.py`](src/api/core/conversation.py) with [`turns.py`](src/api/core/turns.py) and [`playback.py`](src/api/core/playback.py), [`links/`](src/api/core/links) | A live call in the browser, the connection to the caller's page and what happens when it breaks, whose turn it is and how much the caller has heard, and the other end of it: Foundry or the simulator |
+| [`people.py`](src/api/core/people.py), [`auth.py`](src/api/core/auth.py) | Who works here, with which roles, and how the API finds that out |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
 | [`report.py`](src/api/core/report.py), with [`traces.py`](src/api/core/traces.py) and [`samples.py`](src/api/core/samples.py) | What the admin page counts. It gets the calls from Foundry's traces, or makes up sample calls. |
 | [`src/api/static/`](src/api/static) | The pages, in plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`. |
@@ -65,7 +67,7 @@ Run the small test first, and everything before you finish.
 | a scenario | `pytest -q tests/test_packs.py tests/test_agent_definition.py` and `python evals/run_evals.py --pack <pack> --show` |
 | `src/agent/`, `scripts/hooks/` | `pytest -q tests/test_agent_definition.py tests/test_hooks.py tests/test_score_calls.py` |
 | `src/api/` | the test file of the same name, if there is one, then `pytest -q tests/test_live_calls.py tests/test_access.py` and `python evals/run_evals.py` |
-| `src/api/static/` | `pytest -q tests/test_caller_page.py tests/test_staff_pages.py tests/test_admin_page.py` |
+| `src/api/static/` | `pytest -q tests/test_caller_page.py tests/test_staff_pages.py tests/test_admin_page.py tests/test_customers_page.py` |
 | `infra/`, `azure.yaml`, or a setting | `pytest -q tests/test_repo.py`, then [Bicep and Terraform](docs/contributing.md#before-you-open-a-pull-request) |
 | `docs/`, or code that the docs quote | `pytest -q tests/test_repo.py tests/test_guides.py` |
 
@@ -130,5 +132,5 @@ them by themselves when you open the repository.
   `infra/bicep/`, and don't write `backend "` in a `.tf` file unless you set up remote state.
 - The pages have a strict content security policy: no inline script or style, and nothing from other websites. In
   Playwright, wait with `expect` or `evaluate`, because `wait_for_function` is blocked.
-- In tests and offline evaluations it's Monday, June 15, 2026, at noon UTC. Dates in `records.json` are days before or
-  after today.
+- In tests and offline evaluations it's Monday, June 15, 2026, at noon UTC. `day(5)` in `samples.py` and `"@5"` in
+  `calls.json` are five days later.

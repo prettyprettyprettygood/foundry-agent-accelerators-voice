@@ -53,13 +53,16 @@ export function show(element, data, build) {
   const focused = element.contains(document.activeElement) && document.activeElement;
   element.shown = now;
   element.replaceChildren(...[build(data)].flat(2).filter(Boolean));
-  if (!focused || focused.isConnected) return;
-  const { key } = focused.dataset, same = (other) => (key ? other.dataset.key === key : other.textContent === focused.textContent);
-  const [match, another] = [...element.querySelectorAll(focused.tagName)].filter(same);
-  (match && !another ? match : area(element))?.focus({ preventScroll: true });
+  if (focused && !focused.isConnected) (successor(focused, element) ?? area(element))?.focus({ preventScroll: true });
 }
 
-/** Where people who use the keyboard go on when the button they pressed is gone, instead of at the top of the page. */
+/** Where people who use the keyboard go on when the button they pressed is gone, instead of at the top of the page: at the one that took its
+ * place, or in its part of the page. */
+function successor({ dataset: { key }, tagName, textContent }, within) {
+  const same = (other) => (key ? other.dataset.key === key : other.textContent === textContent);
+  const [match, another] = [...within.querySelectorAll(tagName)].filter(same);
+  return another ? undefined : match;
+}
 const area = (element) => element?.closest("[tabindex]");
 
 /** A key that's held down counts once. Otherwise it would also press whatever takes the place of the first button. */
@@ -88,12 +91,17 @@ export async function attempt(work, trigger) {
   }
 }
 
+let place = null;  // where the keyboard goes back to after the next dialog, if that isn't where it is now
+
 /** Opens a dialog. Toasts move into it meanwhile: the browser hides everything outside from screen readers. */
 export function open(dialog) {
-  const toasts = $("#toasts"), around = area(document.activeElement);
+  const toasts = $("#toasts"), focused = document.activeElement;
+  dialog.place = place ?? { trigger: focused, around: area(focused) };
   dialog.addEventListener("close", () => {
     if (dialog.contains(toasts)) document.body.append(toasts);  // otherwise the next dialog already has them
-    if (document.activeElement === document.body) around?.focus({ preventScroll: true });
+    const { trigger, around } = dialog.place, now = document.activeElement;
+    if (now !== document.body && !dialog.contains(now)) return;  // the browser went back, or the next dialog is open
+    (trigger.isConnected ? trigger : around && (successor(trigger, around) ?? around))?.focus({ preventScroll: true });
   }, { once: true });
   dialog.append(toasts);
   dialog.showModal();
@@ -108,8 +116,8 @@ function control({ name, label, type = "text", options, hint, ...props }) {
 
 /** Asks for a few values in a dialog. It stays open, with what was typed, until `run` succeeds. If `run` returns a
  * function, that comes next. Closing the dialog earlier doesn't stop what is already on its way, so its button says
- * "Close" then, and an error still shows up. */
-export function ask({ title, text, fields = [], submit, run }) {
+ * "Close" then, and an error still shows up. `fields` can be elements too. With `only`, there's nothing to cancel. */
+export function ask({ title, text, fields = [], submit, run = () => {}, only = false }) {
   const problem = h("p", { class: "error", role: "alert", hidden: true });
   const go = h("button", { class: "btn primary" }, submit), back = button("Cancel", () => dialog.close());
   const busy = (on) => {
@@ -118,8 +126,8 @@ export function ask({ title, text, fields = [], submit, run }) {
   };
   const form = h("form", {},
     h("h2", { id: "ask-title" }, title), [text].flat().filter(Boolean).map((line) => h("p", { class: "mute" }, line)),
-    fields.map(control), problem,
-    h("div", { class: "row" }, back, go));
+    fields.map((field) => (field instanceof Node ? field : control(field))), problem,
+    h("div", { class: "row" }, !only && back, go));
   const dialog = h("dialog", { "aria-labelledby": "ask-title" }, form);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -128,7 +136,9 @@ export function ask({ title, text, fields = [], submit, run }) {
       const next = await run(Object.fromEntries(new FormData(form)));
       if (!dialog.open) return;
       dialog.close();
+      place = dialog.place;
       next?.();
+      place = null;
     } catch ({ message, signInPage }) {
       if (!dialog.open) return toast(message, "bad");
       const link = signInPage && h("a", { href: signInPage, target: "_blank" }, "Open the sign-in page in a new tab");
@@ -142,12 +152,18 @@ export function ask({ title, text, fields = [], submit, run }) {
   dialog.addEventListener("close", () => dialog.remove());
 }
 
-const FOR_STAFF = { "/": "Caller", "/desk": "Desk" };
-const FOR_SUPERVISORS = { ...FOR_STAFF, "/supervisor": "Supervisor", "/admin": "Admin" };
+const PAGES = {  // and the roles that may open them
+  "/": ["Caller"],
+  "/desk": ["Desk", "Associate", "Supervisor"],
+  "/supervisor": ["Supervisor", "Supervisor"],
+  "/admin": ["Admin", "Supervisor", "Admin"],
+  "/customers": ["Customers", "Admin"],
+};
 
-/** Links to the pages this person may open. Each one opens in its own tab, because leaving a page ends its call. */
-export function pageLinks(supervisor) {
-  $("#links").replaceChildren(...Object.entries(supervisor ? FOR_SUPERVISORS : FOR_STAFF).map(([path, name]) => (path === location.pathname
+/** Links to the pages that somebody with these roles may open. Each one opens in its own tab, because leaving a page ends its call. */
+export function pageLinks(roles) {
+  const open = Object.entries(PAGES).filter(([, [, ...needed]]) => !needed.length || needed.some((role) => roles.includes(role)));
+  $("#links").replaceChildren(...open.map(([path, [name]]) => (path === location.pathname
     ? h("a", { class: "pill", href: path, "aria-current": "page" }, name)
     : h("a", { class: "pill", href: path, target: `voice${path}` }, name))));
 }

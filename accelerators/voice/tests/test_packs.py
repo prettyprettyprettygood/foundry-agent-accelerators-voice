@@ -9,11 +9,13 @@ from collections import defaultdict
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import permutations, product
+from random import Random
 
 import pytest
 from aloud import aloud
 from calls import TIERS, Evidence, load, mistakes, score
 from conftest import PACKS, ROOT, Clock
+from made_up import made_up
 
 from core import pack
 from core.decisions import ALLOW, HUMAN, REFUSE, Context
@@ -278,9 +280,40 @@ def test_whatever_a_person_may_approve_can_be_carried_out_once(make_center, name
         changed = {**record, **change.update}
         others = (r for r in context.records if r is not record)
         after = replace(context, records=(changed, *change.create, *others))
-        assert all(rules.summarize(r, after) for r in (changed, *change.create))
+        for written in (changed, *change.create):
+            assert rules.summarize(written, after)
+            fits(engine.pack, written)
         again = engine.pack.evaluate(action, changed, details, account, after)
         assert again.outcome != ALLOW, f"{action} on {record['id']} with {details} can be done twice"
+
+
+def fits(loaded: pack.Pack, record: dict) -> None:
+    """An admin has to be able to open and save what the rules have written."""
+    loaded.kinds[record["kind"]].model_validate({name: value for name, value in record.items() if name != "account"})
+
+
+@pytest.mark.parametrize("name", PACKS)
+def test_the_rules_can_work_with_whatever_an_admin_enters(name):
+    """The classes in models.py are the only thing that stands between a form and a call."""
+    loaded, chance, tried = pack.load(name, clock=Clock()), Random(name), set()
+    for _ in range(100):
+        today, number = loaded.today(), loaded.meta["account"]["example"]
+        account = made_up(loaded.models.CUSTOMER, chance, today, id=number)
+        records = tuple({**made_up(shape, chance, today, id=f"{shape.example}{count}"), "account": number}
+                        for shape in loaded.kinds.values() for count in range(2))
+        context = Context(loaded.now(), loaded.limits(), records)
+        assert all(loaded.rules.summarize(record, context) for record in records)
+        for record, action in product(records, loaded.actions):
+            options = [*variety(loaded, action, record, account)] if loaded.applies(action, record) else []
+            for details in chance.sample(options, min(len(options), 40)):
+                decision = loaded.evaluate(action, record, details, account, context)
+                tried.add((action, decision.outcome))
+                if not decision.final:
+                    assert loaded.rules.read_back(action, record, details, account, context)
+                    done = loaded.rules.apply(action, record, details, account, context, "12345678")
+                    for written in ({**record, **done.update}, *done.create):
+                        fits(loaded, written)
+    assert {action for action, _ in tried} == set(loaded.actions)
 
 
 @pytest.mark.parametrize("name", PACKS)
@@ -509,12 +542,20 @@ def a_copy(folder):
     ("demo.json", '"saved_address"', '"adress"', "has details for adress, but change_address has no such"),
     ("demo.json", '"wrong_size"', '"wrong size"', "has 'wrong size' for reason, which can't be"),
     ("demo.json", "bcancel", "bcancel(", "intent cancel has a broken pattern"),
-    ("demo.json", '"account": "AW-10427"', '"account": "AW-10472"', "caller AW-10472 isn't in records.json"),
-    *(("records.json", '"date": "@0"', f'"date": "{day}"', f"{day!r} isn't a date here")
-      for day in ("@14d", "@4T25:00", "06/29/2026", "29.6.2026", "2026-6-29", "2026-06-31", "2026-06-29 15:30",
-                  "2026-06-29T15:30Z")),
-    ("records.json", '"id": "SO-48377"', '"id": "SO 48215"', "SO-48215 is there 2 times"),
-    ("records.json", '"code": "482915"', '"code": "4829"', "six-digit demo code"),
+    ("demo.json", '"account": "AW-10427"', '"account": "AW-10472"', "caller AW-10472 isn't in samples.py"),
+    ("samples.py", 'id="SO-48377"', 'id="SO 48215"', "SO-48215 is there 2 times"),
+    ("samples.py", 'code="482915"', 'code="4829"', "needs a code of six digits, or none"),
+    ("samples.py", 'id="AW-10427"', 'id="AW-104"', "customer AW-104 doesn't match account.pattern"),
+    ("samples.py", "date=day(-11)", 'date="06/04/2026"',
+     "retail-orders/samples.py stops in line 21: Order: Date has to be a real date that looks like 2026-06-30."),
+    ("samples.py", ", arrives=day(4)", "", "An order that hasn't been delivered needs the day it's expected."),
+    ("samples.py", "def build(", "def built(", "build() is missing"),
+    ("models.py", "class Order(Record):", "class Order(Shape):", "RECORDS has to be the classes for your records"),
+    ("models.py", "CUSTOMER, RECORDS = Shopper,", "CUSTOMER, RECORDS = Item,", "CUSTOMER has to be the class for"),
+    ("models.py", "(Order, Return)", "(Order,)", "RECORDS has no class with the kind return, which is in pack.json"),
+    ("models.py", '"SO-48215"', '"an order"', "Order needs its kind"),
+    ("models.py", "arrives: Day | None", "arrive: Day | None", "fields has arrives, but Order in models.py doesn't. Is "
+     "it meant to be arrive?"),
     ("knowledge/returns.md", "effective: 2026-02-01", "effective: 03/01/2027", "has to look like 2026-06-30"),
     ("knowledge/returns.md", "status: published", "status: in review", "but not in review"),
     ("knowledge/returns.md", "effective: ", "efective: ", "Is it meant to be effective?"),
@@ -563,14 +604,6 @@ def test_a_mistake_in_a_test_call_is_found(tmp_path, change, problem):
     change(calls[0])
     file.write_text(json.dumps(calls), encoding="utf-8")
     assert any(problem in found for found in mistakes(pack.load("retail-orders", root=tmp_path)))
-
-
-@pytest.mark.parametrize("value", [
-    "2026-06-29", "2026-06-29T15:30", "@14T09:05", "@~-3", "10.2.1", "10.0.26100", "24/7/365"])
-def test_a_real_date_can_stay_and_so_can_what_is_nothing_like_one(tmp_path, value):
-    file = a_copy(tmp_path) / "records.json"
-    file.write_text(file.read_text(encoding="utf-8").replace('"@0"', f'"{value}"', 1), encoding="utf-8")
-    pack.load("retail-orders", root=tmp_path)
 
 
 def test_an_evening_call_is_about_the_callers_day(make_center):

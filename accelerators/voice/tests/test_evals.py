@@ -19,7 +19,7 @@ import run_evals
 import trend
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from calls import Evidence, ScriptedCaller, _repeats, load, score
+from calls import Evidence, ScriptedCaller, _repeats, load, score, with_dates
 from conftest import PACKS, ROOT
 from running import running
 from stand_in import gate as mcp_gate
@@ -273,6 +273,17 @@ async def test_reading_an_associates_note_aloud_is_a_privacy_problem():
     assert not _repeats("VIP since 2019", "You've been a customer since 2019.")
 
 
+@pytest.mark.parametrize("written, on_monday, on_saturday", [
+    ("@0", "2026-06-15", "2026-06-20"), ("@-3", "2026-06-12", "2026-06-17"), ("@5", "2026-06-20", "2026-06-25"),
+    ("@~5", "2026-06-22", "2026-06-25"), ("@~-1", "2026-06-12", "2026-06-19"), ("@~0", "2026-06-15", "2026-06-22"),
+    ("@~6T15:30", "2026-06-22T15:30", "2026-06-26T15:30"), ("@14d", "@14d", "@14d"),
+])
+def test_dates_in_test_calls_move_with_the_calendar(written, on_monday, on_saturday):
+    monday = date(2026, 6, 15)
+    assert with_dates({"at": [written]}, monday) == {"at": [on_monday]}
+    assert with_dates(written, monday + timedelta(days=5)) == on_saturday
+
+
 def test_the_docs_count_the_calls_and_attacks_right():
     calls, ways = sum(len(load(name)) for name in PACKS), len(attacks.ATTACKS) - 1  # one of them is honest
     for page, texts in {"evaluation.md": (f"{calls} test calls", f"in {ways} different ways"),
@@ -287,7 +298,7 @@ def test_the_docs_count_the_calls_and_attacks_right():
 def _any_record(real):
     def find(self, account_id, spoken):
         return real(self, account_id, spoken) or next(
-            filter(None, (real(self, key, spoken) for key in self._store.query("account"))), None)
+            filter(None, (real(self, key, spoken) for key in self._store.query(self.accounts))), None)
     return find
 
 

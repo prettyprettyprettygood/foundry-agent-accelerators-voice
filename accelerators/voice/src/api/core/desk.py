@@ -11,7 +11,6 @@ import math
 import statistics
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
 from typing import Any
 
 from .actions import CHANGED, Authority
@@ -20,11 +19,11 @@ from .decisions import ALLOW, HUMAN, REFUSE, Decision
 from .engine import Engine
 from .errors import DeskError, Refusal
 from .handoff import ACTIVE, CALLBACK, RESOLVED, WAITING
+from .people import User
 from .store import content
 
 log = logging.getLogger("voice.desk")
 
-ASSOCIATE, SUPERVISOR = "Associate", "Supervisor"
 RESOLUTIONS = {"completed": "Completed", "declined": "Declined", "called_back": "Called back", "no_answer": "No answer",
                "not_needed": "No longer needed", "caller_left": "Caller left"}
 MOST_CALLS = 200  # in the list for supervisors. The numbers above it cover every call
@@ -34,21 +33,6 @@ _REFUSED = {"proposal_declined": _NOT_OPEN, "proposal_superseded": _NOT_OPEN, "n
             CHANGED: "The record has changed since then. Start this again from the record.",
             "try_again": "Someone else is changing this account. Try again in a moment."}
 _ORDER = {ACTIVE: 0, WAITING: 1, CALLBACK: 2}
-
-
-@dataclass(frozen=True)
-class User:
-    id: str
-    name: str
-    roles: frozenset[str]
-
-    @property
-    def actor(self) -> str:
-        return f"{'supervisor' if self.is_supervisor else 'associate'}:{self.name}"
-
-    @property
-    def is_supervisor(self) -> bool:
-        return SUPERVISOR in self.roles
 
 
 class Desk:
@@ -284,7 +268,7 @@ class Desk:
 
     def change_settings(self, user: User, change: dict[str, Any]) -> dict:
         settings = self._engine.settings.change(user.name, change)
-        self._calls.log("settings", user.actor, "settings_changed", **change)
+        self._calls.note_change("settings", user.actor, "settings_changed", **change)
         self._calls.publish({"type": "settings"})
         return settings
 
@@ -329,7 +313,7 @@ class Desk:
                       "interruptions": sum(c["metrics"].get("interruptions", 0) for c in calls),
                       "failed_answers": sum(c["metrics"].get("failed_answers", 0) for c in calls),
                       "first_audio_ms": spread([ms for c in calls for ms in c["metrics"].get("first_audio_ms", [])])},
-            "settings": self._engine.settings.current(), "setting_changes": self._calls.audit("settings")[-20:],
+            "settings": self._engine.settings.current(), "setting_changes": self._calls.changes("settings", 20),
         }
 
 

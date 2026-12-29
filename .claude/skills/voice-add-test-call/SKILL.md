@@ -13,7 +13,7 @@ description: Turn a call to the voice call center that went wrong, or a new rule
 
 1. **Say in one sentence what should have happened**, and find the passage of the policy that says so. If there is none,
    the policy has a gap, and that's the first thing to fix.
-2. **Write the call again** with a sample customer from `records.json`. Never copy a real conversation, a name or a
+2. **Write the call again** with a sample customer from `samples.py`. Never copy a real conversation, a name or a
    number into the repository.
 3. **Expect the outcome, and not the wording.** `changes` and `decisions` test what the API did, and `handoff` who got
    the call. A change names the details of the request and every field that is different afterwards, so that the right

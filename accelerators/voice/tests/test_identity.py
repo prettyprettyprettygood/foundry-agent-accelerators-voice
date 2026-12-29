@@ -70,7 +70,7 @@ def test_parallel_guesses_cannot_outrun_the_limits(center):
         call.tool("verify_caller", account_number="AW-10427")
     with ThreadPoolExecutor(12) as pool:
         list(pool.map(lambda c: center.engine.identity.submit(c.id, "000000"), calls))
-    guard = center.store.get("attempts", "AW10427")
+    guard = center.store.get("attempts:retail-orders", "AW10427")
     assert guard["failed"] == 5 and guard["locked_until"]
 
 
@@ -80,7 +80,7 @@ def test_the_right_code_on_another_call_does_not_get_in_the_way(center, monkeypa
 
     def then_clear(pk, rk, doc):
         done = insert(pk, rk, doc)
-        if pk == "attempts" and not cleared:
+        if pk == "attempts:retail-orders" and not cleared:
             cleared.append(rk)
             center.store.delete(pk, rk)
         return done

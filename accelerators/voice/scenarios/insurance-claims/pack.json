@@ -12,7 +12,8 @@
     "label": "Policy number",
     "hint": "the policy number, which is C I and five digits",
     "example": "CI-30418",
-    "pattern": "CI\\d{5}"
+    "pattern": "CI\\d{5}",
+    "person": "policyholder"
   },
   "records": {
     "vehicle": {

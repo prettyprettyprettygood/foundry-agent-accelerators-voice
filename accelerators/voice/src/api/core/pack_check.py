@@ -8,15 +8,15 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterator
-from datetime import date, datetime
+from datetime import date
 from difflib import get_close_matches
 from functools import cache
 from typing import Any
 from zoneinfo import available_timezones
 
 from .knowledge import INACTIVE, PUBLISHED, SECTION_ID, front_matter, in_force
+from .models import DAY, Customer, Record, is_written, kind_of
 from .pack import AUTONOMOUS, CHECKS, MODES, Pack, fits
-from .records import with_dates
 from .speech import identifier
 from .tools import catalog
 
@@ -32,7 +32,7 @@ SECTIONS = {
 }
 PARAMETER = ({"type", "description", "ask"},
              {*CHECKS, "earliest", "latest", "explain", "required", "note"} - {"type"})
-ACCOUNT = ({"label", "hint", "example", "pattern"}, set())
+ACCOUNT = ({"label", "hint", "example", "pattern"}, {"person"})
 VOICE = ({"name", "language", "phrases"}, {"pronounce"})
 DEMO = ({"callers", "suggestions", "intents"}, set())
 CALLER = ({"account", "about", "try"}, set())
@@ -40,15 +40,12 @@ LEADS_TO = {"action", "lookup", "policy", "handoff", "tool"}
 INTENT = ({"id", "match"}, {*LEADS_TO, "details"})
 
 _LIFECYCLE = ("status", "effective", "expires", "supersedes")
-_DAY, _TIME = "%Y-%m-%d", "%Y-%m-%dT%H:%M"
-_LIKE_A_DAY = re.compile(r"@[~+-]*\s?\d.*|\d{1,2}/\d{1,2}/(\d\d|\d{4})|\d{1,2}\.\d{1,2}\.(19|20)\d\d"
-                         r"|(19|20)\d\d([-/.])\d{1,2}\4\d{1,2}([T ].*)?")  # but not the version 10.2.1
 _time_zones = cache(available_timezones)  # finding them means opening hundreds of files
 
 
 def problems_with(pack: Pack) -> list[str]:
     """Each check counts on the ones before it, so it stops at the first that finds something."""
-    checks = (_missing_and_unknown_keys, _names, _actions, _voice, _functions, _policy, _samples, _demo)
+    checks = (_missing_and_unknown_keys, _names, _actions, _voice, _functions, _shapes, _policy, _samples, _demo)
     return next(filter(None, (list(check(pack)) for check in checks)), [])
 
 
@@ -142,6 +139,38 @@ def _functions(pack: Pack) -> Iterator[str]:
     for name in ("evaluate", "read_back", "apply", "summarize"):
         if not callable(getattr(pack.rules, name, None)):
             yield f"rules.py: {name}() is missing"
+    if not callable(pack.build):
+        yield "samples.py: build() is missing"
+
+
+def _shapes(pack: Pack) -> Iterator[str]:
+    """models.py and pack.json have to mean the same. What isn't in `fields` never reaches the assistant."""
+    customer, shapes = (getattr(pack.models, name, None) for name in ("CUSTOMER", "RECORDS"))
+    if not _made_from(Customer, customer):
+        yield "models.py: CUSTOMER has to be the class for your customers, made from Customer in core/models.py"
+    if not isinstance(shapes, (tuple, list)) or not all(_made_from(Record, shape) for shape in shapes):
+        yield "models.py: RECORDS has to be the classes for your records, made from Record in core/models.py"
+        return
+    if unfinished := [shape.__name__ for shape in shapes
+                      if not isinstance(kind_of(shape), str) or not re.search(r"\d", getattr(shape, "example", ""))]:
+        yield (f"models.py: {unfinished[0]} needs its kind, such as `kind: Literal[\"order\"] = \"order\"`, and as its "
+               "example a number like SO-48215")
+        return
+    sections, classes = pack.meta["records"], pack.kinds
+    yield from (f"models.py: RECORDS has no class with the kind {name}, which is in pack.json"
+                for name in sorted(sections.keys() - classes.keys()))
+    yield from (f"pack.json: records needs {name}, because models.py has a class for it"
+                for name in sorted(classes.keys() - sections.keys()))
+    for name in sorted(sections.keys() & classes.keys()):
+        known = classes[name].model_fields
+        for field in sorted(sections[name]["fields"].keys() - known.keys()):
+            meant = get_close_matches(field, known, 1)
+            yield (f"pack.json: records.{name}.fields has {field}, but {classes[name].__name__} in models.py doesn't"
+                   + (f". Is it meant to be {meant[0]}?" if meant else ""))
+
+
+def _made_from(base: type, shape: Any) -> bool:
+    return isinstance(shape, type) and issubclass(shape, base)
 
 
 def _policy(pack: Pack) -> Iterator[str]:
@@ -157,7 +186,7 @@ def _policy(pack: Pack) -> Iterator[str]:
         if meta.get("status", PUBLISHED).lower() not in (PUBLISHED, *INACTIVE):
             yield f"{where}: status can be {', '.join((PUBLISHED, *sorted(INACTIVE)))}, but not {meta['status']}"
         for key in ("effective", "expires"):
-            if key in meta and not _reads(meta[key], _DAY):
+            if key in meta and not is_written(meta[key], DAY):
                 yield f"{where}: {key} has to look like 2026-06-30, not like {meta[key]}"
             elif key in meta:
                 days.add(max(date.fromisoformat(meta[key]), pack.today()))
@@ -179,37 +208,26 @@ def _policy(pack: Pack) -> Iterator[str]:
 
 
 def _samples(pack: Pack) -> Iterator[str]:
-    accounts, records = pack.seed()
-    everything = (*accounts, *records)
-    if unnamed := [entry for entry in everything if not entry.get("id")]:
-        yield f"records.json: {unnamed[0]} needs an id"
-        return
-    known = Counter(identifier(entry["id"]) for entry in everything)
-    yield from (f"records.json: {number} is there {known[identifier(number)]} times"
-                for number in sorted({entry["id"] for entry in everything}) if known[identifier(number)] > 1)
-    for entry in everything:
-        for text in filter(_LIKE_A_DAY.fullmatch, _texts(entry)):
-            if not any(_reads(with_dates(text, pack.today()), form) for form in (_DAY, _TIME)):
-                yield (f"records.json: {entry['id']}: {text!r} isn't a date here. Write 2026-06-30 or @14, which is in "
-                       "14 days. With a time that's 2026-06-30T15:30 or @14T15:30")
-    for account in accounts:
-        if not account.get("name"):
-            yield f"records.json: account {account['id']} needs a name"
-        if pack.account_number(account["id"]) != identifier(account["id"]):
-            yield f"records.json: account {account['id']} doesn't match account.pattern"
-        if not re.fullmatch(r"\d{6}", str(account.get("code", ""))):
-            yield f"records.json: account {account['id']} needs a six-digit demo code"
-    for record in records:
-        if record.get("account") not in {a["id"] for a in accounts}:
-            yield f"records.json: record {record['id']} belongs to an unknown account"
-        if record.get("kind") not in pack.meta["records"]:
-            yield f"records.json: record {record['id']} has unknown kind {record.get('kind')!r}"
+    """The classes check everything about one record. This is about how they go together."""
+    samples = pack.samples()
+    everything = [thing for sample in samples for thing in (sample.customer, *sample.records)]
+    known = Counter(identifier(thing.id) for thing in everything)
+    yield from (f"samples.py: {number} is there {known[identifier(number)]} times"
+                for number in sorted({thing.id for thing in everything}) if known[identifier(number)] > 1)
+    classes = (pack.models.CUSTOMER, *pack.models.RECORDS)
+    yield from (f"samples.py: {thing.id} is a {type(thing).__name__}, which isn't in CUSTOMER or RECORDS of models.py"
+                for thing in everything if type(thing) not in classes)
+    for customer, code in ((sample.customer, sample.code) for sample in samples):
+        if pack.account_number(customer.id) != identifier(customer.id):
+            yield f"samples.py: customer {customer.id} doesn't match account.pattern in pack.json"
+        if code is not None and not re.fullmatch(r"\d{6}", code):
+            yield f"samples.py: customer {customer.id} needs a code of six digits, or none"
 
 
 def _demo(pack: Pack) -> Iterator[str]:
     """The simulator would just not understand the caller, and that looks like a mistake in the rules."""
-    accounts = {account["id"] for account in pack.seed()[0]}
-    yield from (f"demo.json: caller {caller['account']} isn't in records.json"
+    accounts = {sample.customer.id for sample in pack.samples() if sample.code}
+    yield from (f"demo.json: caller {caller['account']} isn't in samples.py, or has no code there"
                 for caller in pack.demo["callers"] if caller["account"] not in accounts)
     there_is = {"action": {name: action.get("params", {}) for name, action in pack.actions.items()},
                 "handoff": dict.fromkeys(pack.reasons, {}),
@@ -238,18 +256,3 @@ def _intent(intent: dict, there_is: dict[str, dict[str, dict]], today: date) -> 
             re.compile(pattern)
         except re.error as error:
             yield f"has a broken pattern, {pattern!r}: {error}"
-
-
-def _texts(value: Any) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    for inner in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
-        yield from _texts(inner)
-
-
-def _reads(text: str, form: str) -> bool:
-    """Whether it's a real day, written exactly like that. Rules compare dates as text."""
-    try:
-        return datetime.strptime(text, form).strftime(form) == text
-    except ValueError:
-        return False

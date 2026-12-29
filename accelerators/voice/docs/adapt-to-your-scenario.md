@@ -135,6 +135,34 @@ day is "today", because Azure's clocks run on UTC. [All keys](../scenarios/READM
 }
 ```
 
+`scenarios/city-power/models.py` says what a bill consists of. Nothing gets into the call center's table that doesn't fit,
+whether it's typed in on the customers page, sent by a script or part of the sample data. The page gets its forms from
+here, too. Every customer has a number, a name, a phone number and a note, and every record a number, a date and a note,
+so you only write what comes on top. [What there is to choose from](../scenarios/README.md#modelspy).
+
+```python
+"""What City Power & Light knows about its customers and their bills."""
+
+from __future__ import annotations
+
+from typing import ClassVar, Literal
+
+from core.models import Customer, Day, Money, Record
+
+
+class Bill(Record):
+    example: ClassVar[str] = "BL-6021"
+
+    kind: Literal["bill"] = "bill"
+    status: Literal["open", "paid"]
+    amount: Money
+    due: Day
+    first_due: Day | None = None
+
+
+CUSTOMER, RECORDS = Customer, (Bill,)
+```
+
 `scenarios/city-power/knowledge/payments.md` is the policy. The assistant finds a passage by comparing words, so use the
 ones that callers use. The number in front of each heading is how the rules and the audit trail refer to it.
 
@@ -234,21 +262,31 @@ sore subject, so never ask why somebody pays late, and never sound as if you jud
 - Never promise that the power stays on.
 ```
 
-`scenarios/city-power/records.json` has the sample customers. `"@5"` is a date five days from today, so the demo never
-gets old. Associates see `desk_note`, but the assistant doesn't. [All keys, and other ways to write a
-date](../scenarios/README.md#recordsjson).
+`scenarios/city-power/samples.py` makes up the customers for the demo, each with the six digits that prove who they are.
+`day(5)` is five days from today, so there's always a bill that's due soon. Associates see `desk_note`, but the assistant
+doesn't. [What happens to them later](../scenarios/README.md#samplespy).
 
-```json
-{
-  "accounts": [
-    { "id": "CP-50417", "name": "Isaiah Langer", "code": "204816", "phone": "+1 555 0114" },
-    { "id": "CP-61830", "name": "Lidia Holloway", "code": "593174", "phone": "+1 555 0138", "desk_note": "Please call after 5 p.m. only." }
-  ],
-  "records": [
-    { "id": "BL-6021", "account": "CP-50417", "kind": "bill", "date": "@-16", "amount": 86.4, "due": "@5", "status": "open" },
-    { "id": "BL-6105", "account": "CP-61830", "kind": "bill", "date": "@-12", "amount": 412, "due": "@9", "status": "open" }
-  ]
-}
+```python
+"""Made-up customers of City Power & Light."""
+
+from __future__ import annotations
+
+from core.models import Customer, Days, Sample
+
+from .models import Bill
+
+
+def build(day: Days) -> list[Sample]:
+    return [
+        Sample(code="204816", customer=Customer(id="CP-50417", name="Isaiah Langer", phone="+1 555 0114"), records=[
+            Bill(id="BL-6021", date=day(-16), status="open", amount=86.4, due=day(5)),
+        ]),
+        Sample(code="593174", customer=Customer(
+            id="CP-61830", name="Lidia Holloway", phone="+1 555 0138", desk_note="Please call after 5 p.m. only.",
+        ), records=[
+            Bill(id="BL-6105", date=day(-12), status="open", amount=412, due=day(9)),
+        ]),
+    ]
 ```
 
 `scenarios/city-power/demo.json` is only for the demo: the customers that the caller page suggests, and the patterns
@@ -273,8 +311,8 @@ doesn't need them. [All keys](../scenarios/README.md#demojson).
 
 `scenarios/city-power/calls.json` has the test calls. The caller says the `requests`, and the `answers` when the
 assistant asks something that matches. They work with the scripted assistant and with the real one. `changes` is what
-has to happen: the date in the request, and what becomes of the bill. The `goal` is for people who read the report. [All
-keys](evaluation.md#add-a-test-call).
+has to happen: the date in the request, and what becomes of the bill. `"@14"` is the day in two weeks. The `goal` is for
+people who read the report. [All keys](evaluation.md#add-a-test-call).
 
 ```json
 [
@@ -452,13 +490,16 @@ python scripts/select_scenario.py city-power
 python src/api/app.py
 ```
 
+At http://localhost:8000/customers you can add customers and bills of your own, and then call as one of them.
+
 ## Calls about appointments
 
 Appointments, visits and deliveries differ from a bill in two ways: they start at a certain time, and the time that a
 caller would like may be taken.
 
-**The time of day.** In `records.json`, `"at": "@~3T15:30"` is 3:30 p.m. in three days, and never on a weekend. Rules
-find the time where your company is in `context.now`, for example to ask for a day's notice:
+**The time of day.** In `models.py`, `at: Moment` is a day with a time. In `samples.py`, `at=f"{day.working(3)}T15:30"` is
+3:30 p.m. in three days, and never on a weekend. Rules find the time where your company is in `context.now`, for example
+to ask for a day's notice:
 
 ```python
 if datetime.fromisoformat(record["at"]) - context.now < timedelta(hours=24):

@@ -31,8 +31,8 @@ from playwright.async_api import expect
 from running import eventually, running
 from stand_in import gate, voice_service
 
-from core.desk import User
 from core.links.simulator import Simulator
+from core.people import User
 
 
 def loudest(pcm: bytes) -> int:

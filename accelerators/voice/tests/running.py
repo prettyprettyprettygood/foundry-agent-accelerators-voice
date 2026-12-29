@@ -17,10 +17,10 @@ import uvicorn
 
 from app import create_app
 from config import CONTAINER_APPS, FOUNDRY, PUBLIC, SIMULATOR, Config
-from core.desk import User
 from core.line import MAX_AUDIO
 from core.links.simulator import Simulator
-from core.pack import load
+from core.pack import Pack, load
+from core.people import User
 from core.records import Records
 from core.relay import Patience
 from core.store import Store
@@ -186,7 +186,7 @@ class Running:
 
 
 @asynccontextmanager
-async def running(*, backend: Any = None, patience: Patience | None = None, scenario: str = "retail-orders",
+async def running(*, backend: Any = None, patience: Patience | None = None, scenario: str | Pack = "retail-orders",
                   gate: Any = None, speaks: bool = False, store: Store | None = None, port: int = 0,
                   records: Records | None = None, traces: Traces | None = None,
                   **settings: Any) -> AsyncIterator[Running]:
@@ -194,8 +194,9 @@ async def running(*, backend: Any = None, patience: Patience | None = None, scen
     it a restart."""
     config = Config(**{"backend": FOUNDRY if speaks else SIMULATOR, "sign_in": CONTAINER_APPS, "caller_access": PUBLIC,
                        **settings})
-    app = create_app(config, records=records, store=store, pack=load(scenario), gate=gate, patience=patience,
-                     traces=traces, backend=backend or partial(Simulator, pace=0))
+    pack = scenario if isinstance(scenario, Pack) else load(scenario)
+    app = create_app(config, records=records, store=store, pack=pack, gate=gate, patience=patience, traces=traces,
+                     backend=backend or partial(Simulator, pace=0))
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", port))

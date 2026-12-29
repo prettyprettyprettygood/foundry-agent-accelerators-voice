@@ -14,7 +14,6 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import date, timedelta
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -24,7 +23,7 @@ from own_system import OurSystem, with_test_data
 
 from core.decisions import Change
 from core.errors import Refusal
-from core.records import Records, with_dates
+from core.records import Records
 from core.store import MemoryStore
 
 
@@ -56,9 +55,11 @@ ORDERS = [{"id": number, "account": customer.id, "kind": "order", "status": "pro
           for customer in (ROBIN, KELLY) for number in customer.records]
 
 
-def sample_data(folder: Path) -> Records:
-    records = Records(MemoryStore(), date.today)
-    records.seed(CUSTOMERS, ORDERS)
+def our_table(folder: Path) -> Records:
+    records = Records(MemoryStore(), "shop")
+    for customer in (ROBIN, KELLY):
+        records.add({"id": customer.id, "name": customer.name}, customer.code,
+                    [order for order in ORDERS if order["account"] == customer.id])
     return records
 
 
@@ -66,7 +67,7 @@ def own_system(folder: Path) -> OurSystem:
     return with_test_data(folder / "shop.db", CUSTOMERS, ORDERS)
 
 
-SYSTEMS = [System(sample_data), System(own_system)]
+SYSTEMS = [System(our_table), System(own_system)]
 
 
 @pytest.fixture(params=SYSTEMS, ids=lambda system: system.open.__name__)
@@ -232,14 +233,3 @@ def test_a_record_that_is_gone_is_an_answer_and_not_an_accident(system, change, 
     with pytest.raises(Refusal) as refused:
         change("call-1/P1", one_more, record=system.somebody_else.records[0])  # it isn't the customer's
     assert refused.value.say and refused.value.next_step
-
-
-@pytest.mark.parametrize("sample, on_monday, on_saturday", [
-    ("@0", "2026-06-15", "2026-06-20"), ("@-3", "2026-06-12", "2026-06-17"), ("@5", "2026-06-20", "2026-06-25"),
-    ("@~5", "2026-06-22", "2026-06-25"), ("@~-1", "2026-06-12", "2026-06-19"), ("@~0", "2026-06-15", "2026-06-22"),
-    ("@~6T15:30", "2026-06-22T15:30", "2026-06-26T15:30"), ("@14d", "@14d", "@14d"),
-])
-def test_sample_dates_move_with_the_calendar(sample, on_monday, on_saturday):
-    monday = date(2026, 6, 15)
-    assert with_dates({"at": [sample]}, monday) == {"at": [on_monday]}
-    assert with_dates(sample, monday + timedelta(days=5)) == on_saturday

@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from textwrap import indent
 from types import SimpleNamespace
@@ -16,16 +16,17 @@ from types import SimpleNamespace
 import pytest
 from conftest import PACKS, ROOT
 from own_system import with_test_data
+from pydantic import TypeAdapter
 from running import eventually, running
 from test_dialogue import Chat
 
 from app import create_app
 from config import Config, ConfigError
-from core import engine, pack, pack_check, speech, tools
+from core import engine, models, pack, pack_check, speech, tools
 from core.decisions import HUMAN, Context, human
 from core.errors import Refusal
 from core.line import MAX_AUDIO, MESSAGES
-from core.records import Records, with_dates
+from core.records import Records
 from core.relay import MAX_TYPED, Patience
 
 ADAPT = "adapt-to-your-scenario.md"
@@ -84,7 +85,7 @@ async def test_the_tool_in_the_guide_works(monkeypatch, make_center):
 
 async def test_your_own_system_works_for_a_whole_call(tmp_path, monkeypatch):
     shop = pack.load("retail-orders")
-    ours = with_test_data(tmp_path / "shop.db", *with_dates([*shop.seed()], shop.today()))
+    ours = with_test_data(tmp_path / "shop.db", *shop.seed())
     line, = re.findall(r"app = create_app\(.+\)", (ROOT / "docs" / "customization.md").read_text(encoding="utf-8"))
     monkeypatch.setenv("SHOP_DATABASE", "shop.db")
     for demo in (True, False):
@@ -138,7 +139,8 @@ def test_the_scenario_in_the_guide_works(tmp_path):
     table, rest = overview.read_text(encoding="utf-8").split("|\n\n", 1)
     overview.write_text(f"{table}|\n{row}\n{rest}", encoding="utf-8")
     packs = here / "tests" / "test_packs.py"
-    tables, cases = packs.read_text(encoding="utf-8"), code(ADAPT, "Write the scenario")[1:]
+    tables = packs.read_text(encoding="utf-8")
+    cases = [block for block in code(ADAPT, "Write the scenario") if block.startswith('"city-power"')]
     for name, rows in zip(("RULES", "LIMITS", "HEARD", "NUMBERS"), cases, strict=True):
         assert f"\n{name} = {{\n" in tables
         tables = tables.replace(f"\n{name} = {{\n", f"\n{name} = {{\n{rows}")
@@ -158,6 +160,11 @@ def test_the_scenario_in_the_guide_works(tmp_path):
 
 
 def test_the_time_of_an_appointment_works_as_the_guide_says():
+    page = section(ADAPT, "Calls about appointments")
+    (kind,), (sample,) = re.findall(r"`at: (\w+)`", page), re.findall(r"`at=(f.+?)`", page)
+    at = eval(sample, {"day": models.Days(date(2026, 6, 18))})
+    assert at == TypeAdapter(getattr(models, kind)).validate_python(at) == "2026-06-22T15:30"  # the 21st is a Sunday
+
     rule, = code(ADAPT, "Calls about appointments")
     parameter, = code(ADAPT, "Calls about appointments", "json")
     names = {"datetime": datetime, "timedelta": timedelta, "human": human}

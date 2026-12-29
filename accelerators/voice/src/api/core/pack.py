@@ -2,9 +2,10 @@
 
     pack.json        company, time zone, greeting, identifiers, records, actions, queues, limits, voice
     instructions.md  persona and call flow (shared guardrails live in src/agent/base_instructions.md)
+    models.py        what customers and their records consist of
     rules.py         what the API allows: evaluate, read_back, apply, summarize
+    samples.py       made-up customers and records
     knowledge/*.md   policy the assistant may quote
-    records.json     synthetic callers and records
     demo.json        sample callers and the simulator's intents
     calls.json       test calls; only evals/ reads them
 """
@@ -15,8 +16,10 @@ import importlib.util
 import json
 import os
 import re
+import sys
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -25,9 +28,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import jsonschema
+from pydantic import ValidationError
 
 from .decisions import Context, Decision
 from .knowledge import Knowledge
+from .models import Days, Record, Sample, document, kind_of, problems
 from .speech import identifier, spoken_date
 
 AUTONOMOUS, ASSIST = "autonomous", "assist"
@@ -60,7 +65,9 @@ class Pack:
     root: Path
     meta: dict
     instructions: str
+    models: ModuleType
     rules: ModuleType
+    build: Callable[[Days], list[Sample]]
     knowledge: Knowledge
     demo: dict
     now: Callable[[], datetime]  # where the company is, because that's the day and the time callers mean
@@ -92,6 +99,11 @@ class Pack:
         """What the desk calls it. A request can outlive the name it was made under, when a deployment changes it."""
         known = self.reasons if section == "reasons" else self.meta[section]
         return known[name]["label"] if name in known else name.replace("_", " ")
+
+    @property
+    def kinds(self) -> dict[str, type[Record]]:
+        """The class for each kind of record."""
+        return {kind_of(shape): shape for shape in self.models.RECORDS}
 
     def limits(self) -> dict[str, float]:
         return {name: spec["value"] for name, spec in self.meta.get("limits", {}).items()}
@@ -157,10 +169,16 @@ class Pack:
         return {name: spoken_date(value, self.today()) if params[name].get("format") == "date"
                 else str(value).replace("_", " ") for name, value in details.items()}
 
+    def samples(self) -> list[Sample]:
+        """The made-up customers, with the dates that they have today."""
+        with _explained(self.root / "samples.py"):
+            return list(self.build(Days(self.today())))
+
     def seed(self) -> tuple[list[dict], list[dict]]:
-        """Synthetic accounts and records. Their dates are relative; see records.py."""
-        data = read(self.root / "records.json")
-        return data["accounts"], data["records"]
+        """The same as documents: customers with their codes, and records that say whose they are."""
+        made_up = self.samples()
+        return ([document(sample.customer) | ({"code": sample.code} if sample.code else {}) for sample in made_up],
+                [document(record) | {"account": sample.customer.id} for sample in made_up for record in sample.records])
 
 
 def fits(spec: dict, value: Any, today: date) -> bool:
@@ -197,17 +215,35 @@ def read(file: Path) -> Any:
         raise PackError(f"{file.parent.name}/{file.name} isn't valid JSON: {error}") from None
 
 
-def _rules(file: Path) -> ModuleType:
-    read(file)
-    spec = importlib.util.spec_from_file_location(f"pack_rules_{file.parent.name.replace('-', '_')}", file)
-    module = importlib.util.module_from_spec(spec)
+def _python(folder: Path) -> dict[str, ModuleType]:
+    """The pack's Python files as one package, so that each can import from the others."""
+    package = ModuleType(f"pack_{folder.name.replace('-', '_')}")
+    package.__path__ = [str(folder)]
+    for name in [name for name in sys.modules if name.partition(".")[0] == package.__name__]:
+        del sys.modules[name]  # the files can have changed since then
+    sys.modules[package.__name__], parts = package, {}
+    for name in ("models", "rules", "samples"):
+        file = folder / f"{name}.py"
+        read(file)
+        spec = importlib.util.spec_from_file_location(f"{package.__name__}.{name}", file)
+        parts[name] = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+        with _explained(file):
+            spec.loader.exec_module(parts[name])
+    return parts
+
+
+@contextmanager
+def _explained(file: Path) -> Iterator[None]:
+    """Says in which line of a pack's file something went wrong."""
     try:
-        spec.loader.exec_module(module)
+        yield
     except Exception as error:
         lines = [frame.lineno for frame in traceback.extract_tb(error.__traceback__) if frame.filename == str(file)]
         line = lines[-1] if lines else getattr(error, "lineno", "?")
-        raise PackError(f"{file.parent.name}/rules.py stops in line {line}: {type(error).__name__}: {error}") from error
-    return module
+        what = type(error).__name__, str(error)
+        if isinstance(error, ValidationError):
+            what = error.title, " ".join(problems(error))
+        raise PackError(f"{file.parent.name}/{file.name} stops in line {line}: {': '.join(what)}") from error
 
 
 def scenarios_root() -> Path:
@@ -236,9 +272,10 @@ def load(name: str | None = None, *, root: Path | None = None,
     def now() -> datetime:
         return clock().astimezone(ZoneInfo(meta["timeZone"])).replace(tzinfo=None, microsecond=0)
 
-    pack = Pack(root=folder, meta=meta, instructions=read(folder / "instructions.md"),
-                rules=_rules(folder / "rules.py"), knowledge=Knowledge(folder / "knowledge", lambda: now().date()),
-                demo=read(folder / "demo.json"), now=now)
+    instructions, code = read(folder / "instructions.md"), _python(folder)
+    pack = Pack(root=folder, meta=meta, instructions=instructions, models=code["models"], rules=code["rules"],
+                build=getattr(code["samples"], "build", None), demo=read(folder / "demo.json"), now=now,
+                knowledge=Knowledge(folder / "knowledge", lambda: now().date()))
     problems = problems_with(pack)
     if problems:
         raise PackError(f"Scenario pack {folder.name} is invalid:\n- " + "\n- ".join(problems))

@@ -18,11 +18,13 @@ from starlette.requests import HTTPConnection
 
 from config import AUTHENTICATED, FOUNDRY, OFF, Config
 from core.auth import LOCAL_USER, signed_in
-from core.desk import ASSOCIATE, RESOLUTIONS, SUPERVISOR, Desk, User
+from core.customers import Customers
+from core.desk import RESOLUTIONS, Desk
 from core.engine import Engine
 from core.errors import DeskError
 from core.line import Line
-from core.pack import ASSIST, Pack
+from core.pack import ASSIST
+from core.people import ADMIN, ASSOCIATE, SUPERVISOR, User
 from core.report import Report
 from core.switchboard import Headset, Switchboard
 
@@ -39,6 +41,7 @@ class Center:
     desk: Desk
     board: Switchboard
     report: Report
+    customers: Customers | None  # none when they're in your own system
 
 
 # ---- who is asking ---------------------------------------------------------------------------------------------------
@@ -81,6 +84,8 @@ Here = Annotated[Center, Depends(center)]
 CallerId = Annotated[str, Depends(_caller)]
 Associate = Annotated[User, Depends(_needs(ASSOCIATE, SUPERVISOR))]
 Supervisor = Annotated[User, Depends(_needs(SUPERVISOR))]
+Admin = Annotated[User, Depends(_needs(ADMIN))]
+SupervisorOrAdmin = Annotated[User, Depends(_needs(SUPERVISOR, ADMIN))]
 Hours = Annotated[int, Query(ge=1, le=168)]
 
 
@@ -107,7 +112,12 @@ def supervisor_page(request: Request) -> Response:
 
 @pages.get("/admin")
 def admin_page(request: Request) -> Response:
-    return _staff_page(request, "/admin", "admin.html", {SUPERVISOR})
+    return _staff_page(request, "/admin", "admin.html", {SUPERVISOR, ADMIN})
+
+
+@pages.get("/customers")
+def customers_page(request: Request) -> Response:
+    return _staff_page(request, "/customers", "customers.html", {ADMIN})
 
 
 def _staff_page(request: Request, path: str, name: str, roles: set[str]) -> Response:
@@ -145,7 +155,7 @@ def config(request: Request, here: Here, who: CallerId) -> dict[str, Any]:
         "keeps_words": foundry or here.config.transcript_days > 0,
         "scores_calls": foundry and here.config.scores_calls,
         "roles": sorted(user.roles) if user else [],
-        "demo": _demo(pack) if here.config.demo else None,
+        "demo": _demo(here.engine) if here.config.demo else None,
     }
 
 
@@ -153,11 +163,13 @@ def _labels(entries: dict[str, dict[str, Any]]) -> dict[str, str]:
     return {name: entry["label"] for name, entry in entries.items()}
 
 
-def _demo(pack: Pack) -> dict[str, Any]:
-    accounts = {account["id"]: account for account in pack.seed()[0]}
+def _demo(engine: Engine) -> dict[str, Any]:
+    pack = engine.pack
+    codes = {account["id"]: account.get("code") for account in pack.seed()[0]}
+    callers = [(caller, engine.records.account(caller["account"])) for caller in pack.demo["callers"]]
     return {"suggestions": pack.demo["suggestions"], "reasons": _labels(pack.reasons), "resolutions": RESOLUTIONS,
-            "callers": [{**{k: accounts[caller["account"]][k] for k in ("id", "name", "code")},
-                         "about": caller["about"], "try": caller["try"]} for caller in pack.demo["callers"]]}
+            "callers": [{"id": account["id"], "name": account["name"], "code": codes[account["id"]],
+                         "about": caller["about"], "try": caller["try"]} for caller, account in callers if account]}
 
 
 @sockets.websocket("/call")
@@ -205,7 +217,7 @@ class Act(Body):
 
 
 def _person(user: User) -> dict[str, Any]:
-    return {"id": user.id, "name": user.name, "supervisor": user.is_supervisor}
+    return {"id": user.id, "name": user.name, "supervisor": user.is_supervisor, "roles": sorted(user.roles)}
 
 
 @api.get("/desk")
@@ -335,17 +347,17 @@ def change_settings(body: Settings, here: Here, user: Supervisor) -> dict[str, A
 
 
 @api.post("/supervisor/reset", status_code=204)
-def reset(here: Here, user: Supervisor) -> None:
+def reset(here: Here, user: SupervisorOrAdmin) -> None:
     """Put the sample data back between demos."""
     if not here.config.demo:
         raise HTTPException(404, "There's no sample data to put back.")
-    here.engine.reset_demo()
+    here.engine.reset_demo(user.acting_as(SUPERVISOR if user.is_supervisor else ADMIN))
 
 
 # ---- every call, in numbers ------------------------------------------------------------------------------------------
 
 @api.get("/admin")
-def admin_setup(here: Here, user: Supervisor) -> dict[str, Any]:
+def admin_setup(here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
     pack = here.engine.pack
     return {"user": _person(user), "company": pack.meta["company"], "assistant": pack.meta["assistant"],
             "time_zone": pack.meta["timeZone"], "actions": _labels(pack.actions), "reasons": _labels(pack.reasons),
@@ -353,7 +365,8 @@ def admin_setup(here: Here, user: Supervisor) -> dict[str, Any]:
 
 
 @api.get("/admin/report")
-def report(here: Here, user: Supervisor, days: int, samples: bool = False, fresh: bool = False) -> dict[str, Any]:
+def report(here: Here, user: SupervisorOrAdmin, days: int, samples: bool = False,
+           fresh: bool = False) -> dict[str, Any]:
     return here.report.numbers(days, samples, fresh=fresh)
 
 
@@ -369,11 +382,120 @@ class CallList(Body):
 
 
 @api.post("/admin/calls")
-def every_call(body: CallList, here: Here, user: Supervisor) -> dict[str, Any]:
+def every_call(body: CallList, here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
     """This only reads. But people search for account numbers, and logs keep the address of a request."""
     return here.report.calls(**body.model_dump())
 
 
 @api.get("/admin/traces/{trace_id}")
-def trace(trace_id: str, here: Here, user: Supervisor) -> dict[str, Any]:
+def trace(trace_id: str, here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
     return here.report.trace(trace_id)
+
+
+# ---- customers and their records -------------------------------------------------------------------------------------
+# Logs and traces keep the address of a request, so account numbers are always in its body.
+
+def _customers(connection: HTTPConnection) -> Customers:
+    if found := center(connection).customers:
+        return found
+    raise HTTPException(404, "The customers are in your own system, and that's where you change them.")
+
+
+TheCustomers = Annotated[Customers, Depends(_customers)]
+AccountNumber = Annotated[str, Field(max_length=60)]
+Code = Annotated[str | None, Field(max_length=20)]
+
+
+class Search(Body):
+    search: str = Field("", max_length=100)
+
+
+class Which(Body):
+    number: AccountNumber
+
+
+class NewCustomer(Body):
+    customer: dict[str, Any]
+    records: list[dict[str, Any]] = []
+    code: Code = None
+
+
+class ChangedCustomer(Body):
+    version: str = Field(max_length=100)
+    customer: dict[str, Any]
+
+
+class NewCode(Which):
+    code: Code = None
+
+
+class NewRecord(Which):
+    record: dict[str, Any]
+
+
+class ChangedRecord(NewRecord):
+    version: str = Field(max_length=100)
+
+
+class WhichRecord(Which):
+    version: str = Field(max_length=100)
+    record_id: str = Field(max_length=60)
+
+
+@api.get("/customers")
+def customers_setup(here: Here, user: Admin) -> dict[str, Any]:
+    meta = here.engine.pack.meta
+    return {"user": _person(user), "company": meta["company"], "assistant": meta["assistant"],
+            "time_zone": meta["timeZone"], "demo": here.config.demo,
+            "account": {"label": meta["account"]["label"], "person": meta["account"].get("person", "customer")},
+            "forms": here.customers.forms() if here.customers else None}
+
+
+@api.get("/customers/changes")
+def customer_changes(customers: TheCustomers, user: Admin) -> list[dict[str, Any]]:
+    return customers.changes()
+
+
+@api.post("/customers/search")
+def find_customers(body: Search, customers: TheCustomers, user: Admin) -> dict[str, Any]:
+    return customers.search(body.search)
+
+
+@api.post("/customers/open")
+def open_customer(body: Which, customers: TheCustomers, user: Admin) -> dict[str, Any]:
+    return customers.open(body.number)
+
+
+@api.post("/customers", status_code=201)
+def add_customer(body: NewCustomer, customers: TheCustomers, user: Admin) -> dict[str, Any]:
+    return customers.create(user, body.customer, body.records, body.code)
+
+
+@api.put("/customers")
+def change_customer(body: ChangedCustomer, customers: TheCustomers, user: Admin) -> dict[str, Any]:
+    return customers.change(user, body.version, body.customer)
+
+
+@api.post("/customers/code")
+def give_code(body: NewCode, customers: TheCustomers, user: Admin) -> dict[str, Any]:
+    return customers.give_code(user, body.number, body.code)
+
+
+@api.post("/customers/delete", status_code=204)
+def delete_customer(body: Which, customers: TheCustomers, user: Admin) -> None:
+    customers.delete(user, body.number)
+
+
+@api.post("/customers/records", status_code=201)
+def add_record(body: NewRecord, customers: TheCustomers, user: Admin) -> dict[str, Any]:
+    return customers.add_record(user, body.number, body.record)
+
+
+@api.put("/customers/records")
+def change_record(body: ChangedRecord, customers: TheCustomers, user: Admin) -> dict[str, Any]:
+    return customers.change_record(user, body.number, body.version, body.record)
+
+
+@api.post("/customers/records/delete")
+def delete_record(body: WhichRecord, customers: TheCustomers, user: Admin) -> dict[str, Any]:
+    return customers.delete_record(user, body.number, body.version, body.record_id)

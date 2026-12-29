@@ -16,7 +16,7 @@ from stand_in import gate, voice_service
 
 from core import switchboard
 from core.decisions import Change
-from core.desk import User
+from core.people import User
 from core.store import MemoryStore
 from core.tools import Toolbox
 
@@ -375,7 +375,9 @@ async def test_someone_without_a_role_is_told_what_to_do(browser):
     alex = User("alex", "Alex", frozenset())
     async with running() as center, someone(browser, alex, expected="status of 403") as page:
         await page.goto(f"{center.base}/desk")
-        await expect(page.get_by_role("main")).to_contain_text("needs the Associate or Supervisor role")
+        main = page.get_by_role("main")
+        await expect(main).to_contain_text("you don't have a role that it needs")
+        await expect(main.locator("dl")).to_contain_text(re.compile(r"Desk\s*Associate or Supervisor"))
         await accessible(page)
 
 

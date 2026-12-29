@@ -1,44 +1,18 @@
 """Both stores keep the same promises. The table store runs against Azurite, Microsoft's storage emulator."""
 
-import os
-import socket
 import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from uuid import uuid4
 
 import pytest
 from azure.core.credentials import AzureNamedKeyCredential
 from azure.core.exceptions import HttpResponseError, ServiceResponseError
-from azure.data.tables import TableServiceClient
 from conftest import Caller
 
 from core import store as storage
-from core.store import MAX_CHARACTERS, ConflictError, MemoryStore, StoreError, TableStore, update
-
-START = "docker run --rm -p 127.0.0.1:10002:10002 mcr.microsoft.com/azure-storage/azurite"
-
-
-@pytest.fixture
-def table():
-    """Opens the same table each time it's called, as a restarted API would."""
-    try:
-        socket.create_connection(("127.0.0.1", 10002), timeout=1).close()
-    except OSError:
-        if os.environ.get("CI"):
-            raise
-        pytest.skip(f"The table store needs Azurite: {START}")
-    name = f"test{uuid4().hex}"
-    with TableServiceClient.from_connection_string("UseDevelopmentStorage=true") as emulator:
-        yield lambda: TableStore(emulator.url, emulator.credential, name)
-        emulator.delete_table(name)
-
-
-@pytest.fixture(params=["memory", "table"])
-def store(request):
-    return MemoryStore() if request.param == "memory" else request.getfixturevalue("table")()
+from core.store import IN_ONE_GO, MAX_CHARACTERS, ConflictError, StoreError, TableStore, in_pieces, update
 
 
 def content(document: dict | None) -> dict | None:
@@ -158,6 +132,50 @@ def test_a_transaction_happens_completely_or_not_at_all(store, meanwhile):
                      {"refund": {"by": "me"}})
 
     assert {key: content(document) for key, document in store.query("account").items()} == before
+
+
+def everything(store) -> dict[str, dict]:
+    return {key: content(document) for key, document in store.query("account").items()}
+
+
+def test_a_transaction_can_delete_too(store):
+    for key in ("ledger", "order", "return"):
+        store.insert("account", key, {"status": "open"})
+    rows = store.query("account")
+    store.commit("account", {"ledger": {**rows["ledger"], "status": "done"}}, {"refund": {"by": "me"}},
+                 {"order": rows["order"]})
+    assert everything(store) == {"ledger": {"status": "done"}, "refund": {"by": "me"}, "return": {"status": "open"}}
+
+
+@pytest.mark.parametrize("meanwhile", ["changed", "deleted"])
+def test_nothing_is_deleted_that_changed_since_somebody_looked_at_it(store, meanwhile):
+    for key in ("ledger", "order"):
+        store.insert("account", key, {"status": "open"})
+    ledger, order = store.get("account", "ledger"), store.get("account", "order")
+    if meanwhile == "changed":
+        store.put("account", "order", {"status": "shipped"})
+    else:
+        store.delete("account", "order")
+    before = everything(store)
+
+    with pytest.raises(ConflictError):
+        store.commit("account", {"ledger": {**ledger, "status": "done"}}, {"refund": {"by": "me"}}, {"order": order})
+
+    assert everything(store) == before
+
+
+def test_more_than_one_transaction_can_hold_goes_in_pieces(store):
+    many = {f"R-{number:03}": {"number": number} for number in range(IN_ONE_GO + 20)}
+    for piece in in_pieces({}, many, {}):
+        store.commit("account", *piece)
+    assert everything(store) == many
+
+    rows = store.query("account")
+    half = dict([*rows.items()][:60])
+    rest = {key: row for key, row in rows.items() if key not in half}
+    for piece in in_pieces({key: {**row, "seen": True} for key, row in half.items()}, {"new": {}}, rest):
+        store.commit("account", *piece)
+    assert everything(store) == {**{key: {**many[key], "seen": True} for key in half}, "new": {}}
 
 
 def test_no_update_gets_lost(store, caplog):
