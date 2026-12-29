@@ -242,6 +242,7 @@ def test_down_takes_the_assistants_out_of_foundry_first(monkeypatch, capsys, fou
     down(monkeypatch, "y", **more)
     assert foundry.deleted == EVERYTHING
     assert "disconnected +14255550100" in (said := capsys.readouterr().out) and "disconnected the phone line" in said
+    assert "Voice agents in this environment: ava, emma\n" in said
 
 
 @pytest.mark.parametrize(("answer", "values"), [

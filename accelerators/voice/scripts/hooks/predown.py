@@ -64,7 +64,7 @@ def take_out_assistants(values: Mapping[str, str]) -> None:
     names = voice_agents(project, bearer)
     if not names:
         return
-    if not agreed(values["AZURE_ENV_NAME"], " and ".join(names)):
+    if not agreed(values["AZURE_ENV_NAME"], ", ".join(names)):
         log("they stay in Foundry. If the next deployment under this name fails, see docs/troubleshooting.md.")
         return
     for name in names:
@@ -97,10 +97,11 @@ def agreed(environment: str, names: str) -> bool:
         return True
     if not sys.stdin.isatty():
         return False
-    print(f"\n{names} can outlive the Foundry project, and then gets in the way of the next deployment.\n"
-          "Deleting it now also disconnects its phone number. Nothing else is deleted yet.")
+    print(f"\nVoice agents in this environment: {names}\n"
+          "They can outlive the Foundry project, and then get in the way of the next deployment.\n"
+          "Deleting them now also disconnects their phone numbers. Nothing else is deleted yet.")
     try:
-        return input(f"Delete {names}? [y/N] ").strip().lower() in ("y", "yes")
+        return input("Delete them? [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
         return False
 
