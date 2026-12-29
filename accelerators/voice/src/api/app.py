@@ -17,7 +17,7 @@ import os
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
@@ -65,53 +65,33 @@ RunInThread = Callable[..., Awaitable[Any]]
 MakeBackend = Callable[[Pack, Toolbox, RunInThread], Backend]
 
 
+@dataclass(frozen=True)
+class _Shared:
+    """What all scenarios have in common."""
+    config: Config
+    store: Store
+    lines: Lines
+    gate: AgentGate | None
+    in_thread: RunInThread
+    make_backend: MakeBackend
+    records: Records | None
+    traces: Traces | None
+    patience: Patience | None
+
+
 def create_app(config: Config, *, packs: Sequence[Pack] = (), records: Records | None = None,
                store: Store | None = None, backend: MakeBackend | None = None, gate: AgentGate | None = None,
                traces: Traces | None = None, patience: Patience | None = None) -> FastAPI:
     """`records` connects your own system. Without it, the customers are those of the scenario, in our own table."""
     packs = packs or [load(name) for name in active()]
     _check(config, records, packs)
-    in_thread, store, lines = _on_worker_threads(), store or _store(config), Lines(config.max_live_calls)
-    make_backend, gate = backend or _backend(config), gate or _gate(config)
-
-    def open_center(pack: Pack) -> routes.Center:
-        own = config if pack is packs[0] else replace(config, phone=False, phone_number="", transfer_target="")
-        hub = Hub()
-        engine = Engine(pack, store, records=records, publish=hub.publish, phone=own.phone or own.demo,
-                        transfer_target=own.transfer_target)
-        tools, desk = Toolbox(engine), Desk(engine)
-        services = Services(engine, desk, make_backend(pack, tools, in_thread), hub, in_thread, demo=own.demo,
-                            keep_transcripts=own.transcript_days > 0,
-                            patience=patience or Patience(assistant=own.max_ai_minutes * 60))
-        report = Report(engine, traces or _traces(own, pack), Samples(pack, engine.calls.clock) if own.demo else None,
-                        longest=own.retention_days)
-        return routes.Center(f"/{pack.id}" if len(packs) > 1 else "", own, engine, desk, Switchboard(services, lines),
-                             report, None if records else Customers(engine, store), McpEndpoint(tools, in_thread, gate))
-    centers = [open_center(pack) for pack in packs]
-    meters = telemetry.Meters(lambda: {center.engine.pack.id: len(center.board.calls) for center in centers})
-
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with AsyncExitStack() as closing:  # what comes last is closed first
-            for center in centers:
-                services = center.board.services
-                closing.push_async_callback(services.backend.close)
-                services.hub.attach(asyncio.get_running_loop())
-                closing.callback(services.hub.attach, None)
-                if records is None:
-                    await in_thread(center.engine.demo.refresh if config.demo else center.engine.demo.remove)
-                await closing.enter_async_context(center.mcp.manager.run())
-            async with anyio.create_task_group() as tasks:
-                for center in centers:
-                    tasks.start_soon(meters.follow, center.board.services.hub, center.engine.pack.id)
-                tasks.start_soon(partial(housekeeping.run, [center.engine for center in centers], in_thread,
-                                         retention_days=config.retention_days, transcript_days=config.transcript_days))
-                log.info("ready: %s, %s, sign-in %s", ", ".join(pack.id for pack in packs), config.backend,
-                         config.sign_in)
-                yield
-                tasks.cancel_scope.cancel()
-
-    app = FastAPI(title="Voice call center", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    shared = _Shared(config=config, store=store or _store(config), lines=Lines(config.max_live_calls),
+                     gate=gate or _gate(config), in_thread=_on_worker_threads(),
+                     make_backend=backend or _backend(config), records=records, traces=traces, patience=patience)
+    centers = [_open_center(shared, pack, f"/{pack.id}" if len(packs) > 1 else "", has_phone=pack is packs[0])
+               for pack in packs]
+    app = FastAPI(title="Voice call center", lifespan=lambda app: _keep_open(shared, centers),
+                  docs_url=None, redoc_url=None, openapi_url=None)
     app.state.config, app.state.centers = config, {center.path: center for center in centers}
     app.state.team = load_team(scenarios_root()) if config.demo else {}
     if config.telemetry:
@@ -127,6 +107,49 @@ def create_app(config: Config, *, packs: Sequence[Pack] = (), records: Records |
     app.add_middleware(Guard, local=config.local, forwarded=config.forwarded)
     _explain_errors(app)
     return app
+
+
+def _open_center(shared: _Shared, pack: Pack, path: str, *, has_phone: bool) -> routes.Center:
+    config, records, in_thread = shared.config, shared.records, shared.in_thread
+    if not has_phone:
+        config = replace(config, phone=False, phone_number="", transfer_target="")
+    hub = Hub()
+    engine = Engine(pack, shared.store, records=records, publish=hub.publish, phone=config.phone or config.demo,
+                    transfer_target=config.transfer_target)
+    tools, desk = Toolbox(engine), Desk(engine)
+    services = Services(engine, desk, shared.make_backend(pack, tools, in_thread), hub, in_thread, demo=config.demo,
+                        keep_transcripts=config.transcript_days > 0,
+                        patience=shared.patience or Patience(assistant=config.max_ai_minutes * 60))
+    report = Report(engine, shared.traces or _traces(config, pack), longest=config.retention_days,
+                    samples=Samples(pack, engine.calls.clock) if config.demo else None)
+    return routes.Center(path, config, engine, desk, Switchboard(services, shared.lines), report,
+                         None if records else Customers(engine, shared.store),
+                         McpEndpoint(tools, in_thread, shared.gate))
+
+
+@asynccontextmanager
+async def _keep_open(shared: _Shared, centers: Sequence[routes.Center]) -> AsyncIterator[None]:
+    """Everything that runs from the start of the process to its end."""
+    config, in_thread = shared.config, shared.in_thread
+    engines = {center.engine.pack.id: center.engine for center in centers}
+    meters = telemetry.Meters(lambda: {center.engine.pack.id: len(center.board.calls) for center in centers})
+    async with AsyncExitStack() as closing:  # what comes last is closed first
+        for center in centers:
+            services = center.board.services
+            closing.push_async_callback(services.backend.close)
+            services.hub.attach(asyncio.get_running_loop())
+            closing.callback(services.hub.attach, None)
+            if shared.records is None:
+                await in_thread(center.engine.demo.refresh if config.demo else center.engine.demo.remove)
+            await closing.enter_async_context(center.mcp.manager.run())
+        async with anyio.create_task_group() as tasks:
+            for center in centers:
+                tasks.start_soon(meters.follow, center.board.services.hub, center.engine.pack.id)
+            tasks.start_soon(partial(housekeeping.run, list(engines.values()), in_thread,
+                                     retention_days=config.retention_days, transcript_days=config.transcript_days))
+            log.info("ready: %s, %s, sign-in %s", ", ".join(engines), config.backend, config.sign_in)
+            yield
+            tasks.cancel_scope.cancel()
 
 
 def _check(config: Config, records: Records | None, packs: Sequence[Pack]) -> None:

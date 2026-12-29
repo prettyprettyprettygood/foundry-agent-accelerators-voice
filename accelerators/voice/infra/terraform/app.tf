@@ -178,7 +178,7 @@ resource "azapi_resource" "sign_in" {
   body = {
     properties = {
       platform         = { enabled = true }
-      globalValidation = { unauthenticatedClientAction = "AllowAnonymous", excludedPaths = ["/mcp", "/healthz", "/readyz"] }
+      globalValidation = { unauthenticatedClientAction = "AllowAnonymous", excludedPaths = ["/mcp", "/mcp/*", "/healthz", "/readyz"] }
       identityProviders = {
         azureActiveDirectory = {
           enabled = true

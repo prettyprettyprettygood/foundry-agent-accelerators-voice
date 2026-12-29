@@ -205,7 +205,7 @@ resource signIn 'Microsoft.App/containerApps/authConfigs@2025-07-01' = {
   name: 'current'
   properties: {
     platform: { enabled: true }
-    globalValidation: { unauthenticatedClientAction: 'AllowAnonymous', excludedPaths: [ '/mcp', '/healthz', '/readyz' ] }
+    globalValidation: { unauthenticatedClientAction: 'AllowAnonymous', excludedPaths: [ '/mcp', '/mcp/*', '/healthz', '/readyz' ] }
     identityProviders: {
       azureActiveDirectory: {
         enabled: true

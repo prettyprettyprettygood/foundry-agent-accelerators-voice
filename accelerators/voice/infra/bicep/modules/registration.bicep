@@ -13,7 +13,12 @@ param azureCli string
 var uniqueName = 'call-center-${name}-${token}'
 var displayName = 'Call center (${name})'
 var reference = empty(serviceManagementReference) ? null : serviceManagementReference
-var supervisor = guid(uniqueName, 'Supervisor')
+var roles = {
+  Associate: 'Takes calls from the queue and completes requests that need a person.'
+  Supervisor: 'Sees every call, approves exceptions and decides what the assistant may do on its own.'
+  Admin: 'Looks after the customers and their records, and sees how the calls go.'
+  Tester: 'Tries out the pages as one of the test users. Only does something in demo mode.'
+}
 var scopeId = guid(uniqueName, 'access_as_user')
 
 resource graph 'Microsoft.Graph/servicePrincipals@v1.0' existing = { appId: '00000003-0000-0000-c000-000000000000' }
@@ -34,24 +39,14 @@ resource app 'Microsoft.Graph/applications@v1.0' = {
       }]
     }
   ]
-  appRoles: [
-    {
-      id: guid(uniqueName, 'Associate')
-      value: 'Associate'
-      displayName: 'Associate'
-      description: 'Takes calls from the queue and completes requests that need a person.'
-      allowedMemberTypes: [ 'User', 'Application' ]
-      isEnabled: true
-    }
-    {
-      id: supervisor
-      value: 'Supervisor'
-      displayName: 'Supervisor'
-      description: 'Sees every call, approves exceptions and decides what the assistant may do on its own.'
-      allowedMemberTypes: [ 'User', 'Application' ]
-      isEnabled: true
-    }
-  ]
+  appRoles: [for role in items(roles): {
+    id: guid(uniqueName, role.key)
+    value: role.key
+    displayName: role.key
+    description: role.value
+    allowedMemberTypes: [ 'User', 'Application' ]
+    isEnabled: true
+  }]
   api: {
     requestedAccessTokenVersion: 2
     oauth2PermissionScopes: [
@@ -97,10 +92,11 @@ resource enterpriseApp 'Microsoft.Graph/servicePrincipals@v1.0' = {
   tags: [ 'WindowsAzureActiveDirectoryIntegratedApp' ] // lists it under Enterprise applications, where people get roles
 }
 
-resource deployer 'Microsoft.Graph/appRoleAssignedTo@v1.0' = if (!empty(principalId)) {
-  appRoleId: supervisor
+// Whoever deploys can open every page.
+resource deployer 'Microsoft.Graph/appRoleAssignedTo@v1.0' = [for role in [ 'Supervisor', 'Admin', 'Tester' ]: if (!empty(principalId)) {
+  appRoleId: guid(uniqueName, role)
   principalId: principalId
   resourceId: enterpriseApp.id
-}
+}]
 
 output clientId string = app.appId

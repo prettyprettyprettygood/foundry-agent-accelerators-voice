@@ -110,6 +110,10 @@ run "a_new_environment" {
     error_message = "People sign in through our own registration, and test calls through azd."
   }
   assert {
+    condition     = { for role in azuread_application.api[0].app_role : role.value => role.id } == local.app_role_ids && toset(keys(azuread_app_role_assignment.deployer)) == toset(["Supervisor", "Admin", "Tester"])
+    error_message = "Whoever deploys can open every page."
+  }
+  assert {
     condition     = azurerm_container_app.api.template[0].min_replicas == 1 && azurerm_container_app.api.template[0].max_replicas == 1
     error_message = "Live calls share the memory of one replica."
   }

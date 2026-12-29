@@ -7,8 +7,14 @@ locals {
   issuer              = "https://login.microsoftonline.com/${data.azurerm_client_config.current.tenant_id}/v2.0"
   redirect_uri        = "https://${local.app_name}.${azurerm_container_app_environment.env.default_domain}/.auth/login/aad/callback"
   azure_cli           = "04b07795-8ddb-461a-bbee-02f9e1bf7b46" # azd signs in with the same client
-  app_role_ids        = { for role in ["Associate", "Supervisor"] : role => uuidv5("url", "call-center-${local.name}-${local.token}/${role}") }
+  app_role_ids        = { for role, _ in local.app_roles : role => uuidv5("url", "call-center-${local.name}-${local.token}/${role}") }
   scope_id            = uuidv5("url", "call-center-${local.name}-${local.token}/access_as_user")
+  app_roles = {
+    Associate  = "Takes calls from the queue and completes requests that need a person."
+    Supervisor = "Sees every call, approves exceptions and decides what the assistant may do on its own."
+    Admin      = "Looks after the customers and their records, and sees how the calls go."
+    Tester     = "Tries out the pages as one of the test users. Only does something in demo mode."
+  }
 }
 
 data "azuread_client_config" "current" {}
@@ -44,22 +50,16 @@ resource "azuread_application" "api" {
     }
   }
 
-  app_role {
-    id                   = local.app_role_ids["Associate"]
-    value                = "Associate"
-    display_name         = "Associate"
-    description          = "Takes calls from the queue and completes requests that need a person."
-    allowed_member_types = ["User", "Application"]
-    enabled              = true
-  }
-
-  app_role {
-    id                   = local.app_role_ids["Supervisor"]
-    value                = "Supervisor"
-    display_name         = "Supervisor"
-    description          = "Sees every call, approves exceptions and decides what the assistant may do on its own."
-    allowed_member_types = ["User", "Application"]
-    enabled              = true
+  dynamic "app_role" {
+    for_each = local.app_roles
+    content {
+      id                   = local.app_role_ids[app_role.key]
+      value                = app_role.key
+      display_name         = app_role.key
+      description          = app_role.value
+      allowed_member_types = ["User", "Application"]
+      enabled              = true
+    }
   }
 
   api {
@@ -120,9 +120,10 @@ resource "azuread_service_principal" "api" {
   }
 }
 
+# Whoever deploys can open every page.
 resource "azuread_app_role_assignment" "deployer" {
-  count               = local.create_registration && var.principal_id != "" ? 1 : 0
-  app_role_id         = local.app_role_ids["Supervisor"]
+  for_each            = toset(local.create_registration && var.principal_id != "" ? ["Supervisor", "Admin", "Tester"] : [])
+  app_role_id         = local.app_role_ids[each.key]
   principal_object_id = var.principal_id
   resource_object_id  = azuread_service_principal.api[0].object_id
 }

@@ -75,7 +75,7 @@ def agent_name(scenario: str, values: Mapping[str, str]) -> str:
     own = _value(values, "VOICE_AGENT_NAME")
     if own and len(active_scenarios()) > 1:
         stop("VOICE_AGENT_NAME names one voice agent, but every scenario needs its own. Clear it, or choose only one "
-             "scenario: python scripts/select_scenario.py retail-orders")
+             "scenario: python scripts/select_scenario.py <name>")
     return own or _pack(scenario)["agentName"]
 
 

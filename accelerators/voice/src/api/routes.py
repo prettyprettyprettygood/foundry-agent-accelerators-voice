@@ -4,7 +4,7 @@ Routes for people are plain functions, so FastAPI runs them on worker threads wh
 that touches live calls runs on the event loop instead.
 
 With one scenario its pages are at /, /desk and so on. With several, each has all of them under its own name, as in
-/retail-orders/desk, and / is the start page that leads to them.
+/<scenario>/desk, and / is the start page that leads to them.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ shared = APIRouter()  # and these are there once
 class Center:
     """The call center of one scenario."""
 
-    path: str  # where its pages are: "", or /retail-orders when there are several
+    path: str  # where its pages are: "", or /<scenario> when there are several
     config: Config
     engine: Engine
     desk: Desk
@@ -189,7 +189,7 @@ def start(request: Request, every: Everywhere) -> dict[str, Any]:
 
 
 def add_slash(request: Request) -> Response:
-    """/retail-orders becomes /retail-orders/. The router would do that too, but its redirect leads to http://."""
+    """/<scenario> becomes /<scenario>/. The router would do that too, but its redirect leads to http://."""
     return RedirectResponse(_address(request, f"{request.scope['path']}/"), 307)
 
 

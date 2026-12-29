@@ -1,5 +1,5 @@
 /** Where things are. A single scenario has its pages at /, /desk and so on. With several, each has them under its own name, as in
- * /retail-orders/desk. */
+ * /<scenario>/desk. */
 
 import { $, h, icon } from "./dom.js";
 
