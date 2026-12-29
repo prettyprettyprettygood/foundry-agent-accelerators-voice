@@ -358,6 +358,37 @@ def test_a_supervisor_sees_why_a_change_was_made_and_how_the_caller_agreed(cente
     assert "Should I go ahead?" in request["evidence"]["assistant_said"] and request["evidence"]["caller_said"]
 
 
+def test_a_supervisor_checks_what_the_model_made_of_a_call(center):
+    caller = center.verified_call()
+
+    def check(completed=None, sentiment=None, note=""):
+        return center.desk.check(caller.id, SAM, completed=completed, sentiment=sentiment, note=note)
+
+    with pytest.raises(DeskError) as early:
+        check(completed=True)
+    center.engine.end_call(caller.id, "caller hung up")
+    with pytest.raises(DeskError) as empty:
+        check(note="No idea.")
+    assert (early.value.status, empty.value.status) == (409, 422)
+
+    found = check(completed=False, sentiment=4, note=" Policy says no. ")
+    answers = {"completed": False, "sentiment": 4, "note": "Policy says no."}
+    assert found["call"]["check"] == {**answers, "by": SAM.name, "at": center.engine.calls.now()}
+    last = found["timeline"][-1]
+    assert (last["event"], last["actor"], last["detail"]) == ("scores_checked", SAM.actor, answers)
+    assert check()["call"]["check"] is None, "the model's scores count again"
+    assert caller.audit()[-2:] == ["scores_checked"] * 2
+
+
+def test_an_associate_does_not_see_what_a_supervisor_made_of_the_call(center):
+    """Somebody still has to call back, and the note is only for supervisors."""
+    caller, ticket = handed_off(center)
+    center.engine.end_call(caller.id, "caller hung up")
+    center.desk.check(caller.id, SAM, completed=False, sentiment=2, note="Kim should have taken this one.")
+    brief = center.desk.brief(ticket)
+    assert brief["timeline"] and "should have" not in repr(brief)
+
+
 def test_the_list_of_calls_is_cut_but_the_numbers_are_not(center, monkeypatch):
     monkeypatch.setattr("core.desk.MOST_CALLS", 2)
     calls = []

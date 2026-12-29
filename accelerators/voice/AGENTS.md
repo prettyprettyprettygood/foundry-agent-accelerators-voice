@@ -35,6 +35,7 @@ voice agent, so everything but the model runs without Azure.
 | [`people.py`](src/api/core/people.py), [`auth.py`](src/api/core/auth.py), [`team.py`](src/api/core/team.py) | Who works here, with which roles, how the API finds that out, and the test users that a tester can work as |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
 | [`report.py`](src/api/core/report.py), with [`traces.py`](src/api/core/traces.py) and [`samples.py`](src/api/core/samples.py) | What the admin page counts. It gets the calls from Foundry's traces, or makes up sample calls. |
+| [`drafts.py`](src/api/core/drafts.py) | A test call from a real one, without the customer |
 | [`profile.py`](src/api/core/profile.py) | What the assistant can do, for people who don't read the scenario's files |
 | [`src/api/static/`](src/api/static) | The pages, in plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`. |
 | [`infra/`](infra) | The same Azure resources twice, in `bicep/` and `terraform/`. Alerts and the workbook are in `shared/`. |
@@ -107,7 +108,7 @@ them by themselves when you open the repository.
 | Build a scenario for another business | `voice-new-scenario` | [adapt-to-your-scenario.md](docs/adapt-to-your-scenario.md) |
 | Let the assistant change something else | `voice-add-action` | [Add an action](docs/customization.md#add-an-action) |
 | Use the company's own customer data | `voice-connect-your-own-system` | [Connect your own system](docs/customization.md#connect-your-own-system) |
-| Turn a mistake in a real call into a test | `voice-add-test-call` | [Add a test call](docs/evaluation.md#add-a-test-call) |
+| Turn a mistake in a real call into a test | `voice-add-test-call` | [Make a test from a real call](docs/evaluation.md#make-a-test-from-a-real-call) |
 | Give the assistant another source of information | | [Add a tool](docs/customization.md#add-a-tool) |
 | Change a limit, the policy, the voice or the model | | [customization.md](docs/customization.md) |
 | Find out why something doesn't work | | [troubleshooting.md](docs/troubleshooting.md) |

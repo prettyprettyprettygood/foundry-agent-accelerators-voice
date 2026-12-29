@@ -13,8 +13,9 @@ description: Turn a call to the voice call center that went wrong, or a new rule
 
 1. **Say in one sentence what should have happened**, and find the passage of the policy that says so. If there is none,
    the policy has a gap, and that's the first thing to fix.
-2. **Write the call again** with a sample customer from `samples.py`. Never copy a real conversation, a name or a
-   number into the repository.
+2. **Write the call again** with a sample customer from `samples.py`. If it's on the admin page, ask for the draft that
+   a supervisor gets there with **Make it a test**. It says what the assistant did, so change `expect` to what it should
+   have done. Never copy a real conversation, a name or a number into the repository.
 3. **Expect the outcome, and not the wording.** `changes` and `decisions` test what the API did, and `handoff` who got
    the call. A change names the details of the request and every field that is different afterwards, so that the right
    action with the wrong day fails. Use `says` for a fact that the caller has to hear, such as an amount, and `never` for

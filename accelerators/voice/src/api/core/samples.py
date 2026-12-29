@@ -93,12 +93,14 @@ class Samples:
         self._days: dict[date, list[Sample]] = {}
 
     def records(self, since: datetime) -> Iterator[dict]:
+        """The way they are now. What a person does about a call comes later."""
         now = _text(self._clock())
-        for sample in self._made(since):
-            if sample.call and (sample.call["handoff"] or {}).get("resolved_at", "") > now:
-                yield sample.call | {"handoff": sample.call["handoff"] | {"resolution": None}}
-            elif sample.call:
-                yield sample.call
+        for call in (sample.call for sample in self._made(since) if sample.call):
+            if (call["handoff"] or {}).get("resolved_at", "") > now:
+                call = call | {"handoff": call["handoff"] | {"resolution": None}}
+            if (call["check"] or {}).get("at", "") > now:
+                call = call | {"check": None}
+            yield call
 
     def calls(self, since: datetime) -> list[Trace]:
         return [sample.trace for sample in self._made(since)]
@@ -164,7 +166,8 @@ class Samples:
             ended="client_abort" if plot.ends == HUNG_UP else "completed", version=str((day - _FIRST).days // 14 + 1),
             conversation=f"conv_{chance.getrandbits(128):032x}", keys=(key,) if tools else ())
         call = self._document(chance, plot, channel, trace, key, day) if tools or channel == BROWSER else None
-        return Sample(call, trace, spans, _scores(chance, plot, trace))
+        scores = _scores(chance, plot, trace)
+        return Sample(call and call | {"check": _check(trace, scores)}, trace, spans, scores)
 
     def _document(self, chance: random.Random, plot: Plot, channel: str, trace: Trace, key: str, day: date) -> dict:
         ended = datetime.fromisoformat(trace.started_at) + timedelta(seconds=trace.seconds)
@@ -230,6 +233,17 @@ def _scores(chance: random.Random, plot: Plot, trace: Trace) -> tuple[Score, ...
     return (Score(trace.id, trace.conversation, SENTIMENT, value, value >= 3, at, chance.choice(_WHY[value])),
             Score(trace.id, trace.conversation, COMPLETED, float(passed), passed, at,
                   chance.choice(_WHY_COMPLETE[passed])))
+
+
+def _check(trace: Trace, scores: tuple[Score, ...]) -> dict[str, Any] | None:
+    """Now and then a person looks at a call the next morning, and mostly agrees with the model."""
+    chance = random.Random(trace.id)
+    if not scores or chance.random() > .12:
+        return None
+    feeling, complete = scores
+    sentiment = feeling.value if chance.random() < .8 else min(5, feeling.value + 1)
+    return {"completed": complete.passed if chance.random() < .85 else not complete.passed, "sentiment": sentiment,
+            "note": "", "at": _text(datetime.fromisoformat(trace.started_at) + timedelta(hours=chance.uniform(14, 26)))}
 
 
 def _text(at: datetime) -> str:

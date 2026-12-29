@@ -587,6 +587,7 @@ def test_a_new_version_that_replaces_nothing_is_found_before_its_day(tmp_path):
 @pytest.mark.parametrize("change, problem", [
     (lambda call: call.pop("goal"), "needs goal"),
     (lambda call: call.pop("account"), "a record of the account that calls"),
+    (lambda call: (call.pop("account"), call.update(code="000000")), "whoever enters a code needs an account"),
     (lambda call: call.update(request=[]), "Is it meant to be requests?"),
     (lambda call: call["expect"].update(say=["89"]), "expect has an unknown key say. Is it meant to be says?"),
     (lambda call: call["expect"]["changes"].update({"cancel_order SO-48215": {"becoms": {}}}), "becomes?"),

@@ -117,7 +117,7 @@ Everything is in one table, `voicecalls`, as JSON documents:
 
 | What | Partition | Kept |
 |---|---|---|
-| Calls: when, who, what was decided, timings | `call:<date>` | For `RETENTION_DAYS`, 30 by default |
+| Calls: when, who, what was decided, timings, and how a supervisor scored them | `call:<date>` | For `RETENTION_DAYS`, 30 by default |
 | The key that the agent uses for a call, only as a hash | `reference:<scenario>` | Until the call is over and nothing is left to do for it |
 | What was proposed, how the caller agreed, and the reference number | `proposal:<call>` | As long as the call |
 | The audit trail | `audit:<call>` | As long as the call |

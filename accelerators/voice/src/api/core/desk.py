@@ -16,6 +16,7 @@ from typing import Any
 from .actions import CHANGED, Authority
 from .calls import BROWSER, call_seconds, seconds_between
 from .decisions import ALLOW, HUMAN, REFUSE, Decision
+from .drafts import draft
 from .engine import Engine
 from .errors import DeskError, Refusal
 from .handoff import ACTIVE, CALLBACK, RESOLVED, WAITING
@@ -79,7 +80,7 @@ class Desk:
                         for r in records] if records is not None else None,
             "proposals": proposals,
             "policy": [{k: p[k] for k in ("section", "title", "text", "version", "effective")} for p in passages],
-            "timeline": self._calls.audit(call["id"]),
+            "timeline": [entry for entry in self._calls.audit(call["id"]) if entry["event"] != "scores_checked"],
         }
 
     def _known(self, call: dict) -> tuple[dict | None, tuple[dict, ...] | None]:
@@ -265,6 +266,33 @@ class Desk:
             raise DeskError(409, "Only live browser calls can be taken over.")
         ticket = self._engine.hand_off(call_id, "supervisor", f"{user.name} stepped in.", user.actor)
         return self.claim(ticket["id"], user)
+
+    def check(self, call_id: str, user: User, *, completed: bool | None, sentiment: int | None, note: str) -> dict:
+        """What a supervisor makes of a call counts instead of the model's scores. Without an answer, those are back."""
+        call = self._over(call_id)
+        answers, check = {"completed": completed, "sentiment": sentiment, "note": note.strip()}, None
+        if completed is not None or sentiment is not None:
+            check = answers | {"by": user.name, "at": self._calls.now()}
+        elif not call.get("check"):
+            raise DeskError(422, "Answer at least one of the two questions.")
+        self._calls.edit(call_id, lambda call: call.update(check=check))
+        self._calls.log(call_id, user.actor, "scores_checked", **answers)
+        return self.call_detail(call_id)
+
+    def test_call(self, call_id: str) -> dict:
+        """What happened on a call, as a draft of a test call for the scenario."""
+        call, demo = self._over(call_id), self._engine.demo
+        sample = bool(call["account"] and demo and demo.has(call["account"]))
+        ticket = self._handoffs.find(call["handoff"]["id"]) if call["handoff"] else None
+        about = call["summary"] or (ticket or {}).get("summary", "")
+        return {"file": f"scenarios/{self._pack.id}/calls.json", "sample": sample,
+                "call": draft(self._pack, self.call_detail(call_id), about, sample)}
+
+    def _over(self, call_id: str) -> dict:
+        call = self._calls.get(call_id)
+        if call["status"] != "ended":
+            raise DeskError(409, "The call isn't over yet.")
+        return call
 
     def change_settings(self, user: User, change: dict[str, Any]) -> dict:
         settings = self._engine.settings.change(user.name, change)

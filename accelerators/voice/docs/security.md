@@ -16,8 +16,8 @@ what to decide and to add.
 | A verified caller | Hear about their own account, and agree to changes in it | With an account number and a six-digit code that they type on a keypad |
 | The assistant | Use nine tools, only for calls that are going on | With a Microsoft Entra token of your Foundry project |
 | An associate | See the tickets of all callers who need a person, with their records. For a ticket they took: talk to the caller, approve what the assistant prepared, and make changes that policy allows | With a Microsoft Entra account that has the app role **Associate** |
-| A supervisor | Everything an associate can. Also: see all calls and [how they went](operations.md#the-admin-page), read along in web calls and take them over, make exceptions, put back a ticket that somebody else has, change limits, and switch the assistant off | With the app role **Supervisor** |
-| An admin | Add, change and delete [customers and their records](operations.md#the-customers-page), give customers a new code, and see how the calls went. No calls, no tickets, no limits | With the app role **Admin** |
+| A supervisor | Everything an associate can. Also: see all calls and [how they went](operations.md#the-admin-page), correct their scores, read along in web calls and take them over, make exceptions, put back a ticket that somebody else has, change limits, and switch the assistant off | With the app role **Supervisor** |
+| An admin | Add, change and delete [customers and their records](operations.md#the-customers-page), give customers a new code, and see how the calls went and [what the assistant can do](operations.md#the-assistant-page). No calls, no tickets, no limits | With the app role **Admin** |
 | A tester | In demo mode, work as one of the [test users](#test-users) | With the app role **Tester** |
 
 The API checks the role on every request. `tests/test_access.py` goes through the list of all routes, so a new route

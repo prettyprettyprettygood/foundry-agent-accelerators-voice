@@ -20,6 +20,10 @@ class DemoData:
         self._pack, self._store, self._records = pack, store, records
         self._day: date | None = None
 
+    def has(self, number: str) -> bool:
+        """Whether it's one of them, and not a real customer who has the same number."""
+        return SAMPLE in (self._store.get(self._records.accounts, identifier(number)) or {})
+
     def keep_fresh(self) -> bool:
         """For every minute: there's only something to do on a new day."""
         if self._day in (None, self._pack.today()):

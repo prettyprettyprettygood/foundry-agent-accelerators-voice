@@ -1,8 +1,8 @@
 """The admin page: every call, what came of it, how the caller took it, how fast the assistant was and what it cost.
 
 Two places know something about a call. Foundry's trace has the conversation with the assistant. Our own record has the
-rest: whose call it was, and what a person did after the assistant had passed it on. Here the two become one row, and
-every number on the page is counted from these rows.
+rest: whose call it was, what a person did after the assistant had passed it on, and what a supervisor made of it. Here
+the two become one row, and every number on the page is counted from these rows.
 """
 
 from __future__ import annotations
@@ -66,6 +66,7 @@ class Record:
     interruptions: int
     failed_answers: int
     first_audio_ms: tuple[int, ...]
+    scores: tuple[Score, ...]  # from a supervisor who checked the call on the admin page
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ class Row:
     reason: str
     sentiment: float | None
     completed: bool | None
+    checked: dict[str, bool | None]  # which of these two a person gave, and whether the model had said the same
     turns: int
     interruptions: int
     failed_answers: int  # nobody counts them on the phone
@@ -160,6 +162,7 @@ class Report:
         self._engine, self._traces, self._samples = engine, traces, samples
         self.periods = sorted({min(days, longest) for days in PERIODS})
         self._kept: dict[tuple[int, bool], _Counted] = {}
+        self._outdated = -math.inf  # whatever was counted before this moment
         self._counting = {(days, made_up): threading.Lock() for days in self.periods for made_up in (False, True)}
 
     def offers(self) -> dict[str, Any]:
@@ -170,11 +173,15 @@ class Report:
     def numbers(self, days: int, samples: bool, *, fresh: bool = False) -> dict[str, Any]:
         return self._count(days, samples, 5 if fresh else STILL_FRESH).numbers
 
+    def forget(self) -> None:
+        """Somebody has changed what is counted, and wants to see that."""
+        self._outdated = time.monotonic()
+
     def calls(self, days: int, samples: bool, *, show: str = "", sentiment: str = "", channel: str = "",
               search: str = "", sort: str = "newest", page: int = 0) -> dict[str, Any]:
         needle = search.strip().lower()
         rows = [row for row in self._count(days, samples, KEPT).rows
-                if (not show or row.result == show or show == "failed" and row.failed)
+                if _fits(row, show)
                 and (not sentiment or (mood(row.sentiment) or "none") == sentiment)
                 and (not channel or row.channel == channel)
                 and needle in f"{row.id} {row.account} {row.trace} {row.conversation}".lower()]
@@ -227,12 +234,12 @@ class Report:
             raise DeskError(422, f"Choose one of these numbers of days: {', '.join(map(str, self.periods))}.")
         with self._counting[key]:
             kept = self._kept.get(key)
-            if kept is None or time.monotonic() - kept.at > within:
+            if kept is None or kept.at <= self._outdated or time.monotonic() - kept.at > within:
                 kept = self._kept[key] = self._count_now(*key)
             return kept
 
     def _count_now(self, days: int, samples: bool) -> _Counted:
-        now, pack = self._engine.calls.clock(), self._engine.pack
+        began, now, pack = time.monotonic(), self._engine.calls.clock(), self._engine.pack
         period = Period.last(days, now, ZoneInfo(pack.meta["timeZone"]))
         real = self._find(self._records, self._traces, period, now)
         made_up = self._find(self._samples.records, self._samples, period, now, sample=True) if samples else None
@@ -250,7 +257,7 @@ class Report:
             "steps_are_samples": steps is made_up,
             "versions": _versions(compared.rows), "versions_are_samples": compared is made_up,
         }
-        return _Counted(time.monotonic(), numbers, rows)
+        return _Counted(began, numbers, rows)
 
     def _records(self, since: datetime) -> Iterator[dict]:
         hours = math.ceil((self._engine.calls.clock() - since) / timedelta(hours=1))
@@ -261,7 +268,7 @@ class Report:
         records = [_record(call) for call in islice(documents(period.since - _EDGE), MOST)]
         answers = _ask(source, period)
         together, unclear = pairs(records, answers.calls)
-        judged, reasons = _by_call(answers.scores), self._engine.pack.reasons
+        judged, reasons = _Judgements(answers.scores), self._engine.pack.reasons
         rows = [_row(record, trace, judged, reasons, now, sample) for record, trace in together]
         return _Found([row for row in rows if period.has(row.started_at)], answers,
                       sum(period.has(trace.started_at) for trace in unclear),
@@ -294,7 +301,18 @@ def _record(call: dict) -> Record:
         reason=handoff.get("reason", ""), resolution=handoff.get("resolution") or "",
         turns=metrics.get("turns", 0), interruptions=metrics.get("interruptions", 0),
         failed_answers=metrics.get("failed_answers", 0),
-        first_audio_ms=tuple(metrics.get("first_audio_ms", ())))
+        first_audio_ms=tuple(metrics.get("first_audio_ms", ())), scores=tuple(_given(call.get("check"))))
+
+
+def _given(check: dict | None) -> Iterator[Score]:
+    """What a supervisor answered, like a rating that somebody gave in Foundry."""
+    if not check:
+        return
+    completed, sentiment = check["completed"], check["sentiment"]
+    if completed is not None:
+        yield Score("", "", COMPLETED, float(completed), completed, check["at"], check["note"], person=True)
+    if sentiment is not None:
+        yield Score("", "", SENTIMENT, float(sentiment), sentiment >= 3, check["at"], check["note"], person=True)
 
 
 def pairs(records: Sequence[Record], traces: Sequence[Trace],
@@ -347,16 +365,31 @@ def _later(at: str, seconds: float) -> str:
     return (datetime.fromisoformat(at) + timedelta(seconds=seconds)).isoformat(timespec="milliseconds")
 
 
-def _by_call(scores: Iterable[Score]) -> dict[tuple[str, str], Score]:
-    """The score of each kind that counts. It names the trace, the conversation or both."""
-    found: dict[tuple[str, str], Score] = {}
-    for score in sorted(scores, key=lambda score: score.weight, reverse=True):
-        for name in filter(None, (score.trace, score.conversation)):
-            found.setdefault((name, score.measure), score)
-    return found
+class _Judgements:
+    """All scores, by what they're about. A score names the trace, the conversation or both."""
+
+    def __init__(self, scores: Iterable[Score]):
+        self._about: defaultdict[tuple[str, str], list[Score]] = defaultdict(list)
+        for score in scores:
+            for name in {score.trace, score.conversation} - {""}:
+                self._about[name, score.measure].append(score)
+
+    def on(self, measure: str, record: Record | None, trace: Trace | None) -> tuple[Score | None, Score | None]:
+        """The score that counts, and the one that would count if no person had given any."""
+        found = [score for score in record.scores if score.measure == measure] if record else []
+        for name in (trace.id, trace.conversation) if trace else ():
+            found += self._about.get((name, measure), ())
+        by_model = (score for score in found if not score.person)
+        return tuple(max(some, key=lambda score: score.weight, default=None) for some in (found, by_model))
 
 
-def _row(record: Record | None, trace: Trace | None, judged: dict[tuple[str, str], Score], reasons: dict[str, Any],
+def _agree(person: Score, model: Score | None) -> bool | None:
+    """For the feeling, 4 and 5 are the same: both are positive. None if there's nothing to compare."""
+    said = [mood(score.value) if score.measure == SENTIMENT else score.passed for score in (person, model) if score]
+    return said[0] == said[1] if len(said) == 2 and None not in said else None
+
+
+def _row(record: Record | None, trace: Trace | None, judged: _Judgements, reasons: dict[str, Any],
          now: datetime, sample: bool) -> Row:
     live = _on_the_line(record, trace, now)
     known = [source for source in (trace, record) if source]
@@ -366,13 +399,9 @@ def _row(record: Record | None, trace: Trace | None, judged: dict[tuple[str, str
     if trace:
         ends.append(_later(trace.started_at, trace.seconds))
     reason, resolution, outcome = _what_happened(record, trace, reasons)
-
-    def judgement(measure: str) -> Score | None:
-        names = (trace.id, trace.conversation) if trace else ()
-        found = [judged[name, measure] for name in names if (name, measure) in judged]
-        return max(found, key=lambda score: score.weight, default=None)
-
-    feeling, complete = judgement(SENTIMENT), judgement(COMPLETED)
+    scores = {name: judged.on(measure, record, trace)
+              for name, measure in (("sentiment", SENTIMENT), ("completed", COMPLETED))}
+    feeling, complete = (score for score, _ in scores.values())
     return Row(
         id=record.id if record else "",
         trace=trace.id if trace else "",
@@ -386,6 +415,7 @@ def _row(record: Record | None, trace: Trace | None, judged: dict[tuple[str, str
         reason=reason,
         sentiment=feeling.value if feeling else None,
         completed=complete.passed if complete else None,
+        checked={name: _agree(score, by_model) for name, (score, by_model) in scores.items() if score and score.person},
         turns=max(source.turns for source in known),  # a trace can lack the answers that the caller interrupted
         interruptions=max(source.interruptions for source in known),
         failed_answers=record.failed_answers if record else 0,
@@ -421,6 +451,12 @@ def result(reason: str, resolution: str, outcome: str) -> str:
     return LEFT if not outcome else ASSISTANT if outcome == "resolved" else UNRESOLVED
 
 
+def _fits(row: Row, show: str) -> bool:
+    """A call that nobody has checked is only worth listing if somebody can: it's over, and there's a record of it."""
+    return {"": True, "failed": row.failed, "incomplete": row.completed is False, "checked": bool(row.checked),
+            "unchecked": bool(row.id) and not (row.live or row.sample or row.checked)}.get(show, row.result == show)
+
+
 def mood(sentiment: float | None) -> str | None:
     if sentiment is None:
         return None
@@ -430,7 +466,6 @@ def mood(sentiment: float | None) -> str | None:
 def _figures(rows: Sequence[Row]) -> dict[str, Any]:
     results = Counter(row.result for row in rows)
     over = [row for row in rows if not row.live]
-    judged = [row.completed for row in rows if row.completed is not None]
     costs = [row.cost for row in over if row.cost is not None]
     return {
         "calls": {"total": len(rows), "live": len(rows) - len(over),
@@ -439,8 +474,9 @@ def _figures(rows: Sequence[Row]) -> dict[str, Any]:
         "results": {name: results[name] for name in RESULTS},
         "resolution": _resolution(results),
         "alone": {"yes": results[ASSISTANT], "of": len(over)},
-        "completed": {"yes": sum(judged), "of": len(judged)},
+        "completed": _share(row.completed for row in rows),
         "sentiment": _moods(rows),
+        "agreed": {name: _share(row.checked.get(name) for row in rows) for name in ("completed", "sentiment")},
         "first_audio_ms": spread([ms for row in rows for ms in row.first_audio_ms]),
         "cost": {"total": round(sum(costs), 2), "of": len(costs)},
         "failed": sum(row.failed for row in rows),
@@ -462,6 +498,11 @@ def _resolution(results: Counter[str]) -> dict[str, int]:
     """Calls that are still open don't count yet, neither as resolved nor as the opposite."""
     solved = results[ASSISTANT] + results[PEOPLE]
     return {"yes": solved, "of": solved + results[UNRESOLVED] + results[LEFT]}
+
+
+def _share(answers: Iterable[bool | None]) -> dict[str, int]:
+    known = [answer for answer in answers if answer is not None]
+    return {"yes": sum(known), "of": len(known)}
 
 
 def _moods(rows: Iterable[Row]) -> dict[str, int]:

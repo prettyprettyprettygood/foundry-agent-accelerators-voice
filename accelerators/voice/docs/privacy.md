@@ -16,6 +16,7 @@ they asked for, what was decided, and who agreed.
 | Customers and their records | Table Storage, or [your own system](customization.md#connect-your-own-system) | Until you delete them | Admins, on the [customers page](operations.md#the-customers-page). Associates, for every caller who needs a person. The assistant and the caller, after verification |
 | Each call: time, account, how the caller was verified, the assistant's one-sentence summary, response times | Table Storage | `RETENTION_DAYS`, 30 by default | Supervisors. Associates see it on tickets |
 | The audit trail of the call: every lookup, decision, change and person. It includes the first 200 characters of questions about policy, and up to 400 characters each of what the assistant read back and what the caller answered | Table Storage | Same as the call | Supervisors. Associates see it on tickets |
+| What a supervisor answered when they [checked the scores](evaluation.md#score-real-calls) of a call, with their note | Table Storage | Same as the call | Supervisors. Admins see the answers, but not the note |
 | Requests for a person, with the notes of associates, and the number that a caller leaves for a callback | Table Storage | Same as the call | Associates and supervisors |
 | Transcripts that the app keeps | Nowhere by default. With `TRANSCRIPT_RETENTION_DAYS`, in Table Storage, for calls from the browser | That many days | Supervisors |
 | Audio | Nowhere | | |

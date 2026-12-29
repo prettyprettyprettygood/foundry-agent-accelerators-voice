@@ -49,6 +49,10 @@ const EVENTS = {
   ticket_released: () => ["Put the call back in the queue", "", "warn"],
   ticket_resolved: (d, names) => [`Finished: ${names.resolution(d.resolution)}`, d.note, "ok"],
   call_watched: () => ["Started reading along"],
+  scores_checked: ({ completed, sentiment, note }) => {
+    const answers = [completed !== null && `Task completed: ${completed ? "yes" : "no"}`, sentiment !== null && `Sentiment: ${sentiment} of 5`].filter(Boolean);
+    return [answers.length ? "Checked the scores" : "Went back to the model's scores", [...answers, note].filter(Boolean).join(". ")];
+  },
   stray_call_closed: () => ["Closed a duplicate call record"],
   reconnected: (d) => ["The caller's connection broke", `They were back ${d.seconds > 1 ? `after ${d.seconds} seconds` : "at once"}.`, "warn"],
   wrapped_up: (d, names) => [`${names.assistant} wrapped up`, words(d.outcome), "ai"],

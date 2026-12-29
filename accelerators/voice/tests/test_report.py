@@ -157,6 +157,59 @@ def test_a_person_overrules_the_model(center):
     assert [score["at"][11:13] for score in listed] == ["14", "13"], "the one that counts comes first"
 
 
+def answered(completed=None, sentiment=None, at="2026-06-15T14:00:00.000+00:00") -> dict:
+    return {"completed": completed, "sentiment": sentiment, "note": "", "by": "Sam Centrell", "at": at}
+
+
+def test_what_a_supervisor_answers_counts_and_shows_how_far_to_trust_the_model(center):
+    calls = [center.browser_call() for _ in range(3)]
+    checks = answered(completed=True, sentiment=5), answered(sentiment=2), None
+    for caller, check in zip(calls, checks, strict=True):
+        center.engine.calls.edit(caller.id, lambda call, name=caller.id, check=check: call.update(
+            conversation_id=name, check=check))
+    traces = [trace(conversation=caller.id) for caller in calls]
+    scores = [Score(call.id, "", measure, value, value >= limit) for call in traces
+              for measure, value, limit in ((COMPLETED, 0, 1), (SENTIMENT, 4, 3))]
+    report = Report(center.engine, Traced(traces, scores), None)
+    found = {row["id"]: (row["completed"], row["sentiment"], row["checked"]) for row in report.calls(7, False)["calls"]}
+    assert found == dict(zip([caller.id for caller in calls], [
+        (True, 5, {"completed": False, "sentiment": True}), (False, 2, {"sentiment": False}), (False, 4, {})],
+        strict=True))
+    numbers = report.numbers(7, False)
+    assert numbers["agreed"] == {"completed": {"yes": 0, "of": 1}, "sentiment": {"yes": 1, "of": 2}}
+    assert numbers["completed"] == {"yes": 1, "of": 3}
+
+
+@pytest.mark.parametrize(("there", "counts"), [("13", True), ("15", False)])
+def test_the_last_person_who_looked_at_a_call_is_right(center, there, counts):
+    """Somebody can also rate it in Foundry."""
+    caller = center.browser_call()
+    check = answered(completed=True)
+    center.engine.calls.edit(caller.id, lambda call: call.update(conversation_id="conv_1", check=check))
+    rated = Score("", "conv_1", COMPLETED, 0, False, f"2026-06-15T{there}:00:00.000+00:00", person=True)
+    found, = rows(center, trace(conversation="conv_1"), scores=[rated])
+    assert (found["completed"], found["checked"]) == (counts, {"completed": None}), "the model has no score"
+
+
+def test_a_supervisor_finds_the_calls_that_are_worth_a_look(center):
+    checked, refused, live = center.browser_call(), center.browser_call(), center.browser_call()
+    for caller, check in ((checked, answered(completed=True)), (refused, None)):
+        center.engine.calls.edit(caller.id, lambda call, name=caller.id, check=check: call.update(
+            conversation_id=name, check=check))
+        center.engine.calls.close(caller.id, "caller hung up")
+    traces = [trace(conversation=checked.id), trace(conversation=refused.id), trace()]
+    scores = [Score(call.id, "", COMPLETED, 0, False) for call in traces]
+    report = Report(center.engine, Traced(traces, scores), Samples(center.engine.pack, center.clock))
+
+    def found(show: str) -> set[str]:
+        return {row["id"] for row in report.calls(7, False, show=show)["calls"]}
+
+    assert found("checked") == {checked.id} and found("incomplete") == {refused.id, ""}
+    assert found("unchecked") == {refused.id}, "nobody can check a call that is going on, or one without a record"
+    assert live.id not in {row["id"] for row in report.calls(7, True, show="unchecked")["calls"]}
+    assert all(row["checked"] for row in report.calls(30, True, show="checked")["calls"])
+
+
 def test_a_score_stays_when_scoring_the_call_again_fails(center):
     """Scoring by hand reads the calls of the last days again, and the judge's content filter can refuse one."""
     call = trace(conversation="conv_1")
@@ -276,6 +329,27 @@ def test_the_traces_are_not_read_again_for_every_visitor(center, monkeypatch):
     assert source.asked == 2, "the list belongs to the numbers above it"
     report.numbers(7, False)
     assert source.asked == 3
+    report.forget()
+    now[0] += 1
+    report.calls(7, False)
+    report.calls(7, False)
+    assert source.asked == 4, "whoever changed something sees it at once"
+
+
+def test_what_is_saved_while_the_page_counts_is_not_forgotten(center):
+    caller, source = center.browser_call(), Traced()
+    report = Report(center.engine, source, None)
+    reads = source.calls
+
+    def meanwhile(since):
+        source.calls = reads
+        center.engine.calls.edit(caller.id, lambda call: call.update(check=answered(sentiment=1)))
+        report.forget()
+        return reads(since)
+
+    source.calls = meanwhile
+    report.numbers(7, False)
+    assert report.calls(7, False)["calls"][0]["sentiment"] == 1
 
 
 # ---- sample calls ----------------------------------------------------------------------------------------------------
@@ -295,10 +369,11 @@ def test_sample_calls_look_like_real_ones_and_say_that_they_are_not(make_center,
     assert found["samples"] == found["calls"]["total"] == sum(found["results"].values()) > 500
     assert found["steps_are_samples"] and all(row["sample"] for row in listed["calls"])
     assert found["versions_are_samples"] and len(found["versions"]) == 3
-    pack, alone, helped = center.engine.pack, found["alone"], found["resolution"]
+    pack, alone, helped, agreed = center.engine.pack, found["alone"], found["resolution"], found["agreed"]["completed"]
     assert {row["account"] for row in listed["calls"]} - {""} <= {account["id"] for account in pack.seed()[0]}
     assert set(dict(found["reasons"])) <= {pack.label("reasons", name) for name in pack.reasons}
     assert .5 < alone["yes"] / alone["of"] < helped["yes"] / helped["of"] < 1
+    assert .6 < agreed["yes"] / agreed["of"] < 1 and agreed["of"] < found["completed"]["of"] / 5
     assert center.records() == before and not list(center.engine.calls.recent(24 * 31)), "and nothing is stored"
 
 

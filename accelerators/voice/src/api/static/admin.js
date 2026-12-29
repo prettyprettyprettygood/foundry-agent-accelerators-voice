@@ -3,7 +3,7 @@
 import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
 import { chart } from "./charts.js";
-import { $, attempt, button, clock, h, icon, open, show, words } from "./dom.js";
+import { $, ask, attempt, button, clock, h, icon, open, show, toast, words } from "./dom.js";
 import { address, link } from "./places.js";
 import { bars, counted, day, dollars, introduce, known, moment, newest, percent, requests, seconds, tiles, time } from "./staff.js";
 import { Steps } from "./steps.js";
@@ -92,17 +92,20 @@ function notes({ calls, traces, samples, most, sentiment, completed }) {
   ].filter(Boolean);
 }
 
-function figures({ calls, resolution, alone, completed, sentiment, first_audio_ms: sound, cost, failed, traces, samples }) {
+function figures({ calls, resolution, alone, completed, sentiment, agreed, first_audio_ms: sound, cost, failed, traces, samples }) {
   const { assistant } = setup, { phone = 0 } = calls.by_channel, scored = total(sentiment);
   const without = (part) => !samples && (traces.on ? traces.missing.includes(part) && "Couldn't be read" : "Needs Foundry's traces");
   const unscored = without("scores") || "No call has a score yet";
+  const people = ({ yes, of }) => of > 0 && `people checked ${of} and agreed on ${yes}`;
   return [
     ["Calls", calls.total.toLocaleString("en-US"), [phone && `${phone} by phone`, calls.average_seconds !== null && `${clock(calls.average_seconds)} on average`,
       calls.live && `${calls.live} right now`]],
     ["Resolution rate", percent(resolution.yes, resolution.of), [resolution.of && `${resolution.yes} of ${resolution.of} finished calls`]],
     [`Resolved by ${assistant} alone`, percent(alone.yes, alone.of), [alone.of && `${alone.yes} calls that needed no person`]],
-    ["Task completed", percent(completed.yes, completed.of), [completed.of ? `${completed.yes} of ${completed.of} scored calls` : unscored]],
-    ["Positive sentiment", percent(sentiment.positive, scored), [scored ? `${sentiment.negative} of ${scored} scored calls were negative` : unscored]],
+    ["Task completed", percent(completed.yes, completed.of), [completed.of ? `${completed.yes} of ${completed.of} scored calls` : unscored,
+      people(agreed.completed)]],
+    ["Positive sentiment", percent(sentiment.positive, scored), [scored ? `${sentiment.negative} of ${scored} scored calls were negative` : unscored,
+      people(agreed.sentiment)]],
     ["Reply time", sound ? seconds(sound.p50) : "–", [sound ? `95% within ${seconds(sound.p95)}` : "Measured on calls with sound"]],
     ["Cost of a call", cost.of ? dollars(cost.total / cost.of) : "–", [cost.of ? `${dollars(cost.total)} for ${counted(cost.of, "call")}`
       : without("calls") || "No call has a cost yet"]],
@@ -197,13 +200,14 @@ const caller = (call) => call.account || (call.id ? "Not verified" : "No record"
 const task = (call) => (call.completed === null ? "" : call.completed ? "Completed" : "Not completed");
 
 function row(call) {
-  const why = call.reason && setup.reasons[call.reason];
+  const why = call.reason && setup.reasons[call.reason], checked = (name) => name in call.checked && h("span", { class: "mute small" }, "checked");
   return h("tr", { onclick: () => openCall(call) },
     h("td", {}, h("button", { type: "button", class: "link", data: { key: call.trace || call.id } }, when(call.started_at))),
     h("td", {}, call.account ? h("b", {}, call.account) : h("span", { class: "mute" }, caller(call))),
     h("td", {}, h("div", { class: "tags" }, tag(outcome(call)), call.failed && tag(["Error", "bad"]), call.sample && tag(["Sample", ""])),
       why && h("span", { class: "mute small" }, why)),
-    h("td", {}, call.mood && tag(MOODS[call.mood])), h("td", { class: "extra" }, task(call)), h("td", { class: "extra" }, CHANNELS[call.channel]),
+    h("td", {}, call.mood && tag(MOODS[call.mood]), checked("sentiment")), h("td", { class: "extra" }, task(call), checked("completed")),
+    h("td", { class: "extra" }, CHANNELS[call.channel]),
     h("td", { class: "number extra" }, call.live ? "" : clock(call.seconds)),
     h("td", { class: "number extra" }, call.first_audio_ms === null ? "" : seconds(call.first_audio_ms)),
     h("td", { class: "number extra" }, call.live || call.cost === null ? "" : dollars(call.cost)));
@@ -243,7 +247,7 @@ function openCall(call) {
 }
 
 function renderCall() {
-  const { call, story, record } = opened, trace = story?.trace, details = record?.call;
+  const { call, story, record } = opened, trace = story?.trace, details = record?.call, over = details?.status === "ended";
   $("#call-title").textContent = call.account || (call.id ? "Caller not verified" : "A call without a record");
   show($("#call-buttons"), story?.link, () => story?.link && h("a", { class: "btn", href: story.link, target: "_blank", rel: "noreferrer" }, "Open in Azure"));
   show($("#call-facts"), [call, trace, details], () => [
@@ -261,16 +265,20 @@ function renderCall() {
     })]);
   show($("#turns"), [call, story, record?.transcript], () => [
     record?.transcript?.length > 0 && [h("h3", {}, "Conversation"), transcript(record.transcript)], h("h3", {}, "Turn by turn"), turns(call, story)]);
-  show($("#judged"), [call, story?.scores], () => story?.scores && scores(story));
+  show($("#judged"), [call, story?.scores, story?.problem, details?.check, over], () => (story || !call.trace && over) && [
+    h("div", { class: "head" }, h("h3", {}, "Scores"), over && button(details.check ? "Change" : story?.scores?.length ? "Check the scores" : "Score this call",
+      check, { look: "small", data: { key: "check" } })),
+    ...scores(call, story, details?.check)]);
   show($("#asked"), [call, record?.proposals], () => record?.proposals && requests(record.proposals, details, setup.assistant));
-  show($("#happened"), [call, record?.timeline, record?.problem], () => {
+  show($("#happened"), [call, record?.timeline, record?.problem, over], () => {
     if (record?.problem) return h("p", { class: "error" }, record.problem);
     if (call.sample) return h("p", { class: "empty" }, "A made-up call has no requests and no events.");
     if (!call.id) return h("p", { class: "empty" }, "This app has no record of the call, so there are no requests and no events.");
     if (!setup.user.supervisor) return h("p", { class: "empty" }, "Only a supervisor can see what was requested in this call, and who did what.");
     if (!record) return null;
     steps.replace(record.timeline, details.started_at);
-    return [h("h3", {}, "What happened"), steps.element];
+    return [h("div", { class: "head" }, h("h3", {}, "What happened"), over && button("Make it a test", ({ currentTarget }) => makeTest(currentTarget),
+      { look: "small", data: { key: "test" } })), steps.element];
   });
 }
 
@@ -316,24 +324,82 @@ function stepLine({ kind, name, at_ms: at, took_ms: took, first_ms: first, faile
     h("span", { class: "when" }, failed ? h("span", { class: "error" }, error ? words(error) : "Failed") : spent(first ?? took)));
 }
 
-const JUDGED = {
-  caller_sentiment: ["Sentiment", ({ value }) => (value === null ? ["No score", ""] : [`${value} of 5`, value >= 3.5 ? "ok" : value <= 2.5 ? "bad" : ""])],
-  task_completion: ["Task completed", ({ passed }) => (passed === null ? ["No score", ""] : passed ? ["Yes", "ok"] : ["No", "bad"])],
-};
+/** For each score: its name in the list of calls and in the trace, what it's called here, and what it says. */
+const NONE = ["No score", ""];
+const JUDGED = [
+  ["sentiment", "caller_sentiment", "Sentiment", (value) => (value === null ? NONE : [`${value} of 5`, value >= 3.5 ? "ok" : value <= 2.5 ? "bad" : ""])],
+  ["completed", "task_completion", "Task completed", (passed) => (passed === null ? NONE : passed ? ["Yes", "ok"] : ["No", "bad"])],
+];
 
-/** The first score of each kind is the one that counts. */
-function scores({ scores: all, steps }) {
-  const spoke = steps.some(({ kind }) => kind === "transcript");
-  if (!all.length) return [h("h3", {}, "Scores"), h("p", { class: "empty" },
-    `This call has no scores.${spoke ? "" : " Foundry only scores calls in which the caller spoke."}`)];
-  const shown = Object.keys(JUDGED).map((measure) => all.find((each) => each.measure === measure)).filter(Boolean);
-  return [h("h3", {}, "Scores"),
-    !shown.every(({ person }) => person) && h("p", { class: "mute small" }, "A model read the conversation and gave these. It can be wrong."),
-    shown.map((score) => {
-      const [label, judge] = JUDGED[score.measure];
-      return h("article", { class: "item" }, h("div", { class: "top" }, h("b", {}, label), tag(judge(score))), score.why && h("p", {}, score.why),
-        score.person && h("p", { class: "mute small" }, "A person gave this one."));
-    })];
+/** The list knows whether a person's answer counts, and which. The trace has the model's scores and their reasons, the first one being
+ * the one that counts, and what people wrote in Foundry. */
+function scores(call, story, check) {
+  const all = story?.scores ?? [];
+  const shown = JUDGED.map(([name, measure, label, judge]) => {
+    const about = all.filter((each) => each.measure === measure), model = about.find(({ person }) => !person);
+    const said = model && judge(name === "sentiment" ? model.value : model.passed), by = name in call.checked;
+    const mine = by && check?.[name] === call[name], theirs = by && !mine && about.find(({ person }) => person);
+    return (by || model) && { by, element: h("article", { class: "item" }, h("div", { class: "top" }, h("b", {}, label), tag(by ? judge(call[name]) : said)),
+      theirs?.why && h("p", {}, theirs.why), !by && model.why && h("p", {}, model.why),
+      by && model && h("p", {}, `The model ${said[0] === NONE[0] ? "gave no score" : `said “${said[0]}”`}${model.why ? `: ${model.why}` : "."}`),
+      by && h("p", { class: "mute small" }, `${mine ? check.by : "A person"} gave this one.`)) };
+  }).filter(Boolean);
+  if (!shown.length) return [h("p", { class: "empty" }, story?.problem ? "The scores couldn't be read."
+    : `This call has no scores.${story?.steps.some(({ kind }) => kind === "transcript") ? "" : " Foundry only scores calls in which the caller spoke."}`)];
+  return [!shown.every(({ by }) => by) && h("p", { class: "mute small" }, "A model read the conversation and gave these. It can be wrong."),
+    shown.map(({ element }) => element), check?.note && h("p", {}, `${check.by}: “${check.note}”`)];
+}
+
+/** Whoever knows what really happened answers the questions that the model was asked. That also shows how far to trust it. */
+function check() {
+  const mine = opened, { call, record: { call: { check: before } } } = mine;
+  ask({
+    title: "What do you make of this call?",
+    text: ["Your answers count instead of the model's, and the log of the call has your name with them.", before && "Without an answer, the model's score counts again."],
+    fields: [
+      { name: "completed", label: "Did the assistant do what the caller asked for?", options: { yes: "Yes", no: "No", "": "No answer" },
+        value: { true: "yes", false: "no" }[before?.completed] ?? "", hint: "If policy doesn't allow it, the answer is no, even if the assistant was right to say so." },
+      { name: "sentiment", label: "How did the caller take it?", value: before?.sentiment ?? "",
+        options: { 1: "1, very unhappy", 2: "2, unhappy", 3: "3, neither", 4: "4, happy", 5: "5, very happy", "": "No answer" } },
+      { name: "note", label: "Note (optional)", type: "textarea", maxLength: 1000, value: before?.note, hint: "Only supervisors can read it." },
+    ],
+    submit: "Save",
+    run: async ({ completed, sentiment, note }) => {
+      const answers = { completed: completed ? completed === "yes" : null, sentiment: sentiment ? Number(sentiment) : null, note };
+      mine.record = await api("POST", `/supervisor/calls/${call.id}/check`, answers);
+      await attempt(async () => {  // the answers are saved, whatever happens now
+        const [{ calls: [counted] }] = await Promise.all([api("POST", "/admin/calls", { ...chosen(), search: call.id }), load()]);
+        mine.call = counted ?? call;
+      });
+      if (mine === opened) renderCall();
+      return () => toast("Saved.", "ok");
+    },
+  });
+}
+
+/** A call that went wrong makes the best test. The page writes down what happened, and people change that to what should have happened. */
+async function makeTest(trigger) {
+  const mine = opened, made = await attempt(() => api("GET", `/supervisor/calls/${mine.call.id}/test-call`), trigger);
+  if (!made || mine !== opened) return;
+  const text = h("textarea", { class: "code", rows: 16, value: JSON.stringify(made.call, null, 2) });
+  text.spellcheck = false;
+  ask({
+    title: "This call as a test",
+    text: ["This is what the assistant did. Change it to what it should have done, and the tests check every new version against that.",
+      made.sample ? `It belongs in ${made.file}. docs/evaluation.md explains each part.`
+        : `It belongs in ${made.file}, which is no place for a customer's data. So it doesn't say who called, what they said or what it was about: `
+          + "put in a sample customer with a record like that. docs/evaluation.md explains each part."],
+    fields: [h("div", { class: "fields" }, h("label", { class: "field" }, h("span", {}, "Test"), text))],
+    submit: "Copy",
+    run: async () => {
+      try {
+        await navigator.clipboard.writeText(text.value);
+      } catch {
+        throw new Error("The browser doesn't let this page copy. Select the text, and copy it yourself.");
+      }
+      return () => toast("Copied.", "ok");
+    },
+  });
 }
 
 // ---- starting --------------------------------------------------------------------------------------------------------
@@ -345,7 +411,7 @@ function options(select, all) {
 function buildFilters() {
   const [show, sentiment, channel, sort] = ["show", "sentiment", "channel", "sort"].map((name) => $(`#filters [name=${name}]`));
   options(show, { "": "All results", ...Object.fromEntries(["assistant", "people", "unresolved", "left", "open"].map((name) => [name, result(name)[0]])),
-    failed: "With errors" });
+    failed: "With errors", incomplete: "Task not completed", unchecked: "Not checked by a person", checked: "Checked by a person" });
   options(sentiment, { "": "Any sentiment", positive: "Positive", neutral: "Neutral", negative: "Negative", none: "No score" });
   options(channel, { "": "Phone and browser", ...CHANNELS });
   options(sort, { newest: "Newest first", longest: "Longest first", cost: "Most expensive first", sentiment: "Unhappiest first" });

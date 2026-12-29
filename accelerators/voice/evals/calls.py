@@ -75,6 +75,8 @@ def mistakes(pack: Pack) -> Iterator[str]:
         account = call.get("account")  # without one, the caller only has a question
         if account and account not in {known["id"] for known in accounts}:
             yield f"{where}: there is no sample customer {account}"
+        if call.get("code") and not account:
+            yield f"{where}: whoever enters a code needs an account"
         for request in (*changes, *decisions):
             action, _, record = request.partition(" ")
             if action not in pack.actions or not account or owners.get(record) != account:

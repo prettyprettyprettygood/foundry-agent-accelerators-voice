@@ -106,7 +106,7 @@ export function open(dialog) {
   const toasts = $("#toasts"), focused = document.activeElement;
   dialog.place = place ?? { trigger: focused, around: area(focused) };
   dialog.addEventListener("close", () => {
-    if (dialog.contains(toasts)) document.body.append(toasts);  // otherwise the next dialog already has them
+    if (dialog.contains(toasts)) ($("dialog[open]") ?? document.body).append(toasts);  // otherwise the next dialog already has them
     const { trigger, around } = dialog.place, now = document.activeElement;
     if (now !== document.body && !dialog.contains(now)) return;  // the browser went back, or the next dialog is open
     (trigger.isConnected ? trigger : around && (successor(trigger, around) ?? around))?.focus({ preventScroll: true });
@@ -115,10 +115,10 @@ export function open(dialog) {
   dialog.showModal();
 }
 
-function control({ name, label, type = "text", options, hint, ...props }) {
+function control({ name, label, type = "text", options, value, hint, ...props }) {
   const input = options
-    ? h("select", { name, ...props }, Object.entries(options).map(([value, text]) => h("option", { value }, text)))
-    : h(type === "textarea" ? "textarea" : "input", { name, ...(type !== "textarea" && { type }), ...props });
+    ? h("select", { name, ...props }, Object.entries(options).map(([each, text]) => h("option", { value: each, selected: each === String(value) }, text)))
+    : h(type === "textarea" ? "textarea" : "input", { name, ...(type !== "textarea" && { type }), value, ...props });
   return h("label", { class: "field" }, h("span", {}, label), input, hint && h("small", {}, hint));
 }
 

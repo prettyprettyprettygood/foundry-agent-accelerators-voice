@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime
 
@@ -15,6 +16,10 @@ from traced import Traced, trace
 from core.traces import COMPLETED, SENTIMENT, Score, Span
 
 WIDE = {"width": 1440, "height": 900}
+CLIPBOARD = """Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => {
+      if (!window.allowed) throw new Error("not allowed");
+      window.copied = text;
+    } } });"""
 
 
 def tile(page: Page, name: str):
@@ -109,12 +114,154 @@ async def test_a_call_has_what_foundry_recorded_and_what_people_did(browser):
         await expect(dialog.locator("#turns")).to_contain_text("Answered in 900 ms")
         await expect(dialog.locator(".turns li").last).to_have_text("lookup_recordsTimeout")
         await expect(dialog.locator("#judged")).to_contain_text("2 of 5Was <b>fed up</b>.")
-        await expect(dialog.locator("#judged")).to_contain_text("Task completedNoA person gave this one.")
+        await expect(dialog.locator("#judged")).to_contain_text(
+            "Task completedNoThe model said “Yes”.A person gave this one.")
         await expect(dialog.locator("#happened")).to_contain_text("Caller verified")
         await expect(dialog.locator("#happened")).to_contain_text("Finished: Completed")
         link = dialog.get_by_role("link", name="Open in Azure")
         await expect(link).to_have_attribute("href", f"https://portal.azure.com/{found.id}")
         await accessible(page)
+
+
+async def hung_up(center, caller) -> dict:
+    await caller.connection.close()
+    return await eventually(lambda: next((c for c in center.engine.calls.recent(1) if c["ended_at"]), None))
+
+
+async def finished(center, traces: Traced) -> dict:
+    """A caller who hung up, and what the model made of the call."""
+    caller = await center.call()
+    await caller.hears()
+    call = await hung_up(center, caller)
+    found = trace(call["started_at"], conversation=call["conversation_id"])
+    traces.traces, traces.spans = [found], (Span("transcript", "", 0, 300),)
+    traces.judged = [Score(found.id, "", SENTIMENT, 2, False, why="They sounded let down."),
+                     Score(found.id, "", COMPLETED, 0, False, why="The assistant refused.")]
+    return call
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+async def test_a_supervisor_checks_the_scores_and_sees_the_difference(browser, scheme):
+    traces = Traced()
+    options = {"color_scheme": scheme, "viewport": WIDE, "expected": "status of 422"}
+    async with running(traces=traces) as center, someone(browser, SAM, **options) as page:
+        await finished(center, traces)
+        await page.goto(f"{center.base}/admin")
+        row, shows = page.locator("#rows tr"), page.locator("#filters [name=show]")
+        await expect(row).to_contain_text("Not completed")
+        await expect(tile(page, "Task completed")).to_have_text("Task completed0%0 of 1 scored calls")
+        await row.locator(".link").press("Enter")
+        call, form = page.locator("#call"), page.get_by_role("dialog", name="What do you make of this call?")
+        judged, done = call.locator("#judged"), call.get_by_role("button", name="Change")
+        await expect(judged).to_contain_text("Task completedNoThe assistant refused.")
+
+        await judged.get_by_role("button", name="Check the scores").press("Enter")
+        await form.get_by_role("button", name="Save").press("Enter")
+        await expect(form.get_by_role("alert")).to_have_text("Answer at least one of the two questions.")
+        await form.get_by_label("Did the assistant do what the caller asked for?").select_option("Yes")
+        await form.get_by_label("Note").fill("It <b>did</b> it.")
+        await accessible(page)
+        await form.get_by_role("button", name="Save").press("Enter")
+        await expect(form).to_have_count(0)
+        await expect(done).to_be_focused()
+        await expect(call.locator("#toasts")).to_have_text("Saved.")  # and not behind the call, where nobody hears it
+        await expect(judged).to_contain_text("Task completedYesThe model said “No”: The assistant refused.")
+        await expect(judged).to_contain_text("Sam Centrell gave this one.Sam Centrell: “It <b>did</b> it.”")
+        await expect(judged).to_contain_text("Sentiment2 of 5They sounded let down.")
+        await expect(call.locator("#happened li").last).to_contain_text("Checked the scoresSam Centrell")
+        await expect(call.locator("#happened li").last).to_contain_text("Task completed: yes. It <b>did</b> it.")
+        await accessible(page)
+
+        await page.keyboard.press("Escape")
+        await expect(row).to_contain_text("Completedchecked")
+        await expect(tile(page, "Task completed")).to_contain_text("people checked 1 and agreed on 0")
+        await shows.select_option("Checked by a person")
+        await expect(page.locator("#shown")).to_have_text("1 call")
+        await shows.select_option("Not checked by a person")
+        await expect(page.locator("#shown")).to_have_text("0 calls")
+        await shows.select_option("All results")
+
+        await row.locator(".link").press("Enter")
+        await done.press("Enter")
+        answer = form.get_by_label("Did the assistant do what the caller asked for?")
+        await expect(answer).to_have_value("yes")
+        await expect(form.get_by_label("How did the caller take it?")).to_have_value("")
+        await answer.select_option("No answer")
+        await form.get_by_role("button", name="Save").click()
+        await expect(judged).to_contain_text("Task completedNoThe assistant refused.")
+        await expect(judged).not_to_contain_text("Sam Centrell")
+        await expect(call.locator("#happened li").last).to_contain_text("Went back to the model's scores")
+
+
+async def test_an_admin_sees_what_a_supervisor_answered_but_does_not_answer(browser):
+    traces = Traced()
+    async with running(traces=traces) as center, someone(browser, ALLAN) as page:
+        call = await finished(center, traces)
+        check = f"/api/supervisor/calls/{call['id']}/check"
+        await center.ask(SAM, "POST", check, {"sentiment": 5, "note": "Sent the wrong size twice."})
+        await page.goto(f"{center.base}/admin")
+        await page.locator("#rows .link").click()
+        judged = page.locator("#judged")
+        await expect(judged).to_contain_text(
+            "Sentiment5 of 5The model said “2 of 5”: They sounded let down.A person gave this one.")
+        await expect(judged.get_by_role("button")).to_have_count(0)
+        assert "wrong size" not in await page.content(), "a note is about a customer"
+
+
+async def test_a_call_without_a_trace_can_be_scored_too(browser):
+    async with running(traces=Traced()) as center, someone(browser, SAM) as page:
+        await finished(center, Traced())
+        await page.goto(f"{center.base}/admin")
+        await page.locator("#rows .link").click()
+        judged = page.locator("#judged")
+        await expect(judged).to_contain_text("This call has no scores.")
+        await judged.get_by_role("button", name="Score this call").click()
+        form = page.get_by_role("dialog", name="What do you make of this call?")
+        await form.get_by_label("How did the caller take it?").select_option("4, happy")
+        await form.get_by_role("button", name="Save").click()
+        await expect(judged).to_have_text("ScoresChangeSentiment4 of 5Sam Centrell gave this one.")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+async def test_a_supervisor_makes_a_call_a_test(browser, scheme):
+    options = {"color_scheme": scheme, "script": CLIPBOARD}
+    async with running(traces=Traced()) as center, someone(browser, SAM, **options) as page:
+        caller = await center.call()
+        await caller.hears()
+        await caller.says("Cancel my helmet order")
+        await caller.verify()
+        await caller.says("Yes, please.")
+        await hung_up(center, caller)
+        await page.goto(f"{center.base}/admin")
+        await page.locator("#rows .link").press("Enter")
+        make = page.locator("#happened").get_by_role("button", name="Make it a test")
+        await make.press("Enter")
+        form = page.get_by_role("dialog", name="This call as a test")
+        await expect(form).to_contain_text("It belongs in scenarios/retail-orders/calls.json. docs/evaluation.md")
+        text = form.get_by_label("Test")
+        draft = json.loads(await text.input_value())
+        assert draft["expect"] == {"changes": {"cancel_order SO-48215": {}}}
+        await accessible(page)
+        changed = json.dumps(draft | {"goal": "They ordered the wrong helmet."})
+        await text.fill(changed)
+        await form.get_by_role("button", name="Copy").click()
+        await expect(form).to_contain_text("The browser doesn't let this page copy.")
+        await page.evaluate("window.allowed = true")
+        await form.get_by_role("button", name="Copy").click()
+        await expect(form).to_have_count(0)
+        assert await page.evaluate("window.copied") == changed
+        await expect(page.get_by_role("dialog").locator("#toasts")).to_contain_text("Copied.")
+        await expect(make).to_be_focused()
+
+
+async def test_the_test_of_a_real_customers_call_needs_a_sample_customer(browser):
+    async with running(traces=Traced()) as center, someone(browser, SAM) as page:
+        await finished(center, Traced())
+        await page.goto(f"{center.base}/admin")
+        await page.locator("#rows .link").click()
+        await page.get_by_role("button", name="Make it a test").click()
+        await expect(page.get_by_role("dialog", name="This call as a test")).to_contain_text(
+            "which is no place for a customer's data. So it doesn't say who called")
 
 
 async def test_an_admin_sees_the_numbers_of_a_call_but_not_what_was_done_in_it(browser):
@@ -141,6 +288,7 @@ async def test_a_call_that_is_still_going_on(browser):
         dialog = page.get_by_role("dialog")
         await expect(dialog.locator("#turns")).to_contain_text("There's no trace of this call yet.")
         await expect(dialog.locator("#happened")).to_contain_text("Caller verified")
+        await expect(dialog.get_by_role("button", name="Make it a test")).to_have_count(0)
         await page.keyboard.press("Escape")
 
         call = next(iter(center.engine.calls.recent(1)))

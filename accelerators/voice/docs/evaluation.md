@@ -196,11 +196,24 @@ assistant never does. Then mark the call with `"only": "live"`.
 python evals/run_evals.py --pack retail-orders --call return-boots-too-late --show
 ```
 
-Take ideas from the [admin page](operations.md#the-admin-page): calls that weren't resolved, callers who weren't happy,
-requests where an associate decided differently, and reasons why callers needed a person. Write the call again with a
-sample customer. Real conversations and customer data don't belong in the repository.
-
 For a new kind of attack, add a function to `evals/attacks.py`.
+
+### Make a test from a real call
+
+On the [admin page](operations.md#the-admin-page), look for calls that weren't resolved, callers who weren't happy,
+requests where an associate decided differently, and reasons why callers needed a person. Open the call and select
+**Make it a test**. This needs the role **Supervisor**. The page then shows what the assistant did, as a test call:
+
+1. Change `expect` to what the assistant should have done.
+2. Copy it into `calls.json`, and fill in what's empty.
+3. Play it with the command above. The report names what else is missing, such as
+   [what a change does to the record](#what-a-change-has-to-look-like).
+
+**Customer data doesn't belong in the repository.** Only the calls of sample customers are copied: who called, what the
+assistant noted down as the goal, the details of each request, and the caller's first words if the app [keeps
+transcripts](privacy.md#what-is-kept). For anyone else, the draft only has what was asked for and how it ended, such as
+`cancel_order record 1`. Give it a sample customer who has a record like that, and write what they say yourself. The
+same goes for callers who gave a wrong code, because nobody knows who they were.
 
 ### What a change has to look like
 
@@ -291,13 +304,21 @@ Foundry portal, under **Evaluations** as **Real calls**.
 services](https://learn.microsoft.com/legal/ai-code-of-conduct) doesn't allow anyone to work out how people feel from
 the way they speak. So somebody who says "fine, thanks" through clenched teeth counts as neutral.
 
-**The scores can be wrong.** We haven't compared them with what people think of the same calls. Before you rely on them,
-score about twenty calls yourself and see whether the model agrees. Don't use them to judge an associate or to decide
-anything about a caller, and [tell callers](privacy.md#what-callers-are-told) that a model reads their calls.
+**The scores can be wrong.** We haven't compared them with what people think of the same calls, so do that before you
+rely on them. On the admin page, open a call and select **Check the scores**. You answer the two questions that the
+model was asked, and your answers count instead of its scores. The tiles at the top then say how often people agreed
+with the model. Check at least twenty calls, and take them as they come: if you only look at the bad ones, you learn
+nothing about the others. "Not checked by a person" lists the ones that are left.
 
-If the model is wrong about whether the task was completed, correct it: open the call's trace in the Foundry portal and
-select [**Annotate**](https://learn.microsoft.com/azure/foundry/observability/how-to/trace-annotations) (in preview).
-The admin page then shows your answer in place of the model's, and counts it that way.
+To know what was said, you need the call's trace. **Open in Azure** takes you there if you have access to Application
+Insights. For calls from the web page, the app can also [keep transcripts](privacy.md#what-is-kept).
+
+In the Foundry portal, people can answer the second question too, with
+[**Annotate**](https://learn.microsoft.com/azure/foundry/observability/how-to/trace-annotations) (in preview) on the
+call's trace. If several people answered, the last one counts, wherever they did it.
+
+Don't use the scores to judge an associate or to decide anything about a caller, and [tell
+callers](privacy.md#what-callers-are-told) that a model reads their calls.
 
 What else you should know:
 
@@ -324,7 +345,8 @@ What else you should know:
 four scenarios to a deployed assistant, and Foundry scored 70 of them. The model called 26 of those not
 completed, although the assistant had done the right thing in each: callers changed their mind, gave a wrong code, asked
 for somebody else's order or a pirate story, or wanted something that only an associate may decide. It isn't consistent
-about calls that went to an associate, either: 18 counted as completed and 14 didn't.
+about calls that went to an associate, either: 18 counted as completed and 14 didn't. When you check a score, answer
+the same question as the model: a request that policy doesn't allow wasn't completed.
 
 An hour after your first calls, make sure that there are scores. If there aren't,
 [Troubleshooting](troubleshooting.md#live-evaluations-and-monitoring) has the reasons.

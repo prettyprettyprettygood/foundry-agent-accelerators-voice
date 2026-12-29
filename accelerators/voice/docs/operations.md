@@ -34,9 +34,16 @@ turn. After a change to the agent, a table compares its last three versions.
 
 | On the page | Where it comes from |
 |---|---|
-| The calls, the time that each step took, errors, cost | [The traces that Foundry writes](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-observability) for every conversation with a voice agent. The API reads them from Application Insights and stores nothing. |
+| The calls, the time that each step took, errors, cost | [The traces that Foundry writes](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-observability) for every conversation with a voice agent. The API reads them from Application Insights and keeps no copy. |
 | Who called, why a person was needed, and what that person did | The API's own call records. |
-| Sentiment, and whether the task was completed | A model in Foundry that reads the calls. It's off until you [turn it on](evaluation.md#score-real-calls), and these two stay empty. |
+| Sentiment, and whether the task was completed | A model in Foundry that reads the calls. It's off until you [turn it on](evaluation.md#score-real-calls). A supervisor's own answers count instead. |
+
+Once a call is over, a supervisor can do two more things with it:
+
+- **Check the scores** asks them whether the assistant did what the caller wanted, and how the caller took it. That's
+  how you find out [how far to trust the model](evaluation.md#score-real-calls) on all the other calls.
+- **Make it a test** turns what happened into [a test call](evaluation.md#make-a-test-from-a-real-call), so that a
+  mistake doesn't come back.
 
 The page explains each number under "What these numbers mean". These are easy to get wrong:
 
@@ -508,7 +515,7 @@ and limits are back to what the scenario says**, so a supervisor should check th
 |---|---|
 | On a schedule, such as every hour | Have a pipeline ask the assistant [a question](evaluation.md#with-real-customers). Alerts only notice a problem when somebody calls, so without this the first caller of the day finds it. At 4 cents each, one call an hour costs about $30 a month. |
 | Every day | Empty the group "To call back" at the desk. If somebody claimed a callback and went home, a supervisor can put it back. On the [admin page](#the-admin-page), set the list of calls to "Not resolved" and read a few. |
-| Every week | Look at the workbook. On the admin page, see which way the resolution rate and the sentiment went over the last 30 days, and look at "Why callers needed a person". Turn a call that went wrong into a [test call](evaluation.md#add-a-test-call). |
+| Every week | Look at the workbook. On the admin page, see which way the resolution rate and the sentiment went over the last 30 days, and look at "Why callers needed a person". Check the scores of a few calls, and make [a test](evaluation.md#make-a-test-from-a-real-call) from each one that went wrong. |
 | Every month | Check [who has a role](security.md#who-can-do-what), what the call center [cost](cost.md#measure-your-own-calls), and whether the policy documents are still in force. |
 | With each update of a package or the model | Run the offline and the live test calls, and compare them with the last run. |
 

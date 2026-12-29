@@ -68,10 +68,13 @@
             once somebody has closed it. A caller who hung up before the end counts as not resolved.</dd>
           <dt>Task completed</dt>
           <dd>A model reads the conversation and decides whether the assistant did what the caller asked for. It's a second opinion on the
-            note that the assistant leaves itself. If somebody rates the call in Foundry, their rating counts instead.</dd>
+            note that the assistant leaves itself.</dd>
           <dt>Sentiment</dt>
           <dd>A model reads what the caller said to the assistant and gives it 1 to 5. 4 and 5 are positive, 1 and 2 are negative. It goes by the
             words and never hears the voice. It can be wrong, so look at the call before you act on it.</dd>
+          <dt>Checked by people</dt>
+          <dd>A supervisor opened the call and answered the two questions above. Those answers count instead of the model's, and so does a rating
+            that somebody gave in Foundry. How often people agree with the model tells you how far to trust it on all the other calls.</dd>
           <dt>Reply time</dt>
           <dd>From the moment the assistant notices that the caller has finished to the first sound that they hear. That can be a short "Let me
             check." before the answer itself. Callers wait a little longer than this, because the assistant listens to about half a second of
@@ -89,8 +92,8 @@
         </dl>
         <h2>Where they come from</h2>
         <p>Foundry writes a trace for every conversation with the voice agent, by phone and in the browser. This page reads the traces from
-          Application Insights and stores nothing. They usually get there within a minute.</p>
-        <p>What associates did with a call comes from this app's own call records.</p>
+          Application Insights and keeps no copy. They usually get there within a minute.</p>
+        <p>What associates did with a call, and how supervisors answered the two questions, comes from this app's own call records.</p>
         <p>A call without a record has only a trace: the caller hung up before the assistant used a tool, or somebody tried the agent in the
           Foundry portal.</p>
         <p>Days and times are the company's, wherever you are.</p>

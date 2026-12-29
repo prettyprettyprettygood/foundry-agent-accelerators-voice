@@ -428,6 +428,24 @@ def take_over(call_id: str, here: Here, every: Everywhere, user: Supervisor) -> 
     return here.desk.take_over(call_id, user)
 
 
+class Check(Body):
+    completed: bool | None = None
+    sentiment: int | None = Field(None, ge=1, le=5)
+    note: str = Field("", max_length=1000)
+
+
+@api.post("/supervisor/calls/{call_id}/check")
+def check_scores(call_id: str, body: Check, here: Here, user: Supervisor) -> dict[str, Any]:
+    detail = here.desk.check(call_id, user, **body.model_dump())
+    here.report.forget()
+    return detail
+
+
+@api.get("/supervisor/calls/{call_id}/test-call")
+def draft_test_call(call_id: str, here: Here, user: Supervisor) -> dict[str, Any]:
+    return here.desk.test_call(call_id)
+
+
 @api.patch("/supervisor/settings")
 def change_settings(body: Settings, here: Here, user: Supervisor) -> dict[str, Any]:
     return here.desk.change_settings(user, body.model_dump(exclude_none=True))

@@ -46,8 +46,12 @@ class Handoffs:
         """The open ones, and any that couldn't be moved onto their call yet."""
         return list(self._store.query(self._partition).values())
 
+    def find(self, ticket_id: str) -> dict | None:
+        """Any ticket, even one that's resolved."""
+        return self._store.get(self._partition, ticket_id)
+
     def get(self, ticket_id: str) -> dict:
-        ticket = self._store.get(self._partition, ticket_id)
+        ticket = self.find(ticket_id)
         if ticket is None or ticket["status"] == RESOLVED:
             raise DeskError(404, "That ticket is no longer open.")
         return ticket
