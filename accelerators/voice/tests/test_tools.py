@@ -140,11 +140,35 @@ def test_a_caller_hears_why_they_need_a_person_and_is_asked_first(center, channe
     assert caller.accepts_a_person("Wants to cancel a bike.")["status"] == "queued"
 
 
+@pytest.mark.parametrize("channel", ["browser", "phone"])
+@pytest.mark.parametrize(("question", "found"), [
+    ("Do you have a loyalty program?", "nothing_found"), ("Do you ship to Canada?", "ok")])
+def test_a_caller_hears_that_no_policy_covers_it_and_is_asked_first(center, channel, question, found):
+    """When that question came after a goodbye, gpt-realtime-2.1 got an associate at once in 11 of 24 calls."""
+    caller = center.browser_call() if channel == "browser" else center.phone_call()
+    assert caller.tool("search_policy", question=question)["status"] == found
+    center.clock.tick(seconds=1.9)  # it took no longer, unless it had explained that. No caller answers that soon.
+    at_once = caller.tool("request_handoff", reason="policy_review", summary=question)
+    assert at_once["code"] == "explain_first" and at_once["say"].endswith("Would you like me to get an associate?")
+    assert center.desk.queue() == []
+    assert caller.accepts_a_person(question)["status"] == "queued"
+
+
+def test_a_caller_who_accepted_a_person_is_not_asked_again(center):
+    caller = center.phone_call()
+    caller.tool("search_policy", question="Do you have a loyalty program?")
+    assert caller.accepts_a_person("Asked about a loyalty program.")["status"] == "queued"
+
+
+@pytest.mark.parametrize("before", [
+    ("propose_action", {"action": "cancel_order", "record_id": BIKE}),
+    ("search_policy", {"question": "Do you have a loyalty program?"})])
 @pytest.mark.parametrize("reasons", [
-    ["caller_request"], ["urgent"], ["policy_review", "policy_review"], ["caller_request", "policy_review"]])
-def test_an_explanation_keeps_nobody_from_a_person(center, reasons):
+    ["caller_request"], ["urgent"], ["policy_review", "policy_review"], ["policy_review", "caller_request"],
+    ["caller_request", "policy_review"]])
+def test_an_explanation_keeps_nobody_from_a_person(center, reasons, before):
     caller = center.verified_call("AW-20981", "730264")
-    caller.tool("propose_action", action="cancel_order", record_id=BIKE)
+    caller.tool(before[0], **before[1])
     for reason in reasons:
         result = caller.tool("request_handoff", reason=reason, summary="Wants to cancel a bike.")
         caller.tool("lookup_records")  # whatever the assistant does in between

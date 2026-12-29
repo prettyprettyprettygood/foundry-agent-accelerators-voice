@@ -27,7 +27,7 @@ log = logging.getLogger("voice.engine")
 OUTCOMES = ("resolved", "partly_resolved", "not_resolved")
 MOST_RECORDS = 5  # in one answer to the model
 GOODBYE = "Thanks for calling. Goodbye."
-ANSWERED = timedelta(seconds=2)  # from the wrap-up until a caller can have heard the goodbye and answered it
+ANSWERED = timedelta(seconds=2)  # until a caller can have heard what a tool gave the assistant to say, and answered it
 PARTING = ("wrap_up", "hang_up", "request_handoff")  # when we refuse these, the call is still about to end
 
 
@@ -173,7 +173,13 @@ class Engine:
                           "they get one. If they only said goodbye, call hang_up without a word.")
         if reason == "policy_review" and not call["handoff"] and not any(
                 step["detail"].get("code") in ("explain_first", "wrapped_up") for step in steps):
-            self.actions.explain_first(call)  # if we haven't asked back yet, so that whoever needs a person gets one
+            # if we haven't asked back yet, so that whoever needs a person gets one
+            if last["event"] == "policy_searched" and last["at"] > self.calls.later(-ANSWERED):
+                raise Refusal("explain_first", "I can't answer that myself. Would you like me to get an associate?",
+                              "Did they already ask for a person? Then call request_handoff again now with reason "
+                              "caller_request, without a word. If they didn't, say that, then stop. If they agree, "
+                              "call request_handoff again.")
+            self.actions.explain_first(call)
         ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai",
                                phone_number(callback_number or ""), transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
