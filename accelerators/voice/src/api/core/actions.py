@@ -119,6 +119,7 @@ class Actions:
         details = {k: self.masked(call, v) if k in self._pack.free_text(action) else v for k, v in details.items()}
         question = self._pack.check_details(action, details)
         if question:
+            self._calls.log(call["id"], "ai", "details_asked", action=action)
             return {"status": "details_needed", "say": question, "next": "Ask that, then call propose_action again."}
         record = self._records.find(call["account"], record_id)
         if record is None:
@@ -128,7 +129,10 @@ class Actions:
             raise Refusal("wrong_record", "That doesn't apply to this one.",
                           "Call lookup_records and choose a record that this action applies to.")
         with self._calls.turn(call["id"]):
-            proposal = self.repeat(call, action, record, details) or self.prepare(call, action, record, details, "ai")
+            again = self.repeat(call, action, record, details)
+            proposal = again or self.prepare(call, action, record, details, "ai")
+        if again:
+            self._calls.log(call["id"], "ai", "asked_again", action=action, record=record["id"])
         if proposal["status"] == "executed":
             return self._done(proposal)
         if proposal["status"] == WAITING:

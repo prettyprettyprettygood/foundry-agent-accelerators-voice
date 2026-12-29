@@ -30,6 +30,8 @@ const EVENTS = {
   policy_searched: (d) => [d.sections.length ? "Looked up the policy" : "Found no policy for this", d.question, "ai", d.sections],
   records_read: (d) => ["Read the caller's records", d.records.join(", "), "ai"],
   record_not_found: (d) => ["Couldn't find a record", d.record, "warn"],
+  details_asked: (d, names) => ["Asked for a missing detail", names.action(d.action), "ai"],
+  asked_again: (d, names) => ["Asked again", `${names.action(d.action)}, ${d.record}`, "ai"],
   action_proposed: (d, names) => [`${OUTCOME[d.outcome][0]}: ${names.action(d.action)}`, `${d.record}. ${d.reason}`,
     OUTCOME[d.outcome][1], d.policy],
   confirmation_rejected: (d) => ["Didn't take that as a yes", NOT_A_YES[d.why](d), "warn"],

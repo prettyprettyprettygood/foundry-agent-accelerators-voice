@@ -75,7 +75,7 @@ the same rules and the same records. The differences come from the fact that the
   failed, but nobody reports one that worked. So whoever picks up also [takes the request at the
   desk](telephony.md#transfer-callers-to-a-person). Without a transfer, the caller is called back.
 - Foundry doesn't tell the API when a phone call ends. The API closes it two minutes after the agent said that it was
-  done, or after 30 minutes without a tool call.
+  done, unless the call goes on, or after 30 minutes without a tool call.
 
 [Telephony](telephony.md#what-is-different-on-the-phone) has the full comparison.
 

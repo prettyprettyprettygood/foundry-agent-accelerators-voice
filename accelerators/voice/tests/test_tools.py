@@ -128,13 +128,16 @@ def test_nobody_who_wants_a_person_is_questioned_again_and_again(center):
     assert asks_for_a_person() == "queued"
 
 
+@pytest.mark.parametrize("looks_it_up", [False, True])
 @pytest.mark.parametrize(("channel", "asked"), [
     ("browser", [BIKE]), ("phone", ["SO-47655", BIKE]), ("browser", [BIKE, "SO-47655"])])  # that one has shipped: a no
-def test_a_caller_hears_why_they_need_a_person_and_is_asked_first(center, channel, asked):
+def test_a_caller_hears_why_they_need_a_person_and_is_asked_first(center, channel, asked, looks_it_up):
     """In 4 of 82 calls, gpt-realtime-2.1 got an associate at once, without a word about the reason."""
     caller = center.verified_call("AW-20981", "730264", channel=channel)
     for record in asked:
         decided = caller.tool("propose_action", action="cancel_order", record_id=record)
+    if looks_it_up:
+        caller.tool("search_policy", question="Can I still cancel it?")
     at_once = caller.tool("request_handoff", reason="policy_review", summary="Wants to cancel a bike.")
     assert (at_once["code"], at_once["say"]) == ("explain_first", decided["say"]) and center.desk.queue() == []
     assert caller.accepts_a_person("Wants to cancel a bike.")["status"] == "queued"
@@ -150,6 +153,7 @@ def test_a_caller_hears_that_no_policy_covers_it_and_is_asked_first(center, chan
     center.clock.tick(seconds=1.9)  # it took no longer, unless it had explained that. No caller answers that soon.
     at_once = caller.tool("request_handoff", reason="policy_review", summary=question)
     assert at_once["code"] == "explain_first" and at_once["say"].endswith("Would you like me to get an associate?")
+    assert "with reason caller_request, without a word" in at_once["next"], "if they have already asked for one"
     assert center.desk.queue() == []
     assert caller.accepts_a_person(question)["status"] == "queued"
 
@@ -239,6 +243,19 @@ def test_an_old_goodbye_does_not_count_when_the_call_goes_on(center, tool, given
     assert caller.tool("hang_up")["code"] == "not_wrapped_up"
     wraps_up(caller)
     assert caller.tool("hang_up")["code"] == "goodbye_first"
+
+
+@pytest.mark.parametrize("wish, answer", [
+    ({"action": "start_return", "record_id": "47130", "details": {"item": "jacket"}}, "details_needed"),
+    ({"action": "cancel_order", "record_id": "48215"}, "needs_confirmation")])
+def test_nobody_is_hung_up_on_when_they_come_back_to_an_open_request(center, wish, answer):
+    caller = center.verified_call(channel="phone")
+    for goodbyes in range(2):
+        assert caller.tool("propose_action", **wish)["status"] == answer
+        assert caller.tool("hang_up")["code"] == "not_wrapped_up", f"after {goodbyes} goodbyes"
+        wraps_up(caller)
+        center.clock.tick(seconds=5)
+    assert caller.tool("hang_up")["status"] == "ok"
 
 
 def test_an_associate_who_takes_the_callback_does_not_keep_the_line_open(center):

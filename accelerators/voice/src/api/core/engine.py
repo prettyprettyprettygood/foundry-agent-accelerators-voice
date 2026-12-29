@@ -174,12 +174,12 @@ class Engine:
         if reason == "policy_review" and not call["handoff"] and not any(
                 step["detail"].get("code") in ("explain_first", "wrapped_up") for step in steps):
             # if we haven't asked back yet, so that whoever needs a person gets one
+            self.actions.explain_first(call)
             if last["event"] == "policy_searched" and last["at"] > self.calls.later(-ANSWERED):
                 raise Refusal("explain_first", "I can't answer that myself. Would you like me to get an associate?",
                               "Did they already ask for a person? Then call request_handoff again now with reason "
                               "caller_request, without a word. If they didn't, say that, then stop. If they agree, "
                               "call request_handoff again.")
-            self.actions.explain_first(call)
         ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai",
                                phone_number(callback_number or ""), transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
@@ -265,24 +265,29 @@ class Engine:
                         "open. Then help them, or, after another goodbye, call hang_up again."}
 
     def _goodbye_at(self, call_ref: str) -> str | None:
-        """When the assistant first got a goodbye to say, unless the call went on since. That was long ago if we've
-        heard it say that, or if we have closed the call or can't look it up, so nobody is kept on the line."""
-        long_ago, moment = "", None
+        """As in `parting_since`. It was long ago if we've heard the assistant say goodbye, or if we have closed the
+        call or can't look it up, so nobody is kept on the line."""
+        long_ago = ""
         try:
             call = self.calls.by_reference(call_ref)
             if call is None or call["status"] == "ended":
                 return long_ago
-            steps = self.calls.audit(call["id"])
+            moment = self.parting_since(call["id"])
         except StoreError as error:
             log.warning("can't look up whether the assistant said goodbye (%s)", error)
             return long_ago
-        for step in reversed(steps):
+        witness = self.calls.witness(call["id"])
+        return long_ago if moment and witness and witness.goodbye_said() else moment
+
+    def parting_since(self, call_id: str) -> str | None:
+        """When the assistant first got a goodbye to say, unless the call went on since."""
+        moment = None
+        for step in reversed(self.calls.audit(call_id)):
             if step["event"] == "wrapped_up":
                 moment = step["at"]
             elif step["actor"] in ("ai", "caller") or step["detail"].get("tool") not in (None, *PARTING):
                 break
-        witness = self.calls.witness(call["id"])
-        return long_ago if moment and witness and witness.goodbye_said() else moment
+        return moment
 
 
 def _overview(records: Sequence[dict]) -> list[dict]:

@@ -72,7 +72,8 @@ def close_quiet_calls(engine: Engine, hours: int = RECENT) -> int:
         if call["status"] == "ended":
             return "closing" in call and call["closing"]["at"] < before and engine.after_call(call)
         lost = call["channel"] != PHONE
-        if call["last_activity"] >= calls.later(-(WRAPPED_UP if call["outcome"] or lost else QUIET)):
+        over = lost or call["outcome"] and engine.parting_since(call["id"])  # by phone, it can go on after a goodbye
+        if call["last_activity"] >= calls.later(-(WRAPPED_UP if over else QUIET)):
             return False
         reason = "wrapped up" if call["outcome"] else "connection lost" if lost else "no activity"
         engine.end_call(call["id"], reason, at=call["last_activity"])

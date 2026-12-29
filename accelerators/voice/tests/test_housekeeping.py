@@ -9,16 +9,20 @@ from core.housekeeping import close_quiet_calls, delete_old, mend_tickets
 
 
 def test_phone_calls_end_when_they_go_quiet(center):
-    finished, silent = center.phone_call(), center.phone_call()
-    finished.tool("wrap_up", outcome="resolved", summary="Done.")
+    finished, silent, back = center.phone_call(), center.phone_call(), center.phone_call()
+    for caller in (finished, back):
+        caller.tool("wrap_up", outcome="resolved", summary="Done.")
+    back.tool("verify_caller", account_number="AW-10427")  # something else came to their mind
     last = finished.doc["last_activity"]
     center.clock.tick(minutes=3)
     assert close_quiet_calls(center.engine) == 1
     assert finished.doc["status"] == "ended" and finished.doc["ended_at"] == last
-    assert silent.doc["status"] == "active"
+    assert back.tool("verify_caller", account_number="AW-10427", code="482915")["status"] == "verified"
     center.clock.tick(minutes=28)
     assert close_quiet_calls(center.engine) == 1
-    assert silent.doc["ended_because"] == "no activity"
+    assert silent.doc["ended_because"] == "no activity" and back.doc["status"] == "active"
+    center.clock.tick(minutes=3)
+    assert close_quiet_calls(center.engine) == 1 and back.doc["status"] == "ended"
 
 
 @pytest.mark.parametrize("somebody_answers", [True, False])
