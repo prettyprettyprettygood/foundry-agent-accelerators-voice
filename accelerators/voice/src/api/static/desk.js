@@ -259,8 +259,8 @@ const FROM_DESK = {
   },
   event: ({ event }) => {
     if (event.type === "handoff" || event.type === "refresh") queueSoon();
-    const shown = [brief?.call, ...brief?.other_calls ?? []];
-    if (event.type === "refresh" || shown.some((call) => call?.id === event.call_id)) briefSoon();
+    const shown = [brief?.call, ...brief?.other_calls ?? []];  // as long as we wait for them, any change can be theirs
+    if (!brief || event.type === "refresh" || shown.some((call) => call?.id === event.call_id)) briefSoon();
   },
 };
 
@@ -415,12 +415,13 @@ function callerButtons({ ticket, caller }, { live, onIt, rings }) {
     return [!caller.verified && button("Verify", () => verify(ticket)), putBack,
       button("Finish", () => finish(ticket), { look: onIt && live ? "danger" : "primary", shape: onIt && live ? "hangUp" : "check" })];
   }
-  if (ticket.claimed_by && !onSharedPhone(ticket)) {
+  if (onSharedPhone(ticket)) return h("span", { class: "tag" }, "Answered on the phone");
+  if (ticket.claimed_by) {
     return [h("span", { class: "tag" }, `${ticket.claimed_by.name} has this one`), setup.user.supervisor && !live && putBack];
   }
-  const label = ticket.claimed_by ? "I picked up" : live ? "Take this call" : "Take this one", same = { data: { key: "take" } };
+  const same = { data: { key: "take" } };
   if (rings) return button("Stop ringing", stopRinging, { shape: "hangUp", ...same });
-  return button(label, press(() => take(ticket)), { look: "primary", shape: live ? "phone" : "check", ...same });
+  return button(live ? "Take this call" : "Take this one", press(() => take(ticket)), { look: "primary", shape: live ? "phone" : "check", ...same });
 }
 
 function renderCaller({ ticket, caller, call }) {
@@ -452,10 +453,15 @@ function aside({ ticket, caller, call }) {
     if (ringing?.ticket === ticket.id) return h("p", { class: "empty" }, `Your phone is ringing. ${setup.assistant} stays with the caller until you pick up.`);
     if (onSharedPhone(ticket)) {
       return h("div", { class: "empty" }, h("p", {}, "Someone answered this call on the phone."),
-        h("p", {}, "If that was you, press “I picked up” to read the conversation and work on this ticket."));
+        h("p", {}, "If that was you, press “I picked up” to read the conversation and work on this ticket."),
+        button("I picked up", press(() => take(ticket)), { look: "primary", shape: "phone" }));
     }
     if (ticket.claimed_by) return h("p", { class: "empty" }, "You can look around, but only one person can work on a ticket.");
     if (inBrowser(call)) return h("p", { class: "empty" }, "The caller is on the line. Take the call to read the conversation and join it.");
+    if (ticket.transfer && call.channel === "browser") {
+      return h("div", { class: "empty" }, h("p", {}, "Someone answered this call on the phone, and we can't tell how it went."),
+        h("p", {}, "If that was you, take this one and finish it. If not, ask your colleagues before you call."));
+    }
     return h("p", { class: "empty" }, ticket.status === "waiting"
       ? `${setup.assistant} is transferring this caller. If you're the one who picks up, take this one too.`
       : ticket.transfer ? `${setup.assistant} transferred this caller, and can't tell if anyone picked up. Ask your colleagues before you call.`

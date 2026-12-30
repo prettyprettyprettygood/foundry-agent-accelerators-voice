@@ -32,12 +32,14 @@ WAITING, CALLBACK, ACTIVE, RESOLVED = "waiting", "callback", "active", "resolved
 ON_THE_WAY = "I'm getting an associate for you now. Please stay with me."
 KEEP_TALKING = "An associate is on the way. You can keep talking to me while you wait."
 _ON_THE_CALL = ("id", "status", "queue", "reason", "summary", "ai_summary", "priority", "created_at", "due_at",
-                "claimed_at", "claimed_by", "resolution", "resolved_at", "note")
+                "claimed_at", "claimed_by", "resolution", "resolved_at", "note", "transfer")
 
 
 class Handoffs:
-    def __init__(self, pack: Pack, store: Store, calls: Calls, transfer_target: str = ""):
+    def __init__(self, pack: Pack, store: Store, calls: Calls, transfer_target: str = "",
+                 phone_closes_tickets: bool = False):
         self._pack, self._store, self._calls, self.transfer_target = pack, store, calls, transfer_target
+        self._phone_closes_tickets = phone_closes_tickets
         self._partition = f"ticket:{pack.id}"
 
     def open(self) -> list[dict]:
@@ -188,22 +190,25 @@ class Handoffs:
     # ---- when nobody is on the line anymore ------------------------------------------------------------------------
 
     def caller_left(self, call: dict, has_number: bool) -> None:
-        """Nobody is forgotten: an unanswered request becomes a callback, or is closed when there's no number. The same
-        goes for one that was answered on the phone that rings for everybody, because nobody can finish it at the desk.
-        But if they talked until one of them hung up, it's done."""
+        """Nobody is forgotten: an unanswered request becomes a callback, or is closed when there's no number.
+
+        The same goes for one that was answered on the phone that rings for everybody. A queue with music or a voicemail
+        picks up too, and nobody tells us how it went. Only a contact center with records of its own can do without."""
         number = ticket_number(call["id"])
         with self._calls.turn(number):
             ticket = self._store.get(self._partition, number)
             shared = ticket and ticket["status"] == ACTIVE and ticket["claimed_by"]["id"] == PHONE_LINE.id
             if ticket is None or not shared and ticket["status"] not in (WAITING, CALLBACK):
                 return
-            if shared and call.get("by_phone"):
+            answered, reachable = bool(shared and call.get("by_phone")), has_number or ticket["callback_number"]
+            if answered and (self._phone_closes_tickets or not reachable):
                 self.change(number, self._resolve("by_phone"), "system", "ticket_resolved", resolution="by_phone")
-            elif not has_number and not ticket["callback_number"]:
+            elif not reachable:
                 self.change(number, self._resolve("caller_left"), "system", "caller_left")
             elif ticket["status"] != CALLBACK:
-                self.change(number, lambda t: t.update(status=CALLBACK, claimed_by=None, claimed_at=None), "system",
-                            "moved_to_callback")
+                self.change(number, lambda t: t.update(status=CALLBACK, claimed_by=None, claimed_at=None,
+                                                       transfer=t["transfer"] or answered),
+                            "system", "moved_to_callback")
 
     def transfer_over(self, ticket_id: str) -> None:
         """By now it has worked, or the caller hung up. If it had failed, the assistant would have told us."""

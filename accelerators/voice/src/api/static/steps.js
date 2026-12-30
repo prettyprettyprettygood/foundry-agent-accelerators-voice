@@ -39,6 +39,7 @@ const EVENTS = {
   verified: (d) => ["Caller verified", `${d.account}, ${d.method}`, "ok"],
   verification_failed: (d) => ["Wrong code", d.locked ? "The account is locked for 30 minutes."
     : `${d.attempts_left} ${d.attempts_left === 1 ? "attempt" : "attempts"} left`, "bad"],
+  customer_deleted: () => ["The customer was deleted", "The caller isn't verified anymore.", "warn"],
   policy_searched: (d) => [d.sections.length ? "Looked up the policy" : "Found no policy for this", d.question, "ai", d.sections],
   records_read: (d) => ["Read the caller's records", d.records.join(", "), "ai"],
   earlier_calls_read: ({ calls }) => ["Read what they called about before", calls.length > 1 ? `Their last ${calls.length} calls` : "Their last call", "ai"],

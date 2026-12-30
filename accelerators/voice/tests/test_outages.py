@@ -22,6 +22,7 @@ from core.customers import Customers
 from core.errors import DeskError
 from core.handoff import RESOLVED, _summary
 from core.housekeeping import close_quiet_calls, mend_tickets
+from core.people import PHONE_LINE
 from core.store import ConflictError, StoreError
 
 HELMET, BIKE = "SO-48215", "SO-48102"
@@ -68,6 +69,12 @@ def queued(center: Center):
 def taken(center: Center):
     caller = queued(center)
     center.desk.claim(ticket(caller), KIM)
+    return caller
+
+
+def on_the_shared_phone(center: Center):
+    caller = queued(center)
+    answer_for_everybody(center, caller)
     return caller
 
 
@@ -140,6 +147,16 @@ def kim_has_it(center, caller):
     assert center.of_type("handoff")[-1]["status"] == "active" and caller.audit().count("ticket_claimed") == 1
 
 
+def answer_for_everybody(center, caller):
+    center.desk.free(ticket(caller), PHONE_LINE)
+    center.desk.claim(ticket(caller), PHONE_LINE)
+
+
+def somebody_has_it(center, caller):
+    assert center.desk.queue()[0]["claimed_by"]["name"] == caller.doc["handoff"]["claimed_by"]["name"] == "Phone line"
+    assert caller.audit().count("ticket_claimed") == caller.audit().count("ticket_released") + 1
+
+
 def release(center, caller):
     center.desk.release(ticket(caller), KIM)
 
@@ -195,6 +212,10 @@ def hang_up(center, caller):
     center.engine.end_call(caller.id, "caller hung up")
 
 
+def hang_up_the_phone(center, caller):
+    center.engine.end_call(caller.id, "associate hung up", by_phone=True)
+
+
 def someone_calls_back(center, caller):
     ticket, = center.desk.queue()
     assert (ticket["status"], caller.audit().count("moved_to_callback")) == ("callback", 1)
@@ -209,12 +230,14 @@ STEPS = {
     "asking for a person": (verified, ask_for_a_person, in_the_queue_once),
     "adding something urgent": (queued, add_something, the_urgent_one_counts),
     "claiming a ticket": (queued, claim, kim_has_it),
+    "answering the shared phone": (queued, answer_for_everybody, somebody_has_it),
     "putting it back": (taken, release, back_in_the_queue),
     "losing the associate's page": (taken, lose_the_page, back_in_the_queue),
     "finishing it": (taken, finish, finished),
     "approving a request": (taken, approve, bike_cancelled),
     "discarding a request": (taken, discard, bike_kept),
     "hanging up": (queued, hang_up, None),
+    "hanging up the shared phone": (on_the_shared_phone, hang_up_the_phone, None),
 }
 
 
@@ -237,7 +260,7 @@ def failures(make_center, start, step, how: str):
 
 
 @pytest.mark.parametrize("how", FAILURES)
-@pytest.mark.parametrize("name", [name for name in STEPS if name != "hanging up"])
+@pytest.mark.parametrize("name", [name for name, (*_, is_right) in STEPS.items() if is_right])
 def test_whoever_tries_again_finishes_the_step(make_center, name, how):
     start, step, is_right = STEPS[name]
     for center, caller, interrupted in failures(make_center, start, step, how):
@@ -316,6 +339,15 @@ def test_a_call_that_could_not_start_leaves_nothing_behind(make_center, how):
         assert tidy_up(center) == 0 and not center.store.keys("reference:", "reference;"), interrupted
 
 
+@pytest.mark.parametrize("how", FAILURES)
+@pytest.mark.parametrize(("start", "step"), [(queued, hang_up), (on_the_shared_phone, hang_up_the_phone)])
+def test_whoever_hangs_up_during_an_outage_is_still_called_back(make_center, start, step, how):
+    for center, caller, _ in failures(make_center, start, step, how):
+        center.clock.tick(minutes=3)
+        tidy_up(center)
+        someone_calls_back(center, caller)
+
+
 def tidy_up(center: Center) -> int:
     return close_quiet_calls(center.engine) + mend_tickets(center.engine)
 
@@ -351,9 +383,13 @@ def joni_is_here(center: Center) -> Customers:
     return customers
 
 
-def joni_called(center: Center) -> Customers:
+def joni_is_owed_a_call(center: Center) -> Customers:
     customers = joni_is_here(center)
-    center.engine.end_call(center.verified_call(JONI["id"], CODE).id, "caller hung up")
+    change_the_phone(center, customers)
+    caller = center.verified_call(JONI["id"], CODE)
+    caller.accepts_a_person("Wants to return a present.")
+    center.engine.end_call(caller.id, "caller hung up")
+    assert [ticket["status"] for ticket in center.engine.handoffs.open()] == ["callback"]
     return customers
 
 
@@ -426,6 +462,8 @@ def nothing_left(center, customers):
     assert center.engine.records.account(JONI["id"]) is None
     assert center.store.query(center.engine.records.partition(JONI["id"])) == {}
     assert center.store.keys("earlier:", "earlier;") == []
+    for ticket in center.engine.handoffs.open():
+        assert center.engine.calls.get(ticket["call_id"])["account"] is None
 
 
 CHANGES = {
@@ -435,7 +473,7 @@ CHANGES = {
     "record_added": (joni_is_here, add_a_record, two_records),
     "record_changed": (joni_is_here, change_a_record, record_changed),
     "record_deleted": (joni_is_here, delete_a_record, no_records),
-    "customer_deleted": (joni_called, delete_joni, nothing_left),
+    "customer_deleted": (joni_is_owed_a_call, delete_joni, nothing_left),
 }
 
 
@@ -447,7 +485,7 @@ def test_an_admin_does_not_notice_a_single_error(make_center, event, how):
     for center, customers, interrupted in failures(make_center, start, step, how):
         assert not interrupted
         assert [line["event"] for line in customers.changes()][:1] == [event]
-        assert len(customers.changes()) == (1 if start is admin else 2)
+        assert len(customers.changes()) == {admin: 1, joni_is_owed_a_call: 3}.get(start, 2)
         is_right(center, customers)
 
 
@@ -469,7 +507,7 @@ def test_a_new_customer_is_complete_or_has_no_code(make_center, how):
 
 @pytest.mark.parametrize("how", FAILURES)
 def test_whoever_is_only_half_deleted_can_be_deleted_again(make_center, how):
-    for center, customers, interrupted in failures(make_center, joni_is_here, delete_joni, how):
+    for center, customers, interrupted in failures(make_center, joni_is_owed_a_call, delete_joni, how):
         if customers.search("Joni")["customers"]:
             assert interrupted
             delete_joni(center, customers)

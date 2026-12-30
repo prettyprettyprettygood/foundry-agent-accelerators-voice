@@ -239,6 +239,12 @@ variable "sip_ring_seconds" {
   }
 }
 
+variable "sip_ring_closes_tickets" {
+  type        = bool
+  default     = false
+  description = "Close a ticket once somebody answered it at that address and one of the two hung up. Only for a contact center that keeps its own record of every caller."
+}
+
 variable "score_calls" {
   type        = bool
   default     = false

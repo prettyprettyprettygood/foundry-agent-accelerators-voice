@@ -37,9 +37,9 @@ def test_calls_are_transferred_only_where_there_is_a_phone():
 
 def test_the_password_of_the_sip_account_stays_out_of_logs():
     config = Config.from_env({"SIP_ACCOUNT": "center@sip.example.com", "SIP_PASSWORD": "a secret, isn't it",
-                              "SIP_DOMAINS": "SIP.example.com, phones.example.com"})
+                              "SIP_DOMAINS": "SIP.example.com, phones.example.com", "SIP_RING_CLOSES_TICKETS": "True"})
     assert config.sip_password == "a secret, isn't it" and "a secret" not in repr(config)
-    assert config.sip_domains == ("sip.example.com", "phones.example.com")
+    assert config.sip_domains == ("sip.example.com", "phones.example.com") and config.sip_ring_closes_tickets
 
 
 @pytest.mark.parametrize(("changes", "says"), [

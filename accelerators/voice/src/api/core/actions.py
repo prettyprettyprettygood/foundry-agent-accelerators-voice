@@ -330,7 +330,8 @@ class Actions:
         status = proposal["status"]
         if call["status"] == "ended":
             raise Refusal("call_ended", "This call has ended.", "Stop.")
-        if status == WAITING and (proposal["expires_at"] <= self._calls.now() or self.outdated(proposal)):
+        nobodys = not call["account"]  # it was deleted since they asked
+        if status == WAITING and (nobodys or proposal["expires_at"] <= self._calls.now() or self.outdated(proposal)):
             with self._calls.turn(call["id"]):
                 proposal = self.look_up(call["id"], proposal["id"])
                 if proposal["status"] == WAITING:

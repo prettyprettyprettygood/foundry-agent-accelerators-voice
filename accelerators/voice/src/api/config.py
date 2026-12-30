@@ -51,6 +51,7 @@ class Config:
     sip_extension_digits: int = 0     # of phones whose name is a number. 0: a number isn't accepted as a name
     sip_ring_address: str = ""        # a phone that rings for every caller who needs a person
     sip_ring_seconds: int = 20
+    sip_ring_closes_tickets: bool = False  # only for a contact center that keeps its own record of every caller
     demo: bool = True                 # sample callers, and the panel that shows tools and decisions
     retention_days: int = 30
     transcript_days: int = 0
@@ -91,6 +92,7 @@ class Config:
             sip_extension_digits=int(_choice(env, "SIP_EXTENSION_DIGITS", ("0", "4", "5", "6"), "0")),
             sip_ring_address=env.get("SIP_RING_ADDRESS", "").strip(),
             sip_ring_seconds=_number(env, "SIP_RING_SECONDS", 20, 5, 60),
+            sip_ring_closes_tickets=_flag(env, "SIP_RING_CLOSES_TICKETS", False),
             demo=_flag(env, "DEMO_MODE", True),
             retention_days=_number(env, "RETENTION_DAYS", 30, 1, 365),
             transcript_days=_number(env, "TRANSCRIPT_RETENTION_DAYS", 0, 0, 365),

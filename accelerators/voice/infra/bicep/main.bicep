@@ -130,6 +130,9 @@ param sipRingAddress string = ''
 @description('Seconds that a phone rings before the call center gives up.')
 param sipRingSeconds int = 20
 
+@description('Close a ticket once somebody answered it at that address and one of the two hung up. Only for a contact center that keeps its own record of every caller.')
+param sipRingClosesTickets bool = false
+
 @description('Let a model in Foundry score calls every hour: how callers felt, and whether they got what they called for (docs/evaluation.md).')
 param scoreCalls bool = false
 
@@ -252,6 +255,7 @@ module api 'modules/app.bicep' = {
     sipExtensionDigits: sipExtensionDigits
     sipRingAddress: sipRingAddress
     sipRingSeconds: sipRingSeconds
+    sipRingClosesTickets: sipRingClosesTickets
   }
 }
 

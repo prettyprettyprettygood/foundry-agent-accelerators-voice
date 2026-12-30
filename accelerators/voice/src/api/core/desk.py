@@ -27,7 +27,7 @@ from .store import content
 log = logging.getLogger("voice.desk")
 
 RESOLUTIONS = {"completed": "Completed", "declined": "Declined", "called_back": "Called back", "no_answer": "No answer",
-               "not_needed": "No longer needed", "caller_left": "Caller left", "by_phone": "Handled on the phone"}
+               "not_needed": "No longer needed", "caller_left": "Caller left", "by_phone": "Answered on the phone"}
 BY_ITSELF = {"by_phone"}  # a ticket ends like this when the caller leaves, and nobody can choose it
 MOST_CALLS = 200  # in the list for supervisors. The numbers above it cover every call
 SCORES_CHECKED = "scores_checked"  # with a note, and only supervisors may read that
@@ -129,8 +129,13 @@ class Desk:
         return self._card(self._handoffs.change(ticket_id, take, user.actor, "ticket_claimed"))
 
     def free(self, ticket_id: str, user: User) -> dict:
-        """The ticket, if they can have it. Their phone rings before they claim it."""
+        """The ticket, if they can have it. Their phone rings before they claim it. Before it rings for everybody again,
+        the ticket comes back from whoever answered and wasn't connected, because of an error or because they hung up.
+        """
         ticket = self._handoffs.get(ticket_id)
+        if user == PHONE_LINE and (ticket["claimed_by"] or {}).get("id") == PHONE_LINE.id:
+            self._give_back(ticket, "system")
+            ticket = self._handoffs.get(ticket_id)
         self._check_free(ticket, user)
         return ticket
 
@@ -237,9 +242,7 @@ class Desk:
         something through without having seen why it needs a person.
         """
         ticket = self._owned(ticket_id, user)
-        call = self._calls.get(ticket["call_id"])
-        if call["verification"]["status"] != "verified":
-            raise DeskError(409, "Verify the caller first.")
+        call = self._verified(ticket)
         record = self._engine.records.find(call["account"], record_id)
         if record is None or action not in self._pack.actions or not self._pack.applies(action, record):
             raise DeskError(422, "That action doesn't apply to this record.")
@@ -266,7 +269,7 @@ class Desk:
 
     def _complete(self, ticket: dict, user: User, proposal: dict, note: str) -> None:
         """Going against policy takes a supervisor and a reason. Everything else is up to the associate."""
-        call = self._calls.get(ticket["call_id"])
+        call = self._verified(ticket)
         record = self._engine.records.find(call["account"], proposal["record_id"])
         if record is None:
             raise DeskError(409, _NOT_THEIRS)
@@ -283,6 +286,12 @@ class Desk:
                                   {"method": "associate"})
         except Refusal as refusal:
             raise DeskError(409, _REFUSED.get(refusal.code, refusal.say)) from refusal
+
+    def _verified(self, ticket: dict) -> dict:
+        call = self._calls.get(ticket["call_id"])
+        if call["verification"]["status"] != "verified":
+            raise DeskError(409, "Verify the caller first.")
+        return call
 
     def _owned(self, ticket_id: str, user: User) -> dict:
         ticket = self._handoffs.get(ticket_id)

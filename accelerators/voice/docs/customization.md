@@ -430,8 +430,8 @@ the web page, and before `code_needed` for the phone. If you don't know the numb
 
 Calls, tickets, the audit trail, the count of failed attempts and the list of a customer's [earlier
 calls](privacy.md#earlier-calls) stay in the call center's own table. The call center doesn't notice when your system
-deletes a customer. So don't give their number to somebody else within `RETENTION_DAYS`, or the assistant tells the new
-customer what the old one called about.
+deletes a customer. So don't give their number to somebody else within `RETENTION_DAYS`. If you do, the assistant tells
+the new customer what the old one called about, and a callback for the old one shows the new one's data at the desk.
 
 A pack's `models.py` and `samples.py` are still used by the evaluations and in demo mode.
 

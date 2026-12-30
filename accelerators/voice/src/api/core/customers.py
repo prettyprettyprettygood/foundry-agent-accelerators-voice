@@ -92,6 +92,7 @@ class Customers:
     def __init__(self, engine: Engine, store: Store):
         self._pack, self._store, self._records = engine.pack, store, engine.records
         self._calls, self._identity, self._context = engine.calls, engine.identity, engine.actions.context
+        self._forget = engine.forget_customer
         self._example = self._pack.meta["account"]["example"]
         self._customer_fields = _numbered(form(self._pack.models.CUSTOMER), self._example)
         self._record_fields = {
@@ -173,7 +174,7 @@ class Customers:
         for _ in range(1 if customer.get("id") else 10):
             new = self._customer({**customer, "id": customer.get("id") or _new_number(self._example)})
             if not self._records.account(new["id"]):  # somebody else can have had that number, and called until the end
-                self._calls.forget_customer(new["id"])
+                self._forget(new["id"], user.acting_as(ADMIN))
             if self._records.add(new, secret, made.values()):
                 self._note(user, "customer_added", new["id"], records=len(made))
                 return {"code": secret, **self.open(new["id"])}
@@ -205,7 +206,7 @@ class Customers:
         them on another call."""
         old = self._get(number)
         _keep(old, "the customer")
-        self._calls.forget_customer(old["id"])
+        self._forget(old["id"], user.acting_as(ADMIN))
         self._records.remove(old)
         self._note(user, "customer_deleted", old["id"])
         self._identity.unlock(identifier(number))

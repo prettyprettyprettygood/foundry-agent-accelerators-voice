@@ -186,6 +186,41 @@ async def test_whoever_answers_a_shared_phone_says_who_they_are(browser, tmp_pat
         assert not phones.stopped
 
 
+async def test_a_click_on_take_this_call_never_says_that_they_picked_up(browser):
+    """A colleague can answer the shared phone right before the click."""
+    phones = Exchange(shared="sip:queue@pbx.example.com")
+    async with running(phones=phones) as center, someone(browser, KIM) as desk:
+        await waits(center)
+        await desk.goto(f"{center.base}/desk")
+        await desk.locator(".ticket").click()
+        place = await desk.get_by_role("button", name="Take this call").bounding_box()
+        await phones.picked_up()
+        await expect(desk.get_by_role("button", name="I picked up")).to_be_visible()
+        await desk.mouse.click(place["x"] + place["width"] / 2, place["y"] + place["height"] / 2)
+        await desk.wait_for_timeout(500)
+        ticket, = await center.ask(KIM, "GET", "/api/desk/queue")
+        assert ticket["claimed_by"]["name"] == "Phone line"
+
+
+async def test_the_desk_does_not_pretend_to_know_how_the_shared_phone_helped(browser):
+    phones = Exchange(shared="sip:queue@pbx.example.com")
+    async with running(phones=phones) as center, someone(browser, KIM) as desk:
+        caller = await center.call()
+        await caller.hears()
+        await caller.verify()
+        await caller.send("person")
+        await phones.picked_up()
+        await caller.until("status", stage="associate", on_the_line=True)
+        await desk.goto(f"{center.base}/desk")
+        await desk.locator(".ticket").click()
+        await caller.send("hang_up")
+        await expect(desk.locator("#count")).to_have_text("1 to call back")
+        await expect(desk.locator("#conversation")).to_contain_text("If that was you, take this one and finish it.")
+        await accessible(desk)
+        await desk.get_by_role("button", name="Take this one").click()
+        await expect(desk.locator("#conversation")).to_contain_text("The caller isn't on the line.")
+
+
 async def test_a_desk_without_phones_does_not_mention_them(browser):
     async with running() as center, someone(browser, KIM) as desk:
         await waits(center)

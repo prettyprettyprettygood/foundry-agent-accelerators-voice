@@ -22,10 +22,14 @@ transfer or a callback, because the API isn't in between there.
 | It rings when | an associate takes a call at the desk | a caller needs a person, even if nobody is at the desk |
 | Good for | people who would rather talk on their phone | a contact center's queue, or a small team that shares a phone |
 | Who has the ticket | the associate | "Phone line", until somebody selects **I picked up** at the desk |
-| When the call is over | the associate finishes the ticket, as always | the ticket closes as "Handled on the phone", unless somebody has it by then. If the connection broke, somebody has to call back |
+| When the call is over | the associate finishes the ticket, as always | whoever answered finishes it. Until they do, it waits under **To call back** |
 | How to turn it on | **Use my phone** at the desk | `SIP_RING_ADDRESS` |
 
 Both work at the same time. The first one who answers gets the caller, and the other phone stops ringing.
+
+Music and voicemail answer a phone too, and the desk can't tell how such a call went. That's why a ticket from the phone
+for everybody stays open until somebody finishes it. If there's no number to call back, it closes as "Answered on the
+phone" when the call ends.
 
 ## Try it with Linphone
 
@@ -105,6 +109,15 @@ The assistant leaves as soon as something answers, and that can be the queue its
 the caller waits there, and nobody helps them in the meantime. So let the queue ring until a person picks up, if it can
 do that.
 
+If your contact center keeps its own record of every caller, also of those who hang up during the music, nobody has to
+finish these tickets at the desk. This closes them as soon as one of the two hangs up. If the connection breaks,
+somebody still has to call back.
+
+```bash
+azd env set SIP_RING_CLOSES_TICKETS true
+azd up
+```
+
 ### A fixed IP address
 
 Azure can change the address that the app's calls come from. With
@@ -119,8 +132,9 @@ subnet, and its calls always come from the gateway's address.
 - **The phone service hears the conversation.** The sound is encrypted on its way, but the service is one end of that.
   Use one that you'd trust with your customers' calls, and [tell them](privacy.md#what-callers-are-told) if it records.
 - **It doesn't learn who is calling.** The phone shows your company's name and the reason, and that's all.
-- **Associates can't have it call a phone number.** They enter a name at one of your domains, such as
-  `kim@sip.example.com`. So nobody can make the call center dial an expensive number.
+- **Associates can't have it call any number they like.** They enter a name at one of your domains, such as
+  `kim@sip.example.com`. A number only works with [`SIP_EXTENSION_DIGITS`](#connect-your-phone-system), and only if it
+  has exactly that many digits.
 - **The person who takes the call answers for it**, also when they enter the address of a colleague's phone. The audit
   trail has their name, and never the phone's address.
 - **A phone can't pass the caller on.** The call center ignores a transfer. Use **Put back** at the desk, and somebody
@@ -150,6 +164,7 @@ azd env set SIP_ACCOUNT ""
 azd env set SIP_PASSWORD ""
 azd env set SIP_DOMAINS ""
 azd env set SIP_RING_ADDRESS ""
+azd env set SIP_RING_CLOSES_TICKETS ""
 azd env set SIP_EXTENSION_DIGITS ""
 azd up
 ```

@@ -197,3 +197,15 @@ class Identity:
                 self._calls.log(call_id, actor, "verified", method=how, account=account["id"])
                 self._memory.keep(call_id)
         return account
+
+    def withdraw(self, call_id: str, actor: str) -> None:
+        """The account is deleted, so the caller isn't verified anymore. Their failed attempts still count."""
+        def detach(call: dict) -> None:
+            call.update(account=None, several_accounts=True)
+            call["verification"].update(status="none", method=None, candidate=None)
+        line = self._calls.entry(actor, "customer_deleted")
+        with self._calls.turn(call_id):
+            self._calls.edit(call_id, detach)
+            for attempt in tries():
+                with attempt:
+                    return self._calls.write(call_id, line)

@@ -21,7 +21,7 @@ from .memory import Memory
 from .pack import Pack
 from .records import Records
 from .settings import Settings
-from .speech import listed, mask_numbers, phone_number
+from .speech import identifier, listed, mask_numbers, phone_number
 from .store import Store, StoreError
 
 log = logging.getLogger("voice.engine")
@@ -37,7 +37,7 @@ class Engine:
     def __init__(self, pack: Pack, store: Store, *, records: Records | None = None,
                  clock: Callable[[], datetime] = lambda: datetime.now(UTC),
                  publish: Callable[[dict[str, Any]], None] = lambda event: None, phone: bool = True,
-                 transfer_target: str = "", remembers: bool = True):
+                 transfer_target: str = "", phone_closes_tickets: bool = False, remembers: bool = True):
         self.pack, self.phone = pack, phone
         self.calls = Calls(pack.id, store, clock, publish)
         self.records = records or Records(store, pack.id)
@@ -46,7 +46,7 @@ class Engine:
         self.memory = Memory(pack, self.calls, remembers)
         self.identity = Identity(pack, store, self.calls, self.records, self.memory)
         self.actions = Actions(pack, store, self.calls, self.records, self.settings)
-        self.handoffs = Handoffs(pack, store, self.calls, transfer_target)
+        self.handoffs = Handoffs(pack, store, self.calls, transfer_target, phone_closes_tickets)
 
     def reset_demo(self, actor: str) -> None:
         """Put the sample data back, drop the callbacks, forget what the sample customers called about, and let locked
@@ -59,9 +59,19 @@ class Engine:
         self.calls.note_change("customers", actor, "demo_reset")
         self.calls.publish({"type": "refresh"})
 
+    def forget_customer(self, number: str, actor: str) -> None:
+        """Their account is deleted, and somebody else can get its number. Nobody hears about their calls again. A call
+        that isn't over, or still has a ticket, is nobody's until the caller proves who they are."""
+        calls = {call["id"]: call for call in self.calls.unfinished()}  # first, or we'd miss one that ends right now
+        calls |= {call["id"]: call for t in self.handoffs.stored() if (call := self.calls.find(t["call_id"]))}
+        for call in calls.values():
+            if identifier(call["account"] or "") == identifier(number):
+                self.identity.withdraw(call["id"], actor)
+        self.calls.forget_customer(number)  # last, or a call that ends right now would stay on their list
+
     def end_call(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None,
                  by_phone: bool = False) -> None:
-        """The caller hung up, or the line dropped. `by_phone`: an associate talked to them on a phone until the end."""
+        """The caller hung up, or the line dropped. `by_phone`: a phone had answered, and one of the two hung up."""
         self._note_refusals(call_id)
         call = self.calls.close(call_id, reason, metrics=metrics, at=at, by_phone=by_phone)
         if call is None:

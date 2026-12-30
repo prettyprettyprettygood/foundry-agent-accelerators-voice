@@ -9,9 +9,11 @@ import pytest
 from conftest import ALLAN, KIM, LEE, SAM
 from exchange import Exchange, waits
 from running import SILENCE, eventually, running
+from shaky import Shaky
 
 from core.phones import BUSY, DECLINED, HUNG_UP, LOST, NO_ANSWER, SAY, UNREACHABLE, PhoneCall
 from core.relay import Patience
+from core.store import StoreError
 
 MINE = {"phone": "kim@sip.example.com"}
 ANYONE = "sip:queue@pbx.example.com"
@@ -371,16 +373,17 @@ def we_stop(phones, caller, center):
 
 
 @pytest.mark.parametrize(("how", "verified", "because", "becomes"), [
-    (the_caller_hangs_up, True, "caller hung up", ("resolved", "by_phone")),
+    (the_caller_hangs_up, True, "caller hung up", ("callback", None)),
     (the_caller_hangs_up, False, "caller hung up", ("resolved", "by_phone")),
-    (they_hang_up, True, "associate hung up", ("resolved", "by_phone")),
+    (they_hang_up, True, "associate hung up", ("callback", None)),
     (the_connection_breaks, True, "connection lost", ("callback", None)),
     (the_connection_breaks, False, "connection lost", ("resolved", "caller_left")),
     (they_hang_up_because_nobody_answers, True, "connection lost", ("callback", None)),
     (we_stop, True, "service stopped", ("callback", None)),
 ])
-async def test_only_a_talk_that_somebody_ended_is_done(how, verified, because, becomes):
-    """Nobody at the desk can tell who had the shared phone. So if the line broke, somebody has to call back."""
+async def test_a_phone_that_answered_does_not_mean_that_somebody_helped(how, verified, because, becomes):
+    """It can be a queue with music, or voicemail. So whoever had the caller closes the ticket at the desk, and it says
+    that somebody answered. We promise the caller a callback only if the line broke."""
     phones = Exchange(shared=ANYONE)
     patience = Patience(away=5 if how is they_hang_up_because_nobody_answers else 0.3)
     async with running(phones=phones, patience=patience) as center:
@@ -389,11 +392,29 @@ async def test_only_a_talk_that_somebody_ended_is_done(how, verified, because, b
         find = partial(center.engine.calls.get, relay.id)
         call = await eventually(lambda: find() if find()["handoff"]["status"] != "active" else None)
         assert call["ended_because"] == because
-        handoff = call["handoff"]
+        handoff, until_the_end = call["handoff"], how in (the_caller_hangs_up, they_hang_up)
         assert (handoff["status"], handoff["resolution"]) == becomes
+        if until_the_end:
+            assert (await caller.until("ended"))["call_back"] is False
         if becomes[0] == "callback":
+            assert handoff["transfer"] is until_the_end
             assert handoff["claimed_by"] is None and handoff["claimed_at"] is None, "it's free for anybody"
             center.center.desk.claim(handoff["id"], LEE)
+
+
+@pytest.mark.parametrize(("how", "becomes"), [
+    (the_caller_hangs_up, ("resolved", "by_phone")),
+    (they_hang_up, ("resolved", "by_phone")),
+    (the_connection_breaks, ("callback", None)),
+])
+async def test_a_contact_center_with_its_own_records_has_nothing_to_close(how, becomes):
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones, patience=Patience(away=0.3), sip_ring_closes_tickets=True) as center:
+        caller, relay = await on_the_shared_phone(center, phones)
+        await how(phones, caller, center)
+        find = partial(center.engine.calls.get, relay.id)
+        handoff = (await eventually(lambda: find() if find()["handoff"]["status"] != "active" else None))["handoff"]
+        assert (handoff["status"], handoff["resolution"]) == becomes
 
 
 async def test_a_caller_who_leaves_while_somebody_picks_up_gets_a_callback():
@@ -468,6 +489,68 @@ async def test_a_lost_shared_phone_rings_again():
         assert (await caller.until("notice", aloud=True))["text"].startswith("The associate had to leave the call.")
         await phones.picked_up(2)
         await caller.until("status", stage="associate", on_the_line=True)
+
+
+@pytest.mark.parametrize("write", [1, 2, 3])
+async def test_a_shared_phone_rings_again_if_storage_failed_when_somebody_picked_up(write):
+    """By then, the ticket can already say that they have it. The caller doesn't notice any of this."""
+    store, phones = Shaky(), Exchange(shared=ANYONE)
+    async with running(phones=phones, store=store, patience=Patience(ring_again=0.5)) as center:
+        claim = center.center.desk.claim
+
+        def storage_goes_away(*arguments):
+            if not store.failed:
+                store.fail("saved, then away", write)
+            return claim(*arguments)
+
+        center.center.desk.claim = storage_goes_away
+        caller, ticket = await waits(center)
+        await phones.picked_up()
+        await eventually(lambda: phones.stopped == {1})
+        store.recover()
+        assert "within 30 days" in await caller.says("What's your return policy?"), "the assistant is still there"
+        await phones.rings(2)
+        assert (await one(center, ticket))["status"] == "waiting"
+        await phones.picked_up(2)
+        await caller.until("status", stage="associate", on_the_line=True)
+        assert not [m for m in caller.seen if m["type"] == "notice"]
+
+
+async def test_whoever_answers_the_shared_phone_and_hangs_up_at_once_has_no_ticket():
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones, patience=Patience(ring_again=0.2)) as center:
+        claim = center.center.desk.claim
+
+        def hangs_up_meanwhile(*arguments):
+            phones.calls[1].end(HUNG_UP)
+            return claim(*arguments)
+
+        center.center.desk.claim = hangs_up_meanwhile
+        caller, ticket = await waits(center)
+        await phones.picked_up()
+        await phones.rings(2)
+        assert (await one(center, ticket))["status"] == "waiting"
+        assert "within 30 days" in await caller.says("What's your return policy?"), "the assistant is still there"
+        assert not [m for m in caller.seen if m["type"] == "notice"]
+
+
+@pytest.mark.parametrize("why", ["they hang up", "an error"])
+async def test_the_desk_has_the_ticket_back_long_before_the_shared_phone_rings_again(why):
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones) as center:
+        claim, events = center.center.desk.claim, center.engine.calls.audit
+
+        def goes_wrong(*arguments):
+            claim(*arguments)
+            if why == "an error":
+                raise StoreError("The answer got lost.")
+            phones.calls[1].end(HUNG_UP)
+
+        center.center.desk.claim = goes_wrong
+        _, ticket = await waits(center)
+        await phones.picked_up()
+        await eventually(lambda: "ticket_released" in [entry["event"] for entry in events(ticket["call_id"])])
+        assert (await one(center, ticket))["status"] == "waiting" and len(phones.calls) == 1
 
 
 async def test_a_shared_phone_that_was_declined_stays_quiet():

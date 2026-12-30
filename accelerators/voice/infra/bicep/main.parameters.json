@@ -32,6 +32,7 @@
     "sipExtensionDigits": { "value": "${SIP_EXTENSION_DIGITS=0}" },
     "sipRingAddress": { "value": "${SIP_RING_ADDRESS=}" },
     "sipRingSeconds": { "value": "${SIP_RING_SECONDS=20}" },
+    "sipRingClosesTickets": { "value": "${SIP_RING_CLOSES_TICKETS=false}" },
     "scoreCalls": { "value": "${SCORE_CALLS=false}" },
     "scoringModel": { "value": "${SCORING_MODEL=gpt-5.4-mini}" },
     "scoringModelVersion": { "value": "${SCORING_MODEL_VERSION=2026-03-17}" },

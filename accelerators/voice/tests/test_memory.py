@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import pytest
 from conftest import ALLAN, KIM, SAM, Center
 from shaky import FAILURES, Shaky
 
 from core.calls import DUPLICATE
 from core.customers import Customers
+from core.errors import DeskError, Refusal
 from core.housekeeping import close_quiet_calls, delete_old
 from core.memory import IF_IT_HELPS, LAST_CALLS, MOST_TOLD
+from core.people import PHONE_LINE
 from core.store import StoreError
 
 CASEY, MORGAN = ("AW-10427", "482915"), ("AW-20981", "730264")
@@ -161,6 +165,30 @@ def test_a_callback_that_is_still_open_says_so(center):
     seen += [told(center)[0]["how_it_ended"]]
     assert seen == ["An associate still has to call them back.", "An associate is working on it.",
                     "An associate called them back, but nobody answered."]
+
+
+def is_transferred(center, caller):
+    caller.tool("request_handoff", reason="caller_request", summary="Wants to return boots.")
+    center.engine.end_call(caller.id, "caller hung up")
+
+
+def is_on_the_shared_phone(center, caller):
+    center.desk.claim(caller.accepts_a_person("Wants to return boots.")["ticket"], PHONE_LINE)
+    center.engine.end_call(caller.id, "caller hung up", by_phone=True)
+
+
+@pytest.mark.parametrize("channel, how", [("phone", is_transferred), ("browser", is_on_the_shared_phone)])
+def test_nobody_claims_to_know_how_a_talk_went_that_we_did_not_hear(make_center, channel, how):
+    center = make_center(transfer_target="associates")
+    how(center, center.verified_call(channel=channel))
+    assert told(center) == [{"when": "today at 5 AM", "about": "Wants to return boots.", "how_it_ended":
+                             "They were put through to an associate, and we don't know if anybody helped them."}]
+
+
+def test_a_talk_that_only_the_contact_center_knows_about(make_center):
+    center = make_center(phone_closes_tickets=True)
+    is_on_the_shared_phone(center, center.verified_call())
+    assert told(center)[0]["how_it_ended"] == "They were put through to an associate."
 
 
 def test_a_call_that_broke_off_still_says_what_it_was_about(center):
@@ -356,6 +384,8 @@ def test_what_is_deleted_is_forgotten(make_center):
 
 
 JONI = {"id": "AW-90001", "name": "Joni Sherman", "addresses": {"home": "1 Elm Street, Redmond"}}
+BELL = {"id": "SO-90001", "kind": "order", "date": "2026-06-12", "status": "processing", "arrives": "2026-06-18",
+        "total": 12, "items": [{"name": "brass bell", "price": 12}], "ship_to": "home", "payment": "a gift card"}
 
 
 @pytest.mark.parametrize("hangs_up", ["at once", "when the number is somebody else's"])
@@ -379,13 +409,70 @@ def test_whoever_gets_the_number_of_a_deleted_customer_starts_from_nothing(cente
     assert [call["about"] for call in told(center, diego)] == ["Asked about gloves."]
 
 
+def is_deleted(center: Center, customers: Customers) -> tuple[dict, str]:
+    customers.create(ALLAN, {**JONI, "phone": "+1 425 555 0111"}, [BELL], "135790")
+    return JONI, "135790"
+
+
+def was_only_a_sample(center: Center, customers: Customers) -> tuple[dict, str]:
+    return customers.open("AW-10427")["customer"], "482915"
+
+
+@pytest.mark.parametrize("the_first", [is_deleted, was_only_a_sample])
+def test_a_callback_does_not_lead_to_whoever_gets_the_number(center, the_first):
+    """Not even if the new customer has a record with the same number too."""
+    customers, desk = Customers(center.engine, center.store), center.desk
+    customer, code = the_first(center, customers)
+    order = customers.open(customer["id"])["records"][0]["record"]["id"]
+    caller = center.verified_call(customer["id"], code)
+    caller.tool("propose_action", action="cancel_order", record_id=order)
+    ticket = caller.accepts_a_person("Wants to cancel a present.")["ticket"]
+    center.engine.end_call(caller.id, "caller hung up")
+    desk.claim(ticket, KIM)
+    assert desk.brief(ticket)["caller"]["name"] == customer["name"]
+    if the_first is is_deleted:
+        customers.delete(ALLAN, customer["id"])
+    else:
+        center.engine.demo.remove()
+    customers.create(ALLAN, {**JONI, "id": customer["id"], "name": "Diego Siciliani", "phone": "+1 425 555 0222"},
+                     [{**BELL, "id": order}], "246802")
+    brief = desk.brief(ticket)
+    assert brief["caller"] == dict.fromkeys(brief["caller"]) | {"verified": False}
+    assert brief["records"] == [] == brief["other_calls"]
+    last = brief["timeline"][-1]
+    assert (last["event"], last["actor"]) == ("customer_deleted", "admin:Allan Deyoung")
+    for work in partial(desk.approve, ticket, KIM, "P1"), partial(desk.act, ticket, KIM, "cancel_order", order, {}):
+        with pytest.raises(DeskError, match="Verify the caller first."):
+            work(note="")
+    assert [shown["record"]["status"] for shown in customers.open(customer["id"])["records"]] == ["processing"]
+
+
+def test_whoever_is_on_the_line_has_to_prove_again_who_they_are(center):
+    """Their account was deleted while they talked. Nothing that they were asked before can change anything now."""
+    customers = Customers(center.engine, center.store)
+    is_deleted(center, customers)
+    caller = center.verified_call("AW-90001", "135790")
+    proposal = caller.tool("propose_action", action="cancel_order", record_id="SO-90001")
+    assert proposal["status"] == "needs_confirmation"
+    customers.delete(ALLAN, "AW-90001")
+    customers.create(ALLAN, {**JONI, "name": "Diego Siciliani"}, [BELL], diegos := "246802")
+    with pytest.raises(Refusal, match="proposal_expired"):
+        center.engine.actions.confirm_on_screen(caller.id, "P1")
+    assert caller.agrees_to(proposal)["code"] == caller.tool("lookup_records")["code"] == "verification_required"
+    assert customers.open("AW-90001")["records"][0]["record"]["status"] == "processing"
+    assert caller.verify("AW-90001", diegos)["name"] == "Diego"
+    center.engine.end_call(caller.id, "caller hung up")
+    assert told(center, ("AW-90001", diegos)) == [], "some of it was about somebody else"
+
+
 def test_a_deleted_customer_leaves_no_trace_for_longer_than_their_calls(center):
     """The number is kept for that long, and not a moment less: until then, a call could still come up."""
     customers = Customers(center.engine, center.store)
     customers.create(ALLAN, JONI, [], "135790")
     call = center.verified_call("AW-90001", "135790")
-    customers.delete(ALLAN, "AW-90001")
     center.engine.end_call(call.id, "caller hung up")
+    customers.delete(ALLAN, "AW-90001")
+    center.engine.calls.remember(call.id)  # somebody was still busy with that
     traces = []
     for _ in range(4 * 32):
         center.clock.tick(hours=6)
@@ -404,6 +491,7 @@ def test_a_demo_that_starts_over_has_no_past(center):
     on_the_line.tool("wrap_up", outcome="resolved", summary="Asked about gloves.")
     center.clock.tick(minutes=1)
     center.engine.reset_demo(SAM.actor)
+    assert on_the_line.tool("lookup_records")["status"] == "ok", "whoever is on the line goes on"
     center.engine.end_call(on_the_line.id, "caller hung up")
     assert told(center) == [] == told(center, MORGAN)
     called(center)

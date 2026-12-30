@@ -114,6 +114,7 @@ locals {
     SIP_EXTENSION_DIGITS            = tostring(var.sip_extension_digits)
     SIP_RING_ADDRESS                = var.sip_ring_address
     SIP_RING_SECONDS                = tostring(var.sip_ring_seconds)
+    SIP_RING_CLOSES_TICKETS         = tostring(var.sip_ring_closes_tickets)
     APPLICATIONINSIGHTS_RESOURCE_ID = azurerm_application_insights.appi.id
     AZURE_AI_PROJECT_ID             = azapi_resource.project.id
     OTEL_SERVICE_NAME               = "call-center-api"

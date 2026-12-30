@@ -163,7 +163,7 @@ class CallRelay:
 
     async def _close(self, reason: str) -> None:
         call_back = False
-        by_phone = self.on_a_phone and reason in ("caller hung up", "associate hung up")  # they talked until the end
+        by_phone = self.on_a_phone and reason in ("caller hung up", "associate hung up")
         if reason == "error":  # one try: somebody is looking at a page where nothing moves
             await self._quietly(self._request_person, "technical_problem", "The call broke on our side.", "system", 1)
         try:
@@ -172,7 +172,7 @@ class CallRelay:
             for proposal in await self._in_thread(self._engine.actions.all, self.id):
                 self._proposal(self._engine.actions.public(proposal))  # what became of it at the very end
             ended = await self._in_thread(self._engine.calls.get, self.id)
-            if (ended["handoff"] or {}).get("status") == CALLBACK:
+            if not by_phone and (ended["handoff"] or {}).get("status") == CALLBACK:  # else they may have been helped
                 call_back = bool(await self._in_thread(self._engine.can_call_back, ended))
         except Exception:
             log.exception("call %s couldn't be closed properly", self.id)
@@ -515,7 +515,10 @@ class CallRelay:
 
     def _handoff(self, ticket: str, status: str, associate: str | None) -> None:
         self.ticket = ticket
-        associate = None if associate == PHONE_LINE.name else associate  # nobody told us who picked up
+        if associate == PHONE_LINE.name:
+            if not self.on_a_phone:
+                return  # they aren't connected yet, and maybe they never will be
+            associate = None  # nobody told us who picked up
         if status == WAITING and self.stage != WAITING:
             self.release()
             self._put_down()
@@ -650,7 +653,7 @@ class CallRelay:
         """The ticket is theirs in any case. If the caller or they have just hung up, it goes on without the phone."""
         if self._over.done() or phone.ended:
             return False
-        self._handoff(ticket, ACTIVE, user.name)  # we usually know
+        self._handoff(ticket, ACTIVE, None if user == PHONE_LINE else user.name)  # we usually know
         self._put_down()  # they may have picked up another one before
         self._phone, self._alone_since = phone, None
         self._tasks.start_soon(self._carry, phone, user)
@@ -705,11 +708,13 @@ class CallRelay:
         return bool(phones and phones.shared and told and not self.away and all(self.caller_sound.values()))
 
     async def _ring_for_everybody(self) -> None:
-        phone, claim = self._services.phones.shared, partial(self._services.desk.claim, self.ticket, PHONE_LINE)
+        desk, phone = self._services.desk, self._services.phones.shared
         try:
-            ticket = await self._in_thread(self._services.desk.free, self.ticket, PHONE_LINE)
-            await self.ring(ticket, PHONE_LINE, phone, claim)
-            return
+            ticket = await self._in_thread(desk.free, self.ticket, PHONE_LINE)
+            await self.ring(ticket, PHONE_LINE, phone, partial(desk.claim, self.ticket, PHONE_LINE))
+            if self.on_a_phone or self._over.done():
+                return
+            await self._in_thread(desk.free, self.ticket, PHONE_LINE)
         except DeskError:
             return
         except NotReached as missed:
@@ -717,6 +722,7 @@ class CallRelay:
                 return
         except Exception:
             log.exception("call %s: the phone for everybody can't ring", self.id)
+            await self._quietly(self._in_thread, desk.free, self.ticket, PHONE_LINE)
         self._ring_at = time.monotonic() + self._patience.ring_again
 
     def _note(self, actor: str, event: str, **detail: str) -> None:

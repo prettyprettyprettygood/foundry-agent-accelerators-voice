@@ -501,6 +501,21 @@ async def test_a_slow_answer_does_not_hide_a_caller(browser):
         assert not third.connection.closed
 
 
+async def test_a_change_that_comes_before_the_details_is_not_missed(browser):
+    async with running() as center, someone(browser, KIM) as desk:
+        caller = await center.call()
+        await caller.hears()
+        await caller.verify()
+        await caller.send("person")
+        await desk.goto(f"{center.base}/desk")
+        async with held(desk, "**/api/desk/tickets/*") as details:
+            await desk.locator(".ticket").click()
+            await details.wait()
+            await caller.send("hang_up")
+            await expect(desk.locator("#count")).to_have_text("1 to call back")
+        await expect(desk.locator("#conversation")).to_contain_text("The call has ended.")
+
+
 async def test_enter_only_presses_the_button_that_was_chosen(browser):
     """After a request is gone, there's another button with the same name in its place."""
     async with running() as center, someone(browser, KIM) as desk:

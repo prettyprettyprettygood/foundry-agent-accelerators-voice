@@ -40,6 +40,7 @@ param sipDomains string
 param sipExtensionDigits int
 param sipRingAddress string
 param sipRingSeconds int
+param sipRingClosesTickets bool
 
 var appName = length(name) <= 25 ? 'ca-${name}-api' : 'ca-${token}-api' // 32 characters at most
 var signInPath = '/.auth/login/aad/callback'
@@ -197,6 +198,7 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
             { name: 'SIP_EXTENSION_DIGITS', value: string(sipExtensionDigits) }
             { name: 'SIP_RING_ADDRESS', value: sipRingAddress }
             { name: 'SIP_RING_SECONDS', value: string(sipRingSeconds) }
+            { name: 'SIP_RING_CLOSES_TICKETS', value: string(sipRingClosesTickets) }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
             { name: 'APPLICATIONINSIGHTS_RESOURCE_ID', value: appi.id }
             { name: 'AZURE_AI_PROJECT_ID', value: project.id }

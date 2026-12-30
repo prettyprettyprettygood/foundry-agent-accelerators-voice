@@ -156,7 +156,8 @@ def test_a_yes_counts_only_for_what_is_still_true(center, customers, what_the_ad
 
     answer = call.agrees_to(proposal)
 
-    assert answer["code"] == ("no_longer_allowed" if what_the_admin_does == "changes it" else "not_found")
+    assert answer["code"] == {"changes it": "no_longer_allowed", "deletes it": "not_found",
+                              "deletes the customer": "verification_required"}[what_the_admin_does]
     assert [record["status"] for record in center.engine.records.all(number)] == (
         ["shipped"] if what_the_admin_does == "changes it" else [])
 
@@ -280,7 +281,7 @@ def test_whoever_is_deleted_leaves_nothing_behind(center, customers):
 
     assert center.store.query(center.engine.records.partition(number)) == {}
     assert customers.search("Joni")["found"] == 0
-    assert call.tool("lookup_records")["records"] == []
+    assert call.tool("lookup_records")["code"] == "verification_required"
     assert center.browser_call().verify(number, "135790")["status"] == "not_verified"
     assert call.tool("request_handoff", reason="caller_request", summary="Asked for a person.")["status"] == "queued"
 

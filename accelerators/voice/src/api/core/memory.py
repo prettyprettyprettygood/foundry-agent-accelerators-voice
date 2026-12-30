@@ -39,8 +39,10 @@ _A_PERSON = {
     WAITING: "An associate still has to call them back.", CALLBACK: "An associate still has to call them back.",
     ACTIVE: "An associate is working on it.", "completed": "An associate took care of it.",
     "declined": "An associate looked at it and said no.", "called_back": "An associate called them back.",
-    "no_answer": "An associate called them back, but nobody answered.", "by_phone": "An associate talked to them.",
-    "not_needed": "They didn't need the associate anymore.", "caller_left": "They left before an associate could help."}
+    "no_answer": "An associate called them back, but nobody answered.",
+    "by_phone": "They were put through to an associate.", "not_needed": "They didn't need the associate anymore.",
+    "caller_left": "They left before an associate could help."}
+_NOBODY_TOLD_US = "They were put through to an associate, and we don't know if anybody helped them."
 _OUTCOME = {"resolved": "It was settled.", "partly_resolved": "Part of it wasn't settled.",
             "not_resolved": "It wasn't settled."}
 _BROKE = {"connection lost", "error", "service stopped"}
@@ -107,6 +109,8 @@ def _in_short(asked: dict[str, Any]) -> str:
 
 def _ended(call: dict) -> str:
     if ticket := call["handoff"]:
+        if ticket["status"] in (WAITING, CALLBACK) and ticket.get("transfer"):
+            return _NOBODY_TOLD_US
         return _A_PERSON.get(ticket["resolution"] if ticket["status"] == RESOLVED else ticket["status"], "")
     if not call["outcome"] and call["ended_because"] in _BROKE:
         return "The connection broke before they were done."

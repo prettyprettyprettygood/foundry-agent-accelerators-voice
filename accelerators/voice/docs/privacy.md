@@ -223,8 +223,9 @@ number, as `account` in the JSON, but the table can't be filtered by it.
 
 - **To delete a customer**, first write down the IDs of their calls if you want to delete those as well, because the
   list goes with the customer. Then delete them on the [customers page](operations.md#the-customers-page) or in your own
-  system. Their records go with them. The calls disappear after `RETENTION_DAYS`. If you need it sooner, delete the
-  entries of each call. `purge` in `src/api/core/calls.py` shows which ones belong to a call.
+  system. Their records go with them. If they still wait for a callback, finish that ticket at the desk. The calls
+  disappear after `RETENTION_DAYS`. If you need it sooner, delete the entries of each call. `purge` in
+  `src/api/core/calls.py` shows which ones belong to a call.
 - **To answer a request for access**, collect the same entries. The supervisor page shows a call as people can read it.
   For a call that's older than a week, [open it by its ID](operations.md#find-one-call).
 - **For traces**, which contain what the customer said, Azure Monitor has [its own ways to find and delete personal

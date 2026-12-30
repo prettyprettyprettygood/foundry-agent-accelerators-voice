@@ -96,6 +96,10 @@ The assistant knows about a change the next time it looks something up, also in 
 saved that doesn't fit the classes in the scenario's `models.py`, and the page says which field is wrong. If two people
 change the same record, the second one is told to look at it again, so nobody overwrites the other.
 
+When you delete a customer who's on the line or waits for a callback, that caller isn't verified anymore. So nobody sees
+the data of whoever gets the same number later, or changes something for them by mistake. The ticket stays open, and its
+history says what happened.
+
 If you see an error because storage is away, wait a minute and look whether your change is there. If it isn't, repeat
 it. A new customer with the tag "No code" was added only in part, and nobody can call as them. Delete them, then add
 them again. Without that tag, everything is there except that you haven't seen the code, so give them a new one.
