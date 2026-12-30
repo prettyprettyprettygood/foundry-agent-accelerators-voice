@@ -145,12 +145,11 @@ azd up
 
 azd prints two addresses, one for callers and one for staff. Open the first, sign in and talk to Ava. [Check that it
 works](docs/deployment.md#check-that-it-works) has a first round to try, and shows how to let colleagues in. To connect
-a phone number, see [telephony](docs/telephony.md). [Take it down](docs/deployment.md#take-it-down) shows how to remove it
-all again.
+a phone number, see [telephony](docs/telephony.md). [Take it down](docs/deployment.md#take-it-down) shows how to remove
+it all again.
 
-We deployed it to Azure in December 2026 and made all 70 test calls there, typed and by voice. Terraform, a real phone
-number and signing in with a real account in a browser [haven't been tried there
-yet](docs/deployment.md#what-has-been-tested).
+We deployed it to Azure in December 2026 and made all 74 test calls there, typed and by voice. Terraform and a real
+phone number [haven't been tried there yet](docs/deployment.md#what-has-been-tested).
 
 **What it costs.** At list prices in East US 2, the deployment costs about **$37 a month when nobody calls**, mostly for
 the API, which has to run all the time. Each **minute of a call costs about $0.07**, or less than half of that with the

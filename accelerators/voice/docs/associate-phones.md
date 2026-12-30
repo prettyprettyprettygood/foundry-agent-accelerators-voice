@@ -155,6 +155,21 @@ Azure can change the address that the app's calls come from. With
 gateway](https://learn.microsoft.com/azure/container-apps/custom-virtual-networks#azure-nat-gateway-integration) on its
 subnet, and its calls always come from the gateway's address.
 
+## What we've tried
+
+In December 2026, the call center rang a real Linphone many times, version 5.2 for computers. In between was a SIP
+server of ours with [Flexisip](https://github.com/BelledonneCommunications/flexisip), the software behind Linphone's own
+service.
+
+| | Tried | Not tried |
+|---|---|---|
+| Phones | Linphone, with its encryption set to none, SRTP and ZRTP. It only turns our calls down when ZRTP is mandatory | Other apps, desk phones, and a mobile phone whose app is asleep |
+| Phone systems | Flexisip, with TLS and a relay for the sound | Linphone's own service, [Twilio](#twilio), other phone systems, and contact centers |
+| Calls | Picking up, declining, not answering, hold, and hanging up on either side | |
+| The server closes the connection | The call went on, after 0.6 seconds without sound. When somebody hung up in the few seconds before we were connected again, the call center only noticed after 30 seconds | |
+| The server restarts | The call was lost, because Linphone only signs in again after a minute. The call center noticed after 35 to 41 seconds | |
+| From Azure | Both ways to use it, with callers and associates in real browsers, and a call of seven minutes. The app and the SIP server were in one private network | A whole call over the internet. We checked what it needs: the app reached Linphone's service, a connection there survived six minutes of silence, and packets sent over UDP were answered |
+
 ## Good to know
 
 - **Voicemail picks up too.** Then the caller talks to a machine. Set `SIP_RING_SECONDS` to less than the time after
@@ -170,9 +185,9 @@ subnet, and its calls always come from the gateway's address.
 - **A phone can't pass the caller on.** The call center ignores a transfer. Use **Put back** at the desk, and somebody
   else takes the ticket.
 - **An update of the app ends these calls**, like all calls from the web page.
-- **A restart of your phone system can end them too**, but nobody waits in silence for long. The call center asks for the
-  phone until it answers. After about 30 seconds without sound from it, the associate goes on at the desk, or the shared
-  phone rings again.
+- **A restart of your phone system can end them too**, but nobody waits in silence for long. The call center asks for
+  the phone until it answers. After about 30 seconds without sound from it, the associate goes on at the desk, or the
+  shared phone rings again.
 
 It costs nothing in Azure, because it runs in the container that's already there. Your phone service may charge for
 calls.
