@@ -37,7 +37,7 @@ HUNG_UP = "hung up"  # after somebody answered
 SAY = {
     BUSY: "Your phone is busy.",
     DECLINED: "The call was declined on your phone.",
-    NO_ANSWER: "Nobody answered your phone.",
+    NO_ANSWER: "Nobody answered your phone. If it didn't ring, open its app and try again.",
     SILENT: "Your phone didn't ring. Open its app and try again.",
     OFFLINE: "Your phone isn't connected. Open its app and try again.",
     UNKNOWN: "No phone is signed in with that address. Check the address, and that the app is open.",

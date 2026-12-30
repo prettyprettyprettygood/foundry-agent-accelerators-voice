@@ -250,6 +250,41 @@ async def test_we_hang_up(phone):
 
 
 @needs_the_library
+async def test_when_a_server_cuts_us_off_we_come_back_in_a_pause(phone):
+    """Twilio closes the connection during a call, for example, and can't open one to us."""
+    async with running(phone.account) as phones:
+        call = await connected(phones, phone)
+        start = time.monotonic()
+        await phone.tell("say", hz=1000, seconds=1)
+        talking = asyncio.ensure_future(talk(call, tone(600, 2)))
+        await phone.tell("cut off")
+        await phone.says("back")
+        assert time.monotonic() - start > 2, "while somebody speaks, it would leave a gap"
+        await talking
+        await phone.tell("hang up")
+        async with asyncio.timeout(5):
+            await everything(call)
+        assert call.ended == HUNG_UP
+
+
+@needs_the_library
+async def test_somebody_hangs_up_before_we_come_back(phone):
+    async with running(phone.account) as phones:
+        call = await connected(phones, phone)
+        await phone.tell("cut off")
+        await phone.tell("hang up")
+        async with asyncio.timeout(10):
+            await everything(call)
+        assert call.ended == HUNG_UP
+
+        call = await connected(phones, phone)
+        await phone.tell("cut off")
+        await asyncio.sleep(0.3)  # we know about it, but aren't back yet
+        call.hang_up()
+        assert (await phone.says("ended"))["why"] == "remote_hangup"
+
+
+@needs_the_library
 async def test_callers_dont_hear_each_other(phone):
     async with running(phone.account) as phones:
         first, second = await connected(phones, phone), await connected(phones, phone)
@@ -266,12 +301,17 @@ async def test_callers_dont_hear_each_other(phone):
 
 
 @needs_the_library
-async def test_on_hold_and_back(phone):
+@pytest.mark.parametrize("cut_off", [False, True])
+async def test_on_hold_and_back(phone, cut_off):
     async with running(phone.account) as phones:
         call = await connected(phones, phone)
         hearing = asyncio.ensure_future(everything(call))
         await phone.tell("hold")
         await talk(call, tone(600, 1))
+        if cut_off:
+            await phone.tell("cut off")
+            await phone.says("back")
+            await asyncio.sleep(0.5)
         await phone.tell("resume")
         await asyncio.sleep(0.5)
         await phone.heard()
@@ -380,6 +420,67 @@ async def test_when_something_fails_during_a_call_nobody_stays_on_the_line():
         await Phone(7, wire).ring(agent, "sip:kim@example.com", "Contoso", {}, 5)
     call.hangup.assert_awaited_once()
     wire.send.assert_called_with(7, "ended", why=LOST)
+
+
+@needs_the_library
+async def test_a_phone_is_only_put_on_hold_when_its_server_has_cut_us_off(monkeypatch):
+    """And not while they speak, if they ever pause. But then it needs an answer, or it would stay on hold."""
+    from baresip import BaresipError, CallState
+
+    from core import sip
+
+    now = Mock(lines={"ours", "another call's"}, server="silent", sound=bytes(960))
+    info = Mock(rx_ready=True, rx_buffered=960, rx_sample_rate=24_000, rx_channels=1)
+    audio = Mock(info=Mock(return_value=info), read=lambda size: now.sound)
+    call = AsyncMock(audio=audio, is_on_hold=False, close_reason=None)
+
+    async def hold():
+        call.is_on_hold = True
+
+    async def resume():
+        if now.server == "silent":
+            raise BaresipError("no answer yet")
+        call.is_on_hold = False
+        if now.server == "up":
+            now.lines.add("a new one")
+
+    async def held(seconds: float = 0.4, *, speaks: bool) -> int:
+        """How many times."""
+        now.sound = tone(1000, 0.02) if speaks else bytes(960)
+        await asyncio.sleep(seconds)
+        return call.resume.await_count
+
+    call.hold.side_effect, call.resume.side_effect = hold, resume
+    monkeypatch.setattr(sip, "_stay_connected", lambda: set(now.lines))
+    monkeypatch.setattr(sip, "PAUSE", 0.1)
+    monkeypatch.setattr(sip, "LATEST", 1)
+    talking = asyncio.ensure_future(sip.Phone(7, Mock()).ring(
+        Mock(dial=AsyncMock(return_value=call)), "sip:kim@example.com", "Contoso", {}, 5))
+
+    assert await held(speaks=False) == 0
+    assert await held(speaks=True) == 0
+    now.lines.remove("ours")
+    assert await held(speaks=True) == 0
+    assert await held(speaks=False) > 0 and call.is_on_hold
+    await held(0.05, speaks=True)
+    now.server = "up"
+    times = await held(speaks=True)
+    assert not call.is_on_hold, "nobody can hear the other one, so there's no pause to wait for"
+    assert await held(speaks=False) == times
+    await held(speaks=True)
+    now.lines.clear()
+    assert await held(speaks=True) == times
+    assert await held(1.5, speaks=True) == times + 1, "in a loud room, there's never a pause"
+    now.server = "down"
+    now.lines.clear()
+    assert await held(speaks=False) > times + 2
+    now.server = "up"
+    times = await held(speaks=False)
+    assert await held(speaks=False) == times
+    call.state = CallState.CLOSED
+    await talking
+    now.lines.clear()
+    assert await held(speaks=False) == times
 
 
 @needs_the_library

@@ -98,12 +98,13 @@ the call center with your phones. We haven't tried this yet. These steps come fr
    and one for each phone.
 2. Turn on [Secure Media](https://www.twilio.com/docs/voice/api/secure-media), because our calls are always encrypted,
    and [SIP registration](https://www.twilio.com/docs/voice/api/sip-registration), so that phones can sign in.
-3. Have the domain answer calls with this TwiML, which rings Kim's phone:
+3. Create a [TwiML Bin](https://www.twilio.com/docs/serverless/twiml-bins/getting-started) with this text, and have the
+   domain answer calls with it. `{{To}}` is the address that was called, so everybody's own phone rings:
 
    ```xml
    <Response>
      <Dial answerOnBridge="true">
-       <Sip>sip:kim@example.sip.twilio.com;secure=true</Sip>
+       <Sip>{{To}};secure=true</Sip>
      </Dial>
    </Response>
    ```
@@ -111,7 +112,11 @@ the call center with your phones. We haven't tried this yet. These steps come fr
 4. Set `SIP_ACCOUNT` to `callcenter@example.sip.twilio.com`.
 
 [`answerOnBridge`](https://www.twilio.com/docs/voice/twiml/dial#answeronbridge) is important. Without it, Twilio answers
-before Kim does, and the assistant leaves the caller too early.
+before the associate does, and the assistant leaves the caller too early.
+
+Twilio closes the connection for signaling while people still talk, and then it can't tell us that the associate hangs
+up. So the call center opens it again as soon as nobody speaks for half a second. For that, it has to put the phone on
+hold for a moment.
 
 ### A contact center's queue
 
@@ -176,7 +181,7 @@ calls.
 | There's no **Use my phone** at the desk | `SIP_ACCOUNT` isn't set. |
 | "Your phone isn't connected. Open its app and try again." | No phone is signed in with this address. On a mobile phone, the app may be asleep. |
 | "No phone is signed in with that address. Check the address, and that the app is open." | Some phone systems say the same about a phone that isn't connected and one that doesn't exist. To correct the address, select **Use my phone** twice. |
-| "Nobody answered your phone." | It rang for `SIP_RING_SECONDS`, or as long as the phone system allows. |
+| "Nobody answered your phone. If it didn't ring, open its app and try again." | It rang for `SIP_RING_SECONDS`, or as long as the phone system allows. On a mobile phone, the app may be asleep: some phone services only tell us that they've tried to wake it. |
 | "Your phone didn't ring. Open its app and try again." | The phone service has our call, but no phone reacted. On a mobile phone, the app may be asleep. |
 | "Your phone doesn't accept our encryption. Choose SRTP in its settings." | The phone, or the phone system, wants no encryption or another kind, such as only ZRTP. |
 | "The phone service turned our call down. The reason is in the app's log." | Usually the password, or the account may not call this address. Set `SIP_PASSWORD` again and run `azd up`. |

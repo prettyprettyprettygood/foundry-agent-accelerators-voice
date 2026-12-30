@@ -13,6 +13,7 @@ import os
 import signal
 import socket
 import time
+from array import array
 from collections.abc import Iterator
 from contextlib import suppress
 from typing import Any
@@ -58,6 +59,9 @@ STEP = 0.02      # seconds between two looks at what a phone has sent
 CUSHION = 0.1    # seconds of silence before a voice that comes in pieces, some of them late
 TOO_LATE = 0.3   # seconds of sound that a phone hasn't played yet, and what comes on top is dropped
 GONE = 30        # seconds without a sign of life from a phone during a call, until we give up on it
+PAUSE = 0.5      # seconds in which nobody speaks, so that nobody misses anything if the sound stops for a moment
+LATEST = 10      # seconds until we stop waiting for a pause
+NOISE = 1000     # how loud it gets when nobody speaks, of 32,767
 FIRST_SIGN = 3   # seconds that a SIP server gets to react to a call, before we hang up without knowing if it has
 
 _WHY = {486: BUSY, 600: BUSY, 603: DECLINED, 408: NO_ANSWER, 487: NO_ANSWER, 480: OFFLINE, 404: UNKNOWN, 410: UNKNOWN,
@@ -74,6 +78,7 @@ class Phone:
         self._dialed = 0.0
         self._ringing: set[int] = set()  # all calls that ring, because we only get to know later which one is ours
         self._unwanted = False
+        self._spoken = 0.0  # when one of them has last said something
         self._sound: Sound | None = None
 
     async def ring(self, agent: UserAgent, address: str, name: str, headers: dict[str, str], seconds: int) -> None:
@@ -125,18 +130,45 @@ class Phone:
                 await self._call.hangup()
 
     async def _talk(self, call: Call) -> str:
-        with suppress(OSError):  # short calls do without
-            _stay_connected()
-        self._sound = Sound(call)
-        while call.state is not CallState.CLOSED:
-            if pcm := self._sound.heard():
-                self._wire.sound(self._number, pcm)
-            await asyncio.sleep(STEP)
-        return HUNG_UP if call.close_cause in (CloseCause.REMOTE_HANGUP, CloseCause.LOCAL_HANGUP) else LOST
+        self._sound, self._spoken = Sound(call), time.monotonic()
+        returning = asyncio.ensure_future(self._come_back(call))
+        try:
+            while call.state is not CallState.CLOSED:
+                if pcm := self._sound.heard():
+                    self._listen(pcm)
+                    self._wire.sound(self._number, pcm)
+                await asyncio.sleep(STEP)
+        finally:
+            returning.cancel()
+        unknown = (call.close_reason or "").startswith("481")  # the phone had hung up before we came back
+        return HUNG_UP if unknown or call.close_cause in (CloseCause.REMOTE_HANGUP, CloseCause.LOCAL_HANGUP) else LOST
+
+    async def _come_back(self, call: Call) -> None:
+        """Some SIP servers close the connection during a call, Twilio's for example. They can't open one to us, so they
+        couldn't tell us that the phone hangs up. We have to come back, and with a message about this call, or they
+        wouldn't know what the new connection is for. So we put the phone on hold for a moment, when nobody speaks."""
+        ends = _stay_connected()
+        while True:
+            await asyncio.sleep(PAUSE)
+            now = _stay_connected()
+            if now and ends <= now:
+                continue
+            latest = time.monotonic() + LATEST
+            while not call.is_on_hold and time.monotonic() < min(self._spoken + PAUSE, latest):
+                await asyncio.sleep(STEP)
+            with suppress(BaresipError):  # there's no answer yet, so we try again
+                await call.hold()
+                await call.resume()
+                ends = _stay_connected()
 
     def play(self, pcm: bytes) -> None:
         if self._sound:
+            self._listen(pcm)
             self._sound.play(pcm)
+
+    def _listen(self, pcm: bytes) -> None:
+        if max(map(abs, array("h", pcm)), default=0) > NOISE:
+            self._spoken = time.monotonic()
 
 
 class Sound:
@@ -171,15 +203,20 @@ class Sound:
             self._audio.write(before + (stereo(new) if info.tx_channels == 2 else new))
 
 
-def _stay_connected() -> None:
+def _stay_connected() -> set[Any]:
     """While people talk, nothing travels over the connection to the SIP server, and networks forget a connection like
-    that: Azure after four minutes. Then we'd never hear that they hung up. So let the system ask for signs of life."""
+    that: Azure after four minutes. Then we'd never hear that they hung up. So let the system ask for signs of life.
+    Returns our end of each connection."""
     idle = getattr(socket, "TCP_KEEPIDLE", None) or socket.TCP_KEEPALIVE  # macOS has another name for it
-    for end in _connections():
-        with suppress(OSError):  # it has just been closed
-            end.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-            end.setsockopt(socket.IPPROTO_TCP, idle, 60)
-            end.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15)
+    ends = set()
+    with suppress(OSError):  # short calls do without
+        for end in _connections():
+            with suppress(OSError):  # it has just been closed
+                end.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                end.setsockopt(socket.IPPROTO_TCP, idle, 60)
+                end.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15)
+                ends.add(end.getsockname())
+    return ends
 
 
 def _connections() -> Iterator[socket.socket]:

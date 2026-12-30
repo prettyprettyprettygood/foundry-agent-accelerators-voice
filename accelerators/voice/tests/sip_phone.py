@@ -136,7 +136,7 @@ def certificate(folder: Path) -> Path:
 
 class Server:
     """What a SIP service does: it asks the call center for its password, and passes on what one side says to the other.
-    Nobody can open a connection to the call center, so it uses the one that the call center has opened."""
+    Nobody can open a connection to the call center, so it uses the one that the call center has opened last."""
 
     def __init__(self, port: int, phone: int, certificate: str):
         self._port, self._phones_port, self._certificate = port, phone, certificate
@@ -144,6 +144,7 @@ class Server:
         self.held: list[tuple[asyncio.StreamWriter, bytes]] | None = None  # answers that somebody has to wait for
         self._center: asyncio.StreamWriter | None = None
         self._phone: asyncio.StreamWriter | None = None
+        self.back = asyncio.Event()  # the call center, after it was cut off
         self._asked: dict[str, asyncio.StreamWriter] = {}  # who gets the answer to a request
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -152,8 +153,12 @@ class Server:
         tls.load_cert_chain(self._certificate)
         await asyncio.start_server(self._serve, "127.0.0.1", self._port, ssl=tls)
 
+    def cut_off(self) -> None:
+        self.back.clear()
+        self._center.transport.abort()
+
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        with suppress(asyncio.IncompleteReadError, ConnectionError):
+        with suppress(asyncio.IncompleteReadError, OSError):
             while True:
                 head = (await reader.readuntil(b"\r\n\r\n")).decode().lstrip()
                 if head:
@@ -165,6 +170,8 @@ class Server:
         if head.startswith("SIP/2.0 "):
             receiver = self._asked[branch]
         elif caller := re.search(r'(?im)^From: "?([^"<]*).*sip:center@', head):
+            if self._center and sender is not self._center:
+                self.back.set()
             self._center, self.name = sender, caller[1]
             if head.startswith("INVITE ") and not self._knows(head):
                 self._asked[branch] = None
@@ -180,7 +187,7 @@ class Server:
         message = re.sub(r"(?im)^(Contact: .*@)127\.0\.0\.1:\d+", here, head).encode() + body
         if self.held is not None and head.startswith("SIP/2.0 "):
             self.held.append((receiver, message))
-        else:
+        elif not receiver.is_closing():
             receiver.write(message)
 
     async def _to_the_phone(self) -> asyncio.StreamWriter:
@@ -235,6 +242,10 @@ async def main(port: int, own: int, certificate: str, codecs: str) -> None:
                 with suppress(BaresipError):
                     heard.extend(call.audio.read(96_000))
 
+    async def back() -> None:
+        await server.back.wait()
+        tell("back")
+
     async def play(call: Any, hz: int, seconds: float) -> None:
         info = call.audio.info()
         pcm = array("h", tone(hz, seconds, info.tx_sample_rate))
@@ -262,6 +273,9 @@ async def main(port: int, own: int, certificate: str, codecs: str) -> None:
                 for receiver, message in server.held:
                     receiver.write(message)
                 server.held = None
+            case {"do": "cut off"}:
+                server.cut_off()
+                tasks.add(asyncio.ensure_future(back()))
             case {"do": "answer"}:
                 await call.answer()
                 await call.wait_established()
