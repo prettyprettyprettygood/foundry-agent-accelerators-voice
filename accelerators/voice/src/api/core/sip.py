@@ -83,7 +83,7 @@ class Phone:
         self._heard = 0.0   # when the phone has last sent sound, and be it silence
         self._has_left = False  # its sound has stopped while we had no connection to its server
         self._asked = 0.0       # when we've last asked it for something
-        self._agreed = True     # and it has accepted that
+        self._agreed = True     # and it has accepted that, or has asked us for something since
         self._lines: dict[Any, Any] = {}  # both ends of our connections to SIP servers, ours first
         self._sound: Sound | None = None
 
@@ -189,7 +189,7 @@ class Phone:
             self._has_left = cut + PAUSE < self._heard < pause
         if not await _hold_and_resume(call):
             return "The SIP server takes connections, but doesn't answer."
-        self._lines, self._asked = _stay_connected(), time.monotonic()
+        self._lines = _stay_connected()
         while not self._agreed and self._heard < self._asked + PAUSE:  # the SIP stack doesn't tell us about a refusal
             if time.monotonic() > self._asked + FIRST_SIGN:
                 return "The SIP server is there, but the phone doesn't answer, and there's no sound from it."
@@ -197,8 +197,10 @@ class Phone:
         return ""
 
     def _negotiated(self, event: StackEvent) -> None:
-        if (event.event, event.text) in ((Event.CALL_LOCAL_SDP, "offer"), (Event.CALL_REMOTE_SDP, "answer")):
-            self._agreed = event.text == "answer"
+        if event.event is Event.CALL_REMOTE_SDP:  # so it's still there, and what it sends reaches us
+            self._agreed, self._has_left = True, False
+        elif event.event is Event.CALL_LOCAL_SDP and event.text == "offer":
+            self._agreed, self._asked = False, time.monotonic()
 
     def play(self, pcm: bytes) -> None:
         if self._sound:
