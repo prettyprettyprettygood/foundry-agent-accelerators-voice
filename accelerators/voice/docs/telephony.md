@@ -22,16 +22,22 @@ and not covered by these settings.
 
 ## Twilio
 
-You need a Twilio account with a number that can take voice calls, and the account's **Account SID** and **Primary Auth
-Token**.
+You need a Twilio account with a number that can take voice calls. A trial account isn't enough: Twilio [doesn't let it
+stream the sound of a call](https://www.twilio.com/docs/usage/trials/try-out-voice), so callers would only hear a
+message about that.
 
-1. In the Twilio Console, write down the number's voice URL and status callback. Foundry replaces both.
-2. In the [Foundry portal](https://ai.azure.com), open your project, then **Build** > **Agents** > your agent >
-   **Channels**.
-3. Under **Phone numbers**, select **Add a number** > **Twilio** > **Create a new Twilio connection**. Name it `twilio`,
+1. In the Twilio Console, open the number under **Phone Numbers** > **Manage** > **Active numbers**:
+   - Write down its voice URL and status callback. Foundry replaces both.
+   - If a SIP trunk or a TwiML app handles its calls, change that to a webhook. Otherwise Twilio [ignores the voice
+     URL](https://www.twilio.com/docs/phone-numbers/api/incomingphonenumber-resource), and calls don't reach Foundry.
+2. Copy the **Account SID** of the account, which starts with `AC`, and its **Primary Auth Token**. An API key, which
+   starts with `SK`, doesn't work here.
+3. In the [Foundry portal](https://ai.azure.com), open your project, then **Build** > **Agents** > your agent >
+   **Channels**. If you have several scenarios, take the agent of the first one in `scenarios/ACTIVE`.
+4. Under **Phone numbers**, select **Add a number** > **Twilio** > **Create a new Twilio connection**. Name it `twilio`,
    and enter the Account SID and the Primary Auth Token. Foundry stores them in the project.
-4. Select your number, and then **Add selected numbers**.
-5. Tell azd about the line and deploy again:
+5. Select your number, then **Continue**, **Add selected numbers**, and **Done**.
+6. Tell azd about the line and deploy again:
 
    ```bash
    azd env set TELEPHONY_PROVIDER twilio
@@ -151,7 +157,9 @@ Call from a phone that you control:
 
 | What happens | Why, and what to do |
 |---|---|
-| The phone is busy or nobody answers | The call doesn't reach Foundry. Check the number's voice URL and errors in the Twilio Console, or go through [Microsoft's list](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#resolve-common-symptoms) for Teams Phone. |
+| The portal rejects the Twilio account, or shows no numbers | It needs the Account SID and the current Primary Auth Token, not an API key. A number without the Voice capability can't be selected. |
+| The phone is busy or nobody answers | The call doesn't reach Foundry. With Twilio, look for errors in its Console, and check that the number's voice URL points to Foundry and that no SIP trunk or TwiML app handles its calls. For Teams Phone, go through [Microsoft's list](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#resolve-common-symptoms). |
+| A voice says that something "is not available on trial accounts" | That's Twilio. [Upgrade the account](#twilio). |
 | "Already bound" when you add a number, or "telephony create outcome is unknown" from `azd deploy` | Another agent answers it. [Disconnect it](#disconnect-a-line) there first. |
 | `azd deploy` stops because the number belongs to another agent | Each scenario has an agent of its own, and the first one in `scenarios/ACTIVE` answers the phone. [How to go on](customization.md#when-the-number-belongs-to-another-agent). |
 | The assistant answers, but can't look anything up | Its tools fail. [What to do](operations.md#tools-fail). |
