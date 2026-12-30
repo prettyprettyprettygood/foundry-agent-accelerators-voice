@@ -8,6 +8,7 @@ from conftest import KIM, LEE, SAM
 
 from core.errors import DeskError
 from core.housekeeping import close_quiet_calls
+from core.people import PHONE_LINE
 from core.report import Report
 
 
@@ -442,3 +443,17 @@ def test_the_overview_does_not_flatter(center):
     assert overview["handoffs"]["typical_wait_seconds"] == 30
     assert overview["voice"]["first_audio_ms"] == {"p50": 700, "p95": 900, "samples": 3}
     assert overview["voice"]["failed_answers"] == 1
+
+
+@pytest.mark.parametrize("by_phone", [True, False])
+def test_waiting_is_over_when_somebody_answers_the_shared_phone(center, by_phone):
+    """Not when their ticket is finished, which can be hours later."""
+    caller, ticket = handed_off(center)
+    center.clock.tick(seconds=8)
+    center.desk.claim(ticket, PHONE_LINE)
+    center.clock.tick(minutes=4)
+    center.engine.end_call(caller.id, "hung up", by_phone=by_phone)
+    center.clock.tick(hours=2)
+    center.desk.claim(ticket, KIM)
+    center.desk.resolve(ticket, KIM, "completed", "")
+    assert center.desk.overview(24)["handoffs"]["typical_wait_seconds"] == 8

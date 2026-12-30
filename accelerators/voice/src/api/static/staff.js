@@ -53,7 +53,9 @@ export function soon(work, wait = 150) {
       try {
         await work();
         pause = 0;
-      } catch ({ message, status }) {
+      } catch (error) {
+        const { name, message, status } = error;
+        if (name !== "Error") console.error(error);  // a fault of ours: requests that fail throw plain errors
         if (status && status !== 401 && !pause) toast(message, "bad");
         pause = FOR_NOW.includes(status) || status >= 500 ? Math.min(Math.max(1000, pause * 2), 15000) : 0;
         if (pause && timer === now) run(pause);  // unless something newer happened meanwhile

@@ -98,10 +98,11 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .step[data-tone="warn"]::before { background: var(--warn); }
 .step[data-tone="bad"]::before { background: var(--bad); }
 .step[data-tone="tool"]::before { width: 6px; height: 6px; left: -18px; top: 7px; }
-.step .top { display: flex; align-items: baseline; gap: 8px; }
+.step .top { display: flex; align-items: baseline; gap: 8px; overflow-wrap: break-word; }
 .step b { font-weight: 600; }
-.step .top b { flex: 1; min-width: 0; }
-.step .when { color: var(--mute); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.step .top b { flex: 1 1 auto; }
+.step .who, .step .when { color: var(--mute); font-size: 11.5px; text-align: right; }
+.step .when { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .step .note { color: var(--txt2); }
 .step .tag { margin: 3px 4px 0 0; }
 .step summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; color: var(--mute); font-size: 12px; }

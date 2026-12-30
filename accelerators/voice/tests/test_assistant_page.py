@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from browsing import accessible, follow, someone, too_wide
+from browsing import accessible, broken_words, follow, someone, too_wide
 from conftest import ALLAN, KIM, PACKS, SAM
 from playwright.async_api import expect
 from running import running
@@ -85,4 +85,4 @@ async def test_every_business_is_on_it_completely(browser, pack):
             await accessible(page)
         for width in (375, 760, 1000, 1240, 1440):
             await page.set_viewport_size({"width": width, "height": 900})
-            assert await too_wide(page) == [], width
+            assert await too_wide(page) + await broken_words(page) == [], width

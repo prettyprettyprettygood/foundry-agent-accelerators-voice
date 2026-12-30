@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from browsing import accessible, held, someone, too_wide
+from browsing import accessible, broken_words, held, someone, too_wide
 from conftest import ALLAN, KIM, PACKS, SAM
 from playwright.async_api import Page, expect
 from running import eventually, running
@@ -254,8 +254,9 @@ async def test_how_the_test_calls_went(browser, scheme):
                          trace(now.isoformat(), version="4")]
         await page.locator("#days").select_option("7")  # counted at once, unlike a second look at the same period
         await expect(runs).to_contain_text("Version 4 of the agent took its first call after the newest run.")
+        await expect(runs.locator(".notice")).to_have_count(1)
         await play(good)
-        await expect(runs.locator(".note")).to_have_count(0)
+        await expect(runs.locator(".notice")).to_have_count(0)
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -468,8 +469,8 @@ async def test_nothing_is_cut_off_on_any_screen(browser, pack):
         await expect(page.locator("#rows .link")).to_have_count(50)
         for width in (1440, 1100, 800, 375):
             await page.set_viewport_size({"width": width, "height": 800})
-            assert await too_wide(page) == [], width
+            assert await too_wide(page) + await broken_words(page) == [], width
             await page.locator("#rows .link").first.click()
             await expect(page.locator("#turns")).to_contain_text("Turn 1")
-            assert await too_wide(page) == [], f"the dialog at {width}"
+            assert await too_wide(page) + await broken_words(page) == [], f"the dialog at {width}"
             await page.keyboard.press("Escape")

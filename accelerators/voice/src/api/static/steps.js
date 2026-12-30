@@ -22,6 +22,7 @@ const NOT_REACHED = {
   busy: "It was busy.",
   declined: "The call was declined.",
   "no answer": "Nobody picked up.",
+  "didn't ring": "It didn't ring.",
   offline: "It isn't connected to the phone service.",
   unknown: "No phone is signed in with that address.",
   refused: "The phone service turned the call down.",
@@ -101,7 +102,7 @@ export class Steps {
     const [title, note, tone, sections = []] = EVENTS[event]?.(detail, this.names) ?? [words(event)];
     const who = { ai: this.names.assistant, caller: "Caller", system: "" }[actor] ?? actor.split(":")[1];
     return h("li", { class: "step", data: { tone: tone ?? "" } },
-      h("div", { class: "top" }, h("b", {}, title), h("span", { class: "when" }, who), this.time(at)),
+      h("div", { class: "top" }, h("b", {}, title), h("span", { class: "who" }, who), this.time(at)),
       note && h("p", { class: "note" }, note), sections.map((section) => h("span", { class: "tag vio" }, section)));
   }
 

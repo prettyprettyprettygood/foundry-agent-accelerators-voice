@@ -31,6 +31,7 @@ from core.phones import (
     OFFLINE,
     REFUSED,
     SAY,
+    SILENT,
     UNKNOWN,
     UNREACHABLE,
     NotReached,
@@ -161,6 +162,42 @@ async def test_nobody_answers(phone):
 
 
 @needs_the_library
+async def test_a_phone_that_doesnt_ring(phone):
+    """An app that's asleep, for example. Then it's no use to say that nobody answered."""
+    async with running(phone.account, seconds=1) as phones:
+        await phone.tell("hold back")
+        with pytest.raises(NotReached) as error:
+            await phones.ring(phone.address, "Contoso", {}).answered()
+        assert error.value.why == SILENT
+
+
+@needs_the_library
+async def test_a_firewall_in_front_of_the_sip_server():
+    """It says nothing, it only drops what we send. This address belongs to nobody, so it does the same."""
+    async with running("center@192.0.2.1:5061", seconds=1) as phones:
+        with pytest.raises(NotReached) as error:
+            await phones.ring("sip:desk@example.com", "Contoso", {}).answered()
+        assert error.value.why == UNREACHABLE
+
+
+@needs_the_library
+@pytest.mark.parametrize(("rings", "is_ours"), [(5, True), (4, False)])
+async def test_a_phone_rings_before_we_have_the_call(rings, is_ours):
+    """A busy machine gives us both at once. And another phone can start to ring at that moment."""
+    from baresip import CallState, CallTimeout, Event
+
+    from core.sip import Phone
+
+    async def dial(*_, **__):
+        agent.on.call_args.args[0](SimpleNamespace(event=Event.CALL_RINGING, call=rings))
+        return AsyncMock(handle=5, state=CallState.OUTGOING, wait_established=AsyncMock(side_effect=CallTimeout("")))
+
+    agent, wire = Mock(dial=dial), Mock()
+    await Phone(7, wire).ring(agent, "sip:kim@example.com", "Contoso", {}, 5)
+    assert (wire.send.call_args.kwargs["why"] == NO_ANSWER) == is_ours
+
+
+@needs_the_library
 async def test_a_wrong_password(phone):
     async with running(phone.account, "wrong") as phones:
         with pytest.raises(NotReached) as error:
@@ -182,6 +219,22 @@ async def test_a_phone_stops_ringing_when_its_no_longer_needed(phone):
         except TimeoutError:
             return
         await phone.says("ended")  # on a busy machine, it can already ring by then
+
+
+@needs_the_library
+@pytest.mark.parametrize("stops", ["the call", "the app"])
+async def test_a_phone_doesnt_ring_on_when_we_hang_up_before_we_know_that_it_rings(phone, stops):
+    async with running(phone.account, seconds=60) as phones:
+        await phone.tell("hold back")
+        call = phones.ring(phone.address, "Contoso", {})
+        await phone.says("rings")
+        if stops == "the call":
+            call.hang_up()
+        else:
+            phones.wire.close()
+        await asyncio.sleep(0.5)
+        await phone.tell("let go")
+        await phone.says("ended")
 
 
 @needs_the_library
@@ -322,9 +375,9 @@ async def test_when_something_fails_during_a_call_nobody_stays_on_the_line():
     from core.sip import Phone
 
     call = AsyncMock(audio=Mock(info=Mock(side_effect=RuntimeError("a bug"))))
-    wire = Mock()
+    agent, wire = Mock(dial=AsyncMock(return_value=call)), Mock()
     with pytest.raises(RuntimeError):
-        await Phone(7, wire).ring(AsyncMock(dial=AsyncMock(return_value=call)), "sip:kim@example.com", "Contoso", {}, 5)
+        await Phone(7, wire).ring(agent, "sip:kim@example.com", "Contoso", {}, 5)
     call.hangup.assert_awaited_once()
     wire.send.assert_called_with(7, "ended", why=LOST)
 

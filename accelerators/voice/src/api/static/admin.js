@@ -216,13 +216,13 @@ function untested({ runs: [run], versions: [version, before], versions_are_sampl
 function testCalls(runs, version) {
   if (!runs.length) return h("p", { class: "empty" }, "Nobody has played the test calls here yet. ", h("code", {}, "python evals/run_evals.py --live"), " does it.");
   const [{ failed }] = runs;
-  return [version !== null && h("p", { class: "note warn" }, `Version ${version} of the agent took its first call after the newest run. Nobody has tested it yet.`),
+  return [version !== null && h("p", { class: "notice warn" }, `Version ${version} of the agent took its first call after the newest run. Nobody has tested it yet.`),
     runTable(runs), failed.length > 0 && h("p", { class: "small" }, "Went wrong in the newest run: ", failed.map((id, i) => [i > 0 && ", ", h("code", {}, id)]))];
 }
 
 function render() {
   $("#counted").textContent = `Counted at ${time(numbers.made_at, setup.time_zone)}`;
-  show($("#notes"), notes(numbers), () => notes(numbers).map(([tone, text]) => h("p", { class: `note ${tone}` }, text)));
+  show($("#notes"), notes(numbers), () => notes(numbers).map(([tone, text]) => h("p", { class: `notice ${tone}` }, text)));
   show($("#tiles"), [figures(numbers)], () => tiles(figures(numbers)));
   show($("#trends"), [numbers.trend, numbers.days], () => drawCharts(numbers));
   show($("#reasons"), numbers.reasons, () => [h("h2", {}, "Why callers needed a person"),

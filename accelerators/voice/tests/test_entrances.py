@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from browsing import accessible, follow, say, someone, too_wide
+from browsing import accessible, broken_words, follow, say, someone, too_wide
 from conftest import ALLAN, KIM, SAM
 from playwright.async_api import expect
 from running import running
@@ -178,7 +178,7 @@ async def test_nothing_is_cut_off_where_people_come_in(browser, path):
             await page.set_viewport_size({"width": width, "height": 700})
             await page.goto(center.origin + path)
             await expect(page.locator(".center")).to_have_count(4)
-            assert await too_wide(page) == [], width
+            assert await too_wide(page) + await broken_words(page) == [], width
 
 
 @pytest.mark.parametrize(("path", "asks"), [("/", "**/api/companies"), ("/staff", "**/api/staff")])

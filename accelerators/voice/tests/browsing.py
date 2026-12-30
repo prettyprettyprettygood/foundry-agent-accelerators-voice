@@ -115,6 +115,25 @@ async def out_of_line(page: Page) -> list[str]:
       }""")
 
 
+async def broken_words(page: Page) -> list[str]:
+    """Words with a line break in the middle, because something next to them left too little room."""
+    return await page.evaluate("""() => {
+        const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), word = new Range(), broken = [];
+        const unseen = (it) => it && (getComputedStyle(it).clipPath !== "none" || unseen(it.parentElement));
+        while (texts.nextNode()) {
+          const { currentNode: text } = texts;
+          if (!text.parentElement.checkVisibility() || unseen(text.parentElement)) continue;
+          for (const { 0: letters, index } of text.data.matchAll(/(?<![\\p{L}\\d])\\p{L}+(?![\\p{L}\\d])/gu)) {
+            word.setStart(text, index);
+            word.setEnd(text, index + letters.length);
+            const [first, ...others] = [...word.getClientRects()].filter((part) => part.width);
+            if (others.some((part) => part.top >= first.bottom)) broken.push(letters);
+          }
+        }
+        return broken;
+      }""")
+
+
 async def follow(page: Page, link: Locator) -> Page:
     """Our links open in a tab of their own."""
     async with page.expect_popup() as popup:
@@ -140,9 +159,9 @@ async def until(page: Page, expression: str, is_right: Callable[[Any], bool], se
             await asyncio.sleep(0.01)
 
 
-async def take_call(desk: Page, base: str) -> None:
+async def take_call(desk: Page, base: str, query: str = "") -> None:
     """The first in the queue."""
-    await desk.goto(f"{base}/desk")
+    await desk.goto(f"{base}/desk{query}")
     await desk.locator(".ticket").first.click()
     await desk.get_by_role("button", name="Take this call").click()
     await expect(desk.locator("#message")).to_be_visible()

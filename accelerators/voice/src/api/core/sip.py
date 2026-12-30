@@ -12,6 +12,8 @@ import logging
 import os
 import signal
 import socket
+import time
+from collections.abc import Iterator
 from contextlib import suppress
 from typing import Any
 
@@ -26,8 +28,10 @@ from baresip import (
     CloseCause,
     CommandTimeout,
     Config,
+    Event,
     Runtime,
     RuntimeDead,
+    StackEvent,
     UserAgent,
 )
 
@@ -40,6 +44,7 @@ from .phones import (
     NOT_ENCRYPTED,
     OFFLINE,
     REFUSED,
+    SILENT,
     UNKNOWN,
     UNREACHABLE,
     Wire,
@@ -52,7 +57,8 @@ CODECS = ("opus", "g722", "pcma", "pcmu")  # the best one first
 STEP = 0.02      # seconds between two looks at what a phone has sent
 CUSHION = 0.1    # seconds of silence before a voice that comes in pieces, some of them late
 TOO_LATE = 0.3   # seconds of sound that a phone hasn't played yet, and what comes on top is dropped
-SILENT = 30      # seconds without a sign of life from a phone, until we give up on it
+GONE = 30        # seconds without a sign of life from a phone during a call, until we give up on it
+FIRST_SIGN = 3   # seconds that a SIP server gets to react to a call, before we hang up without knowing if it has
 
 _WHY = {486: BUSY, 600: BUSY, 603: DECLINED, 408: NO_ANSWER, 487: NO_ANSWER, 480: OFFLINE, 404: UNKNOWN, 410: UNKNOWN,
         484: UNKNOWN, 604: UNKNOWN, 401: REFUSED, 402: REFUSED, 403: REFUSED, 407: REFUSED, 488: NOT_ENCRYPTED,
@@ -65,6 +71,8 @@ class Phone:
     def __init__(self, number: int, wire: Wire):
         self._number, self._wire = number, wire
         self._call: Call | None = None
+        self._dialed = 0.0
+        self._ringing: set[int] = set()  # all calls that ring, because we only get to know later which one is ours
         self._unwanted = False
         self._sound: Sound | None = None
 
@@ -73,6 +81,8 @@ class Phone:
         try:
             if self._unwanted:
                 return
+            agent.on(self._happened)
+            self._dialed = time.monotonic()
             self._call = await agent.dial(address, headers, display_name=name)
             if self._unwanted:
                 await self.hang_up()
@@ -82,6 +92,10 @@ class Phone:
             why = await self._talk(self._call)
         except CallTimeout:
             why = NO_ANSWER
+            if not self._rings():
+                why = SILENT if any(_connections()) else UNREACHABLE
+                log.warning("a phone didn't ring. %s", "The SIP server didn't say why." if why == SILENT else
+                            "There's no connection to the SIP server. Does a firewall block it?")
         except CallFailed as error:
             why = DECLINED if isinstance(error, CallDeclined) else _WHY.get(error.status, UNREACHABLE)
             if why in (REFUSED, NOT_ENCRYPTED, UNREACHABLE) and not self._unwanted:
@@ -90,11 +104,23 @@ class Phone:
             log.warning("a phone couldn't be reached: %s", error)
         finally:
             await self.hang_up()  # something can have gone wrong while the call was still up
+            agent.off(self._happened)
             self._wire.send(self._number, "ended", why=why)
+
+    def _happened(self, event: StackEvent) -> None:
+        if event.event in (Event.CALL_RINGING, Event.CALL_PROGRESS):
+            self._ringing.add(event.call)
+
+    def _rings(self) -> bool:
+        return self._call.handle in self._ringing
 
     async def hang_up(self) -> None:
         self._unwanted = True
         if self._call:
+            # Before the server has reacted, the SIP stack would only forget the call, and the phone would ring on.
+            while (self._call.state is CallState.OUTGOING and not self._rings()
+                   and time.monotonic() < self._dialed + FIRST_SIGN):
+                await asyncio.sleep(STEP)
             with suppress(BaresipError):  # it has ended by itself
                 await self._call.hangup()
 
@@ -149,14 +175,22 @@ def _stay_connected() -> None:
     """While people talk, nothing travels over the connection to the SIP server, and networks forget a connection like
     that: Azure after four minutes. Then we'd never hear that they hung up. So let the system ask for signs of life."""
     idle = getattr(socket, "TCP_KEEPIDLE", None) or socket.TCP_KEEPALIVE  # macOS has another name for it
+    for end in _connections():
+        with suppress(OSError):  # it has just been closed
+            end.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            end.setsockopt(socket.IPPROTO_TCP, idle, 60)
+            end.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15)
+
+
+def _connections() -> Iterator[socket.socket]:
+    """To the SIP server. The SIP stack has opened them and doesn't tell us about them."""
     for name in os.listdir("/dev/fd"):
-        with suppress(OSError):  # it isn't a socket, or no longer there
+        with suppress(OSError):  # it isn't a socket, isn't connected, or is no longer there
             end = socket.socket(fileno=int(name))
             try:
                 if end.type == socket.SOCK_STREAM and end.family in (socket.AF_INET, socket.AF_INET6):
-                    end.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-                    end.setsockopt(socket.IPPROTO_TCP, idle, 60)
-                    end.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15)
+                    end.getpeername()
+                    yield end
             finally:
                 end.detach()  # or it would be closed with this object
 
@@ -166,7 +200,7 @@ async def start(settings: dict[str, Any]) -> tuple[Runtime, UserAgent]:
     runtime = Runtime()
     runtime.on_dead = lambda: os._exit(1)
     local = domain.partition(":")[0] in ("localhost", "127.0.0.1")
-    await runtime.start(Config(net_interface="127.0.0.1" if local else None, rtp_timeout=SILENT,
+    await runtime.start(Config(net_interface="127.0.0.1" if local else None, rtp_timeout=GONE,
                                max_concurrent_calls=None))
     if not runtime.tls_available:
         raise RuntimeError("There are no CA certificates to check the SIP server with. Set SIP_CA_FILE to a file.")
@@ -221,8 +255,7 @@ async def main() -> None:
             case {"type": "hang_up"}:
                 if phone := phones.get(number):
                     on_the_side(phone.hang_up())
-    for phone in list(phones.values()):
-        await phone.hang_up()
+    await asyncio.gather(*(phone.hang_up() for phone in phones.values()))
     signs.cancel()
     await runtime.close()
 

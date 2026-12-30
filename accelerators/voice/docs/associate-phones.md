@@ -28,8 +28,8 @@ transfer or a callback, because the API isn't in between there.
 Both work at the same time. The first one who answers gets the caller, and the other phone stops ringing.
 
 Music and voicemail answer a phone too, and the desk can't tell how such a call went. That's why a ticket from the phone
-for everybody stays open until somebody finishes it. If there's no number to call back, it closes as "Answered on the
-phone" when the call ends.
+for everybody stays open until somebody finishes it. If there's no number to call back, it closes when the call ends: as
+"Answered on the phone", or as "Caller left" if the connection broke.
 
 ## Try it with Linphone
 
@@ -75,6 +75,7 @@ of its own. It only makes calls, so it doesn't register and needs no open port. 
 | What | Details |
 |---|---|
 | An address | The domain in `SIP_ACCOUNT`, on port 5061. For another port, add it: `callcenter@sip.example.com:5071`. It has to be reachable from the internet, or from the network that you connect the app to. |
+| Open ports | That one for TCP, and for UDP the ones that your system uses for sound. |
 | Encrypted signaling | TLS, with a certificate for that domain. If your own authority issued it, add its certificate to the container image, and set `SIP_CA_FILE` to that file in the `Dockerfile`. |
 | Encrypted sound | SRTP, with the keys in the SIP messages (SDES). |
 | A sign-in | A user name with a password. Or your system knows the call center by its IP address: Azure can change that, so give the app [a fixed one](#a-fixed-ip-address). |
@@ -87,6 +88,30 @@ Then set `SIP_ACCOUNT` and `SIP_PASSWORD` as above. If the associates' phones ar
 If the name of a phone is its extension, as in `4021@pbx.example.com`, set `SIP_EXTENSION_DIGITS` to the number of
 digits. And don't let the call center's account call anything outside your company, because short numbers can be
 expensive too.
+
+### Twilio
+
+If you have a Twilio account, one of its [SIP domains](https://www.twilio.com/docs/voice/api/sending-sip) can connect
+the call center with your phones. We haven't tried this yet. These steps come from Twilio's documentation:
+
+1. Create a SIP domain, such as `example.sip.twilio.com`, with a list of names and passwords: one for the call center,
+   and one for each phone.
+2. Turn on [Secure Media](https://www.twilio.com/docs/voice/api/secure-media), because our calls are always encrypted,
+   and [SIP registration](https://www.twilio.com/docs/voice/api/sip-registration), so that phones can sign in.
+3. Have the domain answer calls with this TwiML, which rings Kim's phone:
+
+   ```xml
+   <Response>
+     <Dial answerOnBridge="true">
+       <Sip>sip:kim@example.sip.twilio.com;secure=true</Sip>
+     </Dial>
+   </Response>
+   ```
+
+4. Set `SIP_ACCOUNT` to `callcenter@example.sip.twilio.com`.
+
+[`answerOnBridge`](https://www.twilio.com/docs/voice/twiml/dial#answeronbridge) is important. Without it, Twilio answers
+before Kim does, and the assistant leaves the caller too early.
 
 ### A contact center's queue
 
@@ -152,9 +177,10 @@ calls.
 | "Your phone isn't connected. Open its app and try again." | No phone is signed in with this address. On a mobile phone, the app may be asleep. |
 | "No phone is signed in with that address. Check the address, and that the app is open." | Some phone systems say the same about a phone that isn't connected and one that doesn't exist. To correct the address, select **Use my phone** twice. |
 | "Nobody answered your phone." | It rang for `SIP_RING_SECONDS`, or as long as the phone system allows. |
+| "Your phone didn't ring. Open its app and try again." | The phone service has our call, but no phone reacted. On a mobile phone, the app may be asleep. |
 | "Your phone doesn't accept our encryption. Choose SRTP in its settings." | The phone, or the phone system, wants no encryption or another kind, such as only ZRTP. |
 | "The phone service turned our call down. The reason is in the app's log." | Usually the password, or the account may not call this address. Set `SIP_PASSWORD` again and run `azd up`. |
-| "We can't reach the phone service right now." | The domain, the port or the certificate is wrong, or the service is down. [The app's log](operations.md#the-api-is-silent) says more. |
+| "We can't reach the phone service right now." | The domain, the port or the certificate is wrong, a firewall drops the connection, or the service is down. [The app's log](operations.md#the-api-is-silent) says more. |
 | You pick up and hear nothing, and after 30 seconds the call is gone | The phone system sends the sound to the wrong address. It needs symmetric RTP. |
 
 ## Turn it off

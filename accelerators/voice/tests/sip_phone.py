@@ -141,6 +141,7 @@ class Server:
     def __init__(self, port: int, phone: int, certificate: str):
         self._port, self._phones_port, self._certificate = port, phone, certificate
         self.name = ""  # of whoever calls, as the phone shows it
+        self.held: list[tuple[asyncio.StreamWriter, bytes]] | None = None  # answers that somebody has to wait for
         self._center: asyncio.StreamWriter | None = None
         self._phone: asyncio.StreamWriter | None = None
         self._asked: dict[str, asyncio.StreamWriter] = {}  # who gets the answer to a request
@@ -176,7 +177,11 @@ class Server:
         if not head.startswith("SIP/2.0 "):
             self._asked[branch] = sender
         here = rf"\g<1>127.0.0.1:{self._port}"
-        receiver.write(re.sub(r"(?im)^(Contact: .*@)127\.0\.0\.1:\d+", here, head).encode() + body)
+        message = re.sub(r"(?im)^(Contact: .*@)127\.0\.0\.1:\d+", here, head).encode() + body
+        if self.held is not None and head.startswith("SIP/2.0 "):
+            self.held.append((receiver, message))
+        else:
+            receiver.write(message)
 
     async def _to_the_phone(self) -> asyncio.StreamWriter:
         reader, writer = await asyncio.open_connection(
@@ -249,8 +254,14 @@ async def main(port: int, own: int, certificate: str, codecs: str) -> None:
     while line := await reader.readline():
         order = json.loads(line)
         number = order.get("call", -1)
-        call = calls[number]
+        call = calls[number] if calls else None
         match order:
+            case {"do": "hold back"}:  # all answers, until it's told to let go
+                server.held = []
+            case {"do": "let go"}:
+                for receiver, message in server.held:
+                    receiver.write(message)
+                server.held = None
             case {"do": "answer"}:
                 await call.answer()
                 await call.wait_established()

@@ -42,7 +42,19 @@ from .handoff import ACTIVE, CALLBACK, KEEP_TALKING, ON_THE_WAY, RESOLVED, WAITI
 from .line import OVER, RESTARTING, CallersLine, Line
 from .links import Backend, LinkError
 from .people import PHONE_LINE, User
-from .phones import BUSY, HUNG_UP, LOST, NO_ANSWER, OFFLINE, SAY, UNREACHABLE, NotReached, PhoneCall, Phones
+from .phones import (
+    BUSY,
+    HUNG_UP,
+    LOST,
+    NO_ANSWER,
+    OFFLINE,
+    SAY,
+    SILENT,
+    UNREACHABLE,
+    NotReached,
+    PhoneCall,
+    Phones,
+)
 from .speech import digits, long_numbers
 
 log = logging.getLogger("voice.relay")
@@ -54,7 +66,7 @@ FAREWELL_SECONDS = 25.0
 CLOSING_SECONDS = 3.0
 A_WORD = 1.0  # second without the caller's microphone: long enough to miss a "yes"
 A_BREATH, A_SENTENCE = 0.5, 8.0  # seconds of silence before the phone for everybody rings, and until it does anyway
-LATER = {BUSY, NO_ANSWER, OFFLINE, UNREACHABLE, LOST}  # when it's worth another try
+LATER = {BUSY, NO_ANSWER, SILENT, OFFLINE, UNREACHABLE, LOST}  # when it's worth another try
 
 RunInThread = Callable[..., Awaitable[Any]]
 

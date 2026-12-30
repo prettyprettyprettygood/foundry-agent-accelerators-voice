@@ -186,8 +186,8 @@ details.item { display: block; }
 #counted { flex: 1 0 auto; text-align: right; }
 #notes { display: grid; gap: 8px; }
 #notes:empty { display: none; }
-.note { padding: 8px 13px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); font-size: 13px; }
-.note.warn { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-fg); }
+.notice { padding: 8px 13px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); font-size: 13px; }
+.notice.warn { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-fg); }
 
 #trends { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 [data-tone] { --tone: var(--edge); }

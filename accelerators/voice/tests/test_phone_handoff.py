@@ -11,7 +11,7 @@ from exchange import Exchange, waits
 from running import SILENCE, eventually, running
 from shaky import Shaky
 
-from core.phones import BUSY, DECLINED, HUNG_UP, LOST, NO_ANSWER, SAY, UNREACHABLE, PhoneCall
+from core.phones import BUSY, DECLINED, HUNG_UP, LOST, NO_ANSWER, SAY, SILENT, UNREACHABLE, PhoneCall
 from core.relay import Patience
 from core.store import StoreError
 
@@ -128,7 +128,7 @@ async def test_the_page_shows_a_call_that_is_on_the_phone(phones):
         assert not [m for m in caller.seen if m["type"] == "notice"]
 
 
-@pytest.mark.parametrize("why", [BUSY, DECLINED, NO_ANSWER])
+@pytest.mark.parametrize("why", [BUSY, DECLINED, NO_ANSWER, SILENT])
 async def test_a_phone_that_nobody_answers_changes_nothing_for_the_caller(phones, why):
     async with running(phones=phones) as center:
         caller, ticket = await waits(center)
@@ -334,18 +334,18 @@ async def test_a_shared_phone_rings_when_somebody_waits():
     phones = Exchange(shared=ANYONE)
     async with running(phones=phones, patience=Patience(ring_again=0.2)) as center:
         caller, ticket = await waits(center)
-        for attempt, why in enumerate((NO_ANSWER, BUSY, UNREACHABLE), 1):
+        for attempt, why in enumerate((NO_ANSWER, BUSY, SILENT, UNREACHABLE), 1):
             await phones.rings(attempt)
             phones.over(attempt, why)
         assert phones.orders[1]["address"] == ANYONE
-        call = await phones.picked_up(4)
+        call = await phones.picked_up(5)
         await caller.until("status", stage="associate", associate=None, on_the_line=True)
         call.happened(WORDS)
         assert await caller.audio() == WORDS
         assert (await one(center, ticket))["claimed_by"]["name"] == "Phone line"
         await caller.send("hang_up")
         await caller.until("ended")
-        await eventually(lambda: 4 in phones.stopped)
+        await eventually(lambda: 5 in phones.stopped)
         assert await outcome(center, ticket) == ("caller hung up", "by_phone")
         assert not await center.ask(KIM, "GET", "/api/desk/queue"), "nobody at the desk has to finish it"
 
@@ -398,7 +398,7 @@ async def test_a_phone_that_answered_does_not_mean_that_somebody_helped(how, ver
             assert (await caller.until("ended"))["call_back"] is False
         if becomes[0] == "callback":
             assert handoff["transfer"] is until_the_end
-            assert handoff["claimed_by"] is None and handoff["claimed_at"] is None, "it's free for anybody"
+            assert handoff["claimed_by"] is None, "it's free for anybody"
             center.center.desk.claim(handoff["id"], LEE)
 
 

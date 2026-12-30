@@ -56,7 +56,7 @@ the queue of your contact center. Without them, associates talk to callers at th
 | `SIP_EXTENSION_DIGITS` | `0` | `0`, `4`, `5`, `6` | How many digits the extensions of your desk phones have. Only needed if a phone's name is its extension. With `4`, an associate can enter `4021@pbx.example.com`. With `0`, no name can be a number. |
 | `SIP_RING_ADDRESS` | none | `desk@sip.example.com` | A phone that rings for every caller who needs a person, such as a contact center's queue. Whoever answers gets the caller. |
 | `SIP_RING_SECONDS` | `20` | 5 to 60 | How long a phone rings. Stay below the time after which voicemail answers, or [the caller gets the voicemail](associate-phones.md#good-to-know). |
-| `SIP_RING_CLOSES_TICKETS` | `false` | `true`, `false` | What happens to a ticket that was answered at `SIP_RING_ADDRESS`. With `false`, it waits at the desk after the call until somebody closes it, because music and voicemail answer too. With `true`, it's done as soon as one of the two hangs up. That's only right for [a contact center that keeps its own record of every caller](associate-phones.md#a-contact-centers-queue). |
+| `SIP_RING_CLOSES_TICKETS` | `false` | `true`, `false` | What happens to a ticket that was answered at `SIP_RING_ADDRESS`. With `false`, it waits at the desk after the call until somebody closes it, because music and voicemail answer too. If there's no number to call back, it closes by itself. With `true`, it's done as soon as one of the two hangs up. That's only right for [a contact center that keeps its own record of every caller](associate-phones.md#a-contact-centers-queue). |
 
 ## Data
 

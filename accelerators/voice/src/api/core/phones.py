@@ -28,7 +28,8 @@ from .errors import DeskError
 
 log = logging.getLogger("voice.phones")
 
-BUSY, DECLINED, NO_ANSWER, OFFLINE, UNKNOWN = "busy", "declined", "no answer", "offline", "unknown"
+BUSY, DECLINED, NO_ANSWER, SILENT = "busy", "declined", "no answer", "didn't ring"
+OFFLINE, UNKNOWN = "offline", "unknown"
 REFUSED, NOT_ENCRYPTED, UNREACHABLE = "refused", "not encrypted", "unreachable"
 LOST = "lost"
 HUNG_UP = "hung up"  # after somebody answered
@@ -37,6 +38,7 @@ SAY = {
     BUSY: "Your phone is busy.",
     DECLINED: "The call was declined on your phone.",
     NO_ANSWER: "Nobody answered your phone.",
+    SILENT: "Your phone didn't ring. Open its app and try again.",
     OFFLINE: "Your phone isn't connected. Open its app and try again.",
     UNKNOWN: "No phone is signed in with that address. Check the address, and that the app is open.",
     REFUSED: "The phone service turned our call down. The reason is in the app's log.",

@@ -206,7 +206,8 @@ class Handoffs:
             elif not reachable:
                 self.change(number, self._resolve("caller_left"), "system", "caller_left")
             elif ticket["status"] != CALLBACK:
-                self.change(number, lambda t: t.update(status=CALLBACK, claimed_by=None, claimed_at=None,
+                # `claimed_at` stays. If somebody answered, that's how long the caller waited
+                self.change(number, lambda t: t.update(status=CALLBACK, claimed_by=None,
                                                        transfer=t["transfer"] or answered),
                             "system", "moved_to_callback")
 
