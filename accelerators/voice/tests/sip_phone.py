@@ -12,7 +12,6 @@ import asyncio
 import base64
 import json
 import math
-import os
 import random
 import re
 import socket
@@ -23,7 +22,7 @@ from contextlib import ExitStack, asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from hashlib import md5
 from ipaddress import ip_address
-from itertools import product
+from itertools import product, repeat
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +141,7 @@ class Server:
         self._port, self._phones_port, self._certificate = port, phone, certificate
         self.name = ""  # of whoever calls, as the phone shows it
         self.held: list[tuple[asyncio.StreamWriter, bytes]] | None = None  # answers that somebody has to wait for
+        self.refusals = repeat("", 0)  # what the next requests get for an answer, instead of being passed on
         self._center: asyncio.StreamWriter | None = None
         self._phone: asyncio.StreamWriter | None = None
         self.back = asyncio.Event()  # the call center, after it was cut off
@@ -151,11 +151,17 @@ class Server:
     async def start(self) -> None:
         tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         tls.load_cert_chain(self._certificate)
-        await asyncio.start_server(self._serve, "127.0.0.1", self._port, ssl=tls)
+        self._door = await asyncio.start_server(self._serve, "127.0.0.1", self._port, ssl=tls)
 
     def cut_off(self) -> None:
         self.back.clear()
         self._center.transport.abort()
+
+    async def leave(self, seconds: float) -> None:
+        """For so long, nobody can connect."""
+        self._door.close()
+        await asyncio.sleep(seconds)
+        await self.start()
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         with suppress(asyncio.IncompleteReadError, OSError):
@@ -173,9 +179,9 @@ class Server:
             if self._center and sender is not self._center:
                 self.back.set()
             self._center, self.name = sender, caller[1]
-            if head.startswith("INVITE ") and not self._knows(head):
+            if status := self._refusal(head):
                 self._asked[branch] = None
-                return sender.write(self._answer(head).encode())
+                return sender.write(self._answer(head, status).encode())
             if head.startswith("ACK ") and self._asked.get(branch, sender) is None:
                 return None
             receiver = self._phone = self._phone or await self._to_the_phone()
@@ -196,16 +202,24 @@ class Server:
         self._tasks.add(asyncio.ensure_future(self._serve(reader, writer)))
         return writer
 
+    def _refusal(self, head: str) -> str:
+        if head.startswith("ACK "):
+            return ""
+        if status := next(self.refusals, ""):
+            return status
+        if self._knows(head) or not head.startswith("INVITE "):
+            return ""
+        return "403 Forbidden" if "Proxy-Authorization" in head else "407 Proxy Authentication Required"
+
     def _knows(self, head: str) -> bool:
         said = dict(re.findall(r'(\w+)="([^"]*)"', "".join(re.findall(r"(?im)^Proxy-Authorization: .*", head))))
         account, request = f"center:tests:{PASSWORD}", f"INVITE:{said.get('uri')}"
         right = md5(f"{md5(account.encode()).hexdigest()}:once:{md5(request.encode()).hexdigest()}".encode())
         return said.get("response") == right.hexdigest()
 
-    def _answer(self, head: str) -> str:
-        status = "403 Forbidden" if "Proxy-Authorization" in head else "407 Proxy Authentication Required"
+    def _answer(self, head: str, status: str) -> str:
         kept = "".join(re.findall(r"(?im)^(?:Via|From|To|Call-ID|CSeq): .*\n", head))
-        return (f"SIP/2.0 {status}\r\n" + re.sub(r"(?im)^(To: .*?)\r", r"\g<1>;tag=server\r", kept)
+        return (f"SIP/2.0 {status}\r\n" + re.sub(r"(?im)^(To: (?!.*;tag=).*?)\r", r"\g<1>;tag=server\r", kept)
                 + 'Proxy-Authenticate: Digest realm="tests", nonce="once"\r\nContent-Length: 0\r\n\r\n')
 
 
@@ -234,6 +248,7 @@ async def main(port: int, own: int, certificate: str, codecs: str) -> None:
         tell("rings", caller=call.peer, name=server.name, headers=call.headers)
         call.on(lambda event: event.event is Event.CALL_CLOSED and tell(
             "ended", call=number, why=call.close_cause.name.lower()))
+        call.on(lambda event: (event.event, event.text) == (Event.CALL_REMOTE_SDP, "offer") and tell("asked"))
 
     async def listen() -> None:
         while True:
@@ -242,7 +257,9 @@ async def main(port: int, own: int, certificate: str, codecs: str) -> None:
                 with suppress(BaresipError):
                     heard.extend(call.audio.read(96_000))
 
-    async def back() -> None:
+    async def back(away: float) -> None:
+        if away:
+            await server.leave(away)
         await server.back.wait()
         tell("back")
 
@@ -275,7 +292,9 @@ async def main(port: int, own: int, certificate: str, codecs: str) -> None:
                 server.held = None
             case {"do": "cut off"}:
                 server.cut_off()
-                tasks.add(asyncio.ensure_future(back()))
+                tasks.add(asyncio.ensure_future(back(order.get("away", 0))))
+            case {"do": "turn away", "status": status, "times": times}:
+                server.refusals = repeat(status, times)
             case {"do": "answer"}:
                 await call.answer()
                 await call.wait_established()
@@ -295,8 +314,6 @@ async def main(port: int, own: int, certificate: str, codecs: str) -> None:
                 pcm = array("h", bytes(got[number]))[::info.rx_channels]
                 got[number].clear()
                 tell("heard", rate=info.rx_sample_rate, pcm=base64.b64encode(pcm.tobytes()).decode())
-            case {"do": "vanish"}:
-                os._exit(1)
     await runtime.close()
 
 

@@ -170,6 +170,9 @@ subnet, and its calls always come from the gateway's address.
 - **A phone can't pass the caller on.** The call center ignores a transfer. Use **Put back** at the desk, and somebody
   else takes the ticket.
 - **An update of the app ends these calls**, like all calls from the web page.
+- **A restart of your phone system can end them too**, but nobody waits in silence for long. The call center asks for the
+  phone until it answers. After about 30 seconds without sound from it, the associate goes on at the desk, or the shared
+  phone rings again.
 
 It costs nothing in Azure, because it runs in the container that's already there. Your phone service may charge for
 calls.

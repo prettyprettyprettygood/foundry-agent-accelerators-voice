@@ -573,6 +573,22 @@ async def test_a_note_outlives_the_sign_in(browser):
         assert call["handoff"]["note"] == "We talked about the boots."
 
 
+async def test_an_associate_finishes_a_ticket_on_a_slow_connection(browser):
+    """The page hears about it before the answer is there. That mustn't look as if a colleague had been faster."""
+    async with running() as center, someone(browser, KIM) as desk:
+        caller = await center.call()
+        await caller.send("person")
+        await take_call(desk, center.base)
+        await desk.get_by_role("button", name="Finish").click()
+        async with held(desk, "**/resolve") as finished:
+            await desk.get_by_role("dialog").get_by_role("button", name="Finish").click()
+            await finished.wait()
+            await desk.wait_for_timeout(500)
+            await expect(desk.locator("#toasts")).not_to_contain_text("no longer open")
+        await expect(desk.get_by_role("dialog")).to_have_count(0)
+        await expect(desk.locator("#work")).to_contain_text("Nobody needs you right now.")
+
+
 async def test_a_dialog_can_be_closed_while_its_request_is_on_the_way(browser):
     async with running() as center, someone(browser, KIM, expected="503") as desk:
         caller, dialog = await center.call(), desk.get_by_role("dialog")

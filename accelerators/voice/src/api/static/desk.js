@@ -19,7 +19,8 @@ let talk = null;     // the call this page is on: {ticket, call, sound, asked, j
 let phone = null;    // the address of the associate's phone, if that should ring when they take a call
 let ringing = null;  // {ticket}, while it does
 let bell = null;     // set while new calls should ring
-const unfolded = new Map();  // records and other calls that the associate opened or closed
+const finishing = new Set();  // tickets that this page is closing. We hear about it before we have the answer
+const unfolded = new Map();   // records and other calls that the associate opened or closed
 
 const mine = (ticket) => ticket.claimed_by?.id === setup.user.id;
 const talking = () => talk !== null && !talk.over;
@@ -43,13 +44,13 @@ async function loadQueue() {
 
 async function loadBrief() {
   const id = selected;
-  if (!id) return;
+  if (!id || finishing.has(id)) return;
   try {
     const fresh = await newestBrief(api("GET", `/desk/tickets/${id}`));
     update(fresh);
     if (fresh && !(fresh.records && fresh.other_calls)) throw new Error("Something is missing.");
   } catch (error) {
-    if (selected !== id) return;
+    if (selected !== id || finishing.has(id)) return;
     if (error.status !== 404) throw error;  // `soon` tries again, and what we have stays on the screen
     toast(error.message);  // a colleague has finished it, for example
     choose(talking() && talk.ticket !== id ? talk.ticket : null);
@@ -277,7 +278,13 @@ function finish({ id }) {
       { ...NOTE, hint: "Needed if you decline what the caller asked for." }],
     submit: "Finish",
     run: async ({ resolution, "desk-note": note }) => {
-      await api("POST", `/desk/tickets/${id}/resolve`, { resolution, note });
+      finishing.add(id);
+      try {
+        await api("POST", `/desk/tickets/${id}/resolve`, { resolution, note });
+      } finally {
+        finishing.delete(id);
+        briefSoon();
+      }
       if (talk?.ticket === id) leave();
       if (selected === id) choose(null);
     },
