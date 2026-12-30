@@ -36,7 +36,9 @@ message about that.
 3. In the [Foundry portal](https://ai.azure.com), open your project, then **Build** > **Agents** > your agent >
    **Channels**. If you have several scenarios, take the agent of the first one in `scenarios/ACTIVE`.
 4. Under **Phone numbers**, select **Add a number** > **Twilio** > **Create a new Twilio connection**. Name it `twilio`,
-   and enter the Account SID and the Primary Auth Token. Foundry stores them in the project.
+   and enter the Account SID and the Primary Auth Token. Foundry stores them in the project. Twilio is only offered
+   here, not on the project's page for connections. If you don't see it, [use
+   azd](#if-the-portal-doesnt-offer-twilio).
 5. Select your number, then **Continue**, **Add selected numbers**, and **Done**.
 6. Tell azd about the line and deploy again:
 
@@ -49,6 +51,23 @@ message about that.
 
 Don't skip the last step. It lets the assistant ask for a code on the phone's keypad, and shows the number on the
 caller's page. Until then the assistant answers the phone, but can't verify anybody.
+
+### If the portal doesn't offer Twilio
+
+Create the connection with azd, in place of steps 3 to 5. Run this in bash or zsh, in this accelerator's folder:
+
+```bash
+printf 'Account SID: ' && read -r TWILIO_SID &&
+printf 'Primary Auth Token: ' && read -rs TWILIO_TOKEN && echo &&
+printf 'user = "%s:%s"\n' "$TWILIO_SID" "$TWILIO_TOKEN" |
+  curl -sSf -o /dev/null -K - "https://api.twilio.com/2010-04-01/Accounts/$TWILIO_SID.json" &&
+azd ai connection create twilio --kind Twilio --auth-type api-key \
+  --target "$TWILIO_SID" --key "$TWILIO_TOKEN"; unset TWILIO_TOKEN
+```
+
+It asks for the Account SID and the token, and doesn't show the token. The `curl` line lets Twilio check both, because
+Foundry stores whatever it gets. If it stops with `error: 401`, one of them is wrong. Otherwise go on with step 6, where
+`azd up` connects the number.
 
 ## Teams Phone
 
@@ -161,7 +180,8 @@ Call from a phone that you control:
 | The portal rejects the Twilio account, or shows no numbers | It needs the Account SID and the current Primary Auth Token, not an API key. A number without the Voice capability can't be selected. |
 | The phone is busy or nobody answers | The call doesn't reach Foundry. With Twilio, look for errors in its Console, under **Workbench** > **Debugger**, and check that the number's voice URL points to Foundry and that no SIP trunk or TwiML app handles its calls. For Teams Phone, go through [Microsoft's list](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#resolve-common-symptoms). |
 | A voice says that something "is not available on trial accounts" | That's Twilio. [Upgrade the account](#twilio). |
-| "Already bound" when you add a number, or "telephony create outcome is unknown" from `azd deploy` | Another agent answers it. [Disconnect it](#disconnect-a-line) there first. |
+| "Already bound" when you add a number | Another agent answers it. [Disconnect it](#disconnect-a-line) there first. |
+| "telephony create outcome is unknown" from `azd deploy` | Either another agent answers the number: [disconnect it](#disconnect-a-line) there first. Or Twilio doesn't accept the connection's Account SID and token: [create it again](#if-the-portal-doesnt-offer-twilio), with `--force` at the end of the `azd` command. |
 | `azd deploy` stops because the number belongs to another agent | Each scenario has an agent of its own, and the first one in `scenarios/ACTIVE` answers the phone. [How to go on](customization.md#when-the-number-belongs-to-another-agent). |
 | The assistant answers, but can't look anything up | Its tools fail. [What to do](operations.md#tools-fail). |
 | The assistant can't take the code | `TELEPHONY_PROVIDER` isn't set, so it has no keypad tool. Set the three values and run `azd up`. |
@@ -187,6 +207,8 @@ it](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephon
 3. Clean up at the provider. For Twilio, put back the voice URL and status callback that you wrote down. For Teams
    Phone, delete the Event Grid subscription for incoming calls. The number, the resource account, the Communication
    Services resource and the app registration stay until their owner deletes them.
+4. The Twilio connection in your Foundry project still holds the account's token. If no other number uses it, delete it
+   with `azd ai connection delete twilio`.
 
 Do this before you delete the agent, because Foundry doesn't promise to release the number with it. When you [take the
 deployment down](deployment.md#take-it-down), a script offers to do step 1 for you.

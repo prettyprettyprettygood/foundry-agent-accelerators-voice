@@ -39,7 +39,7 @@ Leave these empty for browser calls only. [telephony.md](telephony.md) has the s
 |---|---|---|---|
 | `TELEPHONY_PROVIDER` | none | `twilio`, `acs` | Who carries the calls. `acs` means Teams Phone through Azure Communication Services. |
 | `TELEPHONY_IDENTIFIER` | none | `+14255550100`, or `28:orgid:<object ID>` for Teams Phone | The number, or the Teams resource account, that the assistant answers. |
-| `TELEPHONY_CONNECTION` | none | connection name | The connection in your Foundry project that holds the provider's credentials. The Foundry portal creates it when you add the number. |
+| `TELEPHONY_CONNECTION` | none | connection name | The connection in your Foundry project that holds the provider's credentials. The Foundry portal creates it when you add the number. For Twilio, [azd can do it too](telephony.md#if-the-portal-doesnt-offer-twilio). |
 | `TRANSFER_TO` | none | `+14255550123`, or the object ID of a Teams user or resource account | Teams Phone only: where the assistant transfers callers who need a person. Without it, and always with Twilio, the assistant arranges a callback. |
 
 ## Phones for associates
