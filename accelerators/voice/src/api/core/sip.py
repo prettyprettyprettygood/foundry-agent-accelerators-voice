@@ -82,7 +82,8 @@ class Phone:
         self._spoken = 0.0  # when one of them has last said something
         self._heard = 0.0   # when the phone has last sent sound, and be it silence
         self._has_left = False  # its sound has stopped while we had no connection to its server
-        self._agreed = True     # it has accepted what we've last asked for
+        self._asked = 0.0       # when we've last asked it for something
+        self._agreed = True     # and it has accepted that
         self._lines: dict[Any, Any] = {}  # both ends of our connections to SIP servers, ours first
         self._sound: Sound | None = None
 
@@ -156,13 +157,14 @@ class Phone:
         couldn't tell us that the phone hangs up. We have to come back, and with a message about this call, or they
         wouldn't know what the new connection is for. So we put the phone on hold for a moment, when nobody speaks.
         This only returns when the phone is lost."""
-        self._lines = _stay_connected()
+        self._lines, cut = _stay_connected(), 0.0
         while True:
             await asyncio.sleep(PAUSE)
             now = _stay_connected()
-            if now and self._lines.keys() <= now.keys():
+            if not now or not self._lines.keys() <= now.keys():
+                cut = time.monotonic()
+            elif self._agreed or time.monotonic() < self._asked + GONE:  # after a refusal, the phone can't reach us
                 continue
-            cut = time.monotonic()
             # A server that restarts is away for a while, and then it can't reach the phone until that signs in again.
             while wrong := await self._ask(call, cut):
                 if call.is_on_hold or time.monotonic() > max(cut, self._heard) + GONE:
@@ -179,13 +181,17 @@ class Phone:
         latest = time.monotonic() + LATEST
         while time.monotonic() < min(self._spoken + PAUSE, latest):
             await asyncio.sleep(STEP)
+        pause = time.monotonic()
+        while self._heard < pause and time.monotonic() < self._heard + PAUSE:  # has its sound just stopped?
+            await asyncio.sleep(STEP)
         # A phone that hasn't answered the last time can be silent because it's still on hold.
-        self._has_left = self._agreed and cut + PAUSE < self._heard < time.monotonic() - PAUSE
+        if self._agreed or self._heard > self._asked + PAUSE:
+            self._has_left = cut + PAUSE < self._heard < pause
         if not await _hold_and_resume(call):
             return "The SIP server takes connections, but doesn't answer."
-        self._lines, asked = _stay_connected(), time.monotonic()
-        while not self._agreed and self._heard < asked + PAUSE:  # the SIP stack doesn't tell us about a refusal
-            if time.monotonic() > asked + FIRST_SIGN:
+        self._lines, self._asked = _stay_connected(), time.monotonic()
+        while not self._agreed and self._heard < self._asked + PAUSE:  # the SIP stack doesn't tell us about a refusal
+            if time.monotonic() > self._asked + FIRST_SIGN:
                 return "The SIP server is there, but the phone doesn't answer, and there's no sound from it."
             await asyncio.sleep(STEP)
         return ""

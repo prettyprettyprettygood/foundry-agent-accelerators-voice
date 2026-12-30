@@ -268,11 +268,13 @@ async def test_when_a_server_cuts_us_off_we_come_back_in_a_pause(phone):
 
 
 @needs_the_library
-async def test_somebody_hangs_up_before_we_come_back(phone):
+@pytest.mark.parametrize("last_word", [1.8, 3.5])
+async def test_somebody_hangs_up_before_we_come_back(phone, last_word):
+    """Right after the caller's last word, or while the caller still speaks."""
     async with running(phone.account) as phones:
         call = await connected(phones, phone)
         await phone.tell("cut off")
-        talking = asyncio.ensure_future(talk(call, tone(600, 3.5)))
+        talking = asyncio.ensure_future(talk(call, tone(600, last_word)))
         await asyncio.sleep(2)
         await phone.tell("hang up")
         async with asyncio.timeout(10):
@@ -280,6 +282,10 @@ async def test_somebody_hangs_up_before_we_come_back(phone):
         assert call.ended == HUNG_UP
         await talking
 
+
+@needs_the_library
+async def test_we_hang_up_before_we_come_back(phone):
+    async with running(phone.account) as phones:
         call = await connected(phones, phone)
         await phone.tell("cut off")
         await asyncio.sleep(0.3)  # we know about it, but aren't back yet
@@ -527,6 +533,14 @@ class Line:
         for heard in self.call.on.call_args_list:
             heard.args[0](SimpleNamespace(event=Event[event], text=text))
 
+    async def doesnt_exist_any_more(self) -> None:
+        """That's what the server says when we ask."""
+        from baresip import CallState
+
+        self.call.close_reason, self.call.state = "481 Call Does Not Exist", CallState.CLOSED
+        await self.talking
+        self.server.close()
+
 
 @needs_the_library
 async def test_a_phone_is_only_put_on_hold_when_its_server_has_cut_us_off(monkeypatch):
@@ -538,17 +552,18 @@ async def test_a_phone_is_only_put_on_hold_when_its_server_has_cut_us_off(monkey
     for line.sound in (SILENCE, SPEECH):
         await asyncio.sleep(0.4)
         assert line.holds == 0
+    monkeypatch.setattr("core.sip.PAUSE", 0.5)
     del line.connections["ours"]
-    await asyncio.sleep(0.4)
+    await asyncio.sleep(1)
     assert line.holds == 0
     line.sound, line.answers = SILENCE, False
     await eventually(lambda: line.call.is_on_hold)
     line.sound, line.answers = SPEECH, True
     await eventually(lambda: not line.call.is_on_hold)  # nobody hears the other one, so there's no pause to wait for
 
-    monkeypatch.setattr("core.sip.LATEST", 1)
+    monkeypatch.setattr("core.sip.LATEST", 1.5)
     line.connections.clear()
-    await asyncio.sleep(0.4)
+    await asyncio.sleep(1)
     assert line.holds == 1
     await eventually(lambda: line.holds == 2)  # in a loud room, there's never a pause
 
@@ -556,7 +571,7 @@ async def test_a_phone_is_only_put_on_hold_when_its_server_has_cut_us_off(monkey
     await line.talking
     line.sound = SILENCE
     line.connections.clear()
-    await asyncio.sleep(0.4)
+    await asyncio.sleep(1)
     assert line.holds == 2
     line.server.close()
 
@@ -597,49 +612,96 @@ async def test_a_phone_isnt_put_on_hold_while_its_server_is_away(monkeypatch):
 
 @needs_the_library
 async def test_a_server_that_refuses_what_we_ask(monkeypatch):
-    """That doesn't matter while there's sound from the phone. Without any, the phone could wait for us in vain."""
+    """They can still talk while there's sound from the phone. But it couldn't tell us that it hangs up, so we ask again
+    now and then. Without any sound, it could be on hold because of us, so we ask again right away."""
     from baresip import CallState
 
     line = Line(monkeypatch)
+    monkeypatch.setattr("core.sip.GONE", 2)
     await asyncio.sleep(0.2)
     line.accepts = ()
     del line.connections["ours"]
     await eventually(lambda: line.holds == 1)
     await asyncio.sleep(1.5)
     assert line.holds == 1
+    await eventually(lambda: line.holds == 2)
+    await asyncio.sleep(0.5)
+    line.accepts = ("hold", "resume")
+    await eventually(lambda: line.holds == 3)
+    await asyncio.sleep(2.5)
+    assert line.holds == 3
 
     monkeypatch.setattr("core.sip.PAUSE", 0.3)
+    line.accepts = ()
     line.connections.clear()
-    await eventually(lambda: line.holds == 2)
+    await eventually(lambda: line.holds == 4)
     await asyncio.sleep(0.05)
     line.sound = b""  # what we've heard until now was still on its way
-    await eventually(lambda: line.holds == 3)
+    await eventually(lambda: line.holds == 5, seconds=1)
     line.accepts = ("hold", "resume")
     await asyncio.sleep(1.5)
-    assert line.holds <= 4 and not line.talking.done()
+    assert line.holds <= 6 and not line.talking.done()
     line.call.state = CallState.CLOSED
     await line.talking
     line.server.close()
 
 
 @needs_the_library
+@pytest.mark.parametrize("hangs_up", [True, False])
+async def test_somebody_says_the_last_word_and_hangs_up_before_we_come_back(monkeypatch, hangs_up):
+    """We come back in the first pause, so a moment after the last word. By then, the sound has only just stopped."""
+    line = Line(monkeypatch)
+    monkeypatch.setattr("core.sip.PAUSE", 0.4)
+    monkeypatch.setattr("core.sip.LATEST", 60)
+    line.sound = SPEECH
+    await asyncio.sleep(0.2)
+    line.connections.clear()
+    await asyncio.sleep(1.2)
+    assert line.holds == 0
+    line.sound = SILENCE
+    await asyncio.sleep(0.2)
+    if hangs_up:
+        line.sound = b""
+    await eventually(lambda: line.holds == 1)
+    await line.doesnt_exist_any_more()
+    line.wire.send.assert_called_with(7, "ended", why=HUNG_UP if hangs_up else LOST)
+
+
+@needs_the_library
+@pytest.mark.parametrize("before_we_ask", [True, False])
+async def test_a_phone_hangs_up_and_its_server_only_says_so_later(monkeypatch, before_we_ask):
+    """First it refuses what we ask: the phone still waits for an answer to its goodbye, which couldn't reach us. Or the
+    server has restarted and can't reach the phone, while the sound doesn't need the server."""
+    line = Line(monkeypatch)
+    monkeypatch.setattr("core.sip.GONE", 2)
+    line.accepts, line.sound = (), SPEECH if before_we_ask else SILENCE
+    await asyncio.sleep(0.2)
+    line.connections.clear()
+    await eventually(lambda: line.holds == (0 if before_we_ask else 1))
+    await asyncio.sleep(0.5)
+    line.sound = b""
+    await eventually(lambda: line.holds == 2)
+    await line.doesnt_exist_any_more()
+    line.wire.send.assert_called_with(7, "ended", why=HUNG_UP)
+
+
+@needs_the_library
 async def test_a_phone_that_we_leave_on_hold_hasnt_hung_up(monkeypatch):
     """It's silent because our second message gets lost, and then the server doesn't know the call any more."""
-    from baresip import CallState
-
     line = Line(monkeypatch)
+    for name, seconds in {"PAUSE": 0.4, "LATEST": 60, "GONE": 60}.items():
+        monkeypatch.setattr(f"core.sip.{name}", seconds)
     line.sound, line.accepts = SPEECH, ("hold",)
     await asyncio.sleep(0.2)
     line.connections.clear()
-    await asyncio.sleep(0.4)
+    await asyncio.sleep(1.2)
     line.sound = SILENCE
     await eventually(lambda: line.holds == 1)
-    line.sound = b""
+    await asyncio.sleep(0.05)
+    line.sound = b""  # what we've heard until now was still on its way
     await eventually(lambda: line.holds == 2)
-    line.call.close_reason, line.call.state = "481 Call Does Not Exist", CallState.CLOSED
-    await line.talking
+    await line.doesnt_exist_any_more()
     line.wire.send.assert_called_with(7, "ended", why=LOST)
-    line.server.close()
 
 
 @needs_the_library
