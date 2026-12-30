@@ -351,6 +351,12 @@ def joni_is_here(center: Center) -> Customers:
     return customers
 
 
+def joni_called(center: Center) -> Customers:
+    customers = joni_is_here(center)
+    center.engine.end_call(center.verified_call(JONI["id"], CODE).id, "caller hung up")
+    return customers
+
+
 def add_joni(center, customers):
     customers.create(ALLAN, JONI, [BELL], CODE)
 
@@ -419,6 +425,7 @@ def delete_joni(center, customers):
 def nothing_left(center, customers):
     assert center.engine.records.account(JONI["id"]) is None
     assert center.store.query(center.engine.records.partition(JONI["id"])) == {}
+    assert center.store.keys("earlier:", "earlier;") == []
 
 
 CHANGES = {
@@ -428,7 +435,7 @@ CHANGES = {
     "record_added": (joni_is_here, add_a_record, two_records),
     "record_changed": (joni_is_here, change_a_record, record_changed),
     "record_deleted": (joni_is_here, delete_a_record, no_records),
-    "customer_deleted": (joni_is_here, delete_joni, nothing_left),
+    "customer_deleted": (joni_called, delete_joni, nothing_left),
 }
 
 

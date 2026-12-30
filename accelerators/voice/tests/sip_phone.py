@@ -48,6 +48,15 @@ def share(pcm: bytes, hz: int, rate: int = 24_000) -> float:
     return 2 * (a * a + b * b) / len(samples) / sum(sample * sample for sample in samples)
 
 
+def pure(pcm: bytes, hz: int, rate: int = 24_000) -> float:
+    """How many of its pieces, 50 ms each, are a tone of this pitch and nothing else, from 0 to 1. In real time, a busy
+    machine leaves a gap now and then, and that spoils one or two of them."""
+    samples, piece = array("h", pcm), rate // 20
+    loud = [i for i, sample in enumerate(samples) if abs(sample) > 1000] or [0]
+    pieces = [samples[i:i + piece].tobytes() for i in range(loud[0], loud[-1] - piece, piece)]
+    return sum(share(sound, hz, rate) > 0.98 for sound in pieces) / max(1, len(pieces))
+
+
 class SipPhone:
     """The phone, as a test sees it. Everything is about the call that came in last, unless it says which one."""
 

@@ -593,8 +593,8 @@ async def test_the_assistant_breaks_the_news_when_nobody_is_free():
     async with running(patience=Patience(person=0.3)) as center:
         caller = await center.call()
         await caller.hears()
+        [call_id] = center.center.board.calls
         await caller.send("person")
-        call_id = (await waiting_ticket(center))["call_id"]
         await caller.hears()
         assert "Nobody is free" in await caller.hears()
         assert (await caller.until("ended"))["aloud"] is False, "they've just heard it"
@@ -605,8 +605,8 @@ async def test_a_caller_hears_that_nobody_is_free_before_we_hang_up(waits_after_
     async with running(patience=Patience(person=0.3, wrapped_up=0.3)) as center:
         caller = await center.call()
         await caller.hears()
+        [call_id] = center.center.board.calls
         await caller.send("person")
-        call_id = (await waiting_ticket(center))["call_id"]
         await caller.hears()
         assert (await caller.hears()).endswith("Goodbye.")
         await caller.until("ended", seconds=2)
@@ -618,9 +618,9 @@ async def test_an_associate_who_comes_at_the_last_moment_keeps_the_caller(monkey
     async with running(patience=Patience(person=0.3)) as center:
         caller, desk = await center.call(), await center.desk(KIM)
         await caller.hears()
+        [call] = center.center.board.calls.values()
         await caller.send("person")
         await caller.until("status", stage="waiting")
-        call = center.center.board.calls[(await waiting_ticket(center))["call_id"]]
         await eventually(lambda: call._leaving_at)
         await desk.send("join", ticket=(await claimed(center))["id"])
         await desk.until("joined")
@@ -821,8 +821,8 @@ async def test_a_caller_hears_that_nobody_is_free_even_if_the_assistant_breaks_m
     async with running(backend=backend, patience=Patience(person=0.3)) as center:
         caller = await center.call()
         await caller.hears()
+        [call] = center.center.board.calls.values()
         await caller.send("person")
-        call = center.center.board.calls[(await waiting_ticket(center))["call_id"]]
         await eventually(lambda: call._leaving_at)
         await backends[0].link.close()
         assert "Nobody is free" in (await caller.until("ended", aloud=True, seconds=2))["text"]

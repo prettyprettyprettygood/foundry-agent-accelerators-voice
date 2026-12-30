@@ -238,10 +238,13 @@ class Calls:
     def forget_customer(self, account: str) -> None:
         """Nobody hears about their calls again, not even about one that isn't over yet. The calls themselves stay
         until their own date."""
-        self._store.put(self._forgotten, identifier(account), {"at": self.now()})
         partition = self._of(self._scenario, account)
-        for call_id in self._store.query(partition):
-            self._store.delete(partition, call_id)
+        for attempt in tries():
+            with attempt:
+                self._store.put(self._forgotten, identifier(account), {"at": self.now()})
+                for call_id in self._store.query(partition):
+                    self._store.delete(partition, call_id)
+                return
 
     def forget_deletions(self, day: datetime) -> int:
         """As soon as the calls from before that day are gone too."""
