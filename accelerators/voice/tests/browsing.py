@@ -20,19 +20,23 @@ from core.people import User
 FLAGS = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--disable-audio-output"]
 TONE = array.array("h", [int(9000 * math.sin(2 * math.pi * 440 * n / 24000)) for n in range(4800)]).tobytes()
 SAMPLE = "482915"
-LISTEN = """const connect = AudioNode.prototype.connect;
+LISTEN = """const connect = AudioNode.prototype.connect, outputs = [];
     AudioNode.prototype.connect = function (to, ...rest) {
-      if (to === this.context.destination && this.context.sampleRate === 24000) {
-        window.speaker = new AnalyserNode(this.context, { fftSize: 256 });
-        connect.call(this, window.speaker);
+      if (to === this.context.destination) {
+        outputs.push(new AnalyserNode(this.context, { fftSize: 256 }));
+        connect.call(this, outputs.at(-1));
       }
       return connect.call(this, to, ...rest);
     };
-    window.volume = () => {
+    window.volume = () => Math.max(0, ...outputs.map((output) => {
       const samples = new Float32Array(256);
-      window.speaker?.getFloatTimeDomainData(samples);
+      output.getFloatTimeDomainData(samples);
       return Math.max(...samples.map(Math.abs));
-    };"""
+    }));"""
+DEVICE = """const Context = AudioContext;
+    window.AudioContext = class extends Context {
+      constructor(options) { super({ sampleRate: RATE, ...options }); }
+    };"""  # what a page gets unless it asks for another rate
 SLOW_CONNECTION = """const load = AudioWorklet.prototype.addModule, send = WebSocket.prototype.send;
     AudioWorklet.prototype.addModule = async function (...script) {
       await new Promise((done) => setTimeout(done, 1000));

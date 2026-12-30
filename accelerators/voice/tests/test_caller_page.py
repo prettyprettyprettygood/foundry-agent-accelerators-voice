@@ -14,6 +14,7 @@ from functools import partial
 
 import pytest
 from browsing import (
+    DEVICE,
     LISTEN,
     SAMPLE,
     SLOW_CONNECTION,
@@ -91,11 +92,12 @@ async def test_the_page_says_what_stays_of_a_call(browser, speaks, settings, say
         await expect(page.locator("#disclosure")).to_have_text(re.compile(rf"{re.escape(says)}$"))
 
 
-async def test_sound_goes_both_ways_and_stops_when_the_caller_talks(browser, tmp_path):
+@pytest.mark.parametrize("rate", [48_000, 24_000, 16_000])  # Bluetooth headsets have less in a call than for music
+async def test_sound_goes_both_ways_and_stops_when_the_caller_talks(browser, tmp_path, rate):
     """Measured at the speaker and at the voice service, not by what the page says about itself."""
     async with (voice_service(tmp_path, TONE) as (service, backend),
                 running(sign_in="none", backend=backend, gate=gate(), speaks=True) as center,
-                someone(browser, script=LISTEN) as page):
+                someone(browser, script=LISTEN + DEVICE.replace("RATE", str(rate))) as page):
         service.tools_at = center.base
 
         await page.goto(center.base)
