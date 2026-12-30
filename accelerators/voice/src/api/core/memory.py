@@ -90,9 +90,9 @@ class Memory:
 
 
 def about(call: dict) -> str:
-    """The assistant's summary, from the end of the call or from when it asked for an associate. If there's none and
-    nobody asked for anything, all we know is what they were talking about."""
-    if summary := call["summary"] or (call["handoff"] or {}).get("summary"):
+    """The assistant's own summary, from the end of the call or from when it asked for an associate. If there's none
+    and nobody asked for anything, all we know is what they were talking about."""
+    if summary := call["summary"] or (call["handoff"] or {}).get("ai_summary"):
         return summary
     records = [] if call["proposals"] else call["records"][:MOST_RECORDS]
     return f"They were talking about {listed(records)}." if records else ""

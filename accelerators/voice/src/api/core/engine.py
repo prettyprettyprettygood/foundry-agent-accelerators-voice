@@ -59,10 +59,11 @@ class Engine:
         self.calls.note_change("customers", actor, "demo_reset")
         self.calls.publish({"type": "refresh"})
 
-    def end_call(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None) -> None:
-        """The caller hung up, or the line dropped."""
+    def end_call(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None,
+                 by_phone: bool = False) -> None:
+        """The caller hung up, or the line dropped. `by_phone`: an associate talked to them on a phone until the end."""
         self._note_refusals(call_id)
-        call = self.calls.close(call_id, reason, metrics=metrics, at=at)
+        call = self.calls.close(call_id, reason, metrics=metrics, at=at, by_phone=by_phone)
         if call is None:
             return
         self.calls.publish({"type": "ended", "call_id": call_id, "channel": call["channel"], "reason": reason,

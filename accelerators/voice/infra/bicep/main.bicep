@@ -118,6 +118,10 @@ param sipPassword string = ''
 @description('Domains where associates\' phones may be, with commas between them. Empty = only the domain of the account.')
 param sipDomains string = ''
 
+@allowed([0, 4, 5, 6])
+@description('How many digits the extensions of desk phones have, if a phone\'s name can be a number. 0 = it can\'t.')
+param sipExtensionDigits int = 0
+
 @description('A phone that rings for every caller who needs a person, name@domain, such as the queue of a contact center. Empty = none.')
 param sipRingAddress string = ''
 
@@ -245,6 +249,7 @@ module api 'modules/app.bicep' = {
     sipAccount: sipAccount
     sipPassword: sipPassword
     sipDomains: sipDomains
+    sipExtensionDigits: sipExtensionDigits
     sipRingAddress: sipRingAddress
     sipRingSeconds: sipRingSeconds
   }

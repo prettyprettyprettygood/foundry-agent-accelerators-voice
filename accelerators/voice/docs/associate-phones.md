@@ -17,7 +17,7 @@ transfer or a callback, because the API isn't in between there.
 | It rings when | an associate takes a call at the desk | a caller needs a person, even if nobody is at the desk |
 | Good for | people who would rather talk on their phone | a contact center's queue, or a small team that shares a phone |
 | Who has the ticket | the associate | "Phone line", until somebody selects **I picked up** at the desk |
-| When the call is over | the associate finishes the ticket, as always | the ticket closes as "Handled on the phone", unless somebody has it by then |
+| When the call is over | the associate finishes the ticket, as always | the ticket closes as "Handled on the phone", unless somebody has it by then. If the connection broke, somebody has to call back |
 | How to turn it on | **Use my phone** at the desk | `SIP_RING_ADDRESS` |
 
 Both work at the same time. The first one who answers gets the caller, and the other phone stops ringing.
@@ -75,6 +75,10 @@ of its own. It only makes calls, so it doesn't register and needs no open port. 
 Then set `SIP_ACCOUNT` and `SIP_PASSWORD` as above. If the associates' phones are at another domain, list it in
 `SIP_DOMAINS`.
 
+If the name of a phone is its extension, as in `4021@pbx.example.com`, set `SIP_EXTENSION_DIGITS` to the number of
+digits. And don't let the call center's account call anything outside your company, because short numbers can be
+expensive too.
+
 ### A contact center's queue
 
 Set `SIP_RING_ADDRESS` to the address of the queue. Your contact center then decides who gets the caller, by its own
@@ -92,6 +96,10 @@ The headers say nothing about the caller. That's on the ticket, which only opens
 If nobody answers, the phone rings again after 30 seconds, for as long as the caller waits. It doesn't if somebody
 declines the call.
 
+The assistant leaves as soon as something answers, and that can be the queue itself. If yours picks up and plays music,
+the caller waits there, and nobody helps them in the meantime. So let the queue ring until a person picks up, if it can
+do that.
+
 ### A fixed IP address
 
 Azure can change the address that the app's calls come from. With
@@ -106,8 +114,8 @@ subnet, and its calls always come from the gateway's address.
 - **The phone service hears the conversation.** The sound is encrypted on its way, but the service is one end of that.
   Use one that you'd trust with your customers' calls, and [tell them](privacy.md#what-callers-are-told) if it records.
 - **It doesn't learn who is calling.** The phone shows your company's name and the reason, and that's all.
-- **It never calls a phone number.** Associates enter a name at one of your domains, such as `kim@sip.example.com`, or
-  an extension of up to six digits. So nobody can make the call center dial an expensive number.
+- **Associates can't have it call a phone number.** They enter a name at one of your domains, such as
+  `kim@sip.example.com`. So nobody can make the call center dial an expensive number.
 - **The person who takes the call answers for it**, also when they enter the address of a colleague's phone. The audit
   trail has their name, and never the phone's address.
 - **A phone can't pass the caller on.** The call center ignores a transfer. Use **Put back** at the desk, and somebody
@@ -123,9 +131,9 @@ calls.
 |---|---|
 | There's no **Use my phone** at the desk | `SIP_ACCOUNT` isn't set. |
 | "Your phone isn't connected. Open its app and try again." | No phone is signed in with this address. On a mobile phone, the app may be asleep. |
-| "There's no phone with that address." | Somebody mistyped it. Select **Use my phone** twice to correct it. |
+| "No phone is signed in with that address. Check the address, and that the app is open." | Some phone systems say the same about a phone that isn't connected and one that doesn't exist. To correct the address, select **Use my phone** twice. |
 | "Nobody answered your phone." | It rang for `SIP_RING_SECONDS`, or as long as the phone system allows. |
-| "Your phone doesn't encrypt calls. Turn on SRTP in its settings." | The phone or the phone system refused SRTP. |
+| "Your phone doesn't accept our encryption. Choose SRTP in its settings." | The phone, or the phone system, wants no encryption or another kind, such as only ZRTP. |
 | "The phone service turned our call down. The reason is in the app's log." | Usually the password, or the account may not call this address. Set `SIP_PASSWORD` again and run `azd up`. |
 | "We can't reach the phone service right now." | The domain, the port or the certificate is wrong, or the service is down. [The app's log](operations.md#the-api-is-silent) says more. |
 | You pick up and hear nothing, and after 30 seconds the call is gone | The phone system sends the sound to the wrong address. It needs symmetric RTP. |
@@ -137,6 +145,7 @@ azd env set SIP_ACCOUNT ""
 azd env set SIP_PASSWORD ""
 azd env set SIP_DOMAINS ""
 azd env set SIP_RING_ADDRESS ""
+azd env set SIP_EXTENSION_DIGITS ""
 azd up
 ```
 

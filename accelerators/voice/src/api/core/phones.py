@@ -38,20 +38,20 @@ SAY = {
     DECLINED: "The call was declined on your phone.",
     NO_ANSWER: "Nobody answered your phone.",
     OFFLINE: "Your phone isn't connected. Open its app and try again.",
-    UNKNOWN: "There's no phone with that address.",
+    UNKNOWN: "No phone is signed in with that address. Check the address, and that the app is open.",
     REFUSED: "The phone service turned our call down. The reason is in the app's log.",
-    NOT_ENCRYPTED: "Your phone doesn't encrypt calls. Turn on SRTP in its settings.",
+    NOT_ENCRYPTED: "Your phone doesn't accept our encryption. Choose SRTP in its settings.",
     UNREACHABLE: "We can't reach the phone service right now.",
     LOST: "The connection to your phone was lost.",
     HUNG_UP: "Your phone has stopped ringing.",
 }
 
 _ADDRESS = re.compile(r"(?:sips?:)?([a-z0-9][\w.~-]{0,63})@([a-z0-9-]+(?:\.[a-z0-9-]+)+)", re.IGNORECASE | re.ASCII)
-_NUMBER = re.compile(r"[\d.~_-]{7,}")
+_NUMBER = re.compile(r"[\d.~_-]+")
 
 _API = Path(__file__).resolve().parents[1]
 STARTING, CLOSING = 20, 5  # seconds the process gets for that
-MARGIN = 10                # seconds after which a phone that should have stopped ringing means that it's stuck
+STUCK = 10                 # seconds without a message from it. It sends one every second, and more during a call
 PAUSE, LONGEST_PAUSE = 1, 60
 TOO_MUCH = 64_000          # bytes on their way to the other process: more than a second of sound, so it's too late
 
@@ -64,20 +64,6 @@ class NotReached(Exception):
         self.why = why
 
 
-def own_phone(address: str, domains: Sequence[str]) -> str:
-    """The address of somebody's phone, as they typed it. Nothing that could cost money or leave the company: no phone
-    numbers, no other domains, and none of the options that an address can have."""
-    match = _ADDRESS.fullmatch(address.strip())
-    if not match:
-        raise DeskError(422, f"That isn't the address of a SIP phone. It looks like name@{domains[0]}.")
-    name, domain = match[1], match[2].lower()
-    if domain not in domains:
-        raise DeskError(422, f"Your phone needs an address at {' or '.join(domains)}.")
-    if _NUMBER.fullmatch(name):
-        raise DeskError(422, "That's a phone number. Use the name of your SIP account.")
-    return f"sip:{name}@{domain}"
-
-
 class PhoneCall:
     """A call to one phone, from the first ring until somebody hangs up."""
 
@@ -88,13 +74,9 @@ class PhoneCall:
 
     async def answered(self) -> None:
         """Wait until somebody picks up. Raises `NotReached` if nobody does, or if it's over again by now."""
-        with anyio.move_on_after(self._phones.seconds + MARGIN) as waiting:
-            await self._sound.get()
-            if self.ended:
-                raise NotReached(self.ended)
-        if waiting.cancelled_caught:
-            self._phones.restart()
-            raise NotReached(UNREACHABLE)
+        await self._sound.get()
+        if self.ended:
+            raise NotReached(self.ended)
 
     async def heard(self) -> AsyncIterator[bytes]:
         """What the person says, until the call ends."""
@@ -124,10 +106,11 @@ class PhoneCall:
 
 
 class Phones:
-    def __init__(self, account: str, password: str = "", *, domains: Sequence[str] = (), shared: str = "",
-                 seconds: int = 20):
+    def __init__(self, account: str, password: str = "", *, domains: Sequence[str] = (), extension: int = 0,
+                 shared: str = "", seconds: int = 20):
         self._settings = {"account": account, "password": password}
         self.domains = tuple(domains) or (account.rpartition("@")[2].partition(":")[0].lower(),)
+        self.extension = extension  # digits of the numbers that phones in the company have, if their name is a number
         self.shared = shared    # a phone that rings for every handoff, such as a contact center's queue
         self.seconds = seconds  # to ring
         self.wire = Wire()
@@ -135,6 +118,20 @@ class Phones:
         self._process: asyncio.subprocess.Process | None = None
         self._calls: dict[int, PhoneCall] = {}
         self._numbers = itertools.count(1)
+
+    def own(self, address: str) -> str:
+        """The address of somebody's phone, as they typed it. Nothing that could cost money or leave the company: no
+        other domains, none of the options that an address can have, and no numbers besides extensions."""
+        match = _ADDRESS.fullmatch(address.strip())
+        if not match:
+            raise DeskError(422, f"That isn't the address of a SIP phone. It looks like name@{self.domains[0]}.")
+        name, domain = match[1], match[2].lower()
+        if domain not in self.domains:
+            raise DeskError(422, f"Your phone needs an address at {' or '.join(self.domains)}.")
+        if _NUMBER.fullmatch(name) and not (name.isdigit() and len(name) == self.extension):
+            raise DeskError(422, "That's a phone number. Use the name of your SIP account"
+                                 + (f", or an extension with {self.extension} digits." if self.extension else "."))
+        return f"sip:{name}@{domain}"
 
     def ring(self, address: str, name: str, headers: Mapping[str, str]) -> PhoneCall:
         """Make a phone ring. It shows the name, and the headers are for a contact center that wants to know more."""
@@ -165,11 +162,6 @@ class Phones:
             log.warning("phones: starting the process for SIP calls again in %s s", pause)
             await anyio.sleep(pause)
 
-    def restart(self) -> None:
-        if self._process and self._process.returncode is None:
-            log.error("phones: the process for SIP calls is stuck")
-            self._process.kill()
-
     async def _live(self) -> None:
         """One life of the process."""
         ours, theirs = socket.socketpair()
@@ -179,16 +171,19 @@ class Phones:
         self.wire = Wire(*await asyncio.open_connection(sock=ours))
         try:
             self.wire.send(0, "settings", **self._settings)
-            messages = self.wire.messages()
-            with anyio.fail_after(STARTING):
-                self.ready = await anext(messages, None) is not None
-            if self.ready:
-                log.info("phones: ready")
-            async for number, message in messages:
-                if call := self._calls.get(number):
-                    call.happened(message)
-                    if call.ended:
-                        del self._calls[number]
+            with anyio.move_on_after(STARTING) as patience:
+                async for number, message in self.wire.messages():
+                    patience.deadline = anyio.current_time() + STUCK
+                    if not self.ready:
+                        self.ready = True
+                        log.info("phones: ready")
+                    if call := self._calls.get(number):
+                        call.happened(message)
+                        if call.ended:
+                            del self._calls[number]
+            if patience.cancelled_caught:
+                log.error("phones: the process for SIP calls is stuck")
+                process.kill()
         finally:
             self.ready = False
             for call in self._calls.values():

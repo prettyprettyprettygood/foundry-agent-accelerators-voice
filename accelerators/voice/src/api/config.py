@@ -48,6 +48,7 @@ class Config:
     sip_account: str = ""             # the call center's own address at a SIP service, to ring associates' phones
     sip_password: str = field(default="", repr=False)
     sip_domains: tuple[str, ...] = ()  # where those phones may be. Without any, at the same domain as the account
+    sip_extension_digits: int = 0     # of phones whose name is a number. 0: a number isn't accepted as a name
     sip_ring_address: str = ""        # a phone that rings for every caller who needs a person
     sip_ring_seconds: int = 20
     demo: bool = True                 # sample callers, and the panel that shows tools and decisions
@@ -86,6 +87,8 @@ class Config:
             sip_account=env.get("SIP_ACCOUNT", "").strip(),
             sip_password=env.get("SIP_PASSWORD", ""),
             sip_domains=tuple(domain.lower() for domain in _list(env, "SIP_DOMAINS")),
+            # Not three: then somebody could make the call center ring 911 or 112.
+            sip_extension_digits=int(_choice(env, "SIP_EXTENSION_DIGITS", ("0", "4", "5", "6"), "0")),
             sip_ring_address=env.get("SIP_RING_ADDRESS", "").strip(),
             sip_ring_seconds=_number(env, "SIP_RING_SECONDS", 20, 5, 60),
             demo=_flag(env, "DEMO_MODE", True),

@@ -171,6 +171,55 @@ def test_a_call_that_broke_off_still_says_what_it_was_about(center):
                              "how_it_ended": "The connection broke before they were done."}]
 
 
+def the_button(center, caller):
+    center.engine.hand_off(caller.id, "caller_request", "The caller pressed the button for a person.", "caller")
+
+
+def a_fault(center, caller):
+    center.engine.hand_off(caller.id, "technical_problem", "The call broke on our side.", "system")
+
+
+def a_supervisor(center, caller):
+    center.desk.take_over(caller.id, SAM)
+
+
+@pytest.mark.parametrize("asks", [the_button, a_fault, a_supervisor])
+def test_only_the_assistants_own_words_come_back(center, asks):
+    """Associates read all of it. For the next assistant, that would be news about our side, not about the caller."""
+    caller = center.verified_call()
+    caller.tool("lookup_records", record_id="48215")
+    asks(center, caller)
+    center.engine.end_call(caller.id, "caller hung up")
+    center.clock.tick(hours=1)
+    assert told(center)[0]["about"] == "They were talking about SO-48215."
+
+    caller = center.verified_call()
+    caller.tool("lookup_records", record_id="48215")
+    asks(center, caller)
+    caller.accepts_a_person("Wants to return boots.")
+    center.engine.end_call(caller.id, "caller hung up")
+    assert told(center)[0]["about"] == "Wants to return boots."
+
+
+def test_a_ticket_from_an_older_version_goes_on(center):
+    caller = center.verified_call()
+    caller.tool("lookup_records", record_id="48215")
+    ticket = caller.accepts_a_person("Wants to return boots.")["ticket"]
+    stored = center.store.get("ticket:retail-orders", ticket)
+    del stored["ai_summary"]
+    center.store.put("ticket:retail-orders", ticket, stored)
+    center.engine.calls.edit(caller.id, lambda call: call["handoff"].pop("ai_summary"))
+    lines = len(center.engine.calls.audit(caller.id))
+    for _ in range(2):
+        center.engine.handoffs.mend(ticket)
+    assert len(center.engine.calls.audit(caller.id)) == lines, "nothing happened that anybody has to know"
+    center.engine.end_call(caller.id, "caller hung up")
+    center.desk.claim(ticket, KIM)
+    center.desk.resolve(ticket, KIM, "called_back", "")
+    assert told(center) == [{"when": "today at 5 AM", "about": "They were talking about SO-48215.",
+                             "how_it_ended": "An associate called them back."}]
+
+
 def test_a_call_about_nothing_is_not_worth_mentioning(center):
     called(center, about=None)
     assert told(center) == [] and len(listed(center)) == 1
@@ -230,16 +279,40 @@ def test_an_associate_sees_no_other_calls_of_somebody_who_may_be_anyone(center):
 
 @pytest.mark.parametrize("when", ["during the call", "on the callback"])
 def test_a_call_belongs_to_whoever_the_associate_found_out_it_was(center, when):
-    caller = center.verified_call(*MORGAN)
+    caller = center.browser_call()
     ticket = caller.accepts_a_person("Wants to return boots.")["ticket"]
+    center.desk.claim(ticket, KIM)
+    if when == "on the callback":
+        center.engine.end_call(caller.id, "caller hung up")
+        assert listed(center) == []
+    center.desk.verify(ticket, KIM, "AW-10427", "Security questions")
+    center.engine.end_call(caller.id, "associate finished")
+    assert [call["about"] for call in told(center)] == ["Wants to return boots."] and told(center, MORGAN) == []
+
+
+@pytest.mark.parametrize("when", ["during the call", "on the callback"])
+def test_nobody_hears_about_a_call_that_was_about_two_customers(center, when):
+    """What was said before the correction can be about the first one, and what was said after it about the second."""
+    caller = center.verified_call(*MORGAN)
+    ticket = caller.accepts_a_person("Wants to cancel the bike.")["ticket"]
     if when == "on the callback":
         center.engine.end_call(caller.id, "caller hung up")
         assert told(center, MORGAN)
     center.desk.claim(ticket, KIM)
+    for account in ("AW-10427", "AW-20981"):
+        center.desk.verify(ticket, KIM, account, "Security questions")
+        assert told(center) == [] == told(center, MORGAN)
+    center.engine.end_call(caller.id, "associate finished")
+    assert listed(center) == [] and told(center) == [] == told(center, MORGAN)
+
+
+def test_the_same_customer_can_prove_it_twice(center):
+    caller = center.verified_call()
+    ticket = caller.accepts_a_person("Wants to return boots.")["ticket"]
+    center.desk.claim(ticket, KIM)
     center.desk.verify(ticket, KIM, "AW-10427", "Security questions")
     center.engine.end_call(caller.id, "associate finished")
-    assert told(center, MORGAN) == [] and [call["about"] for call in told(center)] == ["Wants to return boots."]
-    assert len(listed(center)) == 1
+    assert [call["about"] for call in told(center)] == ["Wants to return boots."]
 
 
 @pytest.mark.parametrize("how", FAILURES)
@@ -257,9 +330,9 @@ def test_a_call_is_never_listed_for_two_customers(make_center, how):
         except StoreError:
             assert how != "answer lost"
             center.store.recover()
-            assert len(listed(center)) <= 1
+            assert set(listed(center)) <= {("earlier:retail-orders:AW20981", caller.id)}
             center.desk.verify(ticket, KIM, "AW-10427", "Security questions")
-        assert listed(center) == [("earlier:retail-orders:AW10427", caller.id)]
+        assert listed(center) == []
         if not center.store.failed:
             break
     assert write > 3
@@ -282,25 +355,59 @@ def test_what_is_deleted_is_forgotten(make_center):
     assert listed(center) == [] and told(center) == []
 
 
-def test_whoever_gets_the_number_of_a_deleted_customer_starts_from_nothing(center):
+JONI = {"id": "AW-90001", "name": "Joni Sherman", "addresses": {"home": "1 Elm Street, Redmond"}}
+
+
+@pytest.mark.parametrize("hangs_up", ["at once", "when the number is somebody else's"])
+def test_whoever_gets_the_number_of_a_deleted_customer_starts_from_nothing(center, hangs_up):
     customers = Customers(center.engine, center.store)
-    joni = {"id": "AW-90001", "name": "Joni Sherman", "addresses": {"home": "1 Elm Street, Redmond"}}
-    customers.create(ALLAN, joni, [], "135790")
+    customers.create(ALLAN, JONI, [], "135790")
     called(center, ("AW-90001", "135790"), "Asked about a present.")
     on_the_line = center.verified_call("AW-90001", "135790")
     on_the_line.tool("wrap_up", outcome="resolved", summary="Wants everything deleted.")
+    center.clock.tick(minutes=1)
     customers.delete(ALLAN, "AW-90001")
     assert listed(center) == []
+    if hangs_up == "at once":
+        center.engine.end_call(on_the_line.id, "caller hung up")
+    center.clock.tick(minutes=1)
+    customers.create(ALLAN, {**JONI, "name": "Diego Siciliani"}, [], "246802")
     center.engine.end_call(on_the_line.id, "caller hung up")
-    customers.create(ALLAN, {**joni, "name": "Diego Siciliani"}, [], "246802")
-    assert told(center, ("AW-90001", "246802")) == []
+    diego = "AW-90001", "246802"
+    assert told(center, diego) == []
+    called(center, diego, "Asked about gloves.")
+    assert [call["about"] for call in told(center, diego)] == ["Asked about gloves."]
+
+
+def test_a_deleted_customer_leaves_no_trace_for_longer_than_their_calls(center):
+    """The number is kept for that long, and not a moment less: until then, a call could still come up."""
+    customers = Customers(center.engine, center.store)
+    customers.create(ALLAN, JONI, [], "135790")
+    call = center.verified_call("AW-90001", "135790")
+    customers.delete(ALLAN, "AW-90001")
+    center.engine.end_call(call.id, "caller hung up")
+    traces = []
+    for _ in range(4 * 32):
+        center.clock.tick(hours=6)
+        delete_old(center.engine, 30, 7)
+        about_them = {partition.split(":")[0] for partition, key in center.store.keys("a", "z")
+                      if key == call.id or "AW90001" in partition + key}
+        traces.append(about_them)
+    until_their_day_is_over, then = traces[:121], traces[121:]
+    assert until_their_day_is_over == [{"call", "earlier", "forgotten"}] * 121 and then == [set()] * 7
 
 
 def test_a_demo_that_starts_over_has_no_past(center):
     called(center)
     called(center, MORGAN)
+    on_the_line = center.verified_call()
+    on_the_line.tool("wrap_up", outcome="resolved", summary="Asked about gloves.")
+    center.clock.tick(minutes=1)
     center.engine.reset_demo(SAM.actor)
-    assert listed(center) == [] and told(center) == []
+    center.engine.end_call(on_the_line.id, "caller hung up")
+    assert told(center) == [] == told(center, MORGAN)
+    called(center)
+    assert [call["about"] for call in told(center)] == [HELMET]
 
 
 def test_it_can_be_switched_off(make_center):

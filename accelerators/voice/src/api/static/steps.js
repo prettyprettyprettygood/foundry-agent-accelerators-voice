@@ -23,9 +23,9 @@ const NOT_REACHED = {
   declined: "The call was declined.",
   "no answer": "Nobody picked up.",
   offline: "It isn't connected to the phone service.",
-  unknown: "There's no phone with that address.",
+  unknown: "No phone is signed in with that address.",
   refused: "The phone service turned the call down.",
-  "not encrypted": "It doesn't encrypt calls.",
+  "not encrypted": "It doesn't accept our encryption.",
   unreachable: "The phone service can't be reached.",
   lost: "The connection was lost.",
 };

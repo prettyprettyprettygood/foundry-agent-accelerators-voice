@@ -15,9 +15,9 @@ from pathlib import Path
 PUBLISHED, INACTIVE = "published", {"draft", "superseded", "retired", "withdrawn"}
 SECTION_ID = re.compile(r"[A-Z]{2,6}-\d+(?:\.\d+)?")
 _WORD = re.compile(r"[a-z0-9]{2,}")
-_STOP = frozenset("""a an and any are as at be been but by can did do does for from get got had has have how i if in
-into is it its just may me my no not of on or our please so than that the their them then there they this to too up us
-was we what when where which who why will with would you your""".split())
+_STOP = frozenset("""a again an and any are as at be been but by can did do does for from get got had has have how i if
+in into is it its just may me my no not of on or our please so than that the their them then there they this to too up
+us was we what when where which who why will with would you your""".split())
 
 
 def _stem(word: str) -> str:

@@ -180,6 +180,8 @@ class Identity:
         def accept(call: dict) -> None:
             if only_first and call["verification"]["status"] == "verified" and call["account"] != account_id:
                 raise _other_account()
+            if call["account"] not in (None, account_id):
+                call["several_accounts"] = True  # what they said may be about either, so nobody hears about it again
             call["account"] = account_id
             call["verification"].update(status="verified", method=method, candidate=None)
         self._calls.edit(call_id, accept)

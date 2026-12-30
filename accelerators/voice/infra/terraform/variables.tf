@@ -213,6 +213,16 @@ variable "sip_domains" {
   description = "Domains where associates' phones may be, with commas between them. Empty = only the domain of the account."
 }
 
+variable "sip_extension_digits" {
+  type        = number
+  default     = 0
+  description = "How many digits the extensions of desk phones have, if a phone's name can be a number. 0 = it can't."
+  validation {
+    condition     = contains([0, 4, 5, 6], var.sip_extension_digits)
+    error_message = "sip_extension_digits must be 0, 4, 5 or 6."
+  }
+}
+
 variable "sip_ring_address" {
   type        = string
   default     = ""

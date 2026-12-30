@@ -163,10 +163,12 @@ class CallRelay:
 
     async def _close(self, reason: str) -> None:
         call_back = False
+        by_phone = self.on_a_phone and reason in ("caller hung up", "associate hung up")  # they talked until the end
         if reason == "error":  # one try: somebody is looking at a page where nothing moves
             await self._quietly(self._request_person, "technical_problem", "The call broke on our side.", "system", 1)
         try:
-            await self._in_thread(self._engine.end_call, self.id, reason, metrics=self.metrics.as_dict())
+            await self._in_thread(self._engine.end_call, self.id, reason, metrics=self.metrics.as_dict(),
+                                  by_phone=by_phone)
             for proposal in await self._in_thread(self._engine.actions.all, self.id):
                 self._proposal(self._engine.actions.public(proposal))  # what became of it at the very end
             ended = await self._in_thread(self._engine.calls.get, self.id)
@@ -293,6 +295,9 @@ class CallRelay:
 
     def _set_away(self, since: float | None) -> None:
         self._away_since = since
+        if self.away and any(whose == PHONE_LINE.id for whose, _ in self._ringing):
+            self.stop_ringing(PHONE_LINE.id)  # nobody would be there. It rings again when they're back.
+            self._ring_at = since
         if self._headset:
             self._headset.send("caller_away", call_id=self.id, away=self.away)
 
@@ -629,7 +634,7 @@ class CallRelay:
         except NotReached as missed:
             self._still_there()
             if missed.why == HUNG_UP and self.stage == ASSOCIATE and self.associate != user.name:
-                raise DeskError(409, f"{self.associate or 'Someone'} already has this one.") from missed
+                raise DeskError(409, f"{self.associate or 'A colleague'} already has this one.") from missed
             if missed.why != HUNG_UP and (user.id, missed.why) not in self._missed:
                 self._missed.add((user.id, missed.why))
                 self._note(user.actor, "phone_not_answered", why=missed.why)
@@ -662,9 +667,9 @@ class CallRelay:
             phone.hang_up()
         if phone is not self._phone:
             return  # that was us
+        if phone.ended == HUNG_UP:  # maybe only because the caller is away and nobody answers
+            return self.finish("connection lost" if self.away else "associate hung up")
         self._phone = None
-        if phone.ended == HUNG_UP:
-            return self.finish("associate hung up")
         self._note(user.actor, "phone_lost")
         if not self.joined:
             self._alone_since = -math.inf  # so the ticket goes back to the queue at once

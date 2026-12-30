@@ -117,12 +117,13 @@ class Desk:
 
     # ---- working a ticket ------------------------------------------------------------------------------------------
 
-    def claim(self, ticket_id: str, user: User) -> dict:
+    def claim(self, ticket_id: str, user: User, picked_up: bool = False) -> dict:
+        """`picked_up`: they say that it was them who answered the phone that rings for everybody."""
         if claimed := self._handoffs.again(ticket_id, "ticket_claimed", user.actor, user.id):
             return self._card(claimed)
 
         def take(ticket: dict) -> None:
-            self._check_free(ticket, user)
+            self._check_free(ticket, user, picked_up)
             ticket.update(status=ACTIVE, claimed_by={"id": user.id, "name": user.name},
                           claimed_at=ticket["claimed_at"] or self._calls.now())
         return self._card(self._handoffs.change(ticket_id, take, user.actor, "ticket_claimed"))
@@ -134,11 +135,11 @@ class Desk:
         return ticket
 
     @staticmethod
-    def _check_free(ticket: dict, user: User) -> None:
+    def _check_free(ticket: dict, user: User, picked_up: bool = False) -> None:
         """Whoever picked up the phone that rings for everybody can claim the ticket afterwards, to work on it."""
         owner = ticket["claimed_by"]
-        if owner and owner["id"] not in (user.id, PHONE_LINE.id):
-            raise DeskError(409, f"{owner['name']} already has this one.")
+        if owner and owner["id"] != user.id and not (picked_up and owner["id"] == PHONE_LINE.id):
+            raise DeskError(409, f"{_who(owner)} already has this one.")
         if user == PHONE_LINE and ticket["status"] != WAITING:
             raise DeskError(409, "Nobody is waiting on this ticket anymore.")
 
@@ -159,7 +160,7 @@ class Desk:
         if not (owner and user.is_supervisor):
             self._check_owner(ticket, user)
         elif owner["id"] != user.id and self._live(ticket):
-            raise DeskError(409, f"{owner['name']} is talking to this caller.")
+            raise DeskError(409, f"{_who(owner)} is talking to this caller.")
         return self._give_back(ticket, user.actor)
 
     def disconnected(self, ticket_id: str) -> None:
@@ -379,6 +380,10 @@ class Desk:
                       "first_audio_ms": spread([ms for c in calls for ms in c["metrics"].get("first_audio_ms", [])])},
             "settings": self._engine.settings.current(), "setting_changes": self._calls.changes("settings", 20),
         }
+
+
+def _who(owner: dict) -> str:
+    return "A colleague" if owner["id"] == PHONE_LINE.id else owner["name"]
 
 
 def mean(values: Iterable[float]) -> int | None:

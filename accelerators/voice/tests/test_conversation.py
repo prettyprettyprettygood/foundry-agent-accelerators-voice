@@ -262,6 +262,20 @@ async def test_after_an_interruption_the_question_is_heard_from_the_start(played
         assert on.witness.agreement("P1", timeout=0).verdict == verdict
 
 
+async def test_what_a_page_dropped_before_its_first_report_is_not_still_to_come():
+    """They were quick, or their connection is slow."""
+    async with stage() as on:
+        await on.speaks("r1", "a1", "Hello, you're talking to an AI assistant.", seconds=3)
+        on.time.now += 0.4
+        await on.hears("c1", "Cancel my order, please.")
+        on.conversation.played(RATE // 10)
+        on.witness.ask("P1", QUESTION)
+        await on.speaks("r2", "a2", QUESTION, seconds=6)
+        await on.passes(1)
+        await on.hears("c2", "Yes")
+        assert on.witness.agreement("P1", timeout=0).verdict == "early"
+
+
 async def test_a_page_gets_a_few_seconds_in_advance_and_the_rest_while_it_plays(quick):
     async with stage() as on:
         await on.speaks("r1", "a1", "This takes a while to explain.", seconds=10)

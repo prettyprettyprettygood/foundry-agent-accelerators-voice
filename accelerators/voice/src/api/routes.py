@@ -34,7 +34,7 @@ from core.line import Line
 from core.mcp import McpEndpoint
 from core.pack import ASSIST
 from core.people import ADMIN, ASSOCIATE, SUPERVISOR, TESTER, User
-from core.phones import HUNG_UP, NotReached, Phones, own_phone
+from core.phones import HUNG_UP, NotReached, Phones
 from core.profile import profile
 from core.report import Report
 from core.switchboard import Headset, Switchboard
@@ -297,6 +297,10 @@ class Phone(Body):
     phone: str = Field(max_length=200)
 
 
+class Claim(Body):
+    picked_up: bool = False  # the phone that rings for everybody
+
+
 class Resolve(Body):
     resolution: str = Field(max_length=40)
     note: str = Field("", max_length=1000)
@@ -365,15 +369,15 @@ def ticket(ticket_id: str, here: Here, user: Associate) -> dict[str, Any]:
 
 
 @api.post("/desk/tickets/{ticket_id}/claim")
-def claim(ticket_id: str, here: Here, every: Everywhere, user: Associate) -> dict[str, Any]:
+def claim(ticket_id: str, here: Here, every: Everywhere, user: Associate, body: Claim | None = None) -> dict[str, Any]:
     _only_call(here, every, user, here.engine.handoffs.get(ticket_id)["call_id"])
-    return here.desk.claim(ticket_id, user)
+    return here.desk.claim(ticket_id, user, picked_up=bool(body and body.picked_up))
 
 
 @api.post("/desk/phone")
 def check_phone(body: Phone, here: Here, user: Associate) -> dict[str, str]:
     """The address of an associate's phone. A typing mistake shows up before a caller waits for it."""
-    return {"phone": own_phone(body.phone, _phones(here).domains).removeprefix("sip:")}
+    return {"phone": _phones(here).own(body.phone).removeprefix("sip:")}
 
 
 def _phones(here: Center) -> Phones:
@@ -386,7 +390,7 @@ def _phones(here: Center) -> Phones:
 async def ring(ticket_id: str, body: Phone, here: Here, every: Everywhere, user: Associate) -> dict[str, Any] | None:
     """Connect the caller with an associate's phone. This takes until they pick up, and then the ticket is theirs.
     There's no answer if they stopped it."""
-    services, address = here.board.services, own_phone(body.phone, _phones(here).domains)
+    services, address = here.board.services, _phones(here).own(body.phone)
     ticket = await services.in_thread(here.desk.free, ticket_id, user)
     call = here.board.calls.get(ticket["call_id"])
     if call is None:

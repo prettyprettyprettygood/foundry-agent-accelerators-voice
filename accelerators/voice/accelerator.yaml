@@ -39,7 +39,7 @@ highlights:
   - "Four scenario packs in one deployment: retail orders, car insurance claims, IT service desk, card services"
   - Identity, rules and limits are enforced in code, not in the prompt
   - Pages for associates, supervisors and admins, with an audit trail and the result, sentiment and cost of each call
-  - Runs on your machine without Azure, with a test user for each role and 61 offline test calls
+  - Runs on your machine without Azure, with a test user for each role and 64 offline test calls
 useCases: [customer-service, voice-assistant, human-in-the-loop]
 industries: [retail, insurance, financial-services, it-operations]
 agentPattern: real-time

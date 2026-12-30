@@ -108,7 +108,9 @@ def keep_samples_fresh(engine: Engine) -> bool:
 def delete_old(engine: Engine, retention_days: int, transcript_days: int) -> dict[str, int]:
     """Everything past its date, no matter how long ago that was or how long it could stay when it was stored."""
     calls, before = engine.calls, engine.calls.later(-timedelta(days=retention_days))
-    return {"calls": _each(calls.before(calls.clock() - timedelta(days=retention_days)), calls.purge),
+    day = calls.clock() - timedelta(days=retention_days)
+    return {"calls": _each(calls.before(day), calls.purge),
+            "forgotten_customers": calls.forget_deletions(day),
             "transcripts": calls.forget_transcripts(before=calls.clock() - timedelta(days=transcript_days)),
             "attempts": engine.identity.forget_attempts(calls.later(-FORGET_ATTEMPTS)),
             "setting_changes": calls.forget_changes("settings", before),

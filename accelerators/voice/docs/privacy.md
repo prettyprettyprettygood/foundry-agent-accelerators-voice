@@ -58,9 +58,12 @@ It looks at the calls that it keeps anyway, and only adds a list of which ones w
 - **The assistant never gets the notes that associates write** for each other.
 - **Several people can share an account.** So the assistant is told to mention an earlier call only if the caller asks
   about the same thing. That's an instruction to a model, and no guarantee.
+- **A call that was about two customers is told to neither.** That happens when an associate finds out during the call
+  that the caller is somebody else.
 - **What is deleted is forgotten.** Calls leave the list after `RETENTION_DAYS`, and the whole list goes when you delete
-  the customer. But what the assistant learned about an earlier call is also in Foundry's [trace](#traces) of the new
-  one. A summary can stay there for up to 90 days longer than the call that it's about.
+  the customer. Only the number and the time stay for as long as the calls do, so that whoever gets the number next
+  never hears about them. But what the assistant learned about an earlier call is also in Foundry's [trace](#traces) of
+  the new one. A summary can stay there for up to 90 days longer than the call that it's about.
 
 In a demo, everybody who calls as Casey shares Casey's calls. **Put the sample data back** on the [customers
 page](operations.md#the-customers-page) clears them.

@@ -37,6 +37,7 @@ param sipAccount string
 @secure()
 param sipPassword string
 param sipDomains string
+param sipExtensionDigits int
 param sipRingAddress string
 param sipRingSeconds int
 
@@ -193,6 +194,7 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
             { name: 'TRANSFER_TO', value: transferTo }
             { name: 'SIP_ACCOUNT', value: sipAccount }
             { name: 'SIP_DOMAINS', value: sipDomains }
+            { name: 'SIP_EXTENSION_DIGITS', value: string(sipExtensionDigits) }
             { name: 'SIP_RING_ADDRESS', value: sipRingAddress }
             { name: 'SIP_RING_SECONDS', value: string(sipRingSeconds) }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }

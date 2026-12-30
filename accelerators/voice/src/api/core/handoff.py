@@ -31,8 +31,8 @@ log = logging.getLogger("voice.handoff")
 WAITING, CALLBACK, ACTIVE, RESOLVED = "waiting", "callback", "active", "resolved"
 ON_THE_WAY = "I'm getting an associate for you now. Please stay with me."
 KEEP_TALKING = "An associate is on the way. You can keep talking to me while you wait."
-_ON_THE_CALL = ("id", "status", "queue", "reason", "summary", "priority", "created_at", "due_at", "claimed_at",
-                "claimed_by", "resolution", "resolved_at", "note")
+_ON_THE_CALL = ("id", "status", "queue", "reason", "summary", "ai_summary", "priority", "created_at", "due_at",
+                "claimed_at", "claimed_by", "resolution", "resolved_at", "note")
 
 
 class Handoffs:
@@ -74,10 +74,12 @@ class Handoffs:
             number = (callback_number or "").strip()[:30] or None
             transfer = bool(call["channel"] != BROWSER and self.transfer_target and not number and not transfer_failed)
             waits = (call["channel"] == BROWSER or transfer) and call["status"] == "active"
+            summary = summary.strip()[:600]
             asked = {"reason": reason, "priority": reasons[reason]["priority"],
                      "queue": queue if queue in self._pack.queues else None,
                      "status": WAITING if waits else CALLBACK, "transfer": transfer and waits,
-                     "summary": summary.strip()[:600], "summary_by": actor, "callback_number": number}
+                     "summary": summary, "summary_by": actor, "ai_summary": summary if actor == "ai" else "",
+                     "callback_number": number}
             earlier = self._store.get(self._partition, ticket_number(call_id))
             if earlier and earlier["status"] != RESOLVED:
                 return self._add(earlier, asked)
@@ -120,8 +122,9 @@ class Handoffs:
     def _combine(self, ticket: dict, asked: dict) -> None:
         """Whoever takes the ticket reads all of it. What's most urgent, or else newest, decides where it goes."""
         if asked["summary"] not in ticket["summary"]:
-            ticket["summary"] = f"{asked['summary']} Earlier: {ticket['summary']}"[:600]
+            ticket["summary"] = _newest_first(asked["summary"], ticket["summary"])
             ticket["summary_by"] = "ai" if ticket["summary_by"] == "ai" else asked["summary_by"]
+        ticket["ai_summary"] = _newest_first(asked["ai_summary"], ticket.get("ai_summary") or "")
         elsewhere = asked["queue"] not in (None, ticket["queue"])
         if asked["priority"] < ticket["priority"] or asked["priority"] == ticket["priority"] and elsewhere:
             queue = asked["queue"] or ticket["queue"]
@@ -185,19 +188,22 @@ class Handoffs:
     # ---- when nobody is on the line anymore ------------------------------------------------------------------------
 
     def caller_left(self, call: dict, has_number: bool) -> None:
-        """Nobody is forgotten: an unanswered request becomes a callback, or is closed when there's no number. If it was
-        answered on the phone that rings for everybody, there's nobody who could still finish it at the desk."""
+        """Nobody is forgotten: an unanswered request becomes a callback, or is closed when there's no number. The same
+        goes for one that was answered on the phone that rings for everybody, because nobody can finish it at the desk.
+        But if they talked until one of them hung up, it's done."""
         number = ticket_number(call["id"])
         with self._calls.turn(number):
             ticket = self._store.get(self._partition, number)
-            if ticket and ticket["status"] == ACTIVE and ticket["claimed_by"]["id"] == PHONE_LINE.id:
-                self.change(number, self._resolve("by_phone"), "system", "ticket_resolved", resolution="by_phone")
-            if ticket is None or ticket["status"] not in (WAITING, CALLBACK):
+            shared = ticket and ticket["status"] == ACTIVE and ticket["claimed_by"]["id"] == PHONE_LINE.id
+            if ticket is None or not shared and ticket["status"] not in (WAITING, CALLBACK):
                 return
-            if not has_number and not ticket["callback_number"]:
+            if shared and call.get("by_phone"):
+                self.change(number, self._resolve("by_phone"), "system", "ticket_resolved", resolution="by_phone")
+            elif not has_number and not ticket["callback_number"]:
                 self.change(number, self._resolve("caller_left"), "system", "caller_left")
-            elif ticket["status"] == WAITING:
-                self.change(number, lambda t: t.update(status=CALLBACK), "system", "moved_to_callback")
+            elif ticket["status"] != CALLBACK:
+                self.change(number, lambda t: t.update(status=CALLBACK, claimed_by=None, claimed_at=None), "system",
+                            "moved_to_callback")
 
     def transfer_over(self, ticket_id: str) -> None:
         """By now it has worked, or the caller hung up. If it had failed, the assistant would have told us."""
@@ -217,5 +223,11 @@ class Handoffs:
         return lambda t: t.update(status=RESOLVED, resolution=resolution, resolved_at=self._calls.now())
 
 
+def _newest_first(new: str, old: str) -> str:
+    if new in old:
+        return old
+    return f"{new} Earlier: {old}"[:600] if old else new
+
+
 def _summary(ticket: dict) -> dict:
-    return {**{k: ticket[k] for k in _ON_THE_CALL}, "step": ticket["step"]["key"]}
+    return {**{k: ticket.get(k) for k in _ON_THE_CALL}, "step": ticket["step"]["key"]}

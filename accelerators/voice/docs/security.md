@@ -82,7 +82,7 @@ also in the state, so [keep that in Azure](deployment.md#bicep-or-terraform).
 | Application Insights → the model that scores calls, with `SCORE_CALLS` | The managed identity of the Foundry project | **Reader** on Application Insights, and **Foundry User** on the Foundry account, to use the model |
 | azd → Foundry | You, or your pipeline | **Foundry User**, to create the voice agent |
 | Twilio or Teams Phone → Foundry | A connection in your Foundry project | Twilio's auth token is stored there. The API never gets it. |
-| API → your phone service, with `SIP_ACCOUNT` | That account, always encrypted | Whatever the phone service allows. The API only calls phones at the domains that you list, never a phone number, and takes no calls. |
+| API → your phone service, with `SIP_ACCOUNT` | That account, always encrypted | Whatever the phone service allows. The API only calls phones at the domains that you list, and takes no calls. Associates can't have it call a number, unless you allow [extensions](associate-phones.md#connect-your-phone-system). |
 
 Keys are switched off for Foundry, Storage, Log Analytics and Application Insights, and so is the registry's admin user.
 The API's settings do contain the connection string of Application Insights, but without a token it's only an address.

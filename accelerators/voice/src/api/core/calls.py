@@ -52,7 +52,7 @@ def call_seconds(call: dict) -> float:
 class Calls:
     def __init__(self, scenario: str, store: Store, clock: Callable[[], datetime], publish: Callable[[dict], None]):
         self._scenario, self._store, self.clock, self.publish = scenario, store, clock, publish
-        self._references = f"reference:{scenario}"
+        self._references, self._forgotten = f"reference:{scenario}", f"forgotten:{scenario}"
         self._witnesses: dict[str, Witness] = {}
         self._recent: deque[float] = deque()
         self._counting = threading.Lock()
@@ -133,7 +133,8 @@ class Calls:
             call["last_activity"] = self.now()
         return update(self._store, self._partition(call_id), call_id, touch)
 
-    def close(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None) -> dict | None:
+    def close(self, call_id: str, reason: str, *, metrics: dict | None = None, at: str | None = None,
+              by_phone: bool = False) -> dict | None:
         """Mark a call as over. Returns it, unless it already was. `closing` is how its audit trail ends."""
         ours = []
 
@@ -141,7 +142,7 @@ class Calls:
             ours[:] = [call["status"] != "ended"]
             if ours[0]:
                 call.update(status="ended", ended_at=at or self.now(), ended_because=reason,
-                            metrics=metrics or call["metrics"],
+                            metrics=metrics or call["metrics"], by_phone=by_phone,
                             closing=self.entry("system", "call_ended", reason=reason, outcome=call["outcome"]))
         try:
             call = self.edit(call_id, finish)
@@ -209,7 +210,8 @@ class Calls:
         """List a finished call for its customer, so that their next one can find it. It isn't copied."""
         with self.turn(call_id):
             call = self.get(call_id)
-            if call["status"] == "ended" and call["account"] and call["ended_because"] != DUPLICATE:
+            theirs = call["account"] and not call.get("several_accounts")
+            if call["status"] == "ended" and theirs and call["ended_because"] != DUPLICATE:
                 self._store.insert(self._of(self._scenario, call["account"]), call_id, {"at": call["started_at"]})
 
     def forget(self, call_id: str) -> None:
@@ -225,16 +227,25 @@ class Calls:
     def of_customer(self, account: str) -> Iterator[dict]:
         """Their finished calls, the newest first."""
         listed = self._store.query(self._of(self._scenario, account))
+        if not listed:
+            return
+        since = (self._store.get(self._forgotten, identifier(account)) or {}).get("at", "")
         for call_id in sorted(listed, key=lambda number: listed[number]["at"], reverse=True):
-            call = self.find(call_id)
+            call = self.find(call_id) if listed[call_id]["at"] >= since else None
             if call and identifier(call["account"] or "") == identifier(account):
                 yield call
 
     def forget_customer(self, account: str) -> None:
-        """Nobody hears about their calls again. The calls themselves stay until their own date."""
+        """Nobody hears about their calls again, not even about one that isn't over yet. The calls themselves stay
+        until their own date."""
+        self._store.put(self._forgotten, identifier(account), {"at": self.now()})
         partition = self._of(self._scenario, account)
         for call_id in self._store.query(partition):
             self._store.delete(partition, call_id)
+
+    def forget_deletions(self, day: datetime) -> int:
+        """As soon as the calls from before that day are gone too."""
+        return delete_older(self._store, "forgotten", f"{day:%Y-%m-%d}")
 
     # ---- evidence --------------------------------------------------------------------------------------------------
 

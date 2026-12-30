@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 
 import pytest
 from conftest import ALLAN, KIM, LEE, SAM
@@ -51,6 +52,19 @@ async def history(center, ticket: dict) -> list[dict]:
 
 async def notes(center, ticket: dict, event: str) -> list[dict]:
     return [entry for entry in await history(center, ticket) if entry["event"] == event]
+
+
+async def on_the_shared_phone(center, phones: Exchange, *, verified: bool = True) -> tuple:
+    """A caller whom somebody answered on the phone that rings for everybody."""
+    caller = await center.call()
+    relay = center.center.board.calls[(await caller.until("call"))["id"]]
+    await caller.hears()
+    if verified:
+        await caller.verify()
+    await caller.send("person")
+    await phones.picked_up()
+    await caller.until("status", stage="associate", on_the_line=True)
+    return caller, relay
 
 
 async def outcome(center, ticket: dict) -> tuple[str, str | None]:
@@ -255,9 +269,9 @@ async def test_whoever_answers_and_hangs_up_at_once_has_no_caller_to_keep(phones
         call = await phones.rings()
         claim, relay = center.center.desk.claim, center.center.board.calls[ticket["call_id"]]
 
-        def hangs_up_meanwhile(*arguments):
+        def hangs_up_meanwhile(*arguments, **options):
             call.end(HUNG_UP)
-            return claim(*arguments)
+            return claim(*arguments, **options)
 
         center.center.desk.claim = hangs_up_meanwhile
         call.happened({"type": "answered"})
@@ -334,18 +348,110 @@ async def test_a_shared_phone_rings_when_somebody_waits():
         assert not await center.ask(KIM, "GET", "/api/desk/queue"), "nobody at the desk has to finish it"
 
 
+def the_caller_hangs_up(phones, caller, center):
+    return caller.send("hang_up")
+
+
+async def they_hang_up(phones, caller, center):
+    phones.over(1, HUNG_UP)
+
+
+async def the_connection_breaks(phones, caller, center):
+    center.cut("/ws/call")
+
+
+async def they_hang_up_because_nobody_answers(phones, caller, center):
+    center.cut("/ws/call")
+    await eventually(lambda: next(iter(center.center.board.calls.values())).away)
+    phones.over(1, HUNG_UP)
+
+
+def we_stop(phones, caller, center):
+    return center.stop()
+
+
+@pytest.mark.parametrize(("how", "verified", "because", "becomes"), [
+    (the_caller_hangs_up, True, "caller hung up", ("resolved", "by_phone")),
+    (the_caller_hangs_up, False, "caller hung up", ("resolved", "by_phone")),
+    (they_hang_up, True, "associate hung up", ("resolved", "by_phone")),
+    (the_connection_breaks, True, "connection lost", ("callback", None)),
+    (the_connection_breaks, False, "connection lost", ("resolved", "caller_left")),
+    (they_hang_up_because_nobody_answers, True, "connection lost", ("callback", None)),
+    (we_stop, True, "service stopped", ("callback", None)),
+])
+async def test_only_a_talk_that_somebody_ended_is_done(how, verified, because, becomes):
+    """Nobody at the desk can tell who had the shared phone. So if the line broke, somebody has to call back."""
+    phones = Exchange(shared=ANYONE)
+    patience = Patience(away=5 if how is they_hang_up_because_nobody_answers else 0.3)
+    async with running(phones=phones, patience=patience) as center:
+        caller, relay = await on_the_shared_phone(center, phones, verified=verified)
+        await how(phones, caller, center)
+        find = partial(center.engine.calls.get, relay.id)
+        call = await eventually(lambda: find() if find()["handoff"]["status"] != "active" else None)
+        assert call["ended_because"] == because
+        handoff = call["handoff"]
+        assert (handoff["status"], handoff["resolution"]) == becomes
+        if becomes[0] == "callback":
+            assert handoff["claimed_by"] is None and handoff["claimed_at"] is None, "it's free for anybody"
+            center.center.desk.claim(handoff["id"], LEE)
+
+
+async def test_a_caller_who_leaves_while_somebody_picks_up_gets_a_callback():
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones) as center:
+        caller = await center.call()
+        relay = center.center.board.calls[(await caller.until("call"))["id"]]
+        await caller.hears()
+        await caller.verify()
+        claim, loop = center.center.desk.claim, asyncio.get_running_loop()
+
+        def leaves_meanwhile(*arguments):
+            claimed = claim(*arguments)
+            loop.call_soon_threadsafe(relay.finish, "caller hung up")
+            return claimed
+
+        center.center.desk.claim = leaves_meanwhile
+        await caller.send("person")
+        await phones.picked_up()
+        assert (await caller.until("ended"))["call_back"] is True
+        assert center.engine.calls.get(relay.id)["handoff"]["status"] == "callback"
+        assert phones.stopped == {1}
+
+
+async def test_a_shared_phone_does_not_ring_for_a_caller_who_is_away():
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones) as center:
+        caller, _ = await waits(center)
+        await phones.rings()
+        center.cut("/ws/call")
+        await eventually(lambda: phones.stopped == {1})
+        await asyncio.sleep(0.6)
+        assert len(phones.calls) == 1, "whoever picks up would talk to nobody"
+        assert (await center.again(caller))["type"] == "back"
+        await phones.picked_up(2)
+        await caller.until("status", stage="associate", on_the_line=True)
+
+
 async def test_whoever_picked_up_the_shared_phone_works_on_the_ticket():
     phones = Exchange(shared=ANYONE)
     async with running(phones=phones) as center:
         caller, ticket = await waits(center)
         await phones.picked_up()
         await caller.until("status", stage="associate", on_the_line=True)
-        await center.ask(KIM, "POST", f"/api/desk/tickets/{ticket['id']}/claim")
+        taken_already = 409, {"detail": "A colleague already has this one."}
+        path = f"/api/desk/tickets/{ticket['id']}/claim"
+        assert await center.api(LEE, "POST", path) == taken_already, "the queue on their page was a little old"
+        assert await ring(center, ticket, LEE) == taken_already
+        assert await center.api(SAM, "POST", f"/api/supervisor/calls/{ticket['call_id']}/take-over") == taken_already
+        assert not phones.stopped and len(phones.calls) == 1
+
+        await center.ask(KIM, "POST", path, {"picked_up": True})
         await caller.until("status", associate="Kim Akers", on_the_line=True)
         desk = await center.desk(KIM)
         await desk.send("join", ticket=ticket["id"])
         await desk.until("joined", phone=True)
-        assert (await center.api(LEE, "POST", f"/api/desk/tickets/{ticket['id']}/claim"))[0] == 409
+        assert await center.api(LEE, "POST", path, {"picked_up": True}) == (
+            409, {"detail": "Kim Akers already has this one."})
         phones.over(1, HUNG_UP)
         await caller.until("ended")
         assert await outcome(center, ticket) == ("associate hung up", None)

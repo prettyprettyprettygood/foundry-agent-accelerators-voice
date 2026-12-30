@@ -64,6 +64,7 @@ def test_the_password_of_the_sip_account_stays_out_of_logs():
     ({"SIP_ACCOUNT": "center@sip.example.com", "SIP_PASSWORD": "one\ntwo"}, "line breaks"),
     ({"SIP_RING_ADDRESS": "desk@sip.example.com"}, "need SIP_ACCOUNT"),
     ({"SIP_RING_SECONDS": "90"}, "from 5 to 60"),
+    ({"SIP_EXTENSION_DIGITS": "3"}, "one of: 0, 4, 5, 6"),  # that would be long enough for 911
 ])
 def test_a_wrong_value_is_explained(changes, says):
     with pytest.raises(ConfigError, match=says):

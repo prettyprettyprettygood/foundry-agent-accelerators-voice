@@ -127,6 +127,7 @@ Everything is in one table, `voicecalls`, as JSON documents:
 |---|---|---|
 | Calls: when, who, what was decided, timings, and how a supervisor scored them | `call:<date>` | For `RETENTION_DAYS`, 30 by default |
 | Which calls were whose, so that the next one can [take them up](privacy.md#earlier-calls) | `earlier:<scenario>:<account>` | As long as the calls |
+| When a customer was deleted or put back, so that nobody hears about calls from before | `forgotten:<scenario>` | For `RETENTION_DAYS` |
 | The key that the agent uses for a call, only as a hash | `reference:<scenario>` | Until the call is over and nothing is left to do for it |
 | What was proposed, how the caller agreed, and the reference number | `proposal:<call>` | As long as the call |
 | The audit trail | `audit:<call>` | As long as the call |

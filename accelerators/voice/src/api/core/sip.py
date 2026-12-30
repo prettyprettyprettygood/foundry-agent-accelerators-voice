@@ -17,7 +17,6 @@ from typing import Any
 
 from baresip import (
     Account,
-    AudioNotActive,
     BaresipError,
     Call,
     CallDeclined,
@@ -79,10 +78,8 @@ class Phone:
                 await self.hang_up()
             await self._call.wait_established(seconds)
             self._wire.send(self._number, "answered")
+            why = LOST
             why = await self._talk(self._call)
-        except (CommandTimeout, RuntimeDead):
-            log.exception("the SIP stack doesn't answer")
-            os._exit(1)  # it can't start again in the same process
         except CallTimeout:
             why = NO_ANSWER
         except CallFailed as error:
@@ -92,6 +89,7 @@ class Phone:
         except (BaresipError, ValueError) as error:
             log.warning("a phone couldn't be reached: %s", error)
         finally:
+            await self.hang_up()  # something can have gone wrong while the call was still up
             self._wire.send(self._number, "ended", why=why)
 
     async def hang_up(self) -> None:
@@ -101,7 +99,8 @@ class Phone:
                 await self._call.hangup()
 
     async def _talk(self, call: Call) -> str:
-        _stay_connected()
+        with suppress(OSError):  # short calls do without
+            _stay_connected()
         self._sound = Sound(call)
         while call.state is not CallState.CLOSED:
             if pcm := self._sound.heard():
@@ -134,7 +133,7 @@ class Sound:
         return b""
 
     def play(self, pcm: bytes) -> None:
-        with suppress(AudioNotActive):
+        with suppress(BaresipError):  # no sound yet, or no more
             info = self._audio.info()
             rate, frame = info.tx_sample_rate, 2 * info.tx_channels
             if not info.tx_ready or info.tx_buffered > TOO_LATE * rate * frame:
@@ -152,11 +151,14 @@ def _stay_connected() -> None:
     idle = getattr(socket, "TCP_KEEPIDLE", None) or socket.TCP_KEEPALIVE  # macOS has another name for it
     for name in os.listdir("/dev/fd"):
         with suppress(OSError):  # it isn't a socket, or no longer there
-            with socket.socket(fileno=os.dup(int(name))) as end:
+            end = socket.socket(fileno=int(name))
+            try:
                 if end.type == socket.SOCK_STREAM and end.family in (socket.AF_INET, socket.AF_INET6):
                     end.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
                     end.setsockopt(socket.IPPROTO_TCP, idle, 60)
                     end.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15)
+            finally:
+                end.detach()  # or it would be closed with this object
 
 
 async def start(settings: dict[str, Any]) -> tuple[Runtime, UserAgent]:
@@ -194,8 +196,20 @@ async def main() -> None:
         finally:
             del phones[number]
 
+    async def alive() -> None:
+        """The other process waits for these messages. The command before each one changes nothing. But it passes
+        through the SIP stack, so there's no sign of life from here when only that is stuck."""
+        while True:
+            try:
+                await runtime.set_sip_trace(False)
+            except (CommandTimeout, RuntimeDead):
+                log.exception("the SIP stack doesn't answer")
+                os._exit(1)  # it can't start again in the same process
+            wire.send(0, "alive")
+            await asyncio.sleep(1)
+
     agent.on_incoming(lambda call: on_the_side(call.reject(480)))  # we only make calls
-    wire.send(0, "ready")
+    signs = asyncio.ensure_future(alive())
     async for number, message in messages:
         match message:
             case bytes():
@@ -209,6 +223,7 @@ async def main() -> None:
                     on_the_side(phone.hang_up())
     for phone in list(phones.values()):
         await phone.hang_up()
+    signs.cancel()
     await runtime.close()
 
 

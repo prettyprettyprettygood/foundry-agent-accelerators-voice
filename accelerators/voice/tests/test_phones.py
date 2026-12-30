@@ -4,10 +4,13 @@ import asyncio
 import math
 import os
 import signal
+import socket
 import sys
 import time
 from array import array
 from contextlib import asynccontextmanager, suppress
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import aiohttp
 import pytest
@@ -32,7 +35,6 @@ from core.phones import (
     NotReached,
     PhoneCall,
     Phones,
-    own_phone,
 )
 from core.rates import OURS, Rate, mono, stereo
 
@@ -226,22 +228,69 @@ async def test_on_hold_and_back(phone):
 
 
 @needs_the_library
+def test_the_other_side_changes_the_call_while_we_send_sound():
+    from baresip import AudioRestarted
+
+    from core.sip import Sound
+
+    audio = Mock(info=Mock(side_effect=AudioRestarted("the call's audio was renegotiated")))
+    Sound(SimpleNamespace(audio=audio)).play(tone(600, 0.04))
+    audio.info.assert_called_once()
+
+
+@needs_the_library
 @pytest.mark.parametrize("sign", [signal.SIGKILL, signal.SIGSTOP], ids=["dies", "is stuck"])
 async def test_the_process_that_makes_the_calls(phone, monkeypatch, sign):
     """Whatever happens to it: people find out, and can ring again."""
     monkeypatch.setattr(phones_module, "PAUSE", 0.1)
-    monkeypatch.setattr(phones_module, "MARGIN", 0.5)
-    async with running(phone.account, seconds=1) as phones:
+    monkeypatch.setattr(phones_module, "STUCK", 3)
+    async with running(phone.account) as phones:
         call = await connected(phones, phone)
+        ringing = phones.ring(phone.address, "Contoso", {})
+        await phone.says("rings")
         phones._process.send_signal(sign)
-        with pytest.raises(NotReached):
-            await phones.ring(phone.address, "Contoso", {}).answered()
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(6):
             await everything(call)
-        assert call.ended == LOST
+            with pytest.raises(NotReached):
+                await ringing.answered()
+        assert call.ended == ringing.ended == LOST
 
         await ready(phones)
         await connected(phones, phone)
+
+
+@needs_the_library
+async def test_the_process_stays_when_nobody_calls(phone, monkeypatch):
+    monkeypatch.setattr(phones_module, "STUCK", 3)
+    async with running(phone.account) as phones:
+        process = phones._process
+        await asyncio.sleep(4)
+        assert phones.ready and phones._process is process
+
+
+@needs_the_library
+async def test_when_something_fails_during_a_call_nobody_stays_on_the_line():
+    from core.sip import Phone
+
+    call = AsyncMock(audio=Mock(info=Mock(side_effect=RuntimeError("a bug"))))
+    wire = Mock()
+    with pytest.raises(RuntimeError):
+        await Phone(7, wire).ring(AsyncMock(dial=AsyncMock(return_value=call)), "sip:kim@example.com", "Contoso", {}, 5)
+    call.hangup.assert_awaited_once()
+    wire.send.assert_called_with(7, "ended", why=LOST)
+
+
+@needs_the_library
+def test_quiet_connections_stay_open_and_nothing_else_does():
+    from core.sip import _stay_connected
+
+    with (socket.create_server(("127.0.0.1", 0)) as server, socket.create_connection(server.getsockname()) as end,
+          open(os.devnull)):
+        before = len(os.listdir("/dev/fd"))
+        for _ in range(3):
+            _stay_connected()
+        assert len(os.listdir("/dev/fd")) == before
+        assert end.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
 
 
 @needs_the_library
@@ -316,7 +365,7 @@ async def test_without_the_process_no_phone_rings():
 
 @pytest.mark.parametrize("address", ["kim@sip.example.com", "sip:kim@sip.example.com", " SIPS:kim@SIP.example.com "])
 def test_somebodys_own_phone(address):
-    assert own_phone(address, ("sip.example.com",)) == "sip:kim@sip.example.com"
+    assert Phones("center@sip.example.com").own(address) == "sip:kim@sip.example.com"
 
 
 @pytest.mark.parametrize("address", [
@@ -324,11 +373,19 @@ def test_somebodys_own_phone(address):
     "kim@sip.example.com:5080", "kim@sip.example.com;transport=udp", "kim@sip.example.com?Replaces=1",
     "kim%40evil.example@sip.example.com", "kim lee@sip.example.com", "kim@sip.example.com\r\nX: 1",
     "kím@sip.example.com", "+14255550123@sip.example.com", "14255550123@sip.example.com",
-    "0044.20.7946.0958@sip.example.com", "tel:14255550123"])
+    "0044.20.7946.0958@sip.example.com", "tel:14255550123", "911@sip.example.com", "4021@sip.example.com"])
 def test_addresses_that_arent_somebodys_own_phone(address):
     with pytest.raises(DeskError) as error:
-        own_phone(address, ("sip.example.com",))
+        Phones("center@sip.example.com").own(address)
     assert error.value.status == 422
+
+
+def test_desk_phones_whose_name_is_an_extension():
+    phones = Phones("center@pbx.example.com", extension=4)
+    assert phones.own("4021@pbx.example.com") == "sip:4021@pbx.example.com"
+    for number in ("911", "09001", "402.1", "14255550123"):
+        with pytest.raises(DeskError):
+            phones.own(f"{number}@pbx.example.com")
 
 
 @pytest.mark.parametrize("theirs", [8_000, 16_000, 48_000])

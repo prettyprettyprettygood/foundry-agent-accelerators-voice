@@ -210,7 +210,8 @@ def _phones(config: Config) -> Phones | None:
     if importlib.util.find_spec("baresip") is None:
         raise ConfigError("SIP_ACCOUNT needs the package baresip-python from requirements.txt. It runs on Linux and "
                           "macOS, but not on Windows.")
-    return Phones(config.sip_account, config.sip_password, domains=config.sip_domains, shared=config.sip_ring_address,
+    return Phones(config.sip_account, config.sip_password, domains=config.sip_domains,
+                  extension=config.sip_extension_digits, shared=config.sip_ring_address,
                   seconds=config.sip_ring_seconds)
 
 

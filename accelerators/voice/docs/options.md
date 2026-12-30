@@ -50,9 +50,10 @@ the queue of your contact center. Without them, associates talk to callers at th
 
 | Setting | Default | Values | What it changes |
 |---|---|---|---|
-| `SIP_ACCOUNT` | none | `callcenter@sip.example.com` | The call center's own account at your SIP service. The other four need it. |
+| `SIP_ACCOUNT` | none | `callcenter@sip.example.com` | The call center's own account at your SIP service. The others need it. |
 | `SIP_PASSWORD` | none | set it with `azd env set-secret SIP_PASSWORD` | The password of that account. azd keeps it in a key vault, and the API gets it as a secret. Leave it empty if your phone system knows the call center by its IP address. |
 | `SIP_DOMAINS` | none | `sip.example.com,example.org` | Where the phones of associates may be. Empty means only at the domain of `SIP_ACCOUNT`. The call center never calls any other address, and no phone numbers. |
+| `SIP_EXTENSION_DIGITS` | `0` | `0`, `4`, `5`, `6` | How many digits the extensions of your desk phones have. Only needed if a phone's name is its extension. With `4`, an associate can enter `4021@pbx.example.com`. With `0`, no name can be a number. |
 | `SIP_RING_ADDRESS` | none | `desk@sip.example.com` | A phone that rings for every caller who needs a person, such as a contact center's queue. Whoever answers gets the caller. |
 | `SIP_RING_SECONDS` | `20` | 5 to 60 | How long a phone rings. Stay below the time after which voicemail answers, or [the caller gets the voicemail](associate-phones.md#good-to-know). |
 

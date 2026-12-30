@@ -111,6 +111,7 @@ locals {
     TRANSFER_TO                     = var.transfer_to
     SIP_ACCOUNT                     = var.sip_account
     SIP_DOMAINS                     = var.sip_domains
+    SIP_EXTENSION_DIGITS            = tostring(var.sip_extension_digits)
     SIP_RING_ADDRESS                = var.sip_ring_address
     SIP_RING_SECONDS                = tostring(var.sip_ring_seconds)
     APPLICATIONINSIGHTS_RESOURCE_ID = azurerm_application_insights.appi.id

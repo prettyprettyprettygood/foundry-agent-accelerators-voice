@@ -23,20 +23,21 @@ class Playback:
         self._line, self._clock = line, clock
         self._waiting: deque[bytes] = deque()
         self._sent = 0
-        self._played: int | None = None  # as the page reports it
-        self.given = 0                   # everything so far, including what still waits here
-        self.until = clock()             # when all of it will have been played, as far as we can tell
+        self._played = 0       # or dropped
+        self._reports = False  # the page has told us how much that is
+        self.given = 0         # everything so far, including what still waits here
+        self.until = clock()   # when all of it will have been played, as far as we can tell
 
     @property
     def position(self) -> int:
         """How much has been played. For a page that never says so, it's what the clock says."""
-        if self._played is not None:
+        if self._reports:
             return self._played
         return self.given - int(max(0.0, self.until - self._clock()) * RATE)
 
     @property
     def _in_hand(self) -> float:
-        if self._played is not None:
+        if self._reports:
             return (self._sent - self._played) / RATE
         return self.until - (self.given - self._sent) / RATE - self._clock()
 
@@ -56,14 +57,13 @@ class Playback:
     def stop(self) -> None:
         """Whatever hasn't been played yet never will be."""
         self._waiting.clear()
-        self.given, self.until = self._sent, self._clock()
-        if self._played is not None:
-            self._played = self._sent
+        self._played = self.given = self._sent
+        self.until = self._clock()
         self._line.send("flush")
 
     def reported(self, samples: int) -> None:
         """It can be less than we know already, when the page sent it before it knew that it should stop."""
-        self._played = min(max(self._played or 0, samples), self._sent)
+        self._reports, self._played = True, min(max(self._played, samples), self._sent)
         left, now = (self.given - self._played) / RATE, self._clock()
         self.until = now + left if left else min(now, self.until)
         self.send()

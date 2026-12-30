@@ -99,7 +99,8 @@ async function take(ticket) {
   const [sound] = live && !phone ? openSound() : [null];
   let claimed;
   try {
-    claimed = await (live && phone ? ringPhone(ticket) : api("POST", `/desk/tickets/${id}/claim`));
+    claimed = await (live && phone ? ringPhone(ticket)
+      : api("POST", `/desk/tickets/${id}/claim`, { picked_up: onSharedPhone(ticket) }));
   } catch (error) {
     sound?.close();
     throw error;
