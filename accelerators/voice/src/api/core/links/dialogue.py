@@ -72,6 +72,7 @@ class Dialogue:
         self._request: Request | None = None
         self._proposal, self._read_back, self._asked, self._today = "", "", "", date.min
         self._it = ""  # the record we last talked about
+        self._wanted: list[str] = []  # what they asked for, in their own words
         self._solved: set[bool] = set()  # whether they got what they asked for, over all requests
         self._answer: Callable[[str], Awaitable[str]] | None = None  # who takes the caller's next answer
         self.over = False
@@ -137,6 +138,7 @@ class Dialogue:
         if intent is None:
             return await self._goodbye() if _GOODBYE.search(said) else self._lost()
         self._misses = 0
+        self._wanted.append(said)
         if intent.get("policy"):
             return self._anything_else(await self._look_up(said))
         if intent.get("handoff"):
@@ -340,6 +342,8 @@ class Dialogue:
     async def _goodbye(self) -> str:
         solved = self._solved | ({False} if self._request else set())
         outcome = "partly_resolved" if len(solved) > 1 else "not_resolved" if False in solved else "resolved"
-        result = await self._tool("wrap_up", outcome=outcome, summary="Finished by the simulator.")
+        wanted = ", then ".join(f'"{said}"' for said in self._wanted)
+        result = await self._tool("wrap_up", outcome=outcome,
+                                  summary=f"The caller said: {wanted}" if wanted else "The caller asked for nothing.")
         self.over = True
         return result["say"]

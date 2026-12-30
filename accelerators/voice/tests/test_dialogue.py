@@ -223,7 +223,8 @@ async def test_the_simulator_does_not_flatter_itself(requests, outcome):
     chat = Chat("retail-orders", "AW-10427")
     await chat.verified(requests[0])
     await chat.say(*requests[1:], "No, that's all.")
-    assert chat.caller.doc["outcome"] == outcome
+    asked = ", then ".join(f'"{said}"' for said in requests if said != "No, thanks.")
+    assert (chat.caller.doc["outcome"], chat.caller.doc["summary"]) == (outcome, f"The caller said: {asked}")
 
 
 async def test_a_person_is_offered_when_a_supervisor_steps_in_before_the_yes():

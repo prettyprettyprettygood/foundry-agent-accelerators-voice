@@ -32,6 +32,8 @@ from playwright.async_api import Browser, Page, async_playwright, expect
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / folder) for folder in ("src/api", "tests", "evals")]
 
+from browsing import use_phone  # noqa: E402
+from exchange import Exchange  # noqa: E402
 from running import Running, running, signed_in_as  # noqa: E402
 
 from core.links.simulator import Simulator  # noqa: E402
@@ -47,7 +49,7 @@ DEBRA = User("t1", "Debra Berger", frozenset({TESTER}))
 OTHERS = ["insurance-claims", "card-services", "it-service-desk"]
 MICROPHONE = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--disable-audio-output"]
 COLORS = {"light": ("#e3e9f2", "#1b2333", "#2459c4"), "dark": ("#0f1420", "#e6ebf5", "#2f63d6")}
-FILM, WIDE, SMALL, CAPTION = (1240, 700), (1440, 860), (560, 800), 64
+FILM, WIDE, TALL, SMALL, CAPTION = (1240, 700), (1440, 860), (1440, 1060), (560, 800), 64
 
 
 @asynccontextmanager
@@ -172,6 +174,10 @@ async def call_in(page: Page, center: Running, request: str, account: str, code:
     await page.locator("#code").fill(code)
 
 
+async def look_behind(page: Page) -> None:
+    await page.get_by_role("button", name="Behind the call").click()
+
+
 async def call(browser: Browser, center: Running, theme: str) -> None:
     """Ava cancels an order alone, and says no to a return that policy doesn't allow."""
     async with window(browser, theme, FILM) as page, window(browser, theme, (FILM[0], FILM[1] + CAPTION)) as stage:
@@ -182,7 +188,8 @@ async def call(browser: Browser, center: Running, theme: str) -> None:
         await heard(page, "What can I do for you?")
         await say(page, "Please cancel my helmet order")
         await heard(page, "five digits?")
-        await film.shot(page, "Casey asks for a change. Ava needs to know who is calling.")
+        await look_behind(page)
+        await film.shot(page, "Ava needs to know who is calling. On the right, this demo shows what's behind the call.")
         await say(page, "It's AW-10427")
         await heard(page, "code on your screen.")
         await page.locator("#code").fill("4829")
@@ -212,6 +219,7 @@ async def handoff(browser: Browser, center: Running, theme: str) -> None:
         film = Film(stage, theme)
         await desk.goto(center.base + "/desk")
         await call_in(caller, center, "I want to send back the touring wheelset", "AW-20981", "730264")
+        await look_behind(caller)
         await caller.get_by_role("button", name="Submit").click()
         await heard(caller, "reason for the return?")
         await say(caller, "It's the wrong size")
@@ -246,20 +254,39 @@ async def caller_page(browser: Browser, center: Running, theme: str) -> None:
         await still(page, "caller", theme)
 
 
+async def morgan_waits(caller: Page, desk: Page, center: Running) -> None:
+    """Two days after a first call, Morgan calls again and needs a person. The ticket is open at Kim's desk."""
+    now = center.engine.calls.clock
+    two_days_ago = Afternoon(center, minutes=2 * 24 * 60)
+    await play(caller, center, two_days_ago, "Where's my mountain bike?", "AW-20981", "730264", ["No, that's all"])
+    await expect(caller.locator("#ended")).to_be_visible()
+    center.engine.calls.clock = now
+    await call_in(caller, center, "I want to send back the touring wheelset", "AW-20981", "730264")
+    await caller.get_by_role("button", name="Submit").click()
+    await heard(caller, "reason for the return?")
+    await say(caller, "It's the wrong size")
+    await heard(caller, "Would you like me to connect you?")
+    await say(caller, "Yes please")
+    await desk.goto(center.base + "/desk")
+    await desk.locator(".ticket").click()
+
+
 async def desk_page(browser: Browser, center: Running, theme: str) -> None:
-    async with window(browser, theme, SMALL) as caller, window(browser, theme, WIDE, KIM) as desk:
-        await desk.goto(center.base + "/desk")
-        await call_in(caller, center, "I want to send back the touring wheelset", "AW-20981", "730264")
-        await caller.get_by_role("button", name="Submit").click()
-        await heard(caller, "reason for the return?")
-        await say(caller, "It's the wrong size")
-        await heard(caller, "Would you like me to connect you?")
-        await say(caller, "Yes please")
-        await desk.locator(".ticket").click()
+    async with window(browser, theme, SMALL) as caller, window(browser, theme, TALL, KIM) as desk:
+        await morgan_waits(caller, desk, center)
         await desk.get_by_role("button", name="Take this call").click()
         await say(desk, "Hi Morgan, this is Kim. I have your return right here.")
         await heard(caller, "right here")
         await still(desk, "desk", theme)
+
+
+async def phone_page(browser: Browser, center: Running, theme: str) -> None:
+    async with window(browser, theme, SMALL) as caller, window(browser, theme, TALL, KIM) as desk:
+        await morgan_waits(caller, desk, center)
+        await use_phone(desk)
+        await desk.get_by_role("button", name="Take this call").click()
+        await expect(desk.locator("#caller")).to_contain_text("Ringing your phone")
+        await still(desk, "phone", theme)
 
 
 class Afternoon:
@@ -343,7 +370,7 @@ async def admin_page(browser: Browser, center: Running, theme: str) -> None:
 
 
 async def start_page(browser: Browser, center: Running, theme: str) -> None:
-    async with window(browser, theme, (1280, 750), DEBRA) as page:
+    async with window(browser, theme, (1280, 940), DEBRA) as page:
         await page.goto(center.origin + "/staff?as=miriam")
         await expect(page.get_by_role("radio", name="Miriam Graham")).to_be_checked()
         await expect(page.locator(".center")).to_have_count(1 + len(OTHERS))
@@ -375,8 +402,9 @@ async def play(page: Page, center: Running, time: Afternoon, request: str, accou
 
 
 PICTURES = {
-    "call": call, "handoff": handoff, "caller": caller_page, "desk": desk_page, "supervisor": supervisor_page,
-    "admin": admin_page, "customers": customers_page, "assistant": assistant_page, "start": start_page,
+    "call": call, "handoff": handoff, "caller": caller_page, "desk": desk_page, "phone": phone_page,
+    "supervisor": supervisor_page, "admin": admin_page, "customers": customers_page, "assistant": assistant_page,
+    "start": start_page,
 }
 
 
@@ -392,8 +420,8 @@ async def main() -> None:
         browser = await playwright.chromium.launch(args=MICROPHONE)
         for name in options.pictures or PICTURES:
             for theme in [options.theme] if options.theme else COLORS:
-                others = OTHERS if name == "start" else ()
-                async with running(backend=partial(Simulator, pace=0.01), others=others) as center:
+                others, phones = OTHERS if name == "start" else (), Exchange() if name == "phone" else None
+                async with running(backend=partial(Simulator, pace=0.01), others=others, phones=phones) as center:
                     await PICTURES[name](browser, center, theme)
         await browser.close()
 

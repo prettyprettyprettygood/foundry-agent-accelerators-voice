@@ -25,11 +25,12 @@ are going on.
 ## See it run
 
 Casey wants to cancel an order. Policy allows it, so Ava, the assistant, reads back what will happen and waits for a
-yes. The second request is for boots that are past the return window, and Ava can't do that one.
+yes. The second request is for boots that are past the return window, and Ava can't do that one. The panel on the right
+is for demos: callers don't have it in production.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/call-dark.gif">
-  <img alt="The caller's page in six steps. Casey asks Ava to cancel the helmet order, gives the account number and types a code on a keypad. Ava reads back the order and the refund of $89, Casey agrees, and a reference number appears. Casey then asks to return hiking boots, and Ava explains that they are outside the 30-day return window and offers an associate. A panel next to the call lists each tool call and each policy decision." src="docs/media/call-light.gif" width="100%">
+  <img alt="The caller's page in six steps. Casey asks Ava to cancel the helmet order, gives the account number and types a code on a keypad. Ava reads back the order and the refund of $89, Casey agrees, and a reference number appears. Casey then asks to return hiking boots, and Ava explains that they are outside the 30-day return window and offers an associate. From the second step on, a panel next to the call lists each tool call and each policy decision." src="docs/media/call-light.gif" width="100%">
 </picture>
 
 Morgan's return costs more than Ava may approve. Kim, an associate, joins the same call and decides.

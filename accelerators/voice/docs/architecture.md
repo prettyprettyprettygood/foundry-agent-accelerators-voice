@@ -113,7 +113,7 @@ and the desk says so.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/desk-dark.png">
-  <img alt="The associate desk while Kim talks to Morgan. On the left is the queue. In the middle are Morgan's name and account, a tag that says how the caller was verified, the reason for the call, the assistant's summary, a note about the customer, and the conversation so far. On the right is a return that waits for Kim's approval, because the refund of $640 is above the limit of $300. It names the two policy passages behind that. Below it are Morgan's orders." src="media/desk-light.png" width="100%">
+  <img alt="The associate desk while Kim talks to Morgan. On the left is the queue. In the middle are Morgan's name and account, a tag that says how the caller was verified, the reason for the call, the assistant's summary, a note about the customer, and the conversation so far. On the right is a return that waits for Kim's approval, because the refund of $640 is above the limit of $300. It names the two policy passages behind that. Below it are Morgan's orders, and a call from two days ago that Ava resolved." src="media/desk-light.png" width="100%">
 </picture>
 
 While a web caller waits, the assistant keeps talking to them and can still help. Once an associate takes the call, the

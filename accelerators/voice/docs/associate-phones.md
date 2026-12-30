@@ -7,6 +7,11 @@ system that makes encrypted SIP calls will do.
 The phone rings while the assistant is still with the caller. Whoever picks up gets the ticket, and the two people talk.
 If nobody picks up, nothing changes for the caller, and an associate can still take the call at the desk.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/phone-dark.png">
+  <img alt="The associate desk while Kim's phone rings. In the header, Use my phone is on. Morgan's ticket has the tag Ringing your phone, and a button stops that. In the middle it says that Ava stays with the caller until Kim picks up. On the right are the return that waits for approval, Morgan's orders, an earlier call and the policy." src="media/phone-light.png" width="100%">
+</picture>
+
 This is for callers in the browser. For [callers on the phone](telephony.md#transfer-callers-to-a-person), there's a
 transfer or a callback, because the API isn't in between there.
 
