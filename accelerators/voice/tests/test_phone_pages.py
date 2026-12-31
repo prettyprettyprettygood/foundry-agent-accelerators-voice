@@ -239,6 +239,17 @@ async def test_an_admin_connects_a_number(browser, tmp_path, scheme):
         assert await Phone(center, second).ask(second) is None
 
 
+async def test_the_button_for_the_address_never_moves_away_from_the_mouse(browser, tmp_path):
+    async with by_phone(tmp_path) as (center, _), someone(browser, ALLAN) as page:
+        create = page.get_by_role("button", name="Create the address")
+        async with held(page, "**/api/admin/report*") as decided:  # the numbers above it
+            await page.goto(f"{center.base}/admin")
+            await decided.wait()
+            await page.wait_for_timeout(300)
+            await expect(create).to_have_count(0)
+        await expect(create).to_be_visible()
+
+
 async def test_two_admins_connect_a_number_at_the_same_time(browser, tmp_path):
     async with by_phone(tmp_path) as (center, _), someone(browser, ALLAN, expected="409") as page:
         line, dialog = page.locator("#line"), page.get_by_role("dialog")

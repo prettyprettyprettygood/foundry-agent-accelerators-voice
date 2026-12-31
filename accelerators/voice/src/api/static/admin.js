@@ -565,7 +565,9 @@ async function start() {
   $("#samples").checked = setup.samples_first;
   $("#made-up").after(link(address("/assistant"), { class: "btn small" }, `Everything ${assistant} can do`));
   buildFilters();
-  Promise.all([attempt(load), attempt(loadLine)]).then(() => $(":target")?.scrollIntoView());  // what's above it is there only now
+  await attempt(load);
+  await attempt(loadLine);  // only now: its buttons would move down when the numbers above them arrive
+  $(":target")?.scrollIntoView();
   setInterval(() => document.hidden || Promise.all([load(), loadLine()]).catch(() => {}), EVERY);
 }
 

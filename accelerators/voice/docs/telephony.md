@@ -43,8 +43,8 @@ First look at what the number does today. In the [Twilio Console](https://1conso
 
 ### Twilio through the API
 
-1. Open the admin page, at `/admin`, as an admin. Under **Phone line**, select **Create the address** and copy it.
-   There's a password in it, so nobody can look it up later.
+1. As an admin, open `/admin#phone`. That's the part **Phone line** of the admin page. Select **Create the address** and
+   copy it. There's a password in it, so nobody can look it up later.
 2. At Twilio, in the number's voice settings, find **A call comes in**. Choose **Webhook**, paste the address, choose
    **HTTP POST**, and save.
 3. Call the number. The supervisor page shows the call with the tag **By phone**, and the admin page says when the last

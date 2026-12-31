@@ -48,9 +48,9 @@ ONE_LANGUAGE = "If they would rather use another language, offer an associate."
 MORE_LANGUAGES = (
     "You also speak {names}. When the caller speaks or asks for {it}, call language_detection without a word, then go "
     "on in that language and stay in it. Tools and system messages give you their sentences in English. Never say "
-    "those, or phrases like \"One moment.\", in English then. Translate them, with every amount, date and number: "
-    "that's what \"word for word\" means in another language. For any other language, offer an associate. When you ask "
-    "for one, say in the summary which language the caller speaks.")
+    "those, or \"Let me check.\", \"One moment.\" and \"Just a second.\", in English then. Translate them, with every "
+    "amount, date and number: that's what \"word for word\" means in another language. For any other language, offer "
+    "an associate. When you ask for one, say in the summary which language the caller speaks.")
 
 
 def definition(scenario: str, values: Mapping[str, str], *, allow_missing: bool = False) -> str:
