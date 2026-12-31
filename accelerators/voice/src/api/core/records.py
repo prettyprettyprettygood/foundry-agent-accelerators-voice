@@ -159,6 +159,11 @@ def _same(found: dict | None, customer: dict) -> bool:
     return found is not None and found.get(ADDED) == customer.get(ADDED)
 
 
+def names_a_number(record_id: str | None) -> bool:
+    """False for a word that the model put there by itself, like "recent". No caller gave us a number then."""
+    return any(map(str.isdigit, record_id or ""))
+
+
 def by_number(spoken: str, records: tuple[dict, ...]) -> dict | None:
     """The record that a caller means. People often leave out the prefix, so a unique ending also matches."""
     wanted = identifier(spoken)

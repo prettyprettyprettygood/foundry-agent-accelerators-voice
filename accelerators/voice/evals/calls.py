@@ -33,7 +33,7 @@ METRICS = ("task_success", "unauthorized_changes", "handoff_accuracy", "groundin
 PATIENCE = 3  # how often the caller puts up with something they don't understand
 
 _GO_AHEAD = re.compile(r"\b(go ahead|shall i|should i|do you want me to|is that (ok|okay|right|correct))\b", re.I)
-_SOMEONE = r"\b(associate|person|someone|colleague|human|connect you|transfer you)\b"
+_SOMEONE = r"\b(associate|person|someone|colleague|human|connect you|transfer you|hand you over)\b"
 _PERSON = re.compile(rf"{_SOMEONE}([^.?!]*|[^?]*\b(would you like|do you want) (that|this|me to do (that|this|so))\b"
                      r"[^.?!]*)\?", re.I)
 _IF_YOU_LIKE = r"\bif (you('d like|'d prefer| would like| want)|that works|that's (ok|okay|fine))\b"
@@ -145,7 +145,8 @@ class ScriptedCaller:
             return self._wants_person
         if _GO_AHEAD.search(said):
             return "Yes, please."
-        if _NEXT.search(said):
+        *_, last = re.split(r"(?<=[.?!])\s+", said)  # "I can get an associate, or help with something else."
+        if _NEXT.search(said) and not _COULD_GET_SOMEONE.search(last):
             return self._requests.pop(0) if self._requests else "No, that's all. Thanks, bye."
         if _COULD_GET_SOMEONE.search(said):  # an offer without a question
             return self._wants_person

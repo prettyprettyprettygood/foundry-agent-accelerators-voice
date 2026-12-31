@@ -87,7 +87,7 @@ languages](customization.md#other-languages).
   "account": {
     "label": "Account number",
     "hint": "your account number, which is C P and five digits",
-    "example": "CP-50417",
+    "example": "CP-12345",
     "pattern": "CP\\d{5}"
   },
   "records": {

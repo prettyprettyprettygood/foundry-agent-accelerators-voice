@@ -11,7 +11,7 @@
   "account": {
     "label": "Account number",
     "hint": "the account number, which is A W and five digits",
-    "example": "AW-10427",
+    "example": "AW-12345",
     "pattern": "AW\\d{5}"
   },
   "records": {
@@ -74,8 +74,9 @@
         "item": {
           "type": "string",
           "maxLength": 80,
-          "description": "The item to send back, as named on the order.",
-          "ask": "Which item would you like to send back?"
+          "description": "The item to send back, in the caller's words.",
+          "ask": "Which item would you like to send back?",
+          "from": "items"
         },
         "reason": {
           "type": "string",

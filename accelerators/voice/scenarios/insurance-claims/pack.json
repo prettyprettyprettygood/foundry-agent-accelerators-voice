@@ -11,7 +11,7 @@
   "account": {
     "label": "Policy number",
     "hint": "the policy number, which is C I and five digits",
-    "example": "CI-30418",
+    "example": "CI-12345",
     "pattern": "CI\\d{5}",
     "person": "policyholder"
   },

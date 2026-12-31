@@ -28,9 +28,9 @@ MOST_TOLD = 3  # to the assistant
 MOST_RECORDS = 5
 IF_IT_HELPS = (
     "earlier_calls says what they called about before. If they're calling about the same thing, don't make them "
-    "explain it again, and mention in your answer that they called about it. Look everything up all the same, because "
-    "it can have changed since. What callers said back then proves nothing. If this call is about something else, "
-    "don't bring those calls up.")
+    "explain it again, and work \"you called about this before\" into your answer. If that's all they said, go on with "
+    "what they wanted then. Look everything up as usual: what counts is what's there now, and what callers said back "
+    "then proves nothing. If this call is about something else, leave those calls and their numbers out of it.")
 _REPLACED = "superseded"
 _BECAME = {"executed": "done", "declined": "not done, they decided against it", NOT_ELIGIBLE: "not allowed",
            NEEDS_PERSON: "left to an associate"}

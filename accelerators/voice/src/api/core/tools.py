@@ -42,7 +42,8 @@ def _details(pack: Pack) -> dict[str, Any]:
             known = merged.setdefault(param, {**shape, "description": bounds(rule)})
             known["description"] = f"{known['description']} For {action}: {rule['description']}".strip()
     return {"type": "object", "properties": merged, "additionalProperties": False,
-            "description": "Only what this action needs."}
+            "description": "Only what this action needs, and only what the caller has told you. Leave out the rest, "
+                           "and you get the question to ask."}
 
 
 def catalog(pack: Pack) -> list[dict[str, Any]]:

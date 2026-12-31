@@ -161,6 +161,14 @@ class Pack:
         """Details that this action doesn't have. The model sees one list of them for all actions."""
         return sorted(set(details) - set(self.actions[action].get("params", {})))
 
+    def fill_in(self, action: str, record: dict, details: dict) -> dict:
+        """What nobody has to say comes from the record, such as the item when an order has only one."""
+        for name, spec in self.actions[action].get("params", {}).items():
+            entries = record.get(spec.get("from")) or []
+            if len(entries) == 1 and details.get(name) in (None, ""):
+                details = {**details, name: entries[0]["name"]}
+        return details
+
     def check_details(self, action: str, details: dict) -> str | None:
         """Validate an action's details. Returns the question to ask the caller, or None when they are complete.
 

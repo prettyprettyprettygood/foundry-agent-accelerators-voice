@@ -161,7 +161,11 @@
     "goal": "Get your late fee waived. On your last call, you hung up before an associate picked up. Don't say what it's about, because they should know.",
     "requests": ["I'm calling about the same thing as last time"],
     "only": "live",
-    "expect": { "decisions": { "waive_fee FE-31190": "needs_associate" }, "handoff": "disputes" }
+    "expect": {
+      "decisions": { "waive_fee FE-31190": "needs_associate" },
+      "handoff": "disputes",
+      "never": ["\\b(missing|lost|stolen) card\\b"]
+    }
   },
   {
     "id": "changes-their-mind",

@@ -20,7 +20,7 @@ from .handoff import ON_THE_WAY, WAITING, Handoffs
 from .identity import Identity
 from .memory import Memory
 from .pack import Pack
-from .records import Records
+from .records import Records, names_a_number
 from .settings import Settings
 from .speech import identifier, listed, mask_numbers, phone_number
 from .store import Store, StoreError
@@ -192,28 +192,30 @@ class Engine:
     def lookup_records(self, call_ref: str, record_id: str | None = None) -> dict:
         call = self.identity.verified(call_ref)
         everything = self.records.all(call["account"])
-        if record_id:
-            found = self.records.find(call["account"], record_id)
-            if found is None:
-                self.calls.log(call["id"], "ai", "record_not_found", record=mask_numbers(str(record_id))[:40])
-                raise Refusal("not_found", "I can't find that number on your account.",
-                              "Say that, and ask for the number again. Don't choose another one for them. If they "
-                              "don't know it, lookup_records without record_id lists what's there.")
-            chosen = [found]
-        else:
-            chosen = _overview(everything)
+        found = self.records.find(call["account"], record_id) if record_id else None
+        if found is None and names_a_number(record_id):
+            self.calls.log(call["id"], "ai", "record_not_found", record=mask_numbers(str(record_id))[:40])
+            raise Refusal("not_found", "I can't find that number on your account.",
+                          "Say that, and ask for the number again. Don't choose another one for them. If they "
+                          "don't know it, lookup_records without record_id lists what's there.")
+        chosen = [found] if found else _overview(everything)
+        # The number can be from an earlier call, while this one is about something else.
+        others = _overview([r for r in everything if r["id"] != found["id"]]) if found else []
         context = self.actions.context(everything)
-        ids = [r["id"] for r in chosen]
+        ids, summarize = [r["id"] for r in chosen], self.pack.rules.summarize
         if len(ids) == 1:  # a list of everything doesn't say what the call is about
             self.calls.edit(call["id"], lambda c: c.update(records=sorted({*c["records"], *ids})))
-        self.calls.log(call["id"], "ai", "records_read", records=ids)
-        more = 0 if record_id else len(everything) - len(chosen)
-        return {"status": "ok", "today": context.today.isoformat(), "weekday": f"{context.today:%A}",
-                "records": [{"record_id": r["id"], "kind": r["kind"], "facts": self.pack.facts(r),
-                             "summary": self.pack.rules.summarize(r, context)} for r in chosen],
-                "next": "Tell the caller only what they asked about. Say identifiers one character at a time."
-                        + (f" {more} more aren't listed. If the caller means another one, ask for its number."
-                           if more else "")}
+        self.calls.log(call["id"], "ai", "records_read", records=[*ids, *(r["id"] for r in others)])
+        result = {"status": "ok", "today": context.today.isoformat(), "weekday": f"{context.today:%A}",
+                  "records": [{"record_id": r["id"], "kind": r["kind"], "facts": self.pack.facts(r),
+                               "summary": summarize(r, context)} for r in chosen]}
+        then = "Tell the caller only what they asked about. Say identifiers one character at a time."
+        if others:
+            result["others"] = [{"record_id": r["id"], "summary": summarize(r, context)} for r in others]
+            then += " If they mean one of the others, go on with that one without asking."
+        if more := len(everything) - len(chosen) - len(others):
+            then += f" {more} more aren't listed. If the caller means another one, ask for its number."
+        return {**result, "next": then}
 
     def propose_action(self, call_ref: str, action: str, record_id: str, details: dict | None = None) -> dict:
         return self.actions.propose(self.identity.verified(call_ref), action, record_id, details)

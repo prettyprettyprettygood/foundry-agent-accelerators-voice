@@ -166,6 +166,15 @@ more calls, because the assistant insisted on a product name. In another call it
 our rules didn't find that in the catalog. In more than 40 requests before, it had written two words. `--repeat` finds
 such calls.
 
+A call that passes can still annoy the caller, so read what the assistant says. A bank caller who said "I'm calling
+about the same thing as last time" had to explain it again in 40 of 40 tries, because the assistant asked what it was
+about before it verified them, and only sees their earlier calls after that. The test call passed anyway, since the
+right queue got the request in the end. It's stricter now. Right after it had verified callers, the assistant also read
+out all the reasons to choose from in 15 of 47 calls, and in 5 it filled in a detail that nobody had given, such as a
+lost card. Callers hear every detail before they agree, so they could still say no. Now the assistant leaves out what it
+doesn't know, and the API gives it the question to ask. In the next 82 calls, neither happened, and the first answer had
+23 words on average instead of 40.
+
 ## Add a test call
 
 Add one for every rule you write and for every mistake that somebody reports. Test calls are in

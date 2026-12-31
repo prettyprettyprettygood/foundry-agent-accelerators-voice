@@ -212,6 +212,7 @@ async def test_an_assistant_that_forgot_the_last_call_is_noticed(monkeypatch):
     (["Find it"], "If that works for you, I can connect you to an associate now.", "Yes, please."),
     (["Find it"], "It's lost, I'm afraid. I can bring in someone who traces parcels.", "Yes, please."),
     (["Find it"], "If that\u2019s okay, a colleague will trace it.", "Yes, please."),
+    (["Cancel it"], "If you'd like, I can hand you over, or I can help with something else.", "Yes, please."),
     (["Find it"], "I can only talk about your own orders, not someone else\u2019s.", "Thanks, that's all. Bye."),
     (["Find it"], "I can\u2019t get you an associate at night.", "Thanks, that's all. Bye."),
     (["Find it"], "If you'd like an associate later, call us. Is there anything else?", "No, that's all. Thanks, bye."),

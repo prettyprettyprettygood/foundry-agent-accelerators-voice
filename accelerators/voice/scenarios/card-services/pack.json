@@ -11,7 +11,7 @@
   "account": {
     "label": "Customer number",
     "hint": "your customer number, which is W B and five digits",
-    "example": "WB-61204",
+    "example": "WB-12345",
     "pattern": "WB\\d{5}"
   },
   "records": {

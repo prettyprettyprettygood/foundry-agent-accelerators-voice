@@ -15,7 +15,7 @@ from typing import Any
 from zoneinfo import available_timezones
 
 from .knowledge import INACTIVE, PUBLISHED, SECTION_ID, front_matter, in_force
-from .models import DAY, Customer, Record, is_written, kind_of
+from .models import DAY, Customer, Record, form, is_written, kind_of
 from .pack import AUTONOMOUS, CHECKS, MODES, Pack, fits
 from .speech import identifier
 from .tools import catalog
@@ -31,7 +31,7 @@ SECTIONS = {
     "actions": ({"label", "description", "done", "kinds"}, {"mode", "phone", "params"}),
 }
 PARAMETER = ({"type", "description", "ask"},
-             {*CHECKS, "earliest", "latest", "explain", "required", "note"} - {"type"})
+             {*CHECKS, "earliest", "latest", "explain", "required", "note", "from"} - {"type"})
 ACCOUNT = ({"label", "hint", "example", "pattern"}, {"person"})
 VOICE = ({"name", "language", "phrases"}, {"otherLanguages", "pronounce"})
 DEMO = ({"callers", "suggestions", "intents"}, set())
@@ -179,6 +179,14 @@ def _shapes(pack: Pack) -> Iterator[str]:
             meant = get_close_matches(field, known, 1)
             yield (f"pack.json: records.{name}.fields has {field}, but {classes[name].__name__} in models.py doesn't"
                    + (f". Is it meant to be {meant[0]}?" if meant else ""))
+    for action, about in pack.actions.items():
+        params = about.get("params", {})
+        for param, source in ((param, params[param]["from"]) for param in params if "from" in params[param]):
+            for kind in sorted(classes.keys() & {*about["kinds"]}):
+                lists = {field["name"]: field["fields"] for field in form(classes[kind]) if field["input"] == "rows"}
+                if "name" not in (field["name"] for field in lists.get(source, ())):
+                    yield (f"pack.json: action {action} takes {param} from {source}, so {classes[kind].__name__} in "
+                           f"models.py needs a list {source}, and its entries need a name")
 
 
 def _made_from(base: type, shape: Any) -> bool:
@@ -232,6 +240,9 @@ def _samples(pack: Pack) -> Iterator[str]:
     for customer, code in ((sample.customer, sample.code) for sample in samples):
         if pack.account_number(customer.id) != identifier(customer.id):
             yield f"samples.py: customer {customer.id} doesn't match account.pattern in pack.json"
+        if identifier(customer.id) == identifier(pack.meta["account"]["example"]):
+            yield (f"pack.json: account.example is customer {customer.id} in samples.py. The assistant may say the "
+                   "example to any caller, so take a number that nobody has")
         if code is not None and not re.fullmatch(r"\d{6}", code):
             yield f"samples.py: customer {customer.id} needs a code of six digits, or none"
 

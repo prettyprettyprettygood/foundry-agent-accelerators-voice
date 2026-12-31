@@ -22,7 +22,7 @@ from .consent import EARLY, MOVED_ON, NOT_READ, Agreement
 from .decisions import ALLOW, HUMAN, REFUSE, Change, Context, Decision
 from .errors import Refusal
 from .pack import AUTONOMOUS, Pack
-from .records import Records
+from .records import Records, names_a_number
 from .replies import MORE, NO, UNCLEAR, YES
 from .settings import Settings
 from .speech import digits, listed, long_numbers, mask_numbers, spell
@@ -38,6 +38,8 @@ CLOSED = ("executed", "declined", "superseded")
 CHANGED = "read_back_changed"
 REPORTED = "reported by the assistant"  # how somebody agreed, when nothing else tells us
 _STATUS = {ALLOW: WAITING, HUMAN: NEEDS_PERSON, REFUSE: NOT_ELIGIBLE}
+_ASK = ("If they've told you that already, call propose_action again with it instead of asking. If not, ask only that, "
+        "then stop. After their answer, call propose_action again, and don't tell them that you're checking it.")
 _OFFER_A_PERSON = ("Explain that in one sentence. Offer an associate, who can review it. If the caller agrees, call "
                    "request_handoff with reason policy_review. If they'd rather not, ask if there's anything else. "
                    "Never promise what an associate will decide.")
@@ -126,17 +128,20 @@ class Actions:
             raise Refusal("invalid_arguments", "One moment.", f"{action} doesn't take {listed(misplaced)}. Call "
                           "propose_action again without that. The caller will hear exactly what you can do.")
         details = {k: self.masked(call, v) if k in self._pack.free_text(action) else v for k, v in details.items()}
-        question = self._pack.check_details(action, details)
-        if question:
-            self._calls.log(call["id"], "ai", "details_asked", action=action)
-            return {"status": "details_needed", "say": question, "next": "Ask that, then call propose_action again."}
         record = self._records.find(call["account"], record_id)
+        if record is None and not names_a_number(record_id):
+            raise Refusal("invalid_arguments", "One moment.",
+                          "Take the record_id from lookup_records, then call propose_action again.")
         if record is None:
             raise Refusal("not_found", "I can't find that number on your account.",
                           "Call lookup_records to see what's on the account.")
         if not self._pack.applies(action, record):
             raise Refusal("wrong_record", "That doesn't apply to this one.",
                           "Call lookup_records and choose a record that this action applies to.")
+        details = self._pack.fill_in(action, record, details)
+        if question := self._pack.check_details(action, details):
+            self._calls.log(call["id"], "ai", "details_asked", action=action)
+            return {"status": "details_needed", "say": question, "next": _ASK}
         with self._calls.turn(call["id"]):
             again = self.repeat(call, action, record, details)
             proposal = again or self.prepare(call, action, record, details, "ai")

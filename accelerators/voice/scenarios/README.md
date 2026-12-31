@@ -66,7 +66,7 @@ Keys in *italics* are optional.
 | `timeZone` | Where the company is, such as `America/New_York`. That decides which day is "today", and what time it is for the rules. |
 | `agentName` | The voice agent's name in Foundry, unless you set [`VOICE_AGENT_NAME`](../docs/options.md#the-assistant) |
 | `greeting` | The first thing callers hear. It has to say "AI assistant". |
-| `account` | How callers say who they are. `label` and `example` are what the pages and the model see, and `hint` goes into the question. `pattern` is a regular expression for the number without dashes. *`person`* is what the customers page calls somebody, such as `employee`, if they aren't customers. |
+| `account` | How callers say who they are. `label` and `example` are what the pages and the model see, and `hint` goes into the question. The `example` has to be a number that nobody has, because the assistant may say it to any caller. `pattern` is a regular expression for the number without dashes. *`person`* is what the customers page calls somebody, such as `employee`, if they aren't customers. |
 | `records` | The kinds of records, such as orders. Each has a `label`, a `plural` and `fields`, the fields that the model gets, with a name for each. Whatever isn't listed, such as `desk_note`, stays with associates. |
 | `actions` | [What can be changed](#actions) |
 | *`limits`* | Numbers that supervisors can change during operation, up to `max`. Each has a `label`, a `value` to start with and a *`unit`*, such as `USD` or `days`. `rules.py` reads them from `context.limits`. |
@@ -94,6 +94,9 @@ caller when it's missing or doesn't fit. What fits is up to *`enum`*, *`pattern`
 
 The assistant may ask callers to choose from an *`enum`*. If your categories mean nothing to them, tell it in
 `description` how to find the right one: "Work it out from what the caller says. Hail or a fallen branch is weather."
+
+*`from`* names a list in the record, such as the `items` of an order. If there's only one, the API takes its `name`,
+and nobody gets asked which one they mean.
 
 *`required`* is `false` if the assistant can go on without an answer. *`note`* is `true` for text that is only
 information for associates, such as a description of the problem. Callers hear every other detail [before they

@@ -155,7 +155,8 @@ class Identity:
             first_name = account["name"].split()[0]
             # With only "Continue with the caller's request", one call in nine went silent here.
             result = {"status": "verified", "name": first_name, "say": f"Thank you, {first_name}. You're verified.",
-                      "next": "Say that, then go on with what they called about right away. They're waiting for it."}
+                      "next": "Say only that, then go on with what they called about right away, without announcing "
+                              "it. They're waiting for it."}
             if earlier := self._memory.tell(call["id"], account["id"]):
                 result.update(earlier_calls=earlier, next=f"{result['next']} {IF_IT_HELPS}")
             return result

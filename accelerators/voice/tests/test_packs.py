@@ -550,6 +550,8 @@ def a_copy(folder):
     ("samples.py", 'id="SO-48377"', 'id="SO 48215"', "SO-48215 is there 2 times"),
     ("samples.py", 'code="482915"', 'code="4829"', "needs a code of six digits, or none"),
     ("samples.py", 'id="AW-10427"', 'id="AW-104"', "customer AW-104 doesn't match account.pattern"),
+    ("pack.json", '"AW-12345"', '"AW-10427"', "account.example is customer AW-10427 in samples.py"),
+    ("pack.json", '"from": "items"', '"from": "item"', "takes item from item, so Order in models.py needs a list item"),
     ("samples.py", "date=day(-11)", 'date="06/04/2026"',
      "retail-orders/samples.py stops in line 21: Order: Date has to be a real date that looks like 2026-06-30."),
     ("samples.py", ", arrives=day(4)", "", "An order that hasn't been delivered needs the day it's expected."),

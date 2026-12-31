@@ -553,8 +553,29 @@ def test_phone_confirmation_needs_time_to_have_been_spoken(center):
 def test_missing_and_invalid_details_become_a_question(center):
     caller = center.verified_call()
     asked = caller.tool("propose_action", action="start_return", record_id="47130", details={"item": "jacket"})
-    assert asked == {"status": "details_needed", "say": "What's the reason for the return?",
-                     "next": "Ask that, then call propose_action again."}
+    assert (asked["status"], asked["say"]) == ("details_needed", "What's the reason for the return?")
+
+
+def test_nobody_is_asked_which_item_if_there_is_only_one(center):
+    """In 5 of 40 test calls the assistant left out the boots that the caller had just named, so it asked for them."""
+    caller = center.verified_call()
+    for details in ({}, {"item": ""}):
+        asked = caller.tool("propose_action", action="start_return", record_id="SO-46002", details=details)
+        assert asked["say"] == "What's the reason for the return?"
+    asked = caller.tool("propose_action", action="start_return", record_id="SO-47130", details={"reason": "wrong_size"})
+    assert asked["say"] == "Which item would you like to send back?", "the jacket or the socks"
+    caller.tool("propose_action", action="start_return", record_id="SO-46002", details={"reason": "changed_mind"})
+    assert center.engine.actions.all(caller.id)[-1]["details"]["item"] == "summit hiking boots"
+
+
+def test_nobody_is_asked_for_details_of_the_wrong_record(center):
+    caller = center.verified_call()
+    assert caller.tool("propose_action", action="start_return", record_id="SO-99999")["code"] == "not_found"
+    agreed = caller.tool("propose_action", action="start_return", record_id="47130",
+                         details={"item": "jacket", "reason": "wrong_size"})
+    caller.agrees_to(agreed)
+    sent_back = next(r["record_id"] for r in caller.tool("lookup_records")["records"] if r["kind"] == "return")
+    assert caller.tool("propose_action", action="start_return", record_id=sent_back)["code"] == "wrong_record"
 
 
 def test_a_detail_of_another_action_is_not_the_callers_problem(center):

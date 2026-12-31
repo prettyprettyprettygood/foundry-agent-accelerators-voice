@@ -570,6 +570,29 @@ def test_new_tickets_do_not_hide_the_laptop(make_center, monkeypatch):
     found = caller.tool("lookup_records")
     assert len(found["records"]) == 5 and {r["kind"] for r in mine} == {r["kind"] for r in found["records"]}
     assert "3 more aren't listed" in found["next"]
+    found = caller.tool("lookup_records", record_id="TB-1190")
+    assert [r["record_id"] for r in found["records"]] == ["TB-1190"] and len(found["others"]) == 5
+    assert "2 more aren't listed" in found["next"]
+
+
+def test_the_caller_can_mean_another_order(center):
+    """The assistant knows a number from an earlier call and looks that up, but this time they ask about the boots. In 7
+    of 10 test calls it said "I don't see boots on that order", and the caller had to find the right one."""
+    caller = center.verified_call()
+    found = caller.tool("lookup_records", record_id="47130")
+    assert [r["record_id"] for r in found["records"]] == ["SO-47130"]
+    others = {r["record_id"]: r["summary"] for r in found["others"]}
+    assert "SO-47130" not in others and "the summit hiking boots" in others["SO-46002"]
+    assert caller.doc["records"] == ["SO-47130"], "the others don't say what this call is about"
+    assert "others" not in caller.tool("lookup_records"), "a list of everything has no others"
+
+
+def test_a_word_from_the_model_is_not_a_number_from_the_caller(center):
+    """It also fills in "recent". Then callers shouldn't hear that we can't find a number they never gave us."""
+    caller = center.verified_call()
+    assert caller.tool("lookup_records", record_id="recent") == caller.tool("lookup_records")
+    asked = caller.tool("propose_action", action="start_return", record_id="recent")
+    assert (asked["code"], asked["say"]) == ("invalid_arguments", "One moment.")
 
 
 def test_phone_calls_are_refused_where_there_is_no_phone(make_center):

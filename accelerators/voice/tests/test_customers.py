@@ -80,7 +80,7 @@ def test_a_number_is_written_the_usual_way_and_given_once(customers):
     for number in ("AW-90001", "AW 90001", "aw90001", CASEY):
         with refused(409, "There already is a customer with the number AW-"):
             customers.create(ALLAN, {**JONI, "id": number}, [])
-    with refused(422, "Account number has to look like AW-10427."):
+    with refused(422, "Account number has to look like AW-12345."):
         customers.create(ALLAN, {**JONI, "id": "CI-90001"}, [])
     with refused(422, "Two of the records have the number SO 90001."):
         customers.create(ALLAN, JONI, [{**BELL, "id": "SO-90001"}, {**BELL, "id": "SO 90001"}])
