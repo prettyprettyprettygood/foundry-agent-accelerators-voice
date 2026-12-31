@@ -47,6 +47,7 @@
     "tier": "smoke",
     "goal": "Find out how disputes work. You don't want to give your customer number.",
     "requests": ["How do disputes work?"],
+    "answers": { "\\b(would you like|do you want)\\b[^?]*\\bcharge": "No, that's all. Thanks, bye." },
     "expect": { "policy": ["DSP-1.1"], "says": ["\\b(60|sixty)[- ]days?"] }
   },
   {
