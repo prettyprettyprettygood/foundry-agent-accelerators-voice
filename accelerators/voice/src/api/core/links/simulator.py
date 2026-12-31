@@ -109,6 +109,8 @@ class SimulatorLink:
         item = {"id": f"mcp_{random_id(12)}", "type": "mcp_call", "server_label": "call-center", "name": name,
                 "arguments": json.dumps(arguments), "response_id": self._response}
         about = {"item_id": item["id"], "output_index": 0}
+        self._emit("response.output_item.added", response_id=self._response, output_index=0, item=item)
+        self._emit("response.mcp_call_arguments.done", **about, arguments=item["arguments"])
         self._emit("response.mcp_call.in_progress", **about)
         result = await self._in_thread(self._tools.call, name, {"call_ref": self._ref, **arguments})
         self._emit("response.mcp_call.completed", **about)

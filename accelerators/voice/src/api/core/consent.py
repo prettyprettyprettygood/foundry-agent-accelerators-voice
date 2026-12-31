@@ -15,6 +15,8 @@ arrives, nobody knows what the caller said, and an earlier yes doesn't count any
 
 After a no there's nothing to confirm, so nobody asks. The no is kept until the request is read out again, and goes on
 record at the end of the call.
+
+All of this only works in English. `actions.py` decides what counts when the assistant speaks another language.
 """
 
 from __future__ import annotations
@@ -131,7 +133,7 @@ def _kind(turn: Turn, reply: Turn | None, request: Request) -> str:
 
 
 class Witness:
-    """One per browser call. The relay writes to it from the event loop, and tool calls read it from worker threads."""
+    """One per call that we carry. The relay writes to it from the event loop, and tools read it from worker threads."""
 
     def __init__(self, clock=time.monotonic):
         self._clock = clock
@@ -141,6 +143,9 @@ class Witness:
         self._caller: deque[Turn] = deque(maxlen=60)
         self._requests: dict[str, Request] = {}
         self._goodbye_due = math.inf
+        self.busy = False     # the caller is talking, or still has to be answered
+        self.went_on = False  # they want something, and the assistant hasn't wrapped up the call since
+        self.answering = False  # an answer of the assistant is still coming in
 
     # ---- what the relay reports ------------------------------------------------------------------------------------
 

@@ -56,13 +56,31 @@ def is_ours(call: dict) -> bool:
     return call.get("ours", call["channel"] == BROWSER)
 
 
-class Calls:
-    def __init__(self, scenario: str, store: Store, clock: Callable[[], datetime], publish: Callable[[dict], None]):
-        self._scenario, self._store, self.clock, self.publish = scenario, store, clock, publish
-        self._references, self._forgotten = f"reference:{scenario}", f"forgotten:{scenario}"
-        self._witnesses: dict[str, Witness] = {}
+class Arrivals:
+    """The new calls of the last minute, in all scenarios together: they share Foundry's quota for new sessions."""
+
+    def __init__(self) -> None:
         self._recent: deque[float] = deque()
         self._counting = threading.Lock()
+
+    def admit(self) -> None:
+        moment = time.monotonic()
+        with self._counting:
+            while self._recent and moment - self._recent[0] > 60:
+                self._recent.popleft()
+            if len(self._recent) >= NEW_CALLS_PER_MINUTE:
+                raise Refusal("busy", "All our lines are busy right now. Please try again in a minute.",
+                              "Say that now. When they answer, call wait_after_goodbye.")
+            self._recent.append(moment)
+
+
+class Calls:
+    def __init__(self, scenario: str, store: Store, clock: Callable[[], datetime], publish: Callable[[dict], None],
+                 arrivals: Arrivals | None = None):
+        self._scenario, self._store, self.clock, self.publish = scenario, store, clock, publish
+        self._arrivals = arrivals or Arrivals()
+        self._references, self._forgotten = f"reference:{scenario}", f"forgotten:{scenario}"
+        self._witnesses: dict[str, Witness] = {}
         self._turns = [threading.RLock() for _ in range(TURNS)]
 
     # ---- time ------------------------------------------------------------------------------------------------------
@@ -87,7 +105,7 @@ class Calls:
              headers: Mapping[str, str] | None = None) -> tuple[dict, str]:
         """Start a call. Its reference is the only key to it, so it is unguessable and only its hash is stored. A phone
         call can have the caller's number, and what another phone system told us in SIP headers."""
-        self._admit()
+        self._arrivals.admit()
         reference, call_id = f"call_{random_id(16)}", f"{self.clock():%y%m%d}-{random_id(6).upper()}"
         now = self.now()
         call = {
@@ -96,7 +114,7 @@ class Calls:
             "key": self._key(reference),
             "account": None, "verification": {"status": "none", "attempts": 0, "candidate": None, "method": None},
             "proposals": {}, "handoff": None, "outcome": None, "summary": None, "policy": [], "records": [],
-            "metrics": {}, "conversation_id": None,
+            "metrics": {}, "conversation_id": None, "language": None,  # unless it isn't the scenario's
             "ours": channel == BROWSER if ours is None else ours, "number": number, "headers": dict(headers or {}),
         }
         self._store.insert(self._references, call["key"], {"call_id": call_id})  # first, or `unfinished` could miss it
@@ -105,16 +123,6 @@ class Calls:
             self._witnesses[call_id] = Witness()
         self.log(call_id, "system", "call_started", channel=channel, backend=backend)
         return call, reference
-
-    def _admit(self) -> None:
-        moment = time.monotonic()
-        with self._counting:
-            while self._recent and moment - self._recent[0] > 60:
-                self._recent.popleft()
-            if len(self._recent) >= NEW_CALLS_PER_MINUTE:
-                raise Refusal("busy", "All our lines are busy right now. Please try again in a minute.",
-                              "Say that now. When they answer, call hang_up.")
-            self._recent.append(moment)
 
     def get(self, call_id: str) -> dict:
         call = self.find(call_id)
@@ -134,7 +142,7 @@ class Calls:
         call = self.by_reference(reference)
         if call is None or call["status"] == "ended":
             raise Refusal("unknown_call", "One moment, please.", "Call begin_call and use the call_ref it returns. If "
-                          "that fails too, apologize, and call hang_up when they answer.")
+                          "that fails too, apologize, and call wait_after_goodbye when they answer.")
         return call
 
     def edit(self, call_id: str, change: Callable[[dict], Any]) -> dict:
@@ -263,7 +271,7 @@ class Calls:
     # ---- evidence --------------------------------------------------------------------------------------------------
 
     def witness(self, call_id: str) -> Witness | None:
-        """What the relay saw and heard. Phone calls connect to Foundry directly, so they don't have one."""
+        """What the relay saw and heard. A call that Foundry answers by itself doesn't have one."""
         return self._witnesses.get(call_id)
 
     def log(self, call_id: str, actor: str, event: str, **detail: Any) -> None:

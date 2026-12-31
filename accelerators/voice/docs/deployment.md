@@ -119,7 +119,7 @@ Microsoft Entra ID P1 or P2.
 
 ### Connect a phone number
 
-The voice agent can also answer a phone number, through Twilio or Teams Phone. [telephony.md](telephony.md) has the
+The assistant can also answer a phone number, through Twilio or Teams Phone. The [phone guide](telephony.md) has the
 steps.
 
 ## What has been tested
@@ -139,10 +139,11 @@ Microsoft Entra ID that lets made-up people in. One person with a real account h
 | Deployment | Four new environments, more than 50 updates, every hook, each scenario alone and all four together, and `azd down` | [Terraform](#bicep-or-terraform), which has only passed its own tests. Newer versions of the azd extension |
 | Private networking | A new environment with it. `azd up` took nine minutes, the API reached its storage, and five live test calls passed. From outside, the storage refused a valid token. `azd down` took half an hour | Connecting its network with others |
 | Sign-in | The app registration that `azd up` creates, roles, test users, made-up headers, broken tokens, and a program with its own token. In a browser, with the stand-in: signing in and out, links to a page, the end of a session, and changes on every page. In Edge, one person signed in with a real account that has the roles from the deployment | Real accounts without a role, and roles that come from a group |
-| Web calls | All 74 test calls, [typed and by voice](evaluation.md#what-our-test-deployment-scored). Broken connections, ten minutes in the queue, and 10 calls at once | More calls at once. On Linux without Azure, the container managed 100 |
-| Phone calls | The assistant's side of them, with typed callers and no phone: how a call begins and ends | Twilio, Teams Phone, how it sounds, transfers, and codes typed on a phone |
+| Web calls | All 74 test calls, [typed and by voice](evaluation.md#what-our-test-deployment-scored). Broken connections, ten minutes in the queue, and 10 calls at once. In a [load test](../scripts/perf/README.md) with a stand-in for Foundry, the API carried 80 | More than 10 real calls at once |
+| Phone calls that Foundry answers | One person called through Twilio from a real phone, typed the code on its keypad, and had a return set up. How a call ends, in some 370 calls with recorded callers and no phone | Teams Phone, and transfers |
+| Phone calls through the API | Whole calls with recorded callers, and a script in the place of Twilio: the code on the keypad, a supervisor who reads along, an associate who joins, and an update in the middle of a call. In the load test, the API carried 60 at once | Twilio itself, and a real phone |
 | Associates' phones | A real Linphone, [with some conditions](associate-phones.md#what-weve-tried) | Other phones and phone systems, and a call over the internet |
-| Speech | Synthetic voices, also with background noise. One real person, for a minute | Many different people, strong accents, bad lines, other languages |
+| Speech | Synthetic voices, also with background noise, [with an accent, and in Spanish](transparency-faq.md#how-was-it-evaluated). One real person, for a few minutes | Many different people, bad lines, and anybody who really speaks Spanish |
 | Pages | Chromium and Edge on a Mac. Every page, and typed calls from start to end, also in the browser engines of Safari and Firefox | The microphone in Safari and Firefox, and phones |
 | Admin page, alerts and workbook | Every query, on the traces of more than 4,000 sessions. Two of the six alerts went off | The other four alerts going off |
 | Scores for real calls | The spoken test calls of all four scenarios, every hour and on request | Whether [the scores](evaluation.md#score-real-calls) match what people think |

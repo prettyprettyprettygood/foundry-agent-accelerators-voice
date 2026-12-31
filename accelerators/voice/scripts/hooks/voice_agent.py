@@ -32,6 +32,7 @@ from _common import ROOT, env, log, stop
 sys.path.insert(0, str(ROOT / "src" / "api"))
 
 from config import Config, ConfigError  # noqa: E402
+from core.speech import listed  # noqa: E402
 
 AGENT, SCENARIOS, TARGET = ROOT / "src" / "agent", ROOT / "scenarios", ROOT / ".azure" / "voice-agent.yaml"
 MODEL = "gpt-realtime-2.1"
@@ -43,6 +44,13 @@ TEAMS_PHONE, TWILIO = "acs", "twilio"  # azd's names
 NUMBER = r"\+[1-9][0-9]{6,14}"
 OBJECT_ID = r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 LOCALE = r"[a-z]{2,3}(-[A-Z][a-z]{3})?-([A-Z]{2,3}|[0-9]{3})(?=-)"  # at the start of an Azure voice's name
+ONE_LANGUAGE = "If they would rather use another language, offer an associate."
+MORE_LANGUAGES = (
+    "You also speak {names}. When the caller speaks or asks for {it}, call language_detection without a word, then go "
+    "on in that language and stay in it. Tools and system messages give you their sentences in English. Never say "
+    "those, or phrases like \"One moment.\", in English then. Translate them, with every amount, date and number: "
+    "that's what \"word for word\" means in another language. For any other language, offer an associate. When you ask "
+    "for one, say in the summary which language the caller speaks.")
 
 
 def definition(scenario: str, values: Mapping[str, str], *, allow_missing: bool = False) -> str:
@@ -66,8 +74,8 @@ def like(first: Mapping[str, Any], scenario: str, values: Mapping[str, str]) -> 
     voice, hears, speaks = pack["voice"], made["audio"]["input"], made["audio"]["output"]
     made.update(greeting=greeting(pack), instructions=prompt(scenario),
                 tools=tools(scenario, {**values, "TELEPHONY_PROVIDER": ""}))
-    hears["turn_detection"]["languages"] = [voice["language"]]
-    hears["transcription"].update(language=voice["language"], phrase_list=voice["phrases"])
+    hears["turn_detection"]["languages"] = spoken(voice)
+    hears["transcription"].update(language=",".join(spoken(voice)), phrase_list=voice["phrases"])
     locale = re.match(LOCALE, voice["name"])
     own = {"voice": voice["name"], "voice_locale": locale and locale[0],
            "custom_lexicon_url": lexicon(voice) if voice.get("pronounce") else None}
@@ -91,9 +99,17 @@ def greeting(pack: Mapping[str, Any]) -> dict[str, str]:
     return {"type": "template", "text": pack["greeting"]}
 
 
+def spoken(voice: Mapping[str, Any]) -> list[str]:
+    """The languages to listen for. The first is the one the assistant starts in."""
+    return [voice["language"], *voice.get("otherLanguages", {})]
+
+
 def prompt(scenario: str) -> str:
-    return instructions((AGENT / "base_instructions.md").read_text(encoding="utf-8"),
-                        (SCENARIOS / scenario / "instructions.md").read_text(encoding="utf-8"), scenario)
+    names = list(_pack(scenario)["voice"].get("otherLanguages", {}).values())
+    others = (MORE_LANGUAGES.format(names=listed(names), it="one of them" if names[1:] else "it") if names
+              else ONE_LANGUAGE)
+    base = (AGENT / "base_instructions.md").read_text(encoding="utf-8").replace("${other_languages}", others)
+    return instructions(base, (SCENARIOS / scenario / "instructions.md").read_text(encoding="utf-8"), scenario)
 
 
 def settings(voice: Mapping[str, Any], model_name: str) -> str:
@@ -102,7 +118,7 @@ def settings(voice: Mapping[str, Any], model_name: str) -> str:
         text = re.sub(r"^.*\$\{lexicon\}.*\n", "", text, flags=re.MULTILINE)
     return Template(text).substitute(
         model=_json(model_name), voice=_json(voice["name"]), phrases=_json(voice["phrases"]),
-        language=_json(voice["language"]), languages=_json([voice["language"]]), lexicon=_json(lexicon(voice)))
+        language=_json(",".join(spoken(voice))), languages=_json(spoken(voice)), lexicon=_json(lexicon(voice)))
 
 
 def lexicon(voice: Mapping[str, Any]) -> str:
@@ -147,6 +163,13 @@ def tools(scenario: str, values: Mapping[str, str], *, allow_missing: bool = Fal
     sets = json.loads((AGENT / "tools.json").read_text(encoding="utf-8"))
     chosen = sets["always"]
     chosen[0].update(server_url=f"{url.rstrip('/')}/mcp{path(scenario)}", project_connection_id=connection)
+    main, *others = spoken(voice := _pack(scenario)["voice"])
+    if others:
+        switch = sets["languages"][0]
+        switch["description"] = Template(switch["description"]).substitute(
+            language=main.partition("-")[0], other_languages=listed(
+                [f"{voice['otherLanguages'][locale]} ({locale.partition('-')[0]})" for locale in others], "or"))
+        chosen += sets["languages"]
     if phone_line(values):
         chosen += sets["phone"]
     destination = transfer_destination(values)
@@ -180,14 +203,14 @@ def transfer_destination(values: Mapping[str, str]) -> dict[str, str] | None:
     destination, provider = _value(values, "TRANSFER_TO"), _value(values, "TELEPHONY_PROVIDER")
     if not (destination and provider):
         return None
-    if provider != TEAMS_PHONE:
-        stop(f"TRANSFER_TO needs Teams Phone (TELEPHONY_PROVIDER={TEAMS_PHONE}): Foundry's transfer tool doesn't work "
-             "with other providers. Clear it, and associates call people back instead.")
     if re.fullmatch(NUMBER, destination):
         return {"type": "phone_number", "value": destination}
-    if re.fullmatch(OBJECT_ID, destination):
+    if provider == TEAMS_PHONE and re.fullmatch(OBJECT_ID, destination):
         return {"type": "teams", "value": destination}
-    stop("TRANSFER_TO must be a phone number like +14255550123, or the object ID of a Teams user or resource account.")
+    # Foundry takes a SIP address too, as a preview. But then it refuses every session without the preview's header, and
+    # that's all calls from the browser.
+    more = ", or the object ID of a Teams user or resource account" if provider == TEAMS_PHONE else ""
+    stop(f"With TELEPHONY_PROVIDER={provider}, TRANSFER_TO must be a phone number like +14255550123{more}.")
 
 
 def _value(values: Mapping[str, str], name: str) -> str:
@@ -241,10 +264,10 @@ def write(values: Mapping[str, str], *, allow_missing: bool = False) -> None:
     draft = TARGET.with_suffix(".new")
     draft.write_bytes(text.encode())
     draft.replace(TARGET)  # azd may be reading the file while it packages and provisions at the same time
-    calls = "browser only"
+    number = "no phone number in Foundry"
     if phone_line(values):
-        calls = "browser and phone" + (f" (phone only for {first})" if others else "")
-    log(f"voice agent{'s' if others else ''}: {', '.join([first, *others])}, {model(values)}, {calls}")
+        number = "a phone number in Foundry" + (f" for {first}" if others else "")
+    log(f"voice agent{'s' if others else ''}: {', '.join([first, *others])}, {model(values)}, {number}")
 
 
 def main() -> None:

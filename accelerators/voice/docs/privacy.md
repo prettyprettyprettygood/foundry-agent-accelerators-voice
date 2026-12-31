@@ -14,14 +14,15 @@ they asked for, what was decided, and who agreed.
 | What | Where | How long | Who can see it |
 |---|---|---|---|
 | Customers and their records | Table Storage, or [your own system](customization.md#connect-your-own-system) | Until you delete them | Admins, on the [customers page](operations.md#the-customers-page). Associates, for every caller who needs a person. The assistant and the caller, after verification |
-| Each call: time, account, how the caller was verified, the assistant's one-sentence summary, response times | Table Storage | `RETENTION_DAYS`, 30 by default | Supervisors. Associates see it on tickets. What it was about also comes up when [the customer calls again](#earlier-calls) |
+| Each call: time, account, how the caller was verified, the assistant's one-sentence summary, response times. If the call came [by phone through the API](telephony.md#choose-a-line), also the caller's number, and [what your phone system sent along](telephony.md#calls-from-another-phone-system) | Table Storage | `RETENTION_DAYS`, 30 by default | Supervisors. Associates see it on tickets. What it was about also comes up when [the customer calls again](#earlier-calls) |
 | Which calls were whose: an account number, and the IDs of the calls | Table Storage | Same as the calls | Nobody, as a list. The call center finds a customer's [earlier calls](#earlier-calls) with it |
 | The audit trail of the call: every lookup, decision, change and person. It includes the first 200 characters of questions about policy, and up to 400 characters each of what the assistant read back and what the caller answered | Table Storage | Same as the call | Supervisors. Associates see it on tickets |
 | What a supervisor answered when they [checked the scores](evaluation.md#score-real-calls) of a call, with their note | Table Storage | Same as the call | Supervisors. Admins see the answers, but not the note |
 | Requests for a person, with the notes of associates, and the number that a caller leaves for a callback | Table Storage | Same as the call | Associates and supervisors |
-| Transcripts that the app keeps | Nowhere by default. With `TRANSCRIPT_RETENTION_DAYS`, in Table Storage, for calls from the browser | That many days | Supervisors |
+| Transcripts that the app keeps | Nowhere by default. With `TRANSCRIPT_RETENTION_DAYS`, in Table Storage, for calls that go through the API | That many days | Supervisors |
 | Audio | Nowhere | | |
 | Changes to the supervisor's settings, with names | Table Storage | `RETENTION_DAYS` | Supervisors |
+| The [address for Twilio](telephony.md#twilio-through-the-api): who created or removed it, when, and a hash of its password | Table Storage | The current one until it's replaced or removed, the changes for `RETENTION_DAYS` | Supervisors and admins see who created the current one |
 | Changes that admins make to customers: who, when, which customer and which fields, but not what was in them | Table Storage | `RETENTION_DAYS` | Admins |
 | Runs of the [test calls](evaluation.md#live): who started them, how they went, and the names of the test calls that went wrong | Table Storage | `RETENTION_DAYS` | Supervisors and admins |
 | How often a wrong code was entered for an account | Table Storage | One day | Nobody, on the pages |
@@ -81,8 +82,8 @@ them up on the [admin page](operations.md#the-admin-page).
 ### Traces
 
 Foundry writes a trace for every call. It contains the words of the caller and the assistant, and what the tools were
-asked and answered, such as a customer's name and orders. There's no audio in it. **For phone calls, it also has the
-caller's number and the number they dialed.**
+asked and answered, such as a customer's name and orders. There's no audio in it. **If Foundry answers the phone, it
+also has the caller's number and the number they dialed.** Through the API, Foundry gets neither.
 
 The agent's setting `store: false` doesn't prevent that, and we found no other setting that does. Microsoft's
 documentation says in [one place](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-observability)
@@ -92,8 +93,9 @@ contain what was said. So we looked. On December 27, 2026, all 13 conversations 
 were in its traces, with the words of both sides.
 
 The filter for long numbers only works for what the API saves. A code or a card number that somebody says out loud is in
-the trace. On the phone, one of the tool arguments is the code that the caller typed. The model doesn't get it, but
-Microsoft doesn't say whether a trace does. So make a test call, look at its trace, and decide who may see that.
+the trace. A code that a caller types never gets to Foundry, unless Foundry answers the phone. Then the code is one of
+the tool arguments. In the trace of our test call with a real phone, there was only a placeholder in its place.
+Microsoft doesn't describe that, so make a call of your own and look at its trace.
 
 You can do four things about it:
 
@@ -103,9 +105,9 @@ You can do four things about it:
 - **Protect the words.** Microsoft can keep them only in [a table of their
   own](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-sensitive-content), `AppGenAIContent`, that
   takes a special role to read. That's in preview, and is meant to become the default. If you protect the table, the
-  admin page still works, but it has no reasons for scores, and it goes by [the moment when a phone call
-  began](architecture.md#how-calls-get-onto-the-admin-page) to find its trace. If you give the app's identity the role,
-  nothing changes on the page. If you score calls, the project's identity needs the role.
+  admin page still works, but it has no reasons for scores, and for phone calls that Foundry answers it goes by [the
+  moment when they began](architecture.md#how-calls-get-onto-the-admin-page) to find the trace. If you give the app's
+  identity the role, nothing changes on the page. If you score calls, the project's identity needs the role.
 - **Write no traces.** Before the first `azd up`, delete `appiConn` from `infra/bicep/modules/foundry.bicep`, or
   `appinsights_connection` from `infra/terraform/main.tf`. The admin page then has only what the app itself knows: no
   costs, no errors and no scores.
@@ -184,9 +186,10 @@ read along, that what is said is kept in writing, and that the assistant sees wh
 they've proved who they are. With `SCORE_CALLS`, it adds that an AI model can read the call later. On your machine a
 script answers and nothing is kept, so there it says "The call isn't recorded." The greeting says "AI assistant" again.
 
-**On the phone, callers only hear the greeting.** If you have to tell them more, for example that what they say is kept
-in writing or where to find the privacy notice, put it into `greeting` in the scenario's `pack.json`, or let your phone
-system say it before it connects the call.
+**On the phone, callers hear much less.** If the call goes through the API, it starts with "This call may be monitored,
+and what's said may be kept." You can change that sentence with `phoneNotice` in the scenario's
+[`pack.json`](../scenarios/README.md#packjson). If Foundry answers, callers only hear the greeting. So put what you have
+to tell them into `greeting`, or let your phone system say it before it connects the call.
 
 When somebody asks the assistant what you keep, it answers with CAL-1.2 from `knowledge/calls.md` in the scenario. It
 says 30 days for the record of the call, which you can see when the customer calls again, and 90 days for the words.
@@ -195,7 +198,7 @@ Change it when you change one of these, when you turn on `SCORE_CALLS`, or when 
 ## Transcripts and recordings
 
 A trace is made for looking into a single call in Azure. If supervisors should read what was said next to what was
-decided, have the app keep a transcript of browser calls:
+decided, have the app keep a transcript of the calls that go through it, from the web page and by phone:
 
 ```bash
 azd env set TRANSCRIPT_RETENTION_DAYS 14
@@ -206,10 +209,10 @@ Transcripts can't be kept longer than the calls. Supervisors read them in a call
 on the keypad never appear in them. Everything that a caller says to the assistant does, but long numbers are dots there
 too. Once an associate is on the line, only what the two of them type is written down, with the associate's name.
 
-Phone calls don't pass through the API, so it has no transcript of them. Foundry can keep the audio and the transcript
-of all calls if you set `store: true` in `src/agent/voice-agent.yaml`. It then keeps them for 60 days, and the details
-of a browser call show the ID to find it with. Before you do that, change what callers are told. Many countries and
-states only allow recordings that everybody on the call knows about, or has agreed to.
+The API has no transcript of phone calls that Foundry answers. Foundry can keep the audio and the transcript of all
+calls if you set `store: true` in `src/agent/voice-agent.yaml`. It then keeps them for 60 days, and the details of a
+call that goes through the API show the ID to find it with. Before you do that, change what callers are told. Many
+countries and states only allow recordings that everybody on the call knows about, or has agreed to.
 
 ## Find or delete a customer's data
 
@@ -237,7 +240,7 @@ If you expect such requests often, build this into the system that has your cust
 ## Before real callers
 
 - [ ] You know the legal basis for each kind of data in the table above, and your records of processing include it.
-- [ ] Callers get your privacy notice, on the web page and on the phone.
+- [ ] Callers get your privacy notice, on the web page and on the phone, in all the languages that the assistant speaks.
 - [ ] The retention periods fit your rules, including the ones for traces, which contain what was said.
 - [ ] Speech is processed where you're allowed to process it, and so are the words if a model scores your calls.
 - [ ] You know who has access to the storage account, Application Insights and the workspace.

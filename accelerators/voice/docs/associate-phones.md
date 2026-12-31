@@ -12,8 +12,9 @@ If nobody picks up, nothing changes for the caller, and an associate can still t
   <img alt="The associate desk while Kim's phone rings. In the header, Use my phone is on. Morgan's ticket has the tag Ringing your phone, and a button stops that. In the middle it says that Ava stays with the caller until Kim picks up. On the right are the return that waits for approval, Morgan's orders, an earlier call and the policy." src="media/phone-light.png" width="100%">
 </picture>
 
-This is for callers in the browser. For [callers on the phone](telephony.md#transfer-callers-to-a-person), there's a
-transfer or a callback, because the API isn't in between there.
+This works for every call that goes through the API: from the browser, or [by phone from
+Twilio](telephony.md#twilio-through-the-api). If Foundry answers the phone, the API isn't in between. Then there's a
+[transfer or a callback](telephony.md#transfer-callers-to-a-person) instead.
 
 ## Two ways to use it
 
@@ -91,6 +92,8 @@ expensive too.
 
 ### Twilio
 
+This is about the phones of your associates. For callers, see [phone calls](telephony.md#twilio-through-the-api).
+
 If you have a Twilio account, one of its [SIP domains](https://www.twilio.com/docs/voice/api/sending-sip) can connect
 the call center with your phones. We haven't tried this yet. These steps come from Twilio's documentation:
 
@@ -125,12 +128,21 @@ rules and with its own reports. Each call has headers for that:
 
 | Header | Example | What it's good for |
 |---|---|---|
-| `X-Ticket` | `T-4k7m2p` | Opens the ticket on the screen of whoever picks up: `https://<address>/desk?ticket=T-4k7m2p` |
+| `X-Ticket` | `T-4K7M2P` | Opens the ticket on the screen of whoever picks up: `https://<address>/desk?ticket=T-4K7M2P` |
 | `X-Scenario` | `card-services` | Which business it is. With several scenarios, it's a part of the address: `https://<address>/card-services/desk?ticket=…` |
 | `X-Queue`, `X-Reason` | `disputes`, `caller_request` | Sends the caller to the right team. The queues are in the scenario's `pack.json`. So are some of the reasons, and the ones that every scenario has are in [`pack.py`](../src/api/core/pack.py). |
+| `X-Verified` | `yes` or `no` | Whether the caller has proved who they are |
+| `X-Intent` | `start_return` | The last change that the caller asked for |
+| `X-Language` | `es-US` | Only there if the call goes on in [another language](customization.md#other-languages) |
+| `X-Call-Id` | `261230-4K7M2P` | The call in our records and on the supervisor page |
 | `User-to-User` | the ticket's number, as hex | The same as `X-Ticket`, for systems that only pass on the [standard header](https://www.rfc-editor.org/rfc/rfc7433) |
 
-The headers say nothing about the caller. That's on the ticket, which only opens for associates who sign in.
+If the call came [from another phone system](telephony.md#calls-from-another-phone-system) that sent headers of its own,
+it gets them back. Then `User-to-User` and `X-Route` are what it sent, and `X-Original-Call-Id` is its number for the
+call. `X-Intent` and `X-Language` are also what it sent, unless the call itself has shown something else.
+
+The headers don't say who is calling, or what was said. That's on the ticket, which only opens for associates who sign
+in.
 
 If nobody answers, the phone rings again after 30 seconds, for as long as the caller waits. It doesn't if somebody
 declines the call.
@@ -176,7 +188,8 @@ service.
   which your phones go to voicemail.
 - **The phone service hears the conversation.** The sound is encrypted on its way, but the service is one end of that.
   Use one that you'd trust with your customers' calls, and [tell them](privacy.md#what-callers-are-told) if it records.
-- **It doesn't learn who is calling.** The phone shows your company's name and the reason, and that's all.
+- **It doesn't learn who is calling.** The phone shows your company's name and the reason. The
+  [headers](#a-contact-centers-queue) add what kind of request it is, and never a name or a number.
 - **Associates can't have it call any number they like.** They enter a name at one of your domains, such as
   `kim@sip.example.com`. A number only works with [`SIP_EXTENSION_DIGITS`](#connect-your-phone-system), and only if it
   has exactly that many digits.
@@ -184,7 +197,8 @@ service.
   trail has their name, and never the phone's address.
 - **A phone can't pass the caller on.** The call center ignores a transfer. Use **Put back** at the desk, and somebody
   else takes the ticket.
-- **An update of the app ends these calls**, like all calls from the web page.
+- **An update of the app ends these calls**, like all calls from the web page. Somebody who called by phone hears that
+  we have to start again, and gets the assistant.
 - **A restart of your phone system can end them too**, but nobody waits in silence for long. The call center asks for
   the phone until it answers. After about 30 seconds without sound from it, the associate goes on at the desk, or the
   shared phone rings again.

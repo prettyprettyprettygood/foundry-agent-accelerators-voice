@@ -29,6 +29,8 @@ locals {
     metrics = { scope = azurerm_application_insights.appi.id, role = local.role.metrics_publisher }
     # The admin page takes its numbers from the traces that Foundry keeps of every call.
     traces = { scope = azurerm_application_insights.appi.id, role = local.role.log_reader }
+    # Phone callers hear a few sentences that aren't the assistant's, such as the notice at the start. Azure Speech says them.
+    speech = { scope = azapi_resource.account.id, role = local.role.speech_user }
   }
 }
 
@@ -213,7 +215,7 @@ resource "azurerm_container_app" "api" {
 }
 
 # The platform signs people in and tells the API who they are. The API decides what each of them may do, on every
-# request. The excluded paths have their own check (/mcp) or say nothing worth protecting (/healthz, /readyz).
+# request. The excluded paths have their own check (/mcp, /phone) or say nothing worth protecting (/healthz, /readyz).
 resource "azapi_resource" "sign_in" {
   type      = "Microsoft.App/containerApps/authConfigs@2025-07-01"
   name      = "current"
@@ -221,7 +223,7 @@ resource "azapi_resource" "sign_in" {
   body = {
     properties = {
       platform         = { enabled = true }
-      globalValidation = { unauthenticatedClientAction = "AllowAnonymous", excludedPaths = ["/mcp", "/mcp/*", "/healthz", "/readyz"] }
+      globalValidation = { unauthenticatedClientAction = "AllowAnonymous", excludedPaths = ["/mcp", "/mcp/*", "/phone/*", "/healthz", "/readyz"] }
       identityProviders = {
         azureActiveDirectory = {
           enabled = true

@@ -72,8 +72,10 @@ class Stage:
         self.captions, self.witness, self.metrics = Captions(), Witness(self.time), Metrics()
         self.captions.join(self.screen)
         self.tools_used: list[str] = []
+        self.languages: list[str] = []
         self.conversation = Conversation(self.agent, self.screen, self.captions, self.witness, self.metrics,
-                                         on_tool=lambda item: self.tools_used.append(item["name"]), clock=self.time)
+                                         on_tool=lambda item: self.tools_used.append(item["name"]),
+                                         on_language=self.languages.append, clock=self.time)
         self.running = asyncio.create_task(self.conversation.run())
 
     async def does(self, kind: str, **fields: Any) -> None:
@@ -220,6 +222,15 @@ async def test_a_note_from_the_screen_silences_an_answer_that_is_out_of_date():
         assert len(on.told("response.create")) == 1
         note = json.loads(on.told("conversation.item.create")[0]["item"]["content"][0]["text"])
         assert note == {"event": "keypad", "status": "verified", "say": "Thanks, Casey."}
+
+
+async def test_a_note_from_the_screen_is_in_english_so_the_assistant_has_to_translate_it():
+    async with stage() as on:
+        on.conversation.language = "Spanish"
+        on.conversation.note("quiet", {"status": "waiting", "say": "Are you still there?", "next": "Ask that."})
+        await on.settles()
+        note = json.loads(on.told("conversation.item.create")[0]["item"]["content"][0]["text"])
+        assert note["next"] == "Say it in Spanish, not in English. Ask that."
 
 
 @pytest.mark.parametrize(("played", "stalled", "verdict"), [(1, 0, "early"), (5, 0, "yes"), (2, 60, "early")])
@@ -506,6 +517,23 @@ async def test_a_caller_who_goes_on_after_the_goodbye_still_has_the_assistant(qu
         assert not on.running.done()
 
 
+async def test_the_assistant_hears_that_the_line_is_still_open(quick):
+    """Otherwise it only knows that it closed it. It told a caller with another question to call again."""
+    async with stage() as on:
+        await wraps_up(on)
+        await goodbye(on, "r2")
+        await on.does("input_audio_buffer.speech_started", item_id="c1")
+        await on.does("session.end_conversation.cancelled")
+        [note] = on.told("conversation.item.create")
+        assert note["item"]["role"] == "system" and "still open" in note["item"]["content"][0]["text"]
+        await on.passes(3)
+        await on.does("input_audio_buffer.speech_stopped", item_id="c1")
+        await on.passes(1.5)
+        await on.speaks("r3", "a3", "Shipping is $5.95.", seconds=1)
+        await on.passes(5)
+        assert not on.told("response.create"), "it answers them anyway"
+
+
 async def test_words_that_come_too_late_for_the_assistant_go_to_a_person(quick):
     async with stage() as on:
         await on.speaks("r1", "a1", "Goodbye.", seconds=2, done=False)
@@ -539,7 +567,7 @@ async def wraps_up(on: Stage, heard: float = 2.0) -> None:
 
 @pytest.mark.parametrize(("they", "heard", "over"), [
     ("Thanks, bye!", 0.5, True), ("Thanks, bye!", 0, False), ("", 2, True), ("", 1, False), (None, 2, False),
-    ("Wait, where is my order?", 2, False)])
+    ("Wait, where is my order?", 2, False), ("5.", 2, True), ("Why?", 2, True), ("5 days?", 2, False)])
 async def test_the_call_ends_when_both_have_said_goodbye(quick, they, heard, over):
     """Nobody has to say anything to a goodbye, so a cough is enough. But they have to know that the call is over."""
     async with stage() as on:
@@ -547,6 +575,246 @@ async def test_the_call_ends_when_both_have_said_goodbye(quick, they, heard, ove
         await on.hears("c1", they)
         await on.passes(3)
         assert on.running.done() == over
+
+
+async def test_only_a_spoken_word_after_the_goodbye_can_be_a_misheard_bye(quick):
+    """Before the goodbye, "5" answers a question. And whoever types it means it."""
+    async with stage() as on:
+        await on.speaks("r1", "a1", "How many would you like to return?", seconds=1)
+        await on.hears("c1", "5.")
+        assert on.metrics.wishes == 1
+        await wraps_up(on)
+        assert on.conversation.finished
+        on.conversation.read("5")
+        assert not on.conversation.finished
+
+
+@pytest.mark.parametrize("before", ["", "Thanks, bye!", "the assistant hangs up"])
+@pytest.mark.parametrize("typed", [False, True])
+async def test_a_caller_who_did_not_catch_the_goodbye_hears_it_again(quick, typed, before):
+    """We took "Sorry, what did you say?" for a new wish, so we stopped the assistant from hanging up after that, and
+    it said its goodbye three times."""
+    async with stage() as on:
+        await wraps_up(on)
+        if before.startswith("Thanks"):
+            await on.hears("c0", before)
+        elif before:
+            await goodbye(on, "r2")
+            await on.does("session.end_conversation.cancelled")
+        if typed:
+            on.conversation.read("Sorry, what did you say?")
+        else:
+            await on.hears("c1", "Sorry, what did you say?")
+        await on.passes(1.5)
+        assert on.conversation.finished and not on.conversation.said_goodbye
+        await on.speaks("r3", "a3", "I said: thanks for calling. Goodbye.", seconds=1)
+        await on.passes(4)
+        assert not on.running.done() and on.conversation.quiet_for() > 2
+        await on.hears("c2", "Oh. Bye!")
+        await on.passes(3)
+        assert on.running.done()
+
+
+async def test_nobody_is_cut_off_before_they_have_heard_the_goodbye_again(quick):
+    async with stage() as on:
+        await wraps_up(on)
+        await on.hears("c1", "Pardon?")
+        await goodbye(on, "r2")
+        assert on.conversation.hasty
+        on.conversation.stay_on()
+        await on.passes(0.3)
+        assert on.told("conversation.item.create")[-1]["item"]["content"][0]["text"] == "Pardon?"
+        await on.does("session.end_conversation.cancelled")
+        await on.speaks("r3", "a3", "Thanks for calling. Goodbye.", seconds=1)
+        await goodbye(on, "r4")
+        assert not on.conversation.hasty
+        await on.passes(10)
+        assert on.running.done()
+
+
+async def test_a_question_instead_of_the_goodbye_leaves_the_line_open(quick):
+    async with stage() as on:
+        await wraps_up(on)
+        await on.hears("c1", "Sorry, what was that?")
+        await on.speaks("r2", "a2", "I asked if there's anything else. Is there?", seconds=1)
+        await on.passes(2)
+        assert not on.conversation.finished
+        await on.hears("c2", "No, thanks.")
+        await on.passes(3)
+        assert not on.running.done()
+
+
+async def asks_whether_to_hang_up(on: Stage, response: str = "r1") -> None:
+    """The answer only comes after a silence. Until then, only the first of these events says which tool it is."""
+    await on.does("response.output_item.added", response_id=response,
+                  item={"id": "h1", "type": "mcp_call", "name": "wait_after_goodbye"})
+    await on.does("response.mcp_call_arguments.done", response_id=response, item_id="h1")
+    await on.does("response.mcp_call.in_progress", item_id="h1")
+
+
+async def test_a_hang_up_that_waits_for_the_caller_does_not_count_as_work(quick):
+    """The assistant asks in the same breath as its goodbye. The caller saw that it was working on something, and the
+    line stayed open until the tool had answered."""
+    async with stage() as on:
+        on.conversation.wrapped_up()
+        await on.speaks("r1", "a1", "Thanks for calling. Goodbye.", seconds=2, done=False)
+        await asks_whether_to_hang_up(on)
+        await on.does("response.done", response={"id": "r1", "status": "completed"})
+        await on.passes(5)
+        assert on.conversation.quiet_for() == pytest.approx(3, abs=0.2)
+        assert [line for line in on.screen.received if line["type"] == "working"][-1]["on"] is False
+        await on.does("response.mcp_call.completed", item_id="h1")
+        await on.passes(7)
+        assert on.conversation.quiet_for() == pytest.approx(10, abs=0.3) and not on.told("response.create")
+
+
+async def test_a_hang_up_can_begin_to_wait_before_we_know_that_it_is_one(quick):
+    """Foundry runs a tool at once, but only tells us about it, and about the goodbye before it, when the last answer is
+    complete. So the hang-up waited for itself, and the line stayed open for 24 seconds."""
+    async with stage() as on:
+        await on.speaks("r1", "a1", "As I said, it's on its way.", seconds=2, done=False)
+        on.conversation.wrapped_up()
+        await on.does("response.mcp_call.in_progress", item_id="h1")
+        assert on.witness.answering
+        await on.does("response.done", response={"id": "r1", "status": "completed"})
+        await on.speaks("r2", "a2", "Thanks for calling. Goodbye.", seconds=2, done=False)
+        await on.does("response.output_item.added", response_id="r2",
+                      item={"id": "h1", "type": "mcp_call", "name": "wait_after_goodbye"})
+        await on.does("response.mcp_call_arguments.done", response_id="r2", item_id="h1")
+        await on.does("response.done", response={"id": "r2", "status": "completed"})
+        assert not on.witness.busy and not on.witness.answering
+
+
+async def test_two_hang_ups_can_wait_at_once(quick):
+    """The assistant asks again when the caller answers its goodbye. The first one is no reason to expect anything."""
+    async with stage() as on:
+        await wraps_up(on)
+        for tool in ("h1", "h2"):
+            await on.does("response.created", response={"id": f"r-{tool}"})
+            await on.does("response.output_item.added", response_id=f"r-{tool}",
+                          item={"id": tool, "type": "mcp_call", "name": "wait_after_goodbye"})
+            await on.does("response.mcp_call_arguments.done", response_id=f"r-{tool}", item_id=tool)
+            await on.does("response.mcp_call.in_progress", item_id=tool)
+            await on.does("response.done", response={"id": f"r-{tool}", "status": "completed"})
+        await on.does("response.mcp_call.completed", item_id="h1")
+        assert not on.witness.busy
+
+
+async def test_asking_whether_to_hang_up_is_an_answer_too(quick):
+    """We told the assistant something, and it had nothing to say to that. So we don't ask again."""
+    async with stage() as on:
+        await wraps_up(on)
+        on.conversation.note("call", {"status": "ok", "next": "Use this call_ref with every tool."})
+        await on.passes(0.1)
+        await on.does("response.created", response={"id": "r2"})
+        await asks_whether_to_hang_up(on, "r2")
+        await on.does("response.done", response={"id": "r2", "status": "completed"})
+        await on.passes(3)
+        assert not on.metrics.failed_answers and len(on.told("response.create")) == 1
+
+
+async def test_a_question_after_the_goodbye_is_answered_while_the_hang_up_still_waits(quick):
+    async with stage() as on:
+        on.conversation.wrapped_up()
+        await on.speaks("r1", "a1", "Thanks for calling. Goodbye.", seconds=2, done=False)
+        await asks_whether_to_hang_up(on)
+        await on.does("response.done", response={"id": "r1", "status": "completed"})
+        await on.passes(3)
+        on.conversation.read("Wait, where is my order?")
+        await on.passes(0.3)
+        assert len(on.told("response.create")) == 1
+        await on.does("response.mcp_call.completed", item_id="h1")
+        await on.passes(6)
+        assert len(on.told("response.create")) == 2, "nothing had answered them, so we ask again"
+
+
+async def test_a_hang_up_before_the_goodbye_is_a_tool_like_any_other(quick):
+    """It's refused, and the caller waits for what the assistant says next."""
+    async with stage() as on:
+        await on.does("response.created", response={"id": "r1"})
+        await asks_whether_to_hang_up(on)
+        await on.does("response.mcp_call.completed", item_id="h1")
+        await on.does("response.done", response={"id": "r1", "status": "completed"})
+        await on.passes(4)
+        assert on.conversation.quiet_for() == 0
+        await on.passes(2)
+        assert len(on.told("response.create")) == 1
+
+
+async def test_whoever_asks_something_after_the_goodbye_is_busy_until_they_have_the_answer(quick):
+    """The hang-up that waits for them isn't, or it would wait for itself."""
+    async with stage() as on:
+        def now():
+            return on.witness.busy, on.witness.went_on
+        await wraps_up(on)
+        await asks_whether_to_hang_up(on)
+        assert now() == (False, False)
+        await on.does("input_audio_buffer.speech_started", item_id="c1")
+        assert now() == (True, False)
+        await on.does("input_audio_buffer.speech_stopped", item_id="c1")
+        assert now() == (True, False), "nobody knows yet what they said"
+        await on.does("conversation.item.input_audio_transcription.completed", item_id="c1", transcript="Any fees?")
+        assert now() == (True, True)
+        await on.does("response.created", response={"id": "r2"})
+        await on.does("response.mcp_call_arguments.done", response_id="r2", item_id="t1")
+        await on.does("response.done", response={"id": "r2", "status": "completed"})
+        await on.does("response.mcp_call.in_progress", item_id="t1")
+        await on.passes(3)
+        await on.does("response.mcp_call.completed", item_id="t1")
+        assert now() == (True, True)
+        await on.speaks("r3", "a3", "No, none.", seconds=2)
+        assert now() == (False, True)
+        await asks_whether_to_hang_up(on)
+        assert now() == (False, True)
+        await on.does("input_audio_buffer.speech_started", item_id="c2")
+        assert now() == (True, True)
+        on.conversation.stop()  # a person takes over
+        await on.running
+        assert now() == (False, True)
+
+
+async def test_in_another_language_only_the_assistant_knows_whether_they_went_on(quick):
+    async with stage() as on:
+        on.conversation.language = "Spanish"
+        await wraps_up(on)
+        await on.hears("c1", "Gracias, adiós")
+        await on.does("response.created", response={"id": "r2"})
+        await on.does("response.done", response={"id": "r2", "status": "completed"})
+        await on.passes(1.5)
+        assert (on.witness.busy, on.witness.went_on) == (False, False)
+        on.conversation.waited()
+        await on.passes(3)
+        assert not on.running.done()
+
+
+async def test_an_assistant_that_cannot_decide_does_not_keep_the_line_open(quick):
+    """It asked 30 times whether it may hang up. The caller still has to hear its goodbye to the end, and may want to
+    answer that."""
+    async with stage() as on:
+        await wraps_up(on, heard=1)
+        on.conversation.waited()
+        for response in ("r2", "r3"):
+            await on.does("response.created", response={"id": response})
+            await asks_whether_to_hang_up(on, response)
+            await on.does("response.done", response={"id": response, "status": "cancelled"})
+        assert len(on.told("response.cancel")) == 2
+        await on.passes(4.5)
+        assert not on.running.done() and "flush" not in [line["type"] for line in on.screen.received]
+        await on.passes(1)
+        assert on.running.done()
+
+
+@pytest.mark.parametrize("they", ["Wait, where is my order?", "Sorry, what did you say?", "are still talking"])
+async def test_a_caller_who_answers_the_goodbye_in_the_last_moment_is_not_cut_off(quick, they):
+    async with stage() as on:
+        await wraps_up(on)
+        if they == "are still talking":
+            await on.does("input_audio_buffer.speech_started", item_id="c1")
+        else:
+            await on.hears("c1", they)
+        on.conversation.waited()
+        await on.passes(3)
+        assert not on.running.done()
 
 
 async def test_a_goodbye_is_not_answered(quick):
@@ -991,6 +1259,29 @@ async def test_a_broken_session_is_reported(events, why):
             on.agent.events.put_nowait(event)
         with pytest.raises(LinkError, match=why):
             await asyncio.wait_for(on.running, 5)
+
+
+async def test_a_tool_that_only_works_on_the_phone_is_not_missed(caplog):
+    """Foundry says this at the start of each of these calls when the assistant also answers a phone number."""
+    async with stage() as on:
+        await on.does("error", error={
+            "type": "invalid_request_error", "code": "tool_unsupported", "param": "tools", "tool_type": "system",
+            "message": "The declared phone tool exceeds the selected provider's capabilities."})
+        await on.speaks("r1", "a1", "Hi, this is Ava.", seconds=0.1)
+        assert on.screen.sound and not on.running.done() and not caplog.text
+
+
+@pytest.mark.parametrize(("arguments", "language"), [
+    ('{"language": "es", "reason": "They asked for it."}', ["es"]), ('{"language": "ES-mx"}', ["es"]),
+    ('{"language": "Spanish"}', []), ('{"language": null}', []), ('{"reason": "They asked for it."}', []),
+    ('{"langu', [])])
+async def test_the_assistant_goes_on_in_another_language(arguments, language):
+    async with stage() as on:
+        await on.does("response.created", response={"id": "r1"})
+        await on.does("response.system_tool_arguments.done", response_id="r1", item_id="s1", name="language_detection",
+                      arguments=arguments)
+        await on.does("response.done", response={"id": "r1", "status": "completed"})
+        assert on.languages == language and not on.running.done()
 
 
 async def test_an_event_in_an_unknown_shape_does_not_end_the_call(caplog):

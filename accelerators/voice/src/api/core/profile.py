@@ -19,6 +19,7 @@ def profile(engine: Engine) -> dict[str, Any]:
     pack, meta = engine.pack, engine.pack.meta
     return {
         "greeting": meta["greeting"], "settings": engine.settings.current(),
+        "languages": [meta["voice"]["language"], *meta["voice"].get("otherLanguages", {})],
         "account": {k: meta["account"][k] for k in ("label", "example")},
         "code": {"digits": CODE_LENGTH, "tries_in_a_call": CALL_ATTEMPTS, "tries_for_an_account": ACCOUNT_ATTEMPTS,
                  "locked_minutes": int(LOCKOUT.total_seconds() // 60)},

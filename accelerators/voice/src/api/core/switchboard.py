@@ -87,12 +87,12 @@ class Switchboard:
             return await self.answer(line, phone.sid, phone)
         call = self.calls.get(phone.call)
         if not call or not await call.again(line, phone.key, phone.back()):
-            line.send("ended", text=LOST, call_back=False)
+            line.hang_up(CONNECT_AGAIN)  # so Twilio asks what comes next, and `PhoneCalls` knows
 
     def live(self) -> list[dict[str, Any]]:
         now = time.monotonic()
-        return [{"id": c.id, "stage": c.stage, "seconds": round(now - c.started), "ticket": c.ticket,
-                 "associate": c.associate, "turns": c.metrics.turns} for c in self.calls.values()]
+        return [{"id": c.id, "channel": c.channel, "stage": c.stage, "seconds": round(now - c.started),
+                 "ticket": c.ticket, "associate": c.associate, "turns": c.metrics.turns} for c in self.calls.values()]
 
 
 class Headset:

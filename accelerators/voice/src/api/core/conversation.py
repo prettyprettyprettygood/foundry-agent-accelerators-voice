@@ -16,6 +16,7 @@ import base64
 import json
 import logging
 import math
+import re
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
@@ -28,9 +29,10 @@ from .calls import random_id
 from .captions import ASSISTANT, CALLER, Captions
 from .consent import Turn, Witness
 from .line import Line
-from .links import Link, LinkError
+from .links import Link, LinkError, check_tools
 from .playback import RATE, Playback
-from .replies import says_goodbye
+from .replies import asks_again, says_goodbye
+from .speech import translated
 from .turns import Floor
 
 log = logging.getLogger("voice.conversation")
@@ -48,7 +50,13 @@ SILENCE = base64.b64encode(bytes(int(TICK * BYTES_PER_SECOND))).decode()
 CUT_OFF = 2.0              # seconds without any audio, not even silence, in the middle of the caller's turn
 KEEP_ALIVE = 60.0          # and in any call: Foundry ends a session that got nothing from us for six minutes
 SAMPLES = 200
-HARMLESS = ("response_cancel_not_active",)
+HARMLESS = ("response_cancel_not_active",
+            "tool_unsupported")  # an assistant that Foundry also puts on the phone has tools that only work there
+_LANGUAGE = re.compile(r"[a-z]{2,3}(?![a-z])")  # the code of a language, without the country
+_MISHEARD = re.compile(r"\W*(5|five|by|buy|why)\W*", re.I)  # how a short "Bye." is sometimes written down
+STILL_OPEN = {"status": "open", "next": (
+    "You didn't hang up: the line is still open, and the caller isn't done. Help them with what they say next, as in "
+    "any call. If it's only a goodbye, call wait_after_goodbye.")}
 STOPPED = ("The safety filter stopped what the caller just said, or your answer to it, so you can't read it. Say "
            "that you didn't get that, that they should call their emergency number if anyone is in danger, and that "
            "they can say it in other words.")
@@ -90,9 +98,12 @@ class Conversation:
     def __init__(self, link: Link, line: Line, captions: Captions, witness: Witness, metrics: Metrics, *,
                  on_session: Callable[[str], None] = lambda conversation_id: None,
                  on_tool: Callable[[Mapping[str, Any]], None] = lambda item: None,
+                 on_language: Callable[[str], None] = lambda language: None,
                  audible: bool = True, clock: Callable[[], float] = time.monotonic):
         self._link, self._line, self._captions, self._witness, self.metrics = link, line, captions, witness, metrics
-        self._on_session, self._on_tool, self._clock, self.audible = on_session, on_tool, clock, audible
+        self._on_session, self._on_tool, self._on_language = on_session, on_tool, on_language
+        self._clock, self.audible = clock, audible
+        self.language: str | None = None            # the one it speaks, if that isn't the scenario's
         self.floor, self._playback = Floor(clock), Playback(line, clock)
         self._outbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self._held: list[dict[str, Any]] = []       # text that waits until the tools are ready
@@ -108,6 +119,7 @@ class Conversation:
         self._farewell: Turn | None = None          # and what it said then
         self._asked_back = False                    # it asked for a person after that, and we asked if they want one
         self._over_at: int | None = None            # how many when there was nothing left to say
+        self._listening: set[str] = set()           # tools that wait for them to answer the goodbye
         self._goodbye_at: float | None = None       # when the assistant decided to hang up, or we did
         self._parted = False                        # we did, because both had said goodbye
         self._wish: str | None = None               # what the caller has just said, if it was more than a goodbye
@@ -150,6 +162,7 @@ class Conversation:
             self._captions.write(item_id, CALLER, "", final=True)
         if self._working:
             self._line.send("working", on=False)
+        self._witness.busy = self._witness.answering = False
 
     async def _guard(self, part: Callable) -> None:
         try:
@@ -164,7 +177,7 @@ class Conversation:
         async for event in self._link:
             try:
                 self._on(event)
-            except (KeyError, TypeError, ValueError):
+            except (AttributeError, KeyError, TypeError, ValueError):
                 log.exception("ignored an event that wasn't in the expected shape: %s", event.get("type"))
             self._move_on()
         while self.said_goodbye and (left := self._playback.until - self._clock()) > 0:
@@ -217,6 +230,9 @@ class Conversation:
         if self.floor.taken != self._working:
             self._working = self.floor.taken
             self._line.send("working", on=self._working)
+        self._witness.busy, self._witness.answering = self._working or bool(self._caller), self.floor.answering
+        # In another language, we can't tell "Adiós" from something new. The assistant can.
+        self._witness.went_on = not (self.finished or self.language)
 
     # ---- from the caller's page ------------------------------------------------------------------------------------
 
@@ -246,13 +262,16 @@ class Conversation:
         self._answered_at = None  # nobody has to notice where it ends, so its answer would make the others look faster
         self._tell("user", text)
 
+    @property
+    def hasty(self) -> bool:
+        """The assistant is hanging up on somebody who has said something new, or who still has to hear its goodbye."""
+        return self.said_goodbye and (not self.finished or self._unanswered and asks_again(self._wish or ""))
+
     def stay_on(self) -> None:
-        """The assistant is hanging up on somebody who has just said something new. Only words of theirs stop that."""
+        """The assistant was too `hasty`. Only words of the caller stop it."""
         if self._wish:
             self._goodbye_at, self._over_at, self._parted = None, None, False
-            self.note("call", {"status": "open", "next": (
-                "You didn't hang up: the line is still open, and the caller isn't done. Help them with what they say "
-                "next, as in any call. If it's only a goodbye, call hang_up.")})
+            self.note("call", STILL_OPEN)
             self._tell("user", self._wish)
 
     def note(self, event: str, result: dict[str, Any]) -> None:
@@ -263,7 +282,7 @@ class Conversation:
         if event != "call":
             self._go_on()
             self._wrapped_up_at = self._over_at = None
-        self._tell("system", json.dumps({"event": event, **result}, ensure_ascii=False))
+        self._tell("system", _event(event, translated(result, self.language) if self.language else result))
 
     def hush(self) -> None:
         """Stop speaking now: what the assistant was saying is out of date."""
@@ -272,9 +291,7 @@ class Conversation:
         self._interrupt()
 
     def _tell(self, role: str, text: str) -> None:
-        self._last = self._clock()
-        item = {"id": f"item_{random_id(20)}", "type": "message", "role": role,
-                "content": [{"type": "input_text", "text": text}]}
+        self._last, item = self._clock(), _message(role, text)
         if role == "user":
             self._said.append(item["id"])
         self._held.append(item)
@@ -288,6 +305,11 @@ class Conversation:
             self._send("conversation.item.create", item=item)
         self._held.clear()
 
+    @property
+    def heard(self) -> bool:
+        """Whether the caller has heard all that the assistant said. If their connection broke, they haven't."""
+        return self._playback.position >= self._playback.given
+
     def quiet_for(self) -> float:
         """Seconds since anybody said or did anything. A caller who waits for an answer isn't the one who is quiet."""
         if self.floor.taken or self.floor.caller_talking:
@@ -297,6 +319,7 @@ class Conversation:
     # ---- from the voice agent --------------------------------------------------------------------------------------
 
     def _on(self, event: Mapping[str, Any]) -> None:
+        check_tools(event)
         if event["type"].startswith("response."):
             self.floor.goes_on()
         match event["type"]:
@@ -330,8 +353,14 @@ class Conversation:
                     self._release_held()
             case "mcp_list_tools.completed":
                 self._release_held()
-            case "mcp_list_tools.failed":
-                raise LinkError("The voice agent couldn't load its tools.")
+            case "response.output_item.added" if event["item"].get("name") == "wait_after_goodbye":
+                self._listening.add(event["item"]["id"])
+                self.floor.tool_waits(event["item"]["id"])
+            case kind if kind.startswith("response.mcp_call") and event["item_id"] in self._listening:
+                if kind.endswith("arguments.done"):  # it only waits for the caller, and so do we. So it's their turn
+                    self.floor.acts()
+                elif kind.endswith(("completed", "failed")) and not self.finished:
+                    self.floor.tool_ended(event["item_id"])
             case "response.mcp_call_arguments.done":
                 self.floor.tool_requested()
             case "response.mcp_call.in_progress":
@@ -340,11 +369,17 @@ class Conversation:
                 self.floor.tool_ended(event["item_id"])
             case "response.output_item.done" if event["item"]["type"] == "mcp_call":
                 self._on_tool(event["item"])
+            case "response.system_tool_arguments.done" if event["name"] == "language_detection":
+                if code := _LANGUAGE.match(json.loads(event["arguments"])["language"].lower()):
+                    self._on_language(code[0])
             case "response.system_tool_arguments.done" if event["name"] == "end_conversation":
                 self.floor.acts()
                 self._goodbye_at, self._over_at = self._clock(), self.metrics.wishes
             case "session.end_conversation.cancelled":  # they said something else before the service hung up
                 self._goodbye_at, self._parted = None, False
+                # As far as the assistant knows, it has hung up, and it told them to call again. They get an answer to
+                # what they're saying anyway, so we don't ask for one.
+                self._send("conversation.item.create", item=_message("system", _event("call", STILL_OPEN)))
             case "error":
                 self._error(event["error"])
 
@@ -354,8 +389,6 @@ class Conversation:
             self.floor.rejected()
         elif code not in HARMLESS:
             log.warning("the voice agent reported %s: %s", code, str(error.get("message"))[:200])
-            if error.get("param") == "tools":  # Foundry would go on without them, and the assistant can't do anything
-                raise LinkError("The voice agent couldn't load its tools.")
 
     # ---- the assistant speaks --------------------------------------------------------------------------------------
 
@@ -363,7 +396,7 @@ class Conversation:
         self.floor.response_started()
         self._response = response_id
         if self._parted:
-            self.hush()
+            self._send("response.cancel")
         self._about += self._said
         self._said.clear()
         self._spoken = {item_id: spoken for item_id, spoken in self._spoken.items()
@@ -414,7 +447,7 @@ class Conversation:
         self._last, status = self._clock(), response["status"]
         asks = any("?" in spoken.text for spoken in self._spoken.values() if spoken.response == response["id"])
         self.floor.response_ended(status, asks)
-        if asks and self._asked_back:  # so they have to answer that first
+        if asks and (self._asked_back or asks_again(self._wish or "")):  # so they have to answer that first
             self._wrapped_up_at = None
         for item_id, spoken in self._spoken.items():
             if spoken.response == response["id"] and spoken.turn.settled is None:
@@ -463,7 +496,8 @@ class Conversation:
         turn, noise = self._caller.pop(item_id, None), text is not None and not text.strip()
         if turn and not noise:
             self._witness.settle(turn, text)
-            self._count_turn(text, answered=self._spoke_at >= turn.started)  # their words can come after the answer
+            said = "Bye." if self.finished and _MISHEARD.fullmatch(text or "") else text
+            self._count_turn(said, answered=self._spoke_at >= turn.started)  # their words can come after the answer
         elif turn:
             self._witness.discard(turn)
             self.floor.only_noise()
@@ -473,7 +507,10 @@ class Conversation:
 
     def _count_turn(self, text: str | None, answered: bool = False) -> None:
         self.metrics.turns += 1
-        if text is None or not says_goodbye(text):
+        if self.finished and asks_again(text or ""):  # no wish, but they have to hear the goodbye before we hang up
+            self._wish, self._unanswered = text, not answered
+            self._over_at = self._farewell = None
+        elif text is None or not says_goodbye(text):
             self.metrics.wishes += 1
             self._wish, self._unanswered = text, not answered
         elif not self._unanswered:
@@ -510,6 +547,13 @@ class Conversation:
         """It has wrapped up the call, and they've wished for nothing since."""
         return self._wrapped_up_at == self.metrics.wishes
 
+    def waited(self) -> None:
+        """They had time to answer the goodbye, and they didn't go on. The assistant may hang up now, but sometimes it
+        doesn't: it asked for 20 seconds, again and again, whether it may. If it first repeated its last answer, its
+        goodbye may only end now, and they get as long to answer it as everybody else."""
+        if self.finished and self._farewell:
+            self._part(not_before=self._playback.until + PARTING_SECONDS)
+
     def _over(self, noise: bool = False) -> bool:
         """Has the assistant said goodbye, or did it hang up, and have they wished for nothing since? A noise is only an
         answer when they had heard all of its goodbye. Their page says four times a second how much that was."""
@@ -518,7 +562,7 @@ class Conversation:
         bye = self._farewell if self.finished else None
         return bye is not None and (bye.heard > 0 and not noise or bye.finished and bye.left < 0.5)
 
-    def _part(self) -> None:
+    def _part(self, not_before: float = 0.0) -> None:
         """A goodbye needs no answer, so we hang up unless they go on. The model often gives one: it talks about hanging
         up, or asks for a person who can do that. And when it does hang up, any sound from the caller makes the service
         take that back, such as the "Bye" in "Thanks, that's all. Bye"."""
@@ -526,9 +570,18 @@ class Conversation:
         if not self._caller and not self.said_goodbye:
             if self._playback.until <= self._clock():  # what it has begun to say, it may finish
                 self.hush()
-            self._answered_at, self._goodbye_at, self._parted = None, self._clock(), True
+            self._answered_at, self._goodbye_at, self._parted = None, max(self._clock(), not_before), True
 
     def _go_on(self) -> None:
         """Something else came up, so we don't hang up yet."""
         if self._parted:
             self._goodbye_at, self._parted = None, False
+
+
+def _event(name: str, result: Mapping[str, Any]) -> str:
+    return json.dumps({"event": name, **result}, ensure_ascii=False)
+
+
+def _message(role: str, text: str) -> dict[str, Any]:
+    return {"id": f"item_{random_id(20)}", "type": "message", "role": role,
+            "content": [{"type": "input_text", "text": text}]}

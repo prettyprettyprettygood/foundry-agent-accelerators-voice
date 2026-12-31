@@ -13,7 +13,7 @@
         "confirm_action",
         "request_handoff",
         "wrap_up",
-        "hang_up"
+        "wait_after_goodbye"
       ],
       "require_approval": "never",
       "response_scheduling": "when_idle"
@@ -26,7 +26,14 @@
     {
       "type": "system",
       "name": "end_conversation",
-      "description": "Close the line. Use it only when hang_up tells you to."
+      "description": "Close the line. Use it only when wait_after_goodbye tells you to. If the caller says something before it has closed, it stays open, and you help them as before."
+    }
+  ],
+  "languages": [
+    {
+      "type": "system",
+      "name": "language_detection",
+      "description": "Changes the language of the call. Call it without saying anything as soon as the caller speaks or asks for ${other_languages}, and again with ${language} when they go back to that. An accent, a name or a single foreign word isn't another language."
     }
   ],
   "phone": [

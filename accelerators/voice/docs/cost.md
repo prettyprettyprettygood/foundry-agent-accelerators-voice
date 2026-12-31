@@ -69,10 +69,13 @@ Foundry's own estimate for these calls, which the [admin page](operations.md#the
 It counts what the model writes at $16 per million tokens. For this model, the [price
 list](https://azure.microsoft.com/pricing/details/speech/) and the bill have a line of their own, at $24.
 
-**Phone calls** also cost what Twilio or your phone company charges. With Teams Phone, Azure Communication Services
-[charges by the
+**Phone calls** also cost what Twilio or your phone company charges. For a call to a local number in the US, that's
+[$0.0129 a minute at Twilio](https://www.twilio.com/en-us/voice/pricing/us): $0.0085 for the call and $0.0044 for the
+media stream, whether the call goes to the API or to Foundry. With Teams Phone, Azure Communication Services [charges by
+the
 minute](https://learn.microsoft.com/azure/communication-services/concepts/interop/tpe/teams-phone-extensibility-connectivity-cost)
-as well. The assistant's part is the same.
+as well. The assistant's part is the same as on the web page. The few sentences that the API says itself, such as the
+notice at the start, come from Azure Speech. It keeps them after the first time, so they cost next to nothing.
 
 **Evaluations** with `--live` are real calls. The 17 of the retail scenario cost about $1.10, and the 5 of its smoke
 tier about $0.30. If several scenarios run in your deployment, each one's calls are made. Offline evaluations cost
@@ -100,7 +103,7 @@ $360 a month if the phones never stop.
 1. Make a few calls that are typical for you, or run `python evals/run_evals.py --live`.
 2. Open the [admin page](operations.md#the-admin-page). It has Foundry's estimate for every call, by phone and from the
    browser, and the average. For the tokens, open the workbook in the Azure portal: Application Insights, **Workbooks**,
-   **Call center operations**. "Model tokens" shows what the calls from the browser used, by kind.
+   **Call center operations**. "Model tokens" shows what the calls through the API used, by kind.
 3. After a day, compare that with the bill. In **Cost Management**, filter by the resource group, or by the tag
    `azd-env-name` if you share the group. Grouped by meter, the lines for calls start with `Voice Live API`. Costs show
    up 8 to 24 hours after use.
@@ -117,16 +120,15 @@ Write down the model, the scenario and the date with every number, or nobody can
   two short sentences. Keep it that way when you change them, in `src/agent/base_instructions.md` and in the scenario.
 - **What it has to read.** Instructions and tools are read again before every answer. A rule that you can check in code
   belongs into `rules.py`, where it costs nothing and always applies.
-- **How long a quiet line stays open.** In web calls, the assistant asks after 30 seconds of silence and then hangs up.
-  `MAX_AI_MINUTES` ends long conversations, 20 minutes by default. Neither works
-  [on the phone](telephony.md#what-is-different-on-the-phone).
-- **The size of the API.** One vCPU should leave plenty of room for 20 calls at a time: they used 15 % of one core of an
-  Apple M5 Pro in our [load test](../scripts/perf/README.md). For a demo with a few calls, 0.25 vCPU and 0.5 GiB are
-  enough, and cost about $6 a month at rest. The size is in `infra/bicep/modules/app.bicep` and
-  `infra/terraform/app.tf`.
+- **How long a quiet line stays open.** In calls through the API, the assistant asks after 30 seconds of silence and
+  hangs up after 30 more. `MAX_AI_MINUTES` ends long conversations, 20 minutes by default. Neither works when [Foundry
+  answers the phone](telephony.md#what-is-different-on-the-phone).
+- **The size of the API.** One vCPU has room for about 50 web calls or 25 phone calls at a time, says our [load
+  test](../scripts/perf/README.md). For a demo with a few calls, 0.25 vCPU and 0.5 GiB should be enough, and cost about
+  $6 a month at rest. The size is in `infra/bicep/modules/app.bicep` and `infra/terraform/app.tf`.
 - **The alerts.** `every` in `infra/shared/alerts.json` says how often each one runs.
 
-Don't let the API scale to zero to save money. It has to run to answer the assistant's tools on phone calls, to turn
+Don't let the API scale to zero to save money. It has to run to answer the phone and the assistant's tools, to turn
 waiting requests into callbacks, and to delete data on time.
 
 When you're done, [take it down](deployment.md#take-it-down).
@@ -135,12 +137,13 @@ When you're done, [take it down](deployment.md#take-it-down).
 
 Nothing in Azure stops a voice agent when it gets expensive, so set the limits that fit your budget:
 
-- `MAX_LIVE_CALLS` (20) is how many callers can be on the web page at once, and `MAX_AI_MINUTES` (20) how long each can
-  talk to the assistant. One caller can have two calls. **Someone who keeps all 20 lines busy for a whole day can cost
-  you $2,000**, so think about both numbers before you set `CALLER_ACCESS=public`.
-- Phone calls go straight to Foundry, and neither limit applies. Set one with your phone provider.
-- A supervisor can turn off "Ava answers calls". New web calls then go to people without using the model. On the phone
-  the assistant still answers, but only to hand the call over.
+- `MAX_LIVE_CALLS` (20) is how many calls the API takes at once, from the web page and by phone, and `MAX_AI_MINUTES`
+  (20) how long each caller can talk to the assistant. On the web page, one caller can have two calls. **Someone who
+  keeps all 20 lines busy for a whole day can cost you $2,000**, so think about both numbers before you set
+  `CALLER_ACCESS=public` or publish a phone number.
+- When Foundry answers the phone, neither limit applies. Set one with your phone provider.
+- A supervisor can turn off "Ava answers calls". New calls then go to people without using the model. Where Foundry
+  answers the phone, the assistant still does, but only to hand the call over.
 - A [budget in Cost
   Management](https://learn.microsoft.com/azure/cost-management-billing/costs/tutorial-acm-create-budgets) sends you an
   email, up to a day late. It doesn't stop anything.

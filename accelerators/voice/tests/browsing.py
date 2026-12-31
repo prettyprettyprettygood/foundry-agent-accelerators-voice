@@ -83,6 +83,14 @@ async def accessible(page: Page) -> None:
     assert not results.violations_count, results.generate_report()
 
 
+async def on_top(element: Locator) -> bool:
+    """Whether people can see where it begins, or if the top bar or something else is in front of it."""
+    return await element.evaluate("""(it) => {
+        const { left, top } = it.getBoundingClientRect();
+        return it.contains(document.elementFromPoint(left + 2, top + 2));
+      }""")
+
+
 async def too_wide(page: Page) -> list[str]:
     """What sticks out of its panel, so that somebody can't see all of it: a box, or the text in it."""
     return await page.evaluate("""() => {

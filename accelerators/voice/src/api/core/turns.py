@@ -174,6 +174,10 @@ class Floor:
         self._something, self._due = True, self._clock() + STUCK_TOOL
         self._tools[item_id] = self._clock()
 
+    def tool_waits(self, item_id: str) -> None:
+        """For the caller, as it turns out: the service can run a tool before it says which one that is."""
+        self._tools.pop(item_id, None)
+
     def tool_ended(self, item_id: str) -> None:
         self._tools.pop(item_id, None)
         self._due = self._clock() + NO_REPLY

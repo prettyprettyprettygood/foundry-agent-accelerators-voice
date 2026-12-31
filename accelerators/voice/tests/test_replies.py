@@ -2,7 +2,7 @@
 
 import pytest
 
-from core.replies import MORE, NO, POLITE, UNCLEAR, YES, classify, says_goodbye
+from core.replies import MORE, NO, POLITE, UNCLEAR, YES, asks_again, classify, says_goodbye
 
 READ_BACK = "I'll cancel order S O, 4 8 2 1 5, the Trail 3 helmet, and refund $89 to your Visa. Should I go ahead?"
 FEE = "I'll take the $29 late fee off your account. Should I go ahead?"
@@ -98,3 +98,15 @@ def test_only_a_goodbye(said):
 ])
 def test_somebody_has_to_react_to_this(said):
     assert not says_goodbye(said)
+
+
+@pytest.mark.parametrize("said, again", [
+    ("Sorry, what did you say?", True), ("Pardon?", True), ("What?", True), ("Wait, what?", True), ("Huh?", True),
+    ("I\u2019m sorry, I didn\u2019t quite catch that.", True), ("Could you say that again, please?", True),
+    ("Oh, what was that? I missed the last part.", True), ("Please repeat that.", True),
+    ("", False), ("What did you say my reference number was?", False), ("Can you repeat the number?", False),
+    ("What? No, I still need my refund.", False), ("Sorry, one more thing.", False), ("No, sorry.", False),
+    ("Hmm.", False), ("Hello?", False),
+])
+def test_they_did_not_catch_it(said, again):
+    assert asks_again(said) == again

@@ -12,6 +12,7 @@ from urllib.parse import unquote
 import pytest
 import requests
 from azure.core.exceptions import ClientAuthenticationError
+from conftest import ROOT
 
 from core import traces
 from core.traces import AppInsights, Score, Span, Step, Trace, TracesError
@@ -72,6 +73,13 @@ def test_the_numbers_for_every_kind_of_step(insights):
     insights.rows["summarize runs"] = [{"kind_": "tool", "tool": "verify_caller", "runs": 9, "failed": 1,
                                         "typical": 80.5, "slow": 210.0}]
     assert reader().steps(SINCE) == [Step("tool", "verify_caller", 9, 1, 80.5, 210.0)]
+
+
+def test_waiting_for_a_caller_does_not_count_as_slow(center):
+    """This tool answers when the caller has said something, or has been silent for some seconds."""
+    alerts, workbook = ((ROOT / "infra/shared" / name).read_text() for name in ("alerts.json", "workbook.json"))
+    assert "wait_after_goodbye" in {tool["name"] for tool in center.tools.tools}
+    assert all("wait_after_goodbye" in query for query in (traces._STEPS, alerts, workbook))
 
 
 def test_the_scores_of_our_evaluator_and_of_foundrys_own(insights):

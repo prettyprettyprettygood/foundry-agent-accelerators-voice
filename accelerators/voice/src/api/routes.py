@@ -19,9 +19,10 @@ from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, WebSocket
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.background import BackgroundTask
 from starlette.requests import HTTPConnection
 
 from config import AUTHENTICATED, FOUNDRY, OFF, Config
@@ -39,6 +40,7 @@ from core.phone_line import PhoneLine
 from core.phones import HUNG_UP, NotReached, Phones
 from core.profile import profile
 from core.report import Report
+from core.speech import phone_number
 from core.switchboard import Headset, Switchboard
 from core.twilio import PhoneCalls
 from guards import PHONE
@@ -48,7 +50,7 @@ SIGN_IN = "/.auth/login/aad?post_login_redirect_uri="
 STAFF = "/staff"
 
 pages, api, sockets = APIRouter(), APIRouter(prefix="/api"), APIRouter(prefix="/ws")  # every scenario has these
-twilio = APIRouter()  # and this one, at /phone or /phone/<scenario>
+twilio = APIRouter()  # and this one, at `Center.phone_path`
 shared = APIRouter()  # and these are there once
 
 
@@ -66,6 +68,11 @@ class Center:
     mcp: McpEndpoint
     phone_address: PhoneAddress
     phone_calls: PhoneCalls
+
+    @property
+    def phone_path(self) -> str:
+        """Where Twilio reaches it. The scenario is always part of it, so it stays the same when others are added."""
+        return f"{PHONE}/{self.engine.pack.id}"
 
 
 # ---- who is asking, and for what -------------------------------------------------------------------------------------
@@ -297,16 +304,19 @@ async def call_again_socket(socket: WebSocket, here: Here) -> None:
 @twilio.post("")
 async def phone_call(request: Request, here: Here) -> Response:
     """Twilio asks what to do with a call. If it gets no answer, it can have another address to ask."""
-    signed_in = request.headers.get("authorization", "")
-    secret = await here.board.services.in_thread(here.phone_address.admits, signed_in)
+    in_thread, address = here.board.services.in_thread, here.phone_address
+    secret = await in_thread(address.admits, request.headers.get("authorization", ""))
     if not secret:
         raise HTTPException(401, "Sign in to continue.", {"WWW-Authenticate": 'Basic realm="phone"'})
-    return _twiml(await here.phone_calls.answer(secret, _place(request, here), await _form(request)))
+    form = await _form(request)
+    answer = _twiml(await here.phone_calls.answer(secret, _place(request, here), form))
+    answer.background = BackgroundTask(in_thread, address.called, secret, phone_number(form.get("To", "")))
+    return answer
 
 
 @twilio.post("/next/{token}")
 async def phone_call_goes_on(token: str, request: Request, here: Here) -> Response:
-    secret = await here.board.services.in_thread(here.phone_address.secret)
+    secret = partial(here.board.services.in_thread, here.phone_address.secret)
     return _twiml(await here.phone_calls.go_on(token, secret, _place(request, here), await _form(request)))
 
 
@@ -329,7 +339,7 @@ async def _form(request: Request) -> dict[str, str]:
 
 
 def _place(request: Request, here: Center) -> str:
-    return f"{request.headers['host']}{PHONE}{here.path}"
+    return f"{request.headers['host']}{here.phone_path}"
 
 
 def _twiml(steps: str) -> Response:
@@ -347,6 +357,10 @@ Name = Annotated[str, Field(max_length=80)]
 
 class Phone(Body):
     phone: str = Field(max_length=200)
+
+
+class NewAddress(Body):
+    instead_of: str | None = Field(None, max_length=40)  # when the one was made that it replaces
 
 
 class Claim(Body):
@@ -645,16 +659,18 @@ def trace(trace_id: str, here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
 @api.get("/admin/phone")
 def phone_line(here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
     """The address for Twilio, without the password in it."""
-    return {"path": PHONE + here.path, "address": here.phone_address.current(), "may_change": ADMIN in user.roles}
+    return {"path": here.phone_path, "address": here.phone_address.current(), "may_change": ADMIN in user.roles}
 
 
 @api.post("/admin/phone", status_code=201)
-def create_phone_address(here: Here, user: Admin) -> dict[str, str]:
+def create_phone_address(body: NewAddress, here: Here, user: Admin, afterwards: BackgroundTasks) -> dict[str, str]:
     """Nobody gets to see this password again."""
-    return {"path": PHONE + here.path, "name": NAME, "password": here.phone_address.create(user)}
+    password = here.phone_address.create(user, body.instead_of)
+    afterwards.add_task(here.phone_calls.prepare)
+    return {"path": here.phone_path, "name": NAME, "password": password}
 
 
-@api.delete("/admin/phone", status_code=204)
+@api.post("/admin/phone/delete", status_code=204)
 def remove_phone_address(here: Here, user: Admin) -> None:
     here.phone_address.remove(user)
 
@@ -664,7 +680,7 @@ def what_it_can_do(here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
     meta, config = here.engine.pack.meta, here.config
     return {"user": _person(user), "company": meta["company"], "assistant": meta["assistant"],
             "web_calls": config.caller_access, "phone": config.phone, "phone_number": config.phone_number,
-            **profile(here.engine)}
+            "phone_line": here.phone_address.current(), **profile(here.engine)}
 
 
 # ---- customers and their records -------------------------------------------------------------------------------------

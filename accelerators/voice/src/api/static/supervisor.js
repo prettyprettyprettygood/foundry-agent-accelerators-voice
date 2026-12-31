@@ -2,7 +2,7 @@
 
 import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
-import { $, attempt, button, clock, h, icon, open, show, toast, words } from "./dom.js";
+import { $, attempt, button, clock, h, icon, language, open, show, toast, words } from "./dom.js";
 import { address, link } from "./places.js";
 import { ago, amount, bars, counted, introduce, known, MODES, moment, newest, percent, requests, resetSamples, result, seconds, soon, stayConnected, tiles } from "./staff.js";
 import { Steps } from "./steps.js";
@@ -74,7 +74,9 @@ const every = (milliseconds, work) => setInterval(() => document.hidden || work(
 
 // ---- on the line now -------------------------------------------------------------------------------------------------
 
-const onThePhone = () => calls.filter((call) => call.status === "active" && call.channel === "phone");
+/** On these calls, all we get to see is what the assistant does with its tools. */
+const answeredByFoundry = () => calls.filter((call) => call.status === "active" && !call.ours);
+const NOT_OURS = "Foundry answers this number by itself, so nobody can read along or join.";
 
 function stage({ stage: where, associate }) {
   return { connecting: ["Connecting", ""], assistant: [`With ${setup.assistant}`, "vio"], waiting: ["Waiting for an associate", "warn"],
@@ -82,27 +84,29 @@ function stage({ stage: where, associate }) {
 }
 
 function renderLive() {
-  const phone = onThePhone(), account = (id) => calls.find((call) => call.id === id)?.account ?? "Not verified yet";
+  const others = answeredByFoundry(), account = (id) => calls.find((call) => call.id === id)?.account ?? "Not verified yet";
   const started = (call) => new Date(Date.now() - call.seconds * 1000).toISOString();
-  const shown = live.calls.map(({ id, stage: where, associate }) => [id, where, associate, account(id)]);
-  show($("#live"), [shown, phone.map((call) => call.id)], () => {
-    if (!shown.length && !phone.length) {
+  const shown = live.calls.map(({ id, channel, stage: where, associate }) => [id, channel, where, associate, account(id)]);
+  show($("#live"), [shown, others.map((call) => [call.id, call.account])], () => {
+    if (!shown.length && !others.length) {
       return h("li", { class: "empty" }, "Nobody is on the line. ", setup.demo && link(address("/", ""), {}, "Call as a customer"));
     }
     return [...live.calls.map((call) => {
       const [where, tone] = stage(call);
-      return h("li", { class: "item" }, h("div", { class: "top" }, h("b", {}, account(call.id)), h("span", { class: `tag ${tone}` }, where), ago(started(call))),
+      return h("li", { class: "item" },
+        h("div", { class: "top" }, h("b", {}, account(call.id)), call.channel === "phone" && h("span", { class: "tag" }, "By phone"),
+          h("span", { class: `tag ${tone}` }, where), ago(started(call))),
         h("div", { class: "row" }, h("span", { class: "mute grow", data: { turns: call.id } }),
           button("Read along", () => openCall(call.id, true), { look: "small", shape: "eye", data: { key: `read ${call.id}` } }),
           call.stage !== "associate" && button("Take over", (event) => takeOver(call.id, event.currentTarget),
             { look: "small", shape: "phone", data: { key: `take ${call.id}` } })));
-    }), ...phone.map((call) => h("li", { class: "item" },
+    }), ...others.map((call) => h("li", { class: "item" },
       h("div", { class: "top" }, h("b", {}, call.account ?? "Not verified yet"), h("span", { class: "tag" }, "By phone"), ago(call.started_at)),
-      h("div", { class: "row" }, h("span", { class: "mute grow" }, "Phone calls connect straight to Foundry."),
+      h("div", { class: "row" }, h("span", { class: "mute grow" }, NOT_OURS),
         button("Details", () => openCall(call.id), { look: "small", data: { key: call.id } }))))];
   });
   live.calls.forEach(({ id, turns }) => { $(`[data-turns="${id}"]`).textContent = counted(turns, "turn"); });
-  const text = `${live.lines_taken} of ${setup.max_live_calls} browser lines in use${setup.shares_lines ? " at all businesses together" : ""}, `
+  const text = `${live.lines_taken} of ${setup.max_live_calls} lines in use${setup.shares_lines ? " at all businesses together" : ""}, `
     + `${live.associates || "no"} ${live.associates === 1 ? "associate" : "associates"} at the desk`;
   if ($("#lines").textContent !== text) $("#lines").textContent = text;
 }
@@ -202,7 +206,7 @@ function closeCall() {
 
 function renderCall() {
   const { id, reading, detail: { call, proposals, timeline, transcript } } = opened;
-  const watchable = call.status === "active" && call.channel === "browser", { handoff, metrics } = call;
+  const active = call.status === "active", watchable = active && call.ours, { handoff, metrics } = call;
   const [text, tone] = result(call, setup), sound = [...metrics.first_audio_ms ?? []].sort((a, b) => a - b);
   $("#call-title").textContent = call.account ?? "Caller not verified";
   show($("#call-buttons"), [watchable, reading, handoff?.status], () => watchable && [
@@ -211,14 +215,16 @@ function renderCall() {
   show($("#call-facts"), [call, transcript.length], () => {
     const facts = {
       Started: moment(call.started_at), "Ended because": call.ended_because && words(call.ended_because),
-      Lasted: call.ended_at && clock(lasted(call)), Verified: call.verification.method && words(call.verification.method),
+      Lasted: call.ended_at && clock(lasted(call)), "Calls from": call.number, Language: call.language && language(call.language),
+      Verified: call.verification.method && words(call.verification.method),
       "Handed over": handoff && setup.reasons[handoff.reason], Note: handoff?.note,
       "Reply time": sound.length > 0 && `${seconds(sound[Math.ceil(sound.length / 2) - 1])}, typically`,
       Transcript: !watchable && !transcript.length && "Not kept",
-      "Conversation ID": call.backend === "foundry" && call.conversation_id,
+      "Conversation ID": call.backend === "foundry" && call.conversation_id, ...call.headers,
     };
     return [h("div", { class: "tags" }, h("span", { class: `tag ${tone}` }, text), h("span", { class: "tag" }, call.channel === "phone" ? "Phone" : "Browser"),
       h("span", { class: "tag" }, `Call ${call.id}`)),
+      active && !call.ours && h("p", {}, `${NOT_OURS} `, link(address("/admin#phone"), {}, "The admin page"), " says how to change that."),
       call.summary && h("p", {}, readable(call.summary)),
       call.summary && call.backend === "foundry" && h("p", { class: "mute small" }, `Written by ${setup.assistant}, an AI model.`),
       known(facts)];

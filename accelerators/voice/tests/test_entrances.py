@@ -109,7 +109,7 @@ async def test_a_tester_plays_both_sides_of_a_call(browser, scheme):
         await start.get_by_text("Miriam Graham").click()
         board = await follow(start, bank.get_by_role("link", name="Supervisor"))
         await expect(board.locator("header")).to_contain_text("Miriam Graham (test user), Woodgrove Bank")
-        await expect(board.locator("main")).to_contain_text("1 of 20 browser lines in use at all businesses together")
+        await expect(board.locator("main")).to_contain_text("1 of 20 lines in use at all businesses together")
         shop = start.locator(".center", has_text="Adventure Works")
         other = await follow(start, shop.get_by_role("link", name="Supervisor"))
         await expect(other.locator("main")).to_contain_text("Nobody is on the line")

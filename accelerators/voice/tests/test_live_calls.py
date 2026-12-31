@@ -244,6 +244,54 @@ async def test_we_hang_up_after_a_goodbye_unless_the_caller_goes_on(waits_after_
         assert await ended_because(center, call["id"]) == "finished"
 
 
+@pytest.mark.parametrize("goes_on", [False, True])
+async def test_the_assistant_may_ask_whether_to_hang_up_right_after_its_goodbye(waits_after_goodbye, goes_on):
+    """It only hears back when the caller has been silent for a while. We don't wait for that, and nor does a caller who
+    has another question."""
+    silence = threading.Event()
+    async with running(patience=Patience(wrapped_up=0.5)) as center:
+        center.engine._pause = lambda seconds: silence.wait(10)
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.says("What's your return policy?")
+        assert "Goodbye" in await caller.says("No, that's all")
+        assistant = center.center.board.calls[call["id"]]._conversation._link
+        asking = asyncio.create_task(assistant._use_tool("wait_after_goodbye"))
+        if goes_on:
+            assert "within 30 days" in await caller.says("Wait, what's your return policy again?")
+        else:
+            await caller.until("ended", seconds=2)
+            assert await ended_because(center, call["id"]) == "finished"
+        assert not asking.done()
+        silence.set()
+        assert (await asking)["status"] == ("still_on" if goes_on else "waited")
+        if goes_on:
+            with pytest.raises(AssertionError):
+                await caller.until("ended", seconds=1)
+            assert "Goodbye" in await caller.says("No, that's all")
+            await caller.until("ended", seconds=2)
+
+
+@pytest.mark.parametrize("asks", [1, 2])
+async def test_the_line_closes_when_the_caller_had_time_to_answer_the_goodbye(waits_after_goodbye, monkeypatch, asks):
+    """Whatever the assistant makes of that. If it asks again and again, any of our answers will do."""
+    monkeypatch.setattr(conversation, "PARTING_SECONDS", 0.2)
+    async with running(patience=Patience(wrapped_up=60)) as center:
+        center.engine._pause = lambda seconds: None
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.says("What's your return policy?")
+        assert "Goodbye" in await caller.says("No, that's all")
+        assistant = center.center.board.calls[call["id"]]._conversation._link
+        if asks == 2:  # the relay didn't get to hear about the first time
+            center.engine.wait_after_goodbye(assistant._ref)
+        assert (await assistant._use_tool("wait_after_goodbye"))["status"] == ("waited", "already_waited")[asks - 1]
+        await caller.until("ended", seconds=2)
+        assert await ended_because(center, call["id"]) == "finished"
+
+
 @pytest.mark.parametrize(("bye", "answered"), [("Thanks, bye", False), ("Until next time, my friend", True)])
 async def test_a_caller_who_answers_the_goodbye_gets_to_hang_up_and_not_an_associate(
         waits_after_goodbye, monkeypatch, bye, answered):
@@ -330,6 +378,51 @@ async def test_the_assistant_is_stopped_once_when_it_hangs_up_on_somebody(waits_
             assert "within 30 days" in await caller.hears()
             with pytest.raises(AssertionError):
                 await caller.until("ended", seconds=1.5)
+
+
+@pytest.mark.parametrize("hasty", [False, True])
+async def test_a_caller_who_did_not_catch_the_goodbye_hears_it_once_more(waits_after_goodbye, monkeypatch, hasty):
+    """The assistant had said it again and hung up. We took that back, so it said it a third time and stayed."""
+    async def says_it_again(self):
+        heard.append(self._unread[-1]["content"][0]["text"])
+        self._unread = []
+        self._emit("response.system_tool_arguments.done", item_id="g1", response_id=self._response,
+                   name="end_conversation", arguments="{}")
+        return "" if hasty and len(heard) == 1 else "I said: thanks for calling. Goodbye."
+    heard = []
+    monkeypatch.setattr(conversation, "GOODBYE_SECONDS", 1.0)
+    async with running(patience=Patience(wrapped_up=0.5)) as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        await caller.says("What's your return policy?")
+        assert "Goodbye" in await caller.says("No, that's all")
+        monkeypatch.setattr(SimulatorLink, "_answer", says_it_again)
+        assert "I said" in await caller.says("Sorry, what did you say?")
+        await caller.until("ended", seconds=2)
+        assert await ended_because(center, call["id"]) == "finished"
+        assert heard == ["Sorry, what did you say?"] * (2 if hasty else 1)
+
+
+async def test_a_goodbye_in_another_language_is_for_the_assistant_to_recognize(monkeypatch):
+    """To us, "hasta luego" is something new. In an English call, we would stop the assistant from hanging up."""
+    async def in_spanish(self):
+        [said], self._unread = [item["content"][0]["text"] for item in self._unread], []
+        name, arguments, reply = (("end_conversation", "{}", "") if "luego" in said
+                                  else ("language_detection", '{"language": "es"}', "Claro, dígame."))
+        self._emit("response.system_tool_arguments.done", item_id=said, response_id=self._response, name=name,
+                   arguments=arguments)
+        return reply
+    monkeypatch.setattr(conversation, "GOODBYE_SECONDS", 1.0)
+    async with running(patience=Patience(wrapped_up=0.5)) as center:
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.hears()
+        monkeypatch.setattr(SimulatorLink, "_answer", in_spanish)
+        assert await caller.says("¿Habla español?") == "Claro, dígame."
+        await caller.send("text", text="No, nada. Hasta luego")
+        await caller.until("ended", seconds=3)
+        assert await ended_because(center, call["id"]) == "finished"
 
 
 async def test_a_caller_who_asks_for_a_person_after_the_goodbye_gets_one(waits_after_goodbye):
@@ -609,7 +702,7 @@ async def test_a_caller_hears_that_nobody_is_free_before_we_hang_up(waits_after_
         await caller.send("person")
         await caller.hears()
         assert (await caller.hears()).endswith("Goodbye.")
-        await caller.until("ended", seconds=2)
+        assert (await caller.until("ended", seconds=2))["aloud"] is False, "they've just heard it"
         assert await ended_because(center, call_id) == "nobody was free"
 
 
@@ -827,6 +920,15 @@ async def test_a_caller_hears_that_nobody_is_free_even_if_the_assistant_breaks_m
         await backends[0].link.close()
         assert "Nobody is free" in (await caller.until("ended", aloud=True, seconds=2))["text"]
         assert not [m for m in caller.seen if m["type"] == "notice"], "or they'd stay on the line for nothing"
+
+
+async def test_a_caller_hears_that_nobody_is_free_even_if_the_assistant_never_says_it(monkeypatch):
+    monkeypatch.setattr(relay, "FAREWELL_SECONDS", 1)
+    async with running(backend=lambda *_: Mute(), patience=Patience(person=0.3, assistant=0.8)) as center:
+        caller = await center.call()
+        await caller.send("person")
+        assert "Nobody is free" in (await caller.until("ended", aloud=True, seconds=3))["text"]
+        assert not [m for m in caller.seen if m["type"] == "notice"], "at the end, nobody promises an associate"
 
 
 async def test_a_caller_reaches_a_person_when_the_voice_agent_is_down():

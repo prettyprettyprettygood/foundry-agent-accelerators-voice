@@ -263,7 +263,7 @@ class Dialogue:
 
     async def _take_account(self, said: str) -> str:
         result = await self._tool("verify_caller", account_number=digits(said) or said)
-        if result.get("code") == "invalid_number":
+        if result.get("code") in ("invalid_number", "number_needed"):
             self._answer = self._take_account
         elif result.get("code") == "verification_failed":
             return await self._hand_off("verification_failed", "Couldn't be verified.")

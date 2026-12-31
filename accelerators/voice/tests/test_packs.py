@@ -510,6 +510,10 @@ def test_the_assistant_says_who_it_is_first(name):
     (lambda p: p["reasons"].update(lost={"label": "Lost", "priority": 2, "queue": "nobody"}), "unknown queue"),
     (lambda p: p["voice"].update(speed=1.2), "voice has an unknown key speed"),
     (lambda p: p["voice"].update(language="English"), "must look like en-US"),
+    (lambda p: p["voice"].update(otherLanguages={"Spanish": "es"}), "voice.otherLanguages lists further languages"),
+    (lambda p: p["voice"].update(otherLanguages={"es-US": " "}), "voice.otherLanguages lists further languages"),
+    (lambda p: p["voice"].update(otherLanguages={"en-GB": "British English"}), "each once"),
+    (lambda p: p["voice"].update(otherLanguages={"es-US": "Spanish", "es-MX": "Mexican Spanish"}), "each once"),
     (lambda p: p["voice"]["phrases"].append("helmets, gloves"), "without commas"),
     (lambda p: p["voice"].update(pronounce={"Kiruna": " "}), "each with how to say it"),
 ])

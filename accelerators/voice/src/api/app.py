@@ -17,7 +17,7 @@ import mimetypes
 import os
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
@@ -35,7 +35,7 @@ from config import FOUNDRY, Config, ConfigError
 from core import housekeeping, telemetry
 from core.announcer import Announcer, Say, speechless
 from core.auth import AgentGate
-from core.calls import random_id
+from core.calls import Arrivals, random_id
 from core.customers import Customers
 from core.desk import Desk
 from core.engine import Engine
@@ -51,13 +51,13 @@ from core.records import Records
 from core.relay import Patience, Services
 from core.report import Report
 from core.samples import Samples
-from core.store import ConflictError, MemoryStore, Store, TableStore
+from core.store import ConflictError, MemoryStore, Store, StoreError, TableStore
 from core.switchboard import Lines, Switchboard
 from core.team import load_team
 from core.tools import Toolbox
 from core.traces import AppInsights, Traces
 from core.twilio import PhoneCalls
-from guards import PHONE, RESPONSE_HEADERS, Guard
+from guards import RESPONSE_HEADERS, Guard
 
 log = logging.getLogger("voice")
 
@@ -76,6 +76,7 @@ class _Shared:
     config: Config
     store: Store
     lines: Lines
+    arrivals: Arrivals
     gate: AgentGate | None
     in_thread: RunInThread
     make_backend: MakeBackend
@@ -94,7 +95,7 @@ def create_app(config: Config, *, packs: Sequence[Pack] = (), records: Records |
     packs = packs or [load(name) for name in active()]
     _check(config, records, packs)
     shared = _Shared(config=config, store=store or _store(config), lines=Lines(config.max_live_calls),
-                     gate=gate or _gate(config), in_thread=_on_worker_threads(),
+                     arrivals=Arrivals(), gate=gate or _gate(config), in_thread=_on_worker_threads(),
                      make_backend=backend or _backend(config), records=records, traces=traces, patience=patience,
                      phones=phones or _phones(config), say=say)
     centers = [_open_center(shared, pack, f"/{pack.id}" if len(packs) > 1 else "", has_phone=pack is packs[0])
@@ -108,7 +109,7 @@ def create_app(config: Config, *, packs: Sequence[Pack] = (), records: Records |
     for center in centers:
         for router in (routes.pages, routes.api, routes.sockets):
             app.include_router(router, prefix=center.path)
-        app.include_router(routes.twilio, prefix=PHONE + center.path)
+        app.include_router(routes.twilio, prefix=center.phone_path)
         app.router.routes.append(Route(MCP + center.path, center.mcp))
         if center.path:
             app.add_api_route(center.path, routes.add_slash)
@@ -126,7 +127,8 @@ def _open_center(shared: _Shared, pack: Pack, path: str, *, has_phone: bool) -> 
     hub = Hub()
     engine = Engine(pack, shared.store, records=records, publish=hub.publish, phone=config.phone or config.demo,
                     phone_keypad=config.phone, transfer_target=config.transfer_target,
-                    phone_closes_tickets=config.sip_ring_closes_tickets, remembers=config.remembers_callers)
+                    phone_closes_tickets=config.sip_ring_closes_tickets, remembers=config.remembers_callers,
+                    arrivals=shared.arrivals)
     tools, desk = Toolbox(engine), Desk(engine)
     services = Services(engine, desk, shared.make_backend(pack, tools, in_thread), hub, in_thread, demo=config.demo,
                         keep_transcripts=config.transcript_days > 0, phones=shared.phones,
@@ -160,6 +162,7 @@ async def _keep_open(shared: _Shared, centers: Sequence[routes.Center]) -> Async
         async with anyio.create_task_group() as tasks:
             for center in centers:
                 tasks.start_soon(meters.follow, center.board.services.hub, center.engine.pack.id)
+                tasks.start_soon(_expect_phone_calls, center, in_thread)
             tasks.start_soon(partial(housekeeping.run, list(engines.values()), in_thread,
                                      retention_days=config.retention_days, transcript_days=config.transcript_days))
             if shared.phones:
@@ -167,6 +170,12 @@ async def _keep_open(shared: _Shared, centers: Sequence[routes.Center]) -> Async
             log.info("ready: %s, %s, sign-in %s", ", ".join(engines), config.backend, config.sign_in)
             yield
             tasks.cancel_scope.cancel()
+
+
+async def _expect_phone_calls(center: routes.Center, in_thread: RunInThread) -> None:
+    with suppress(StoreError):
+        if await in_thread(center.phone_address.current):
+            await center.phone_calls.prepare()
 
 
 def _check(config: Config, records: Records | None, packs: Sequence[Pack]) -> None:
@@ -269,8 +278,10 @@ def _explain_errors(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def broken(request: Request, error: Exception) -> JSONResponse:
-        error_id = random_id(8)
-        log.error("%s %s failed, error id %s", request.method, request.url.path, error_id)
+        error_id, place = random_id(8), request.scope["path"] if "route" in request.scope else "a page"
+        for name, value in request.path_params.items():  # one of them can be a key, which has no place in a log
+            place = place.replace(str(value), f"{{{name}}}")
+        log.error("%s %s failed, error id %s", request.method, place, error_id)
         return JSONResponse({"detail": f"Something went wrong on our side. Error id {error_id}."}, 500,
                             headers={**RESPONSE_HEADERS, "Cache-Control": "no-store"})
 
@@ -284,6 +295,8 @@ def main() -> None:
         app = create_app(config)
     except (ConfigError, PackError) as error:
         sys.exit(f"The call center can't start. {error}")
+    # access_log=False leaves out WebSockets. Their addresses don't belong in the log either: Twilio's has a key in it.
+    logging.getLogger("uvicorn.error").addFilter(lambda record: not str(record.msg).startswith('%s - "WebSocket'))
     uvicorn.run(app, host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")), access_log=False,
                 ws_max_size=65536, ws_per_message_deflate=False, server_header=False,
                 timeout_graceful_shutdown=SHUTDOWN_SECONDS)

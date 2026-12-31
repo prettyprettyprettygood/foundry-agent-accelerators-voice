@@ -56,9 +56,12 @@ class Identity:
 
     def verify(self, reference: str, account_number: str, code: str | None) -> dict:
         call = self._calls.resolve(reference)
-        account = self._pack.account_number(account_number)
+        account, hint = self._pack.account_number(account_number), self._pack.meta["account"]["hint"]
+        if self._pack.made_up(account_number):
+            raise Refusal("number_needed", f"I need {hint}.",
+                          "Ask for it, then wait for their answer. Never make one up. If they don't have it, offer an "
+                          "associate.")
         if account is None:
-            hint = self._pack.meta["account"]["hint"]
             raise Refusal("invalid_number", f"I didn't catch that number. It's {hint}.", "Ask for it again.")
         if call["verification"]["status"] == "verified":
             return self._already(call, account)

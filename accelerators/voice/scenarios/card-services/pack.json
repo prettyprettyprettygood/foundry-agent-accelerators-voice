@@ -112,6 +112,7 @@
   "voice": {
     "name": "en-US-Brian:DragonHDLatestNeural",
     "language": "en-US",
+    "otherLanguages": { "es-US": "Spanish" },
     "phrases": ["Woodgrove Bank", "WB", "Fourth Coffee", "Margie's Travel", "Northwind Traders", "late fee", "dispute"]
   }
 }

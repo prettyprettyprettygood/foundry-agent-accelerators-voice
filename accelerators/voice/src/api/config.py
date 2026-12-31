@@ -68,6 +68,7 @@ class Config:
         endpoint = env.get("FOUNDRY_PROJECT_ENDPOINT", "").rstrip("/")
         hosted = bool(env.get("CONTAINER_APP_NAME"))
         phone = _choice(env, "TELEPHONY_PROVIDER", ("", TEAMS_PHONE, TWILIO), "")
+        line = env.get("TELEPHONY_IDENTIFIER", "").strip()
         config = cls(
             backend=_choice(env, "VOICE_BACKEND", (FOUNDRY, SIMULATOR), FOUNDRY if endpoint else SIMULATOR),
             project_endpoint=endpoint,
@@ -82,9 +83,8 @@ class Config:
             table_endpoint=env.get("STORAGE_TABLE_ENDPOINT", ""),
             forwarded="" if hosted else _codespace(env),
             phone=bool(phone),
-            phone_number=env.get("TELEPHONY_IDENTIFIER", "").strip() if phone == TWILIO else "",  # Teams: an object id
-            # Foundry's transfer tool works on Teams Phone only. Elsewhere associates call people back.
-            transfer_target=TRANSFER_TARGET if phone == TEAMS_PHONE and env.get("TRANSFER_TO", "").strip() else "",
+            phone_number=line if line.startswith("+") else "",  # for Teams Phone, it's an object ID
+            transfer_target=TRANSFER_TARGET if phone and env.get("TRANSFER_TO", "").strip() else "",
             sip_account=env.get("SIP_ACCOUNT", "").strip(),
             sip_password=env.get("SIP_PASSWORD", ""),
             sip_domains=tuple(domain.lower() for domain in _list(env, "SIP_DOMAINS")),

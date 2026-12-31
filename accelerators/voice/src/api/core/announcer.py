@@ -7,6 +7,8 @@ Speech turns these few sentences into telephone sound. Most of them come up agai
 from __future__ import annotations
 
 import logging
+import math
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -17,6 +19,7 @@ import requests
 log = logging.getLogger("voice.announcer")
 
 KEEP = 100  # sentences
+PAUSE = 30  # seconds after a failure, in which we don't ask for another sentence
 _SCOPE = "https://cognitiveservices.azure.com/.default"
 _SOUND = "raw-8khz-8bit-mono-mulaw"
 _SECONDS = (3, 5)  # to connect, and to answer. Meanwhile the caller hears nothing
@@ -31,13 +34,18 @@ class Announcer:
         self._url = f"https://{account}.cognitiveservices.azure.com/tts/cognitiveservices/v1"
         self._voice, self._credential, self._in_thread = voice, credential, in_thread
         self._known: dict[str, bytes] = {}
+        self._failed_at = -math.inf
 
     async def say(self, text: str) -> bytes | None:
+        """While Azure Speech is down, only one caller in a while has to wait until we notice."""
         if text not in self._known:
+            if time.monotonic() - self._failed_at < PAUSE:
+                return None
             try:
                 sound = await self._in_thread(self._speak, text)
             except Exception as error:  # whatever it is, the call goes on
                 log.warning("Azure Speech can't say a sentence for a caller: %s", error)
+                self._failed_at = time.monotonic()
                 return None
             if len(self._known) >= KEEP:
                 self._known.clear()

@@ -36,6 +36,21 @@ def test_a_number_that_cannot_exist_costs_no_attempt(center):
     assert caller.doc["verification"]["attempts"] == 0
 
 
+@pytest.mark.parametrize("sent", ["AW-00000", "AW-?????", "unknown"])
+def test_a_number_that_the_assistant_made_up_opens_no_keypad(center, sent):
+    """It sometimes did that when the caller hadn't said one yet, and then asked them for a code that couldn't fit."""
+    caller = center.browser_call()
+    asked = caller.tool("verify_caller", account_number=sent)
+    assert asked["code"] == "number_needed" and "account number" in asked["say"]
+    assert (caller.doc["verification"]["status"], caller.doc["verification"]["attempts"]) == ("none", 0)
+
+
+def test_a_scenario_can_have_account_numbers_without_digits(center):
+    account = center.engine.pack.meta["account"]
+    account.update(example="KIMBERLY", pattern="[A-Z]{5,8}")
+    assert center.browser_call().tool("verify_caller", account_number="Kimberly")["status"] == "waiting_for_keypad"
+
+
 def test_wrong_code_and_unknown_account_look_the_same(center):
     wrong = center.browser_call().verify("AW-10427", "000000")
     unknown = center.browser_call().verify("AW-99999", "000000")

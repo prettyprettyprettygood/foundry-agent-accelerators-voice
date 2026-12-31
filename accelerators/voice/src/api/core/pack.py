@@ -111,6 +111,21 @@ class Pack:
     def modes(self) -> dict[str, str]:
         return {name: spec.get("mode", AUTONOMOUS) for name, spec in self.actions.items()}
 
+    def locale(self, language: str) -> str | None:
+        """`es-US` for `es`, if the assistant speaks that here, and else the code itself. None for its main language."""
+        voice = self.meta["voice"]
+        if language == voice["language"].partition("-")[0]:
+            return None
+        return next((name for name in voice.get("otherLanguages", {}) if name.startswith(f"{language}-")), language)
+
+    def language(self, locale: str | None) -> str | None:
+        """`Spanish` for `es-US`. None if the call is in the main language."""
+        return locale and self.meta["voice"].get("otherLanguages", {}).get(locale, "the caller's language")
+
+    def made_up(self, number: str) -> bool:
+        """An assistant that hasn't asked for the account number yet sometimes sends AW-00000 or "unknown"."""
+        return not re.search("[1-9]", number) and bool(re.search("[1-9]", self.meta["account"]["example"]))
+
     def account_number(self, spoken: str) -> str | None:
         """Canonical form of a spoken account number, or None when it can't be one. The letters may be left out."""
         number, example = identifier(spoken), identifier(self.meta["account"]["example"])

@@ -1,6 +1,7 @@
 """The contract between the model and the API."""
 
 import re
+from datetime import timedelta
 from decimal import Decimal
 
 import jsonschema
@@ -106,7 +107,7 @@ def test_a_goodbye_brings_nobody_to_the_phone_but_a_request_does(center, reason)
     caller.tool("wrap_up", outcome="resolved", summary="Asked about returns.")
     questioned = caller.tool("request_handoff", reason=reason, summary="Used the wrong tool.")
     assert (questioned["status"], questioned["code"]) == ("refused", "wrapped_up")
-    assert "someone in danger" in questioned["next"] and "call hang_up" in questioned["next"]
+    assert "someone in danger" in questioned["next"] and "call wait_after_goodbye" in questioned["next"]
     assert center.desk.queue() == []
     assert caller.tool("request_handoff", reason=reason, summary="Wants a person.")["status"] == "queued"
 
@@ -200,34 +201,155 @@ def test_nothing_has_to_be_explained_about_a_request_that_is_done(center):
 def test_the_goodbye_is_said_once(center, channel):
     caller = center.browser_call() if channel == "browser" else center.phone_call()
     goodbye = caller.tool("wrap_up", outcome="partly_resolved", summary="Asked about returns.")
-    for between in ("nothing", "a request for a person that we questioned"):
-        if between != "nothing":
+    for between in ("nothing", "a request for a person that we questioned", "another language"):
+        if between == "another language":
+            center.engine.speaks(caller.id, "es")
+        elif between != "nothing":
             caller.tool("request_handoff", reason="caller_request", summary="Said goodbye.")
         again = caller.tool("wrap_up", outcome="resolved", summary="Asked about returns and said goodbye.")
         assert again["say"] != goodbye["say"] and "unless they have just answered your goodbye" in again["next"]
     assert center.engine.calls.get(caller.id)["outcome"] == "resolved"
+    center.engine.speaks(caller.id, "en")
     caller.tool("search_policy", question="How much is shipping?")
     assert caller.tool("wrap_up", outcome="resolved", summary="Asked about shipping, too.") == goodbye
 
 
-def wraps_up(caller):
-    return caller.tool("wrap_up", outcome="resolved", summary="Asked about returns.")
+@pytest.mark.parametrize("language, how", [
+    ("en", ""), ("es", "Say it in Spanish, not in English. "),
+    ("tr", "Say it in the caller's language, not in English. ")])
+def test_an_assistant_that_speaks_another_language_hears_that_it_has_to_translate(center, language, how):
+    """What we give it to say is in English, and it read that out as it was, above all the goodbye."""
+    center.engine.pack.meta["voice"]["otherLanguages"] = {"es-US": "Spanish"}
+    caller = center.browser_call()
+    center.engine.speaks(caller.id, language)
+    assert caller.tool("verify_caller", account_number="12")["next"] == f"{how}Ask for it again."
+    assert not caller.tool("search_policy", question="How much is shipping?")["next"].startswith("Say it in")
 
 
-def test_nobody_is_hung_up_on_without_a_goodbye(center):
-    """By phone, nothing but the assistant ends a call. Left alone, gpt-realtime-2.1 often skipped its goodbye, or hung
-    up during it, and then the caller's "Bye" kept the line open."""
-    caller = center.phone_call()
-    assert caller.tool("hang_up")["code"] == "not_wrapped_up"
-    goodbye = wraps_up(caller)
-    assert "call hang_up" in goodbye["next"]
-    center.clock.tick(seconds=1)
-    early = caller.tool("hang_up")
-    assert (early["code"], early["say"]) == ("goodbye_first", goodbye["say"])
-    center.clock.tick(seconds=2)
-    assert "Call end_conversation" in caller.tool("hang_up")["next"]
+@pytest.mark.parametrize("languages, how", [
+    ({"es-US": "Spanish"}, "Say it in the language you're speaking with the caller. "), ({}, "")])
+def test_nobody_tells_us_the_language_of_a_call_that_foundry_carries(center, languages, how):
+    center.engine.pack.meta["voice"]["otherLanguages"] = languages
+    for reference in (center.phone_call().ref, "a reference that nobody knows"):
+        answer = center.tools.call("verify_caller", {"call_ref": reference, "account_number": "12"})
+        assert answer["say"] and answer["next"].startswith(how) and ("Say it in" in answer["next"]) == bool(how)
+
+
+def wraps_up(caller, **given):
+    return caller.tool("wrap_up", outcome="resolved", summary="Asked about returns.", **given)
+
+
+def says_goodbye(center, channel, **given):
+    """A call in which the assistant has just said goodbye. We only hear that if we carry the call ourselves."""
+    caller = center.browser_call() if channel == "browser" else center.phone_call()
+    goodbye = wraps_up(caller, **given)
+    if channel == "browser":
+        caller.hears(goodbye["say"])
+    return caller
+
+
+def waited(center, tool):
+    """What the tool answers, and how many seconds that takes."""
+    before = center.clock()
+    return tool("wait_after_goodbye"), (center.clock() - before).total_seconds()
+
+
+@pytest.mark.parametrize("channel", ["browser", "phone"])
+def test_nobody_is_hung_up_on_without_a_goodbye(center, channel):
+    """Left alone, gpt-realtime-2.1 often skipped its goodbye, or hung up during it, and then the caller's "Bye" kept
+    the line open."""
+    caller = center.browser_call() if channel == "browser" else center.phone_call()
+    assert caller.tool("wait_after_goodbye")["code"] == "not_wrapped_up"
+    assert "call wait_after_goodbye" in wraps_up(caller)["next"]
+    center.clock.tick(seconds=3)
+    assert "end_conversation" in caller.tool("wait_after_goodbye")["next"]
     caller.tool("search_policy", question="How much is shipping?")
-    assert caller.tool("hang_up")["code"] == "not_wrapped_up", "that was a new question"
+    assert caller.tool("wait_after_goodbye")["code"] == "not_wrapped_up", "that was a new question"
+
+
+@pytest.mark.parametrize("channel", ["browser", "phone"])
+@pytest.mark.parametrize("given, seconds", [({}, 8), ({"caller_said_bye": False}, 8), ({"caller_said_bye": True}, 5)])
+def test_a_caller_who_says_nothing_more_does_not_keep_the_line_open(center, channel, given, seconds):
+    """On a call that Foundry carries, nothing else gives the assistant another turn. After "All good. Thank you. Bye."
+    and the assistant's goodbye, a real caller waited for the line to close, and it didn't. But it can't close at once
+    either: "Oh wait, one more thing" often comes a second later."""
+    caller = says_goodbye(center, channel, **given)
+    center.clock.tick(seconds=1)
+    result, wait = waited(center, caller.tool)
+    assert (result["status"], wait) == ("waited", seconds - 1) and "call end_conversation" in result["next"]
+
+
+def test_only_an_assistant_that_asks_again_at_once_hears_that_it_has_to_hang_up(center):
+    """It asked up to 11 times. But once, the caller had said something between two of these, and it hung up on their
+    question. On a call that Foundry carries, only the time shows that."""
+    caller, answers = says_goodbye(center, "phone"), []
+    for later in (0, 0.5, 0.9, 1.6, 0.4):
+        center.clock.tick(seconds=later)
+        answers.append(caller.tool("wait_after_goodbye")["status"])
+    assert answers == ["waited", "already_waited", "already_waited", "waited", "already_waited"]
+
+
+@pytest.mark.parametrize("channel", ["browser", "phone"])
+def test_a_caller_who_answers_the_goodbye_does_not_have_to_wait(center, channel):
+    """The assistant sometimes takes 2.5 seconds to ask for the first time. When that counted as an answer, the caller's
+    "Bye" came while the line was closing, and kept it open."""
+    caller, answers = says_goodbye(center, channel), []
+    center.clock.tick(seconds=3)
+    center.engine._pause = lambda seconds: answers.append((seconds, caller.tool("wait_after_goodbye")["status"]))
+    caller.tool("wait_after_goodbye")
+    assert answers == [(5, "waited")], "and we don't know what they've said"
+
+
+@pytest.mark.parametrize("channel", ["browser", "phone"])
+@pytest.mark.parametrize("during_the_wait, status", [
+    (lambda center, caller: caller.tool("search_policy", question="How much is shipping?"), "still_on"),
+    (lambda center, caller: center.engine.end_call(caller.id, "wrapped up"), "waited"),
+    (lambda center, caller: setattr(center.store, "away", True), "waited")])
+def test_what_happens_while_we_wait_for_an_answer_to_the_goodbye(make_center, channel, during_the_wait, status):
+    center = make_center(store=Shaky())
+    caller = says_goodbye(center, channel)
+    center.engine._pause = lambda seconds: during_the_wait(center, caller)
+    result = caller.tool("wait_after_goodbye")
+    assert result["status"] == status and ("end_conversation" in result["next"]) == (status == "waited")
+
+
+@pytest.mark.parametrize("busy, went_on, seconds, status", [
+    ((6, 11), False, 11, "waited"), ((6, 11), True, 11, "still_on"), ((6, 7), True, 8, "still_on"),
+    ((6, 99), False, 25, "still_on"), ((0, 0), True, 0, "still_on")],
+    ids=["what did you say?", "a question", "a short one", "no end", "before it asked"])
+def test_the_assistant_only_hears_from_us_when_the_caller_is_done(center, busy, went_on, seconds, status):
+    """On our own lines we hear them. When we answered in the middle of their question, the assistant closed the line.
+    When it was looking something up for them, it said that it was still checking, and left it at that. But Foundry
+    gives up on a tool after 30 seconds."""
+    caller, begin = center.browser_call(), center.clock()
+    caller.hears(wraps_up(caller)["say"])
+
+    def pause(seconds):
+        center.clock.tick(seconds=seconds)
+        passed = (center.clock() - begin).total_seconds()
+        caller.witness.busy, caller.witness.went_on = busy[0] <= passed < busy[1], went_on and passed >= busy[0]
+
+    pause(0)
+    center.engine._pause = pause
+    result, wait = waited(center, caller.tool)
+    assert (wait, result["status"]) == (seconds, status)
+
+
+@pytest.mark.parametrize("went_on, status", [(True, "still_on"), (False, "waited")])
+def test_the_assistant_can_ask_again_while_the_caller_is_talking(center, went_on, status):
+    """It got its answer before anybody knew what they had said."""
+    caller = says_goodbye(center, "browser")
+    center.clock.tick(seconds=9)
+    assert caller.tool("wait_after_goodbye")["status"] == "waited"
+    center.clock.tick(seconds=2)
+
+    def pause(seconds):
+        center.clock.tick(seconds=seconds)
+        caller.witness.busy, caller.witness.went_on = center.clock() < known, went_on
+
+    known, caller.witness.busy, center.engine._pause = center.clock() + timedelta(seconds=4), True, pause
+    result, wait = waited(center, caller.tool)
+    assert (wait, result["status"]) == (4, status)
 
 
 @pytest.mark.parametrize("tool, given", [
@@ -238,11 +360,11 @@ def test_nobody_is_hung_up_on_without_a_goodbye(center):
 def test_an_old_goodbye_does_not_count_when_the_call_goes_on(center, tool, given):
     caller = center.phone_call()
     wraps_up(caller)
-    center.clock.tick(seconds=5)
+    caller.tool("wait_after_goodbye")
     caller.tool(tool, **given)
-    assert caller.tool("hang_up")["code"] == "not_wrapped_up"
+    assert caller.tool("wait_after_goodbye")["code"] == "not_wrapped_up"
     wraps_up(caller)
-    assert caller.tool("hang_up")["code"] == "goodbye_first"
+    assert waited(center, caller.tool)[1] == 8, "they've only just heard the new one"
 
 
 @pytest.mark.parametrize("wish, answer", [
@@ -252,10 +374,10 @@ def test_nobody_is_hung_up_on_when_they_come_back_to_an_open_request(center, wis
     caller = center.verified_call(channel="phone")
     for goodbyes in range(2):
         assert caller.tool("propose_action", **wish)["status"] == answer
-        assert caller.tool("hang_up")["code"] == "not_wrapped_up", f"after {goodbyes} goodbyes"
+        assert caller.tool("wait_after_goodbye")["code"] == "not_wrapped_up", f"after {goodbyes} goodbyes"
         wraps_up(caller)
         center.clock.tick(seconds=5)
-    assert caller.tool("hang_up")["status"] == "ok"
+    assert caller.tool("wait_after_goodbye")["status"] == "waited"
 
 
 def test_an_associate_who_takes_the_callback_does_not_keep_the_line_open(center):
@@ -264,22 +386,42 @@ def test_an_associate_who_takes_the_callback_does_not_keep_the_line_open(center)
     wraps_up(caller)
     center.desk.claim(ticket["ticket"], KIM)
     center.clock.tick(seconds=3)
-    assert caller.tool("hang_up")["status"] == "ok"
+    assert caller.tool("wait_after_goodbye")["status"] == "waited"
 
 
 def test_in_a_web_call_we_hear_whether_the_goodbye_was_said(center):
-    """So there's nothing to wait for. After a refusal, the assistant said it again or asked for a person, and the
-    evaluator counted the call as not completed."""
+    """Now and then the assistant asks without having said it. By phone we can't tell, and the line closes all the
+    same."""
     caller = center.browser_call()
     caller.hears("You're welcome.")
-    wraps_up(caller)
-    assert caller.tool("hang_up")["code"] == "goodbye_first"
+    goodbye = wraps_up(caller)
+    early = caller.tool("wait_after_goodbye")
+    assert (early["code"], early["say"]) == ("goodbye_first", goodbye["say"])
     caller.hears("Thanks for calling. Goodbye.")
-    assert "Call end_conversation" in caller.tool("hang_up")["next"]
+    assert "call end_conversation" in caller.tool("wait_after_goodbye")["next"]
     caller.tool("search_policy", question="How much is shipping?")
-    assert caller.tool("hang_up")["code"] == "not_wrapped_up"
+    assert caller.tool("wait_after_goodbye")["code"] == "not_wrapped_up"
     wraps_up(caller)
-    assert caller.tool("hang_up")["code"] == "goodbye_first", "that was the goodbye before"
+    assert caller.tool("wait_after_goodbye")["code"] == "goodbye_first", "that was the goodbye before"
+
+
+@pytest.mark.parametrize("says_it", [True, False])
+def test_a_goodbye_that_is_still_on_its_way_to_us_counts(center, says_it):
+    """The assistant had begun its last answer once more, and Foundry sends us one after the other. So it ran the tool
+    before we heard the goodbye, we refused, and the caller heard two more."""
+    caller, begin = center.browser_call(), center.clock()
+    goodbye = wraps_up(caller)
+
+    def pause(seconds):
+        center.clock.tick(seconds=seconds)
+        if caller.witness.answering and center.clock() >= begin + timedelta(seconds=3):
+            caller.witness.answering = False
+            if says_it:
+                caller.hears(goodbye["say"])
+
+    caller.witness.answering, center.engine._pause = True, pause
+    result, wait = waited(center, caller.tool)
+    assert (result.get("code"), wait) == ((None, 8) if says_it else ("goodbye_first", 3.75))
 
 
 def test_what_the_assistant_tries_after_the_goodbye_does_not_delay_the_end(center):
@@ -287,36 +429,41 @@ def test_what_the_assistant_tries_after_the_goodbye_does_not_delay_the_end(cente
     wraps_up(caller)
     center.clock.tick(seconds=3)
     questioned = caller.tool("request_handoff", reason="caller_request", summary="Said goodbye.")
-    assert "call hang_up" in questioned["next"] and caller.tool("hang_up")["status"] == "ok"
-    assert caller.tool("wrap_up")["code"] == "invalid_arguments" and caller.tool("hang_up")["status"] == "ok"
-    assert "call hang_up" in wraps_up(caller)["next"] and caller.tool("hang_up")["status"] == "ok"
+    assert "call wait_after_goodbye" in questioned["next"] and waited(center, caller.tool)[1] == 5
+    assert caller.tool("wrap_up")["code"] == "invalid_arguments" and waited(center, caller.tool)[1] == 0
+    assert "call wait_after_goodbye" in wraps_up(caller)["next"] and waited(center, caller.tool)[1] == 0
 
 
 def test_an_early_attempt_to_hang_up_changes_nothing_else(center):
     """The next request for a person is questioned as usual, and only once. The next goodbye is still the short one."""
-    caller = center.phone_call()
+    caller = center.browser_call()
     wraps_up(caller)
-    assert caller.tool("hang_up")["code"] == "goodbye_first"
+    assert caller.tool("wait_after_goodbye")["code"] == "goodbye_first"
     assert wraps_up(caller)["say"] == "Goodbye."
     asked = []
     for _ in range(2):
-        caller.tool("hang_up")
+        caller.tool("wait_after_goodbye")
         asked.append(caller.tool("request_handoff", reason="caller_request", summary="Wants a person."))
     assert (asked[0]["code"], asked[1]["status"]) == ("wrapped_up", "queued")
 
 
-@pytest.mark.parametrize("trouble", ["we have closed the call", "it has no reference", "storage is down"])
+@pytest.mark.parametrize("trouble", [
+    "we have closed the call", "we are just closing it", "it has no reference", "storage is down"])
 def test_nothing_keeps_a_caller_on_the_line(make_center, trouble):
     """Two minutes after the goodbye we close the call, and by phone the line may still be open. A refusal would send
-    the assistant to begin_call, which opens a second one."""
+    the assistant to begin_call, which opens a second one. It once left out two characters of the reference, and hung up
+    during its goodbye."""
     store = Shaky()
     center = make_center(store=store)
     caller = center.phone_call()
     if trouble == "we have closed the call":
         center.engine.end_call(caller.id, "wrapped up")
+    elif trouble == "we are just closing it":  # its reference goes last
+        center.engine.calls.close(caller.id, "wrapped up")
     store.away = trouble == "storage is down"
     reference = "none" if trouble == "it has no reference" else caller.ref
-    assert center.tools.call("hang_up", {"call_ref": reference})["status"] == "ok"
+    result, wait = waited(center, lambda name: center.tools.call(name, {"call_ref": reference}))
+    assert (result["status"], wait) == ("waited", 5)
     store.away = False
     assert len(list(center.engine.calls.recent(1))) == 1
 
@@ -436,7 +583,7 @@ def test_begin_call_does_not_open_a_second_call(center, channel):
     caller.tool("wrap_up", outcome="resolved", summary="Asked about an order.")
     assert center.tools.call("begin_call", {})["code"] == "invalid_arguments", "it has to look at what it has"
     again = caller.tool("begin_call")
-    assert again["call_ref"] == caller.ref and "call hang_up" in again["next"]
+    assert again["call_ref"] == caller.ref and "call wait_after_goodbye" in again["next"]
     assert len(list(center.engine.calls.recent(1))) == 1
 
 

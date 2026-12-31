@@ -25,6 +25,7 @@ locals {
     foundry_user      = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
     metrics_publisher = "3913510d-42f4-4e42-8a64-420c390055eb"
     log_reader        = "73c42c96-874c-492b-b04d-ab87d138a893"
+    speech_user       = "f2dc8367-1007-4938-bd23-fe263f013447"
     reader            = "acdd72a7-3385-48ef-bd42-f606fba81ae7"
   }
 }

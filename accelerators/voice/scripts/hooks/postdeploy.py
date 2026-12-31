@@ -118,8 +118,8 @@ def wait(check: Any, seconds: float, pause: float = 10) -> str:
 
 
 def next_steps(values: Mapping[str, str], url: str, scenarios: list[str]) -> str:
-    line = voice_agent.phone_line(values)
-    phone = {None: "none yet: docs/telephony.md", voice_agent.TWILIO: line and line["identifier"],
+    line, number = voice_agent.phone_line(values), values.get("TELEPHONY_IDENTIFIER", "").strip()
+    phone = {None: number or "none that azd knows of: docs/telephony.md", voice_agent.TWILIO: number,
              voice_agent.TEAMS_PHONE: "the number of your Teams resource account (docs/telephony.md)"}
     return f"""
 The call center is running: {', '.join(scenarios)}

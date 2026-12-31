@@ -171,7 +171,7 @@ SIDES = [
     ("08 / ASSOCIATE DESK", "Take over, or call back", "headset", "amber",
      "An associate sees who is calling, why, and what|is prepared. Then a person decides."),
     ("09 / SUPERVISOR", "Watch, limit, stop", "eye", "green",
-     "A supervisor reads along in web calls, sets the|limits, and can switch the assistant off."),
+     "A supervisor reads along, sets the limits, and|can switch the assistant off."),
 ]
 FAILURES = [
     ("The assistant is lost", "again", "The call stays open and|waits for an associate."),
@@ -239,7 +239,7 @@ def architecture(theme: str) -> str:
     area(974, 24, 202, 560, "FOUNDRY PROJECT", "violet")
 
     card(38, 66, 182, 150, "Caller", "screen", "amber",
-         "In a browser. Talks|or types, and uses the|keypad for the code.")
+         "In a browser or by|phone. The code goes|over the keypad.")
     card(38, 300, 182, 112, "Associate", "headset", "amber", "Takes the calls that|need a person.")
     card(38, 428, 182, 132, "Supervisor", "eye", "amber", "Reads along, sets|limits, can stop the|assistant.")
 
@@ -257,20 +257,20 @@ def architecture(theme: str) -> str:
     card(988, 66, 174, 494, "Voice agent", "voice", "violet",
          "Speech in and out,|with interruptions.||A realtime model|that Foundry runs.||"
          "Instructions and|greeting from the|scenario pack.||It can ask for a|change. It can't|make one.||"
-         "On Teams Phone it|can transfer the call|to a person.", strong=True)
+         "Where it answers the|phone itself, it can|transfer the call.", strong=True)
 
     card(38, 664, 182, 112, "Entra ID", "key", "green", "Signs people in and|says who may do what.")
     card(350, 664, 290, 112, "Table Storage", "store", "green",
          "Records, calls, tickets, settings|and the audit trail.")
     card(664, 664, 194, 112, "Azure Monitor", "chart", "green", "Metrics, traces, a|workbook, six alerts.")
-    card(974, 664, 202, 112, "Phone line", "phone", "amber", "Twilio or Teams Phone,|if you add one.")
+    card(974, 664, 202, 112, "Phone line", "phone", "amber", "Teams Phone, or Twilio|without the API.")
 
     def edge(*points, words="", at=None, anchor="middle", **how):
         picture.arrow(*points, **how)
         if words:
             picture.lines(*at, words, 14, 18, color="text", anchor=anchor)
 
-    edge((224, 150), (346, 150), both=True, words="WebSocket", at=(284, 138))
+    edge((224, 150), (346, 150), both=True, words="WebSocket,|also for phone|calls (Twilio)", at=(284, 100))
     edge((862, 150), (984, 150), both=True, words="WebSocket,|API's identity", at=(924, 118))
     edge((984, 430), (862, 430), words="Tool calls,|project's|identity", at=(924, 380))
     edge((224, 430), (346, 430), words="HTTPS,|app roles", at=(284, 400))

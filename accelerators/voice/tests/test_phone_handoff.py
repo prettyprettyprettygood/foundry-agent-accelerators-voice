@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from functools import partial
 
 import pytest
@@ -183,13 +184,33 @@ async def test_nobody_has_to_let_it_ring(phones):
         kims, lees = ring(center, ticket), ring(center, ticket, LEE)
         await phones.rings(2)
         mine = next(number for number, call in phones.calls.items() if call in {
-            phone for user, phone in center.center.board.calls[ticket["call_id"]]._ringing if user == "kim"})
+            each.phone for each in center.center.board.calls[ticket["call_id"]]._ringing if each.user_id == "kim"})
         await center.ask(KIM, "POST", "/api/desk/stop-ringing")
         assert await kims == (200, None)
         assert phones.stopped == {mine}
         await phones.picked_up(3 - mine)
         assert await claimed(lees) == "Lee Gu"
         await caller.until("status", associate="Lee Gu", on_the_line=True)
+
+
+async def test_who_changes_their_mind_at_once_has_no_phone_that_rings(phones, monkeypatch):
+    async with running(phones=phones) as center:
+        _, ticket = await waits(center)
+        asks, goes_on = threading.Event(), threading.Event()
+        shown = center.center.desk.on_the_phone
+
+        def slowly(ticket: dict) -> tuple:
+            asks.set()
+            goes_on.wait(5)
+            return shown(ticket)
+
+        monkeypatch.setattr(center.center.desk, "on_the_phone", slowly)
+        asked = ring(center, ticket)
+        await eventually(asks.is_set)
+        await center.ask(KIM, "POST", "/api/desk/stop-ringing")
+        goes_on.set()
+        assert await asked == (200, None) and not phones.orders
+        assert (await one(center, ticket))["status"] == "waiting"
 
 
 async def test_a_phone_that_loses_its_connection_leaves_the_caller_to_the_next_associate(phones):

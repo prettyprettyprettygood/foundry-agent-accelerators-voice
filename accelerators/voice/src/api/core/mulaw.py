@@ -5,7 +5,7 @@ Python's own module for it, audioop, is gone since version 3.13. Two tables do t
 
 from __future__ import annotations
 
-from array import array
+import numpy as np
 
 SILENCE = b"\xff"
 _BIAS, _LOUDEST = 0x84, 32_635
@@ -24,15 +24,15 @@ def _encoded(sample: int) -> int:
     return ~(sign | exponent << 4 | size >> exponent + 3 & 0x0F) & 0xFF
 
 
-_PCM = array("h", map(_decoded, range(256)))
-_MULAW = bytes(_encoded(sample - 65_536 if sample > 32_767 else sample) for sample in range(65_536))
+_PCM = np.array([_decoded(byte) for byte in range(256)], np.int16)
+_MULAW = np.array([_encoded(sample - 65_536 if sample > 32_767 else sample) for sample in range(65_536)], np.uint8)
 
 
 def decode(sound: bytes) -> bytes:
     """To PCM16."""
-    return array("h", [_PCM[byte] for byte in sound]).tobytes()
+    return _PCM[np.frombuffer(sound, np.uint8)].tobytes()
 
 
 def encode(pcm: bytes) -> bytes:
     """From PCM16. Read without a sign, each sample is its own place in the table."""
-    return bytes([_MULAW[sample] for sample in array("H", pcm)])
+    return _MULAW[np.frombuffer(pcm, np.uint16)].tobytes()

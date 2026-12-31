@@ -6,6 +6,7 @@ param name string
 param token string
 param redirectUri string
 param identityPrincipalId string
+param projectPrincipalId string
 param principalId string
 param serviceManagementReference string
 param azureCli string
@@ -18,6 +19,7 @@ var roles = {
   Supervisor: 'Sees every call, approves exceptions and decides what the assistant may do on its own.'
   Admin: 'Looks after the customers and their records, and sees how the calls go.'
   Tester: 'Tries out the pages as one of the test users. Only does something in demo mode.'
+  VoiceAgent: 'Uses the assistant\'s tools during a call. For the Foundry project, not for people.'
 }
 var scopeId = guid(uniqueName, 'access_as_user')
 
@@ -44,7 +46,7 @@ resource app 'Microsoft.Graph/applications@v1.0' = {
     value: role.key
     displayName: role.key
     description: role.value
-    allowedMemberTypes: [ 'User', 'Application' ]
+    allowedMemberTypes: role.key == 'VoiceAgent' ? [ 'Application' ] : [ 'User', 'Application' ]
     isEnabled: true
   }]
   api: {
@@ -90,6 +92,14 @@ resource credential 'Microsoft.Graph/applications/federatedIdentityCredentials@v
 resource enterpriseApp 'Microsoft.Graph/servicePrincipals@v1.0' = {
   appId: app.appId
   tags: [ 'WindowsAzureActiveDirectoryIntegratedApp' ] // lists it under Enterprise applications, where people get roles
+}
+
+// Entra can refuse a token for this registration to an identity without a role here, whatever the setting "Assignment
+// required" says. Then the assistant would have no tools.
+resource voiceAgent 'Microsoft.Graph/appRoleAssignedTo@v1.0' = {
+  appRoleId: guid(uniqueName, 'VoiceAgent')
+  principalId: projectPrincipalId
+  resourceId: enterpriseApp.id
 }
 
 // Whoever deploys can open every page.

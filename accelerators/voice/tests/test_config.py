@@ -30,9 +30,13 @@ def test_calls_are_transferred_only_where_there_is_a_phone():
     assert teams.phone and teams.transfer_target
     assert not teams.phone_number, "an object id isn't a number people can call"
     twilio = Config.from_env({**to, "TELEPHONY_PROVIDER": "twilio", "TELEPHONY_IDENTIFIER": "+14255550100"})
-    assert twilio.phone and twilio.phone_number == "+14255550100"
-    assert not twilio.transfer_target, "Foundry's transfer tool works on Teams Phone only"
+    assert twilio.phone and twilio.phone_number == "+14255550100" and twilio.transfer_target
     assert not Config.from_env(to).transfer_target
+
+
+def test_a_number_that_only_the_api_answers_is_shown_too():
+    config = Config.from_env({"TELEPHONY_IDENTIFIER": " +14255550100 "})
+    assert config.phone_number == "+14255550100" and not config.phone
 
 
 def test_the_password_of_the_sip_account_stays_out_of_logs():

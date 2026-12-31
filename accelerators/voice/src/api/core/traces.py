@@ -214,15 +214,17 @@ ours
     began, outcome, handoff, failed, error, ended, version, conversation, cost, tokens
 """
 
-# How long the model and the voice take until something comes, because nobody waits for the rest of it.
+# How long the model and the voice take until something comes, because nobody waits for the rest of it. The tool that
+# waits for a last word takes as long as it should, so its time says nothing.
 _STEPS = """dependencies
 | where timestamp >= since and operation_Id in (ids)
 | extend d = customDimensions
 | extend kind_ = case(name startswith "execute_tool ", "tool", name startswith "chat ", "model",
     name startswith "text_to_speech", "voice", name startswith "speech_to_text", "transcript", "")
 | where isnotempty(kind_)
-| extend took = iff(kind_ in ("model", "voice"), todouble(d["gen_ai.response.time_to_first_chunk"]) * 1000.0, duration),
-    tool = iff(kind_ == "tool", tostring(split(d["gen_ai.tool.name"], "___")[-1]), "")
+| extend tool = iff(kind_ == "tool", tostring(split(d["gen_ai.tool.name"], "___")[-1]), "")
+| extend took = case(kind_ in ("model", "voice"), todouble(d["gen_ai.response.time_to_first_chunk"]) * 1000.0,
+    tool == "wait_after_goodbye", real(null), duration)
 | summarize runs = count(), failed = countif(success == false), typical = percentile(took, 50),
     slow = percentile(took, 95) by kind_, tool
 """

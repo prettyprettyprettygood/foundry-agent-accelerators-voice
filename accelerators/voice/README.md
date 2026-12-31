@@ -69,12 +69,13 @@ made up, so its numbers say nothing about how good Ava is.
    before](docs/privacy.md#earlier-calls).
 2. **The API decides.** It checks the caller's identity, the rules and the limits, and it words the sentence that the
    caller has to agree to, with every detail that counts. Right before the change it checks the rules again. The model
-   can't skip any of that, whatever a caller talks it into. In the browser the API also makes sure that the caller
-   really agreed. On the phone it [has to believe the assistant](docs/telephony.md#what-is-different-on-the-phone) about
-   that.
+   can't skip any of that, whatever a caller talks it into. The API also listens to the call and makes sure that the
+   caller really agreed. It only has to believe the assistant about that on the phone: when [Foundry answers by
+   itself](docs/telephony.md#choose-a-line), or when the caller speaks [another
+   language](docs/customization.md#other-languages).
 3. **People own the exceptions.** The desk shows an associate who is calling, why, and what is ready to approve. They
-   join a call from the browser at the desk or [on their phone](docs/associate-phones.md). Callers on the phone are
-   transferred or called back, depending on the [phone line](docs/telephony.md#choose-a-line).
+   join the call at the desk or [on their phone](docs/associate-phones.md), whether the caller is in the browser or on
+   the phone. If Foundry answers the phone by itself, callers are transferred or called back instead.
 
 [Architecture](docs/architecture.md) shows what runs where, and what happens when something fails. The [call
 walkthrough](docs/call-walkthrough.md) follows one call through the code and links every rule to its test. [Design
@@ -148,8 +149,8 @@ works](docs/deployment.md#check-that-it-works) has a first round to try, and sho
 a phone number, see [telephony](docs/telephony.md). [Take it down](docs/deployment.md#take-it-down) shows how to remove
 it all again.
 
-We deployed it to Azure in December 2026 and made all 74 test calls there, typed and by voice. Terraform and a real
-phone number [haven't been tried there yet](docs/deployment.md#what-has-been-tested).
+We deployed it to Azure in December 2026 and made all 74 test calls there, typed and by voice. [What has been
+tested](docs/deployment.md#what-has-been-tested) also says what nobody has tried yet, such as Terraform.
 
 **What it costs.** At list prices in East US 2, the deployment costs about **$37 a month when nobody calls**, mostly for
 the API, which has to run all the time. Each **minute of a call costs about $0.07**, or less than half of that with the

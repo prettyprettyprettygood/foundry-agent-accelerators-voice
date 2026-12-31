@@ -5,7 +5,7 @@ import { Captions, readable } from "./captions.js";
 import { chart } from "./charts.js";
 import { $, ask, attempt, button, clock, h, icon, open, show, toast, words } from "./dom.js";
 import { address, link } from "./places.js";
-import { bars, counted, day, dollars, introduce, known, moment, newest, percent, requests, seconds, tiles, time } from "./staff.js";
+import { and, bars, counted, day, dollars, introduce, known, moment, newest, percent, requests, seconds, tiles, time } from "./staff.js";
 import { Steps } from "./steps.js";
 
 const EVERY = 120_000;  // the page counts again by itself
@@ -73,7 +73,6 @@ async function loadCalls(page = 0) {
 const period = (days) => (days === 1 ? "Last 24 hours" : `Last ${days} days`);
 const total = (moods) => moods.positive + moods.neutral + moods.negative;
 const NEED = { calls: ["costs", "errors"], scores: ["scores"], steps: ["step times"] };  // what comes from each part of the traces
-const and = new Intl.ListFormat("en-US");
 
 function notes({ calls, traces, samples, most, sentiment, completed }) {
   const { assistant } = setup;
@@ -447,6 +446,92 @@ async function makeTest(trigger) {
   });
 }
 
+// ---- the phone line --------------------------------------------------------------------------------------------------
+
+const newestLine = newest();
+
+async function loadLine() {
+  const line = await newestLine(api("GET", "/admin/phone"));
+  if (line) show($("#line"), line, () => (line.address ? connected(line) : notConnected(line)));
+}
+
+const AT_TWILIO = "At Twilio, open the phone number and find “A call comes in”.";
+
+function notConnected({ may_change: mayChange }) {
+  return [
+    h("p", {}, "Twilio can send the calls of a number to this app. Then supervisors can read along and associates can join, as with calls from the browser. "
+      + "While Foundry answers the number by itself, nobody can."),
+    mayChange ? button("Create the address", ({ currentTarget }) => attempt(createLine, currentTarget), { look: "small primary", data: { key: "create" } })
+      : h("p", { class: "mute" }, "An admin can create the address that Twilio needs for that."),
+  ];
+}
+
+function connected({ address: { by, at, last_call: last }, may_change: mayChange }) {
+  return [
+    known({ "Last call": last ? `${when(last.at)}${last.number ? `, to ${last.number}` : ""}` : "None yet", "Address created": `${when(at)}, by ${by}` }),
+    h("p", {}, last ? "To connect another number, give it the same address. If nobody has that anymore, replace it, and put the new one in at every number."
+      : `${AT_TWILIO} Choose Webhook, paste the address, and choose HTTP POST. Then call the number.`),
+    mayChange ? h("div", { class: "row" }, button("Replace the address", () => replaceLine(at), { look: "small", data: { key: "replace" } }),
+      button("Remove it", removeLine, { look: "small quiet", data: { key: "remove" } }))
+      : h("p", { class: "mute" }, "An admin can replace or remove the address."),
+  ];
+}
+
+async function createLine() {
+  try {
+    showLine(await api("POST", "/admin/phone", {}));
+  } finally {
+    await loadLine();  // also if another admin was faster
+  }
+}
+
+/** Only now, because we don't keep the password that's in it. */
+function showLine({ path, name, password }) {
+  const url = h("textarea", { readOnly: true, value: `https://${name}:${password}@${location.host}${path}`, onfocus: () => url.select() });
+  url.spellcheck = false;
+  const copy = async () => {
+    await navigator.clipboard.writeText(url.value).catch(() => {
+      throw new Error("The browser doesn't let this page copy. Select the address, and copy it yourself.");
+    });
+    toast("Copied.", "ok");
+  };
+  ask({
+    title: "The address for Twilio",
+    text: [`${AT_TWILIO} Write down what's there now, because with that you can go back. Then choose Webhook, paste this address, and choose HTTP POST.`,
+      "There's a password in it, and nobody can look it up later. If it gets lost, replace the address.",
+      ["localhost", "127.0.0.1"].includes(location.hostname) && `Twilio can't reach ${location.hostname}. Put this app's public name there instead.`],
+    fields: [h("label", { class: "field" }, h("span", {}, "Address"), url),
+      button("Copy", ({ currentTarget }) => attempt(copy, currentTarget), { look: "small", shape: "copy" })],
+    submit: "Done", only: true,
+  });
+}
+
+/** `at` is when the address was made that this admin sees. There may be a newer one, from somebody else. */
+function replaceLine(at) {
+  ask({
+    title: "Replace the address?", text: "The old one stops working right away. New callers don't get through until the new one is at Twilio. Calls that are going on continue.", submit: "Replace it",
+    run: async () => {
+      try {
+        const made = await api("POST", "/admin/phone", { instead_of: at });
+        return () => showLine(made);
+      } finally {
+        attempt(loadLine);
+      }
+    },
+  });
+}
+
+function removeLine() {
+  ask({
+    title: "Remove the address?", text: "At Twilio, give the number its earlier address back first. Otherwise callers don't get through anymore.", submit: "Remove it",
+    run: async () => {
+      await api("POST", "/admin/phone/delete");
+      attempt(loadLine);
+      return () => toast("Removed.", "ok");
+    },
+  });
+}
+
 // ---- starting --------------------------------------------------------------------------------------------------------
 
 function options(select, all) {
@@ -480,8 +565,8 @@ async function start() {
   $("#samples").checked = setup.samples_first;
   $("#made-up").after(link(address("/assistant"), { class: "btn small" }, `Everything ${assistant} can do`));
   buildFilters();
-  attempt(load);
-  setInterval(() => document.hidden || load().catch(() => {}), EVERY);
+  Promise.all([attempt(load), attempt(loadLine)]).then(() => $(":target")?.scrollIntoView());  // what's above it is there only now
+  setInterval(() => document.hidden || Promise.all([load(), loadLine()]).catch(() => {}), EVERY);
 }
 
 let typing;
@@ -489,7 +574,7 @@ $("#days").onchange = $("#samples").onchange = () => {
   wanted = 0;
   attempt(load);
 };
-$("#refresh").onclick = () => attempt(() => load(true), $("#refresh"));
+$("#refresh").onclick = () => attempt(() => Promise.all([load(true), loadLine()]), $("#refresh"));
 $("#filters").onsubmit = (event) => event.preventDefault();
 $("#filters").oninput = ({ target }) => {
   clearTimeout(typing);

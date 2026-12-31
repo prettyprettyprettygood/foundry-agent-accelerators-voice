@@ -190,6 +190,15 @@ def spell(text: str) -> str:
     return ", ".join(" ".join(part) for part in re.findall(r"[A-Za-z]+|\d+", str(text)))
 
 
+def translated(result: dict, language: str = "") -> dict:
+    """What we give the assistant to say is in English. In a call that isn't, it often read that out as it was, until
+    `next` began like this. Without `language`, we don't know whether the call is one of those."""
+    if not result.keys() & {"say", "read_back"}:
+        return result
+    how = f"{language}, not in English" if language else "the language you're speaking with the caller"
+    return {**result, "next": f"Say it in {how}. {result.get('next', '')}".strip()}
+
+
 def counted(number: float, thing: str) -> str:
     """`1 day`, `2 days`."""
     return f"{number:g} {thing}" + ("" if number == 1 else "s")

@@ -12,8 +12,9 @@ sys.path.insert(0, str(ROOT / "scripts" / "perf"))
 import live_calls  # noqa: E402
 
 
-def test_a_measurement_sees_processor_time_and_both_voices():
-    first, again = live_calls.run([8, 8], seconds=1)  # the first may still be ending when the next ones call
+@pytest.mark.parametrize("phone", [False, True])
+def test_a_measurement_sees_processor_time_and_both_voices(phone):
+    first, again = live_calls.run([8, 8], 1, phone)  # the first may still be ending when the next ones call
     for step in (first, again):
         assert step.core > 0 and step.heard > 0.5 and len(step.delays) > 5 and min(step.delays) > 0
 

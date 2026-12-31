@@ -26,7 +26,7 @@ TWILIO = {**BROWSER, "TELEPHONY_PROVIDER": "twilio", "TELEPHONY_IDENTIFIER": "+1
           "TELEPHONY_CONNECTION": "phone"}
 TEAMS = {**BROWSER, "TELEPHONY_PROVIDER": "acs", "TELEPHONY_IDENTIFIER": f"28:orgid:{PERSON}",
          "TELEPHONY_CONNECTION": "phone"}
-ALWAYS = ["call_center", "digit_recognition", "end_conversation"]
+ALWAYS = ["call_center", "digit_recognition", "end_conversation", "language_detection"]
 
 
 def built(values=BROWSER, scenario: str = "retail-orders", **options) -> dict:
@@ -56,12 +56,19 @@ def tool_names(agent: dict) -> list[str]:
 def test_every_scenario_makes_a_complete_assistant(scenario):
     agent, pack = built(scenario=scenario), load(scenario)
     voice, heard = pack.meta["voice"], agent["audio"]["input"]
+    others = voice.get("otherLanguages", {})
     assert (agent["name"], agent["greeting"]["text"]) == (pack.meta["agentName"], pack.meta["greeting"])
     assert agent["audio"]["output"]["voice"]["name"] == voice["name"]
-    assert (heard["turnDetection"]["languages"], heard["transcription"]["language"]) == ([voice["language"]], "en-US")
+    assert heard["turnDetection"]["languages"] == [voice["language"], *others]
+    assert heard["transcription"]["language"] == ",".join([voice["language"], *others])
     assert agent["definitionOverlay"]["audio"]["input"]["transcription"]["phrase_list"] == voice["phrases"]
     assert agent["parallelToolCalls"] is False, "callers would hear a question twice"
     assert re.findall(r"^# (.+)$", agent["instructions"], re.MULTILINE) == list(voice_agent.PROMPT)
+    assert tool_names(agent) == (ALWAYS if others else ALWAYS[:-1])
+    assert ("You also speak " in agent["instructions"]) == bool(others)
+    for locale, name in others.items():
+        assert name in agent["instructions"] and f"{name} ({locale[:2]})" in agent["tools"][-1]["description"]
+    assert "${" not in json.dumps(agent)
 
 
 @pytest.mark.parametrize("scenario", PACKS)
@@ -90,16 +97,19 @@ def test_the_assistant_gets_exactly_the_tools_the_api_has(center):
     (TEAMS, ["collect_dtmf"], {"provider": "acs", "identifier": f"28:orgid:{PERSON}", "connection": "phone"}),
     ({**TEAMS, "TRANSFER_TO": PERSON}, ["collect_dtmf", "transfer"],
      {"provider": "acs", "identifier": f"28:orgid:{PERSON}", "connection": "phone"}),
+    ({**TWILIO, "TRANSFER_TO": "+14255550123"}, ["collect_dtmf", "transfer"],
+     {"provider": "twilio", "identifier": "+14255550100", "connection": "phone"}),
 ])
 def test_phone_tools_come_with_a_phone_line(values, extra, line):
     agent = built(values)
-    assert tool_names(agent) == ALWAYS + extra
+    assert tool_names(agent) == tool_names(built()) + extra
     assert agent.get("telephony") == ({"bindings": [line]} if line else None)
 
 
-@pytest.mark.parametrize(("to", "kind"), [(PERSON, "teams"), ("+14255550123", "phone_number")])
-def test_a_transfer_reaches_the_associates(to, kind):
-    [target] = built({**TEAMS, "TRANSFER_TO": to})["tools"][-1]["targets"]
+@pytest.mark.parametrize(("line", "to", "kind"), [
+    (TEAMS, PERSON, "teams"), (TEAMS, "+14255550123", "phone_number"), (TWILIO, "+14255550123", "phone_number")])
+def test_a_transfer_reaches_the_associates(line, to, kind):
+    [target] = built({**line, "TRANSFER_TO": to})["tools"][-1]["targets"]
     assert target["name"] == TRANSFER_TARGET, "the API tells the assistant to transfer to this name"
     assert target["destinations"] == [{"type": kind, "value": to}]
 
@@ -112,8 +122,9 @@ def test_a_transfer_reaches_the_associates(to, kind):
     ({**TWILIO, "TELEPHONY_IDENTIFIER": "425 555 0100"}, r"\+14255550100"),
     ({**TEAMS, "TELEPHONY_IDENTIFIER": "+14255550100"}, "28:orgid:"),
     ({**TEAMS, "TELEPHONY_CONNECTION": " "}, "TELEPHONY_CONNECTION"),
-    ({**TEAMS, "TRANSFER_TO": "sip:desk@example.com"}, "TRANSFER_TO must be"),
-    ({**TWILIO, "TRANSFER_TO": "+14255550123"}, "TRANSFER_TO needs Teams Phone"),
+    ({**TEAMS, "TRANSFER_TO": "sip:desk@example.com"}, "TRANSFER_TO must be .* or the object ID"),
+    ({**TWILIO, "TRANSFER_TO": PERSON}, r"TRANSFER_TO must be a phone number like \+14255550123\.$"),
+    ({**TWILIO, "TRANSFER_TO": "sip:orders@sip.example.com"}, "TRANSFER_TO must be"),
 ])
 def test_a_wrong_value_stops_the_deployment(values, says):
     with pytest.raises(SystemExit, match=says):
@@ -191,9 +202,18 @@ def test_a_further_assistant_is_the_one_that_azd_would_have_deployed(two, first,
     assert made["tools"][0]["server_url"] == f"https://ca-api.example/mcp/{further}"
 
 
+def test_an_assistant_with_one_language_cannot_change_it(two):
+    agent = built(scenario="insurance-claims")
+    assert "language_detection" not in tool_names(agent) + agent["instructions"].split()
+    assert "another language, offer an associate" in agent["instructions"]
+    heard = agent["audio"]["input"]
+    assert (heard["turnDetection"]["languages"], heard["transcription"]["language"]) == (["de-DE"], "de-DE")
+
+
 def test_a_mistake_in_a_further_scenario_stops_before_anything_is_deployed(two, capsys):
     voice_agent.write(TWILIO)
-    assert "retail-orders, insurance-claims" in (said := capsys.readouterr().out) and "only for retail-orders" in said
+    said = capsys.readouterr().out
+    assert "retail-orders, insurance-claims" in said and "a phone number in Foundry for retail-orders" in said
     with pytest.raises(SystemExit, match="VOICE_AGENT_NAME names one voice agent"):
         voice_agent.write({**BROWSER, "VOICE_AGENT_NAME": "staging-voice"})
     (two / "insurance-claims" / "instructions.md").write_text("# Personality\n\nYou are Emma.\n")

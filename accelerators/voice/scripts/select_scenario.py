@@ -7,7 +7,8 @@
     python scripts/select_scenario.py --check                           look for mistakes in every scenario
 
 This changes one file, scenarios/ACTIVE. The app, the assistants and the evals all read it. For a deployed environment,
-run `azd deploy` afterwards. If there are several, the first one answers the phone. See scenarios/README.md.
+run `azd deploy` afterwards. If there are several, a number that Foundry answers belongs to the first one. See
+scenarios/README.md.
 """
 
 from __future__ import annotations

@@ -61,6 +61,7 @@
       <section id="versions" class="panel" aria-label="The last versions of the agent"></section>
       <section id="runs" class="panel" aria-label="Test calls"></section>
       <section id="steps" class="panel" aria-label="How long each step takes"></section>
+      <section id="phone" class="panel" tabindex="-1" aria-labelledby="phone-title"><h2 id="phone-title">Phone line</h2><div id="line"></div></section>
       <section id="meaning" class="panel" aria-labelledby="meaning-title">
         <h2 id="meaning-title">What these numbers mean</h2>
         <dl>
@@ -86,7 +87,7 @@
           <dd>The call itself or one of its tools failed. A tool that worked on the next try doesn't count.</dd>
           <dt>Failed answers</dt>
           <dd>The assistant said nothing when it was its turn, or it broke off. This app then asked it again, so the caller waited longer. It
-            can only tell on calls from the browser.</dd>
+            can't tell on phone calls that Foundry answers by itself.</dd>
           <dt>Test calls</dt>
           <dd>Callers who follow a script and type what they say. They show whether the assistant still does the right thing, for example after an
             update. Their calls are in all the other numbers on this page, too.</dd>

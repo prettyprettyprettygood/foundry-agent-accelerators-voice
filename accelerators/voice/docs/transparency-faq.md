@@ -4,10 +4,10 @@ What this accelerator is for, how it has been tested, and what it gets wrong. Re
 
 ## What is this accelerator?
 
-A sample call center in which an AI assistant answers first. The assistant is a Microsoft Foundry voice agent. It
-talks with the caller, looks up records and policy, and proposes changes. An API checks who is calling and what policy
-allows, and only then makes a change. In web calls it also checks that the caller agreed. People take over what the
-assistant can't do or mustn't decide.
+A sample call center in which an AI assistant answers first. The assistant is a Microsoft Foundry voice agent. It talks
+with the caller, looks up records and policy, and proposes changes. An API checks who is calling and what policy allows,
+and only then makes a change. It also checks that the caller agreed, unless Foundry answers the phone or a phone caller
+speaks another language. People take over what the assistant can't do or mustn't decide.
 
 You deploy it to your own Azure subscription. The companies, customers and policies that come with it are made up.
 
@@ -59,7 +59,10 @@ less well with callers who want something else. [The results](evaluation.md#what
 Run the test calls yourself before you rely on the assistant, and add your own.
 
 **Speech: with synthetic voices.** Twelve voices spoke American, Australian, British, Indian and Irish English, once
-with noise in the background. Nobody has tried dialects, strong accents, speech impairments or bad lines.
+with noise in the background. On 15 phone calls, three more voices spoke English with an accent. The ones with an Indian
+and a Spanish accent were understood. The one with a Turkish accent wasn't: in all five calls, the speech recognition
+heard extra digits in the account number, so the assistant couldn't verify the caller. Another voice made its calls in
+Spanish, but nobody who speaks Spanish has listened to them. Nobody has tried dialects, speech impairments or bad lines.
 
 **Fairness: not at all.** Whether all groups of callers are served equally well is unknown.
 
@@ -81,9 +84,12 @@ says about a caller's mood with what people think of the same call.
   assistant to say only what its tools returned, and the audit trail shows what was really decided.
 - **It can be led off the subject.** Microsoft warns that `gpt-realtime-2.1`, the default model, is less likely to
   refuse role-play, coaching and advice where they aren't appropriate. See [content safety](security.md#content-safety).
-- **On the phone, the API can't hear the caller agree** and has to believe the assistant. So risky changes go to an
-  associate there.
-- **It speaks English only.** Another language needs [more than a translation](customization.md#other-languages).
+- **If Foundry answers the phone, the API can't hear the caller agree** and has to believe the assistant. That's one
+  reason why risky changes go to an associate in all phone calls. [Through the API](telephony.md#choose-a-line), it
+  hears the caller.
+- **It's made for English.** When a caller speaks Spanish, it goes on in Spanish and translates what the API says.
+  Nobody who speaks Spanish has checked how well. For other languages, it offers an associate. [What's different on such
+  a call](customization.md#other-languages)
 - **It knows what earlier calls were about, not what was said.** All it has of them is a sentence that it wrote itself,
   what the customer asked for and what became of it. That sentence can be wrong or leave something out. If the caller
   hung up before it was written, only the rest is there. During a call the assistant remembers everything: our longest
@@ -92,19 +98,22 @@ says about a caller's mood with what people think of the same call.
   take irony or politeness at face value.
 - **It's only as good as your policy.** If a text is out of date or contradicts another one, callers get wrong answers.
 - **Not everybody can use a voice line.** On the web page, callers can read along and type instead of talking. On the
-  phone they can't, so offer another way.
+  phone, they can only type their code, and have to say everything else, even their account number. So offer another
+  way.
 - **It changes with the model.** A new model, voice or instruction can make it better at one thing and worse at another.
 
 ## Safeguards in the design
 
 - Identity, rules and limits are checked in code, which the model can't skip or change.
-- A change needs the caller's yes to a sentence that the API has written, or the decision of an associate. In web calls
-  the API checks that yes, too. On the phone, the assistant reports it.
+- A change needs the caller's yes to a sentence that the API has written, or the decision of an associate. The
+  API checks that yes, too. If Foundry answers the phone, or a phone caller speaks another language, the assistant
+  reports it.
 - A code that is typed on the keypad goes to the API, and the model never gets it. If a caller says the code out loud,
   the model hears it.
-- Callers can ask for a person at any time. If the assistant fails, web calls stay open and wait for an associate.
-- Supervisors can lower the limits, have a person approve every change, and switch the assistant off for new calls. In
-  web calls they can also read along and take over.
+- Callers can ask for a person at any time. If the assistant fails, the call stays open and waits for an associate,
+  unless Foundry answers the phone.
+- Supervisors can lower the limits, have a person approve every change, and switch the assistant off for new calls. If a
+  call goes through the API, they can also read along and take over.
 - The web page says that the assistant is an AI before a call starts. The greeting says it again, on the phone too.
 - Every lookup, proposal, decision and change is in an audit trail, with who agreed. The audio isn't kept. What was said
   is, in [Foundry's traces](privacy.md#traces), for 90 days.

@@ -2,10 +2,10 @@
  * nothing. */
 
 import { api } from "./api.js";
-import { $, attempt, button, h, show, words } from "./dom.js";
+import { $, attempt, button, h, language, show, words } from "./dom.js";
 import { staffPages } from "./pages.js";
 import { address, link } from "./places.js";
-import { amount, counted, date, introduce, known, MODES } from "./staff.js";
+import { amount, and, counted, date, introduce, known, MODES } from "./staff.js";
 
 let setup;
 
@@ -22,13 +22,24 @@ function intro({ assistant, days, traffic }) {
     ? `The numbers are from the last ${days} days, with ${counted(traffic.calls, "call")}.` : `Nobody has called in the last ${days} days.`}`;
 }
 
-function arriving({ assistant, greeting, settings, web_calls: web, phone, phone_number: number }) {
+/** Foundry can answer one number by itself, while Twilio sends us the calls of another one. */
+function byPhone({ phone, phone_number: number, phone_line: line }) {
+  const answered = phone || line?.last_call;
+  const numbers = [...new Set([answered && number, line?.last_call?.number].filter(Boolean))];
+  const [state, text] = numbers.length ? ["On", `The ${numbers.length > 1 ? "numbers are" : "number is"} ${and.format(numbers)}.`]
+    : phone ? ["On", "The number is in Teams Phone."]
+      : line?.last_call ? ["On", "Twilio sends the calls here."]
+        : line ? ["No call yet", "The address for Twilio is ready."] : ["Not connected", "Once there's a number, people can call it as well."];
+  return box("By phone", [state, state === "On" ? "ok" : ""], says(text));
+}
+
+function arriving({ assistant, greeting, languages, settings, web_calls: web, ...lines }) {
+  const speaks = says(`Speaks ${and.format(languages.map(language))}.`, "mute");
   return [
-    settings.ai_calls ? box(`${assistant} answers`, ["On", "ok"], says(`“${greeting}”`))
+    settings.ai_calls ? box(`${assistant} answers`, ["On", "ok"], says(`“${greeting}”`), speaks)
       : box(`${assistant} answers`, ["Off", "bad"], says("New calls go straight to people.")),
     box("In the browser", web === "off" ? ["Off", ""] : ["On", "ok"], says(MAY_CALL[web])),
-    phone ? box("By phone", ["On", "ok"], says(number ? `The number is ${number}.` : "The number is in Teams Phone."))
-      : box("By phone", ["Not connected", ""], says("Once there's a number, people can call it as well.")),
+    byPhone(lines),
   ];
 }
 
@@ -88,7 +99,7 @@ function takingOver({ queues, default_queue: usual, reasons, traffic }) {
 function render() {
   const part = (id, build, ...keys) => show($(id), keys.map((key) => setup[key]), () => build(setup));  // what's open stays open
   part("#intro", intro, "traffic");
-  part("#arriving", arriving, "settings");
+  part("#arriving", arriving, "settings", "phone_line");
   part("#verifying", verifying, "traffic");
   part("#answers", answers, "policy");
   part("#lookups", lookups, "records");

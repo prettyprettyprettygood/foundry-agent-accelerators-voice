@@ -77,6 +77,14 @@ _NOTHING_NEW = _ACCEPTS | frozenset(
     "a ah all and for hey hm hmm lot ma'am mate much no nope now oh really sir so stuff that's then today uh um well "
     "yeah yep yes".split())
 _GOES_ON = re.compile(r"\b(a|and|for|hey|(?<!mm[- ])hm+|oh|so|that's|uh|um+|(?<!very )well)\W*$", re.I)
+_AGAIN = re.compile(
+    r"\W*((oh|wait|hey|well|okay|um+|uh+)\W+)*(("
+    r"((i'm|i am) )?(so |very )?sorry|pardon( me)?|i beg your pardon|excuse me|huh|come again|(say )?what|"
+    r"what('s| is) that|what (did|was|were) (you|that|it)( just)?( say(ing)?)?( again| just now)?|"
+    r"((can|could|would|will) you )?(please )?(say|repeat) (that|it|what you( just)? said)( again| once more| for me)*|"
+    r"i ((didn't|did not|couldn't|could not|can't) (quite |really )?(catch|hear|get|understand)|missed) "
+    r"(you|that|it|what you( just)? said|(that|the) last (bit|part))"
+    r")(\W+please)?\W*)+", re.I)
 
 
 def classify(text: str, about: str = "") -> str:
@@ -103,6 +111,11 @@ def says_goodbye(text: str) -> bool:
     words = set(re.findall(r"[^\W\d_]+(?:'[a-z]+)?|\d+", rest.lower()))
     done = bool(goodbyes or words & _ACCEPTS) and words <= _NOTHING_NEW
     return done and "?" not in text and not _GOES_ON.search(text)
+
+
+def asks_again(text: str) -> bool:
+    """ "Sorry, what did you say?", and nothing else."""
+    return bool(_AGAIN.fullmatch(text.replace("\u2019", "'")))
 
 
 def _asks_for_it(text: str, about: str) -> bool:

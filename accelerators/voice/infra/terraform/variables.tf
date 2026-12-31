@@ -155,7 +155,7 @@ variable "remember_callers" {
 variable "max_live_calls" {
   type        = number
   default     = 20
-  description = "Most calls from the web page at the same time."
+  description = "Most calls that go through the API at the same time, from the web page and by phone."
   validation {
     condition     = var.max_live_calls >= 1 && var.max_live_calls <= 200
     error_message = "max_live_calls must be 1-200."
@@ -175,7 +175,7 @@ variable "max_ai_minutes" {
 variable "telephony_provider" {
   type        = string
   default     = ""
-  description = "Phone line: empty = none, acs = Teams Phone, twilio (docs/telephony.md)."
+  description = "Phone line that Foundry answers itself: empty = none, acs = Teams Phone, twilio (docs/telephony.md)."
   validation {
     condition     = contains(["", "acs", "twilio"], var.telephony_provider)
     error_message = "telephony_provider must be empty, acs or twilio."
@@ -185,13 +185,13 @@ variable "telephony_provider" {
 variable "telephony_identifier" {
   type        = string
   default     = ""
-  description = "The line: +<number> for Twilio, 28:orgid:<object id> of the Teams resource account for Teams Phone."
+  description = "The line: +<number> for Twilio, 28:orgid:<object id> of the Teams resource account for Teams Phone. Callers see the number on their page, also if only the API answers it."
 }
 
 variable "transfer_to" {
   type        = string
   default     = ""
-  description = "Teams Phone only: where the assistant transfers callers who need a person, +<number> or a Teams user id."
+  description = "Where the assistant transfers callers who need a person, on a line that Foundry answers itself: +<number>, or with Teams Phone the object id of a Teams user or resource account."
 }
 
 variable "sip_account" {

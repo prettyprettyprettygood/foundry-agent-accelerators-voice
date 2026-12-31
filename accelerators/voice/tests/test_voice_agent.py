@@ -10,9 +10,10 @@ import pytest
 from conftest import KIM, SAM
 from mcp.shared.exceptions import MCPError
 from running import eventually, running
-from stand_in import WORD, gate, mcp_client, token, voice_service
+from stand_in import WITHOUT_TOOLS, WORD, gate, mcp_client, token, voice_service
 
-from core import relay
+from core import conversation, relay
+from core.links import foundry
 
 
 async def test_a_spoken_call_from_greeting_to_goodbye(tmp_path):
@@ -109,6 +110,55 @@ async def test_a_refused_session_sends_the_caller_to_a_person_without_leaking_th
         assert ticket["reason"] == "technical_problem" and "HTTP 403" in ticket["summary"]
         reference = json.loads(service.requests[0].query["structured_inputs"])["call_ref"]
         assert reference and reference not in caplog.text + str(ticket)
+
+
+async def test_a_session_without_our_tools_is_replaced_before_the_caller_hears_it(tmp_path, caplog):
+    """For some hours in December 2026, Foundry started about half of all sessions like that."""
+    async with voice_service(tmp_path) as (service, backend), running(backend=backend, gate=gate()) as center:
+        service.tools_at, service.broken = center.base, [WITHOUT_TOOLS, WITHOUT_TOOLS]
+        caller = await center.call()
+        call = await caller.until("call")
+        await caller.send("text", text="Cancel my helmet order")
+        assert "AI assistant" in await caller.hears()
+        assert "verify you" in await caller.hears(), "what they typed meanwhile isn't lost"
+        assert len(service.requests) == 3 and await eventually(lambda: service.left == [1000, 1000])
+        assert "I can't help" not in str(caller.seen) and not [m for m in caller.seen if m["type"] == "notice"]
+        detail = await center.ask(SAM, "GET", f"/api/supervisor/calls/{call['id']}")
+        assert detail["call"]["conversation_id"].startswith("sim_") and not detail["call"]["handoff"]
+        reference = json.loads(service.requests[0].query["structured_inputs"])["call_ref"]
+        assert "token that could not be resolved" in caplog.text and reference not in caplog.text
+
+
+async def test_a_caller_does_not_wait_forever_for_a_session_with_our_tools(tmp_path):
+    async with voice_service(tmp_path) as (service, backend), running(backend=backend, gate=gate()) as center:
+        service.tools_at, service.broken = center.base, [WITHOUT_TOOLS] * 100
+        caller = await center.call()
+        assert "lost our assistant" in (await caller.until("notice", aloud=True))["text"]
+        await caller.until("status", stage="waiting")
+        [ticket] = await center.ask(KIM, "GET", "/api/desk/queue")
+        assert ticket["reason"] == "technical_problem" and "couldn't load its tools" in ticket["summary"]
+        assert len(service.requests) == foundry.SESSIONS
+
+
+async def test_a_session_that_says_nothing_about_our_tools_gets_a_chance(tmp_path, monkeypatch):
+    monkeypatch.setattr(foundry, "TOOLS_SECONDS", 0.3)
+    monkeypatch.setattr(conversation, "TOOLS_SECONDS", 0.3)
+    async with voice_service(tmp_path) as (service, backend), running(backend=backend, gate=gate()) as center:
+        service.tools_at, service.broken = center.base, [[{"type": "session.created", "session": {}}]]
+        caller = await center.call()
+        await caller.send("text", text="Where is my order?")
+        assert await eventually(lambda: "response.create" in [event["type"] for event in service.received])
+        assert "Where is my order?" in str(service.received) and len(service.requests) == 1
+
+
+async def test_a_caller_who_hangs_up_right_away_leaves_no_session_behind(tmp_path):
+    """Its assistant would go on talking to nobody."""
+    async with voice_service(tmp_path) as (service, backend), running(backend=backend, gate=gate()) as center:
+        service.tools_at, service.broken = center.base, [[]]
+        caller = await center.call()
+        await eventually(lambda: service.requests)
+        await caller.send("hang_up")
+        assert await eventually(lambda: service.left == [1000])
 
 
 async def test_only_the_foundry_project_can_call_the_tools():

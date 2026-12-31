@@ -129,6 +129,10 @@ run "a_new_environment" {
     error_message = "Whoever deploys can open every page."
   }
   assert {
+    condition     = one(azuread_app_role_assignment.voice_agent).principal_object_id == local.settings.MCP_CALLER_OBJECT_IDS && [for role in azuread_application.api[0].app_role : role.id if !contains(role.allowed_member_types, "User")] == [one(azuread_app_role_assignment.voice_agent).app_role_id]
+    error_message = "The Foundry project has a role on the registration, and it's one that people can't get."
+  }
+  assert {
     condition     = azurerm_container_app.api.template[0].min_replicas == 1 && azurerm_container_app.api.template[0].max_replicas == 1
     error_message = "Live calls share the memory of one replica."
   }

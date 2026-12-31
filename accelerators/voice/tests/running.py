@@ -181,9 +181,9 @@ class Running:
         return answer
 
     def cut(self, path: str = "/ws/") -> None:
-        """Every connection to this path breaks. Nobody gets to say goodbye."""
+        """Every connection with this in its path breaks. Nobody gets to say goodbye."""
         for connection in list(self.server.server_state.connections):
-            if (connection.scope or {}).get("path", "").startswith(path):
+            if path in (connection.scope or {}).get("path", ""):
                 connection.transport.abort()
 
     async def desk(self, user: User) -> Page:

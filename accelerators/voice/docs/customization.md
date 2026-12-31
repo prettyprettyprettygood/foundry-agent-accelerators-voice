@@ -16,7 +16,7 @@ need an edit are in [options.md](options.md). For a call center about something 
 | When it answers, and how it treats noise | `src/agent/voice-agent.yaml` | Each setting has a comment. [What to try for phone calls](telephony.md#tune-it-for-the-phone). |
 | What it may do | `<pack>/rules.py`, and `limits` in `pack.json` | [Rules and limits](#change-a-rule-or-a-limit) |
 | What it knows about your policy | `<pack>/knowledge/*.md` | [Policy](#change-the-policy) |
-| What it can do | the pack, or `src/api/core/` | [An action](#add-an-action) changes a record. [A tool](#add-a-tool) does something else. |
+| What it can do | the pack, or `src/api/core/` | [An action](#add-an-action) changes a record. [A tool](#add-a-tool) does something else. [Some tools](#foundrys-own-tools) come with Foundry. |
 | The model | `VOICE_MODEL` | [Models](#use-another-model) |
 | Customers and their records | Nothing: use the [customers page](operations.md#the-customers-page) | `<pack>/samples.py` makes up the sample customers. [Your own system](#connect-your-own-system) can take the place of both. |
 | Pages, colors, icon | `src/api/static/` | Plain HTML, CSS and JavaScript without a build step. All colors are in `theme.css`, for light and dark. You can also [write your own](#write-your-own-page-for-callers). |
@@ -205,10 +205,10 @@ for, because it may have understood one wrong, and only the caller can notice. A
 sound the same. A detail that's only information for an associate, such as a description of the problem, doesn't have to
 be read out. Give it `"note": true` in `pack.json`, and `evaluate` doesn't get to see it, so nothing is decided by it.
 
-In calls from the web page, the API makes sure that the assistant said all of it, word for word except for little words
-such as "the". Right before the change it asks for the sentence again. If the amount is a different one by then, for
-example, nothing happens, and the caller hears the new sentence first. So leave out what changes by itself, such as the
-time. Stay below 50 words, because people have to remember it. `apply` returns what changes:
+In English calls that go through the API, it makes sure that the assistant said all of it, word for word except for
+little words such as "the". Right before the change it asks for the sentence again. If the amount is a different one by
+then, for example, nothing happens, and the caller hears the new sentence first. So leave out what changes by itself,
+such as the time. Stay below 50 words, because people have to remember it. `apply` returns what changes:
 
 <!-- from scenarios/retail-orders/rules.py -->
 ```python
@@ -302,6 +302,26 @@ pytest tests/test_tools.py tests/test_agent_definition.py
 
 Every tool is sent to the model on every turn, so a long list makes it slower and less certain. Anything that changes a
 record should be an action, because only actions are checked, read back and confirmed.
+
+### Foundry's own tools
+
+Foundry has eight [system tools](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-system-tools) that
+do something with the call itself. They need no code, only an entry in `src/agent/tools.json`:
+
+| Tool | Who has it here | What for |
+|---|---|---|
+| `end_conversation` | Every assistant | Hangs up after the goodbye. Our own tool `wait_after_goodbye` says when it's time, for [these reasons](design-decisions.md#when-both-have-said-goodbye). |
+| `digit_recognition` | Every assistant | Gets the digits of a spoken number from the transcript, because the model alone sometimes gets one wrong. |
+| `language_detection` | Every assistant with `otherLanguages` in its pack | Changes to [another language](#other-languages) and back. |
+| `collect_dtmf` | The one with the number that Foundry answers | Gets the code from the phone's keypad. On phone calls that go through the API, the API does that itself. |
+| `transfer` | The same one, if `TRANSFER_TO` is set | [Transfers the caller](telephony.md#transfer-callers-to-a-person). On phone calls that go through the API, an associate joins the call instead. |
+| `send_sms` | Nobody | Sends a text message. The model would choose the text and the number, so callers could talk it into sending messages to anyone in your name. If you want to confirm something in writing, send it from the `apply` of an [action](#add-an-action), with fixed words, to the number on the account. For numbers in the US, you also have to [register with Twilio](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc) first. |
+| `collect_sms` | Nobody | Waits for a text message from the caller. That's good for something that's hard to say, such as an email address or a long serial number, and none of the four scenarios needs it. The number's messages have to go to Foundry for that. |
+| `send_dtmf` | Nobody | Presses keys in somebody else's phone menu. This assistant never calls anyone. |
+
+The last five only work on phone calls that Foundry answers. To give one of them to your assistant, add an entry to the
+set `phone`, with `"type": "system"`, the name, and a description that says when to use it. The set `always` is for
+all calls. Then add a line about it to `src/agent/base_instructions.md`, and run `azd deploy`.
 
 ## Use another model
 
@@ -426,7 +446,8 @@ Then:
    people change them.
 
 To send customers a new code for each call, do it where `src/api/core/identity.py` asks for one: in `_open_keypad` for
-the web page, and before `code_needed` for the phone. If you don't know the number, ask just the same and send nothing.
+calls that go through the API, and before `code_needed` for phone calls that Foundry answers. If you don't know the
+number, ask just the same and send nothing.
 
 Calls, tickets, the audit trail, the count of failed attempts and the list of a customer's [earlier
 calls](privacy.md#earlier-calls) stay in the call center's own table. The call center doesn't notice when your system
@@ -470,7 +491,7 @@ And this is what it gets:
 | `proposal` | `proposal`, with `id`, `read_back` and `status` | While the status is `awaiting_confirmation`, show the sentence with a button for yes and one for no. Let half a second go by before the yes works, because the caller may be about to click on something else there. |
 | `notice` | `text`, `aloud` | Show it. With `aloud`, nobody on the line can say it, so read it out if the caller has sound. |
 | `behind` | `event` | Only in `DEMO_MODE`: what the assistant and the API do behind the call |
-| `ended` | `text`, `call_back`, `aloud` | Say goodbye with this text. `aloud` means the same as with a `notice`. |
+| `ended` | `text`, `call_back`, `aloud`, `over` | Say goodbye with this text. `aloud` means the same as with a `notice`. `over` is false if the call broke off, so the caller may want to call again. |
 | `alive` | | Nothing. It comes after three seconds without any other message. If you hear nothing at all for eight seconds, the connection is dead, even if the browser hasn't noticed. |
 | `back` | `got`, `count` | Go on with the call, [as described below](#when-the-connection-breaks) |
 
@@ -513,13 +534,19 @@ on. Callers choose at `/` whom to call. Staff find [all their pages](../README.m
 | The address, the sign-in, and the people with their roles | Customers, records, calls, requests and audit trail |
 | The number of lines, `MAX_LIVE_CALLS` | Desk, queues, supervisor page, and admin page |
 | The container, and the table in storage | Limits and switches that supervisors set |
-| The settings in [options](options.md) | Voice agent, voice, policy and rules |
+| The settings in [options](options.md) | Voice agent, voice, policy and rules, and the [address for Twilio](telephony.md#twilio-through-the-api) |
 
 A role counts everywhere: an associate can take calls of every scenario. If different people should work for different
 scenarios, use [an environment for each](deployment.md#more-than-one-environment). That also keeps an update of one from
-ending the web calls of the others.
+ending the calls of the others.
 
-If there's a phone number, the first scenario in the list answers it. The others only take calls from the web page.
+If Twilio sends its calls to the API, every scenario can have a phone number of its own. The address that you put in at
+Twilio has the scenario's name in it. So if another scenario should answer a number, create an address on its admin page
+and put that in. When a scenario doesn't run any more, callers at its number only hear that an application error has
+occurred.
+
+A number that Foundry answers belongs to the first scenario in the list. The others then only take calls from the web
+page and through the API.
 
 When you take a scenario away, its agent stays in Foundry, without calls, until you delete it. Its customers and open
 requests stay in the table, and they're back when you choose the scenario again. Its calls are deleted when their time
@@ -527,9 +554,9 @@ is up, like all others.
 
 ### When the number belongs to another agent
 
-azd can't give a phone number to another agent. So if the first scenario in the list has a new agent, the deployment
-stops before it changes anything. With several scenarios, put the one with the number first. With a single one, there
-are two ways to go on:
+This is about a number that Foundry answers. azd can't give it to another agent. So if the first scenario in the list
+has a new agent, the deployment stops before it changes anything. With several scenarios, put the one with the number
+first. With a single one, there are two ways to go on:
 
 - Keep the agent and its number, and only change what it does:
 
@@ -546,19 +573,37 @@ are two ways to go on:
 
 ## Other languages
 
-Everything is in English, and another voice isn't enough to change that. The API words part of what callers hear, and it
-compares their answer with it. It takes "Sí, adelante" for an unclear answer, so callers on the web page would have to
-press **Yes, go ahead** each time.
+The assistants speak English, and go on in Spanish when the caller does. `pack.json` says so, under `voice`:
 
-This is what to translate for one other language:
+```json
+"otherLanguages": { "es-US": "Spanish" }
+```
+
+The assistant translates what the API gives it to say. Everything else stays English, and that has limits:
+
+| | On a call in another language |
+|---|---|
+| The caller's yes | The API can only check English. On the web page, callers have to press **Yes, go ahead**, and the assistant tells them so. On the phone, the API takes the assistant's word, unless it heard a no. |
+| What the API says itself | It's in English: the pages, the notice before a phone call, and what callers hear while they wait for an associate. |
+| Your people | If the call goes through the API, they see its language on the supervisor page and at the desk. The request for an associate says it too. |
+
+To add a language, put it there with its [code and its
+name](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live-language-support), and run `azd deploy`.
+Then have somebody who speaks it go through every action. If your associates don't speak it, think about what happens
+when one of these callers needs a person. To have English only, remove `otherLanguages`.
+
+### A call center in another language
+
+If most of your callers speak another language, translate everything. The API words part of what callers hear, and
+compares their answer with it, so another voice isn't enough. This is what it takes:
 
 | Part | Where |
 |---|---|
 | Voice and speech recognition | `voice` in `pack.json`: a [voice](https://learn.microsoft.com/azure/ai-services/speech-service/high-definition-voices) and a [language](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live-language-support) |
 | Noticing that the caller has finished | `src/agent/voice-agent.yaml`: change `azure_semantic_vad` to `azure_semantic_vad_multilingual` |
 | The assistant | The line "Speak English" in `src/agent/base_instructions.md`, and `texts` in `voice-agent.yaml` |
-| What the scenario says | `greeting`, `say`, `ask` and `done` in `pack.json`; `say`, `read_back` and `summarize` in `rules.py`; the policy in `knowledge/` |
-| What the API says | Each `say` in `src/api/core/`, and the notices in `relay.py` |
+| What the scenario says | `greeting`, `phoneNotice`, `say`, `ask` and `done` in `pack.json`; `say`, `read_back` and `summarize` in `rules.py`; the policy in `knowledge/` |
+| What the API says | Each `say` in `src/api/core/`, the notices in `relay.py`, and the sentences at the top of `switchboard.py` and `twilio.py` |
 | Numbers, amounts and dates | `src/api/core/speech.py` |
 | Search in the policy | `src/api/core/knowledge.py`: it only knows the letters a to z, and English word endings and filler words |
 | **Yes and no** | `src/api/core/replies.py`: the words that count as yes, no and doubt, and what an answer may contain besides a yes. `readback.py` next to it knows which words may stand before and after a read-back, and how the assistant may ask again |
@@ -568,8 +613,5 @@ This is what to translate for one other language:
 Take the most time for `replies.py`, with somebody who speaks the language. It decides whether a caller agreed to a
 change. Translate `tests/test_replies.py` first.
 
-A pack has one language. The files in `src/` are the same for every scenario of a deployment, so for a second language
-use a second pack and a second environment, with its own address or phone number. Foundry also has [a tool that changes
-the language](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-system-tools#choose-the-tools) in the
-middle of a call. It isn't used here, because the API would go on in English: it couldn't word its questions in the
-other language or recognize a yes.
+The files in `src/` are the same for every scenario of a deployment. So if you need two call centers in two languages,
+give each its own pack and its own environment, with its own address or phone number.

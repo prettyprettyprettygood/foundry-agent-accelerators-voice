@@ -52,6 +52,7 @@ var roles = {
   agentConsumer: 'eed3b665-ab3a-47b6-8f48-c9382fb1dad6'
   metricsPublisher: '3913510d-42f4-4e42-8a64-420c390055eb'
   logReader: '73c42c96-874c-492b-b04d-ab87d138a893'
+  speechUser: 'f2dc8367-1007-4938-bd23-fe263f013447'
 }
 
 resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' existing = { name: storageName }
@@ -109,6 +110,13 @@ resource traceRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.logReader) }
 }
 
+// Phone callers hear a few sentences that aren't the assistant's, such as the notice at the start. Azure Speech says them.
+resource speechRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(account.id, identity.id, roles.speechUser)
+  scope: account
+  properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.speechUser) }
+}
+
 resource env 'Microsoft.App/managedEnvironments@2025-07-01' = {
   name: 'cae-${name}-${token}'
   location: location
@@ -137,6 +145,7 @@ module registration 'registration.bicep' = if (empty(existingEntraClientId)) {
     token: token
     redirectUri: 'https://${appName}.${env.properties.defaultDomain}${signInPath}'
     identityPrincipalId: identity.properties.principalId
+    projectPrincipalId: projectPrincipalId
     principalId: principalId
     serviceManagementReference: serviceManagementReference
     azureCli: azureCli
@@ -218,13 +227,13 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
 }
 
 // The platform signs people in and tells the API who they are. The API decides what each of them may do, on every
-// request. The excluded paths have their own check (/mcp) or say nothing worth protecting (/healthz, /readyz).
+// request. The excluded paths have their own check (/mcp, /phone) or say nothing worth protecting (/healthz, /readyz).
 resource signIn 'Microsoft.App/containerApps/authConfigs@2025-07-01' = {
   parent: app
   name: 'current'
   properties: {
     platform: { enabled: true }
-    globalValidation: { unauthenticatedClientAction: 'AllowAnonymous', excludedPaths: [ '/mcp', '/mcp/*', '/healthz', '/readyz' ] }
+    globalValidation: { unauthenticatedClientAction: 'AllowAnonymous', excludedPaths: [ '/mcp', '/mcp/*', '/phone/*', '/healthz', '/readyz' ] }
     identityProviders: {
       azureActiveDirectory: {
         enabled: true

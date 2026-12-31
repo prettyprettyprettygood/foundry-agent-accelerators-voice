@@ -81,7 +81,7 @@
       "    | where isnotnull(waited)",
       "    | project what = \"answers\", waited),",
       "    (dependencies",
-      "    | where name startswith \"execute_tool \"",
+      "    | where name startswith \"execute_tool \" and name !endswith \"wait_after_goodbye\"",
       "    | project what = name, waited = duration)",
       "| summarize times = count(), slow = countif(waited > 3000) by what",
       "| where slow > 2 and slow > 0.05 * times"

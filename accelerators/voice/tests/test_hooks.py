@@ -141,7 +141,8 @@ def test_without_a_token_the_page_still_has_to_answer(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(("phone", "says"), [
-    ({}, "none yet"),
+    ({}, "none that azd knows of"),
+    ({"TELEPHONY_IDENTIFIER": "+14255550100"}, "+14255550100"),  # Twilio sends its calls to the API
     ({"TELEPHONY_PROVIDER": "twilio", "TELEPHONY_IDENTIFIER": "+14255550100"}, "+14255550100"),
     ({"TELEPHONY_PROVIDER": "acs",
       "TELEPHONY_IDENTIFIER": "28:orgid:aaaaaaaa-0000-0000-0000-000000000000"}, "Teams resource account"),

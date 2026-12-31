@@ -17,7 +17,7 @@ h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacin
 
 /* Something long without a space, such as a link, wraps instead of making its column wider than the page. */
 .item, #caller { grid-template-columns: minmax(0, 1fr); }
-.item { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); font-size: 13px; }
+.item { display: grid; align-content: start; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); font-size: 13px; }
 .item .top b { flex: 1; min-width: 0; font-size: 13.5px; }
 .item[data-tone="warn"] { border-color: var(--warn-line); }
 .item[data-tone="bad"] { border-color: var(--bad-line); }
@@ -63,6 +63,7 @@ details.item { display: block; }
 .phone a { font-size: 24px; font-weight: 600; text-decoration: none; }
 #say { display: flex; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line2); }
 #say .btn { flex: none; }
+#only-talk { align-self: center; }
 #to-phone { display: contents; }
 #say input { min-height: 40px; }
 
@@ -230,6 +231,8 @@ details.item { display: block; }
 #report #side thead th { white-space: normal; vertical-align: bottom; }
 #steps code { color: var(--code-fg); font-size: 11.5px; overflow-wrap: anywhere; }
 #side { display: grid; gap: 12px; }
+#line { display: grid; gap: 10px; font-size: 13px; }
+#line > .btn { justify-self: start; }
 #meaning, #meaning dl { gap: 4px; font-size: 13px; }
 #meaning dl { margin-bottom: 12px; }
 #meaning dt { font-weight: 600; margin-top: 4px; }
@@ -257,6 +260,7 @@ details.item { display: block; }
 .span i { display: block; height: 100%; min-width: 3px; border-radius: 2px; }
 .span > i { background: color-mix(in srgb, var(--tone) 30%, transparent); }
 .span > i > i { background: var(--tone); }
+#every, #phone { scroll-margin-top: 70px; }
 
 @media (max-width: 1240px) {
   #report { grid-template-columns: minmax(0, 1fr); }
@@ -272,6 +276,7 @@ details.item { display: block; }
   .wide { margin: 0 -5px; }
 }
 @media (max-width: 760px) {
+  #every, #phone { scroll-margin-top: 12px; }
   #report { gap: 10px; }
   #side { grid-template-columns: minmax(0, 1fr); }
   #filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }

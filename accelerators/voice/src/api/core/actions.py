@@ -36,6 +36,7 @@ PHONE_MIN_SECONDS = 2.0
 WAITING, NEEDS_PERSON, NOT_ELIGIBLE = "awaiting_confirmation", "needs_associate", "not_eligible"
 CLOSED = ("executed", "declined", "superseded")
 CHANGED = "read_back_changed"
+REPORTED = "reported by the assistant"  # how somebody agreed, when nothing else tells us
 _STATUS = {ALLOW: WAITING, HUMAN: NEEDS_PERSON, REFUSE: NOT_ELIGIBLE}
 _OFFER_A_PERSON = ("Explain that in one sentence. Offer an associate, who can review it. If the caller agrees, call "
                    "request_handoff with reason policy_review. If they'd rather not, ask if there's anything else. "
@@ -51,6 +52,14 @@ _ANSWER_FIRST = ("They have to answer that first. If you haven't said it yet, sa
 _CONFIRM_FIRST = ("They just answered {first}. If they agreed, call confirm_action with it. After that, call "
                   "propose_action with {action} for {record} again.")
 _ON_SCREEN = "The caller can also answer with the button on their screen."
+_AFTER_A_YES = "Nothing has changed yet. Call confirm_action only after the caller answers with a clear yes."
+_READ_BACK = f"Say read_back word for word, then stop. {_AFTER_A_YES}"
+_TRANSLATED = {  # by where the caller is
+    PHONE: f"Say all of read_back and leave nothing out, then stop. {_AFTER_A_YES}",
+    BROWSER: 'Say all of read_back and leave nothing out. Then tell them to press the button "Yes, go ahead" on their '
+             "screen if they agree, and stop. Don't translate the button's name, because their page is in English. "
+             "Nothing has changed yet. Don't call confirm_action: in this language, only the button counts.",
+}
 _FIRST = {
     NOT_READ: "The caller hasn't heard all of this.",
     EARLY: "The caller hasn't heard all of this.",
@@ -138,8 +147,7 @@ class Actions:
         if proposal["status"] == WAITING:
             return {"status": "needs_confirmation", "proposal_id": proposal["id"], "read_back": proposal["read_back"],
                     "policy": proposal["decision"]["policy"],
-                    "next": "Say read_back word for word, then stop. Nothing has changed yet. Call confirm_action only "
-                            "after the caller answers with a clear yes."}
+                    "next": _TRANSLATED[call["channel"]] if call.get("language") else _READ_BACK}
         return self._turned_down(call, record, proposal)
 
     def _turned_down(self, call: dict, record: dict, proposal: dict) -> dict:
@@ -267,12 +275,14 @@ class Actions:
         if not is_ours(call):
             if self._too_soon(proposal):
                 raise Refusal("not_confirmed", proposal["read_back"], "Say that word for word, then wait for a yes.")
-            return self.execute(call, proposal, ASSISTANT, {"method": "reported by the assistant"})
+            return self.execute(call, proposal, ASSISTANT, {"method": REPORTED})
         witness = self._calls.witness(call["id"])
         answer = witness.agreement(proposal["id"], TRANSCRIPT_WAIT_SECONDS) if witness else Agreement(UNCLEAR)
         evidence = self._spoken(call, answer)
         if answer.verdict == YES:
             return self.execute(call, proposal, ASSISTANT, evidence)
+        if call.get("language") and answer.caller_said:
+            return self._in_another_language(call, proposal, answer.verdict, evidence)
         if answer.verdict == NO:
             return self.decline(call["id"], proposal["id"], evidence)
         self._calls.log(call["id"], "system", "confirmation_rejected", proposal=proposal["id"], why=answer.verdict,
@@ -282,6 +292,16 @@ class Actions:
             raise Refusal("not_confirmed", "Just to be sure, should I go ahead?", f"Ask that and wait.{button}")
         raise Refusal("read_back_first", proposal["read_back"],
                       f"{_FIRST[answer.verdict]} Say it word for word, then wait for their answer.{button}")
+
+    def _in_another_language(self, call: dict, proposal: dict, verdict: str, evidence: dict) -> dict:
+        """We can't check an answer in a language that `replies` doesn't know. On our page there's the button. A phone
+        has none, so we take the assistant's word, unless we heard a no, which many languages have in common."""
+        if call["channel"] == PHONE and verdict != NO:
+            return self.execute(call, proposal, ASSISTANT, {**evidence, "method": REPORTED})
+        why, say = ((UNCLEAR, "Just to be sure, should I go ahead?") if call["channel"] == PHONE
+                    else ("other_language", 'Please press "Yes, go ahead" on your screen.'))
+        self._calls.log(call["id"], "system", "confirmation_rejected", proposal=proposal["id"], why=why, **evidence)
+        raise Refusal("not_confirmed", say, "Say that, then wait.")
 
     def _spoken(self, call: dict, answer: Agreement) -> dict:
         said, heard = (text and self.masked(call, text)[:400] for text in (answer.assistant_said, answer.caller_said))

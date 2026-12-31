@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from .replies import among, verbs_in
+from .replies import among, asks_again, verbs_in
 from .speech import as_said
 
 READ = "read"      # word for word, and then at most the question
@@ -42,12 +42,7 @@ _ASKING = frozenset(
     "let like look looks may please proceed ready right shall should sound sounds sure want what work works would"
     .split())  # never "not", "or", "else", "again" or "repeat"
 _TO_DO = re.compile(r"\b(?:(?:should|shall|can|may) (?:i|we)|(?:me|want|like) to) (?:just |now |then )?([a-z]+)", re.I)
-_PARDON = re.compile(
-    r"\W*((i'm |i am )?(so )?sorry|pardon( me)?|excuse me)?\W*("
-    r"i (didn't|did not|couldn't|could not) (quite )?(catch|hear|get|understand) (that|you)|i missed that|"
-    r"what was that|(can|could|would) you (please )?(say|repeat) (that|it)( again)?( for me)?|"
-    r"(was|is) that a yes( or a no)?)?"
-    r"( please)?\W*", re.I)
+_WAS_IT_A_YES = re.compile(r"\W*((i'm )?sorry\W+)?(was|is) that a yes( or a no)?\W*", re.I)
 _FILLER = frozenset(
     "1 all alright bear care certainly check checking course do done fine get give great hang hold let moment no on "
     "perfect please problem right rush second sure take thank thanks time understood wait while working worries"
@@ -81,7 +76,7 @@ def terms(read_back: str) -> str:
 
 def _only_asks(text: str, read_back: str, names: frozenset[str]) -> bool:
     """Is every sentence of it the same question again, in any words? "Would you like me to repeat that?" isn't."""
-    return all(_PARDON.fullmatch(said) or _asks_to_go_ahead(said, read_back, names)
+    return all(asks_again(said) or _WAS_IT_A_YES.fullmatch(said) or _asks_to_go_ahead(said, read_back, names)
                for said in _SENTENCE.split(text.replace("\u2019", "'")) if as_said(said))
 
 

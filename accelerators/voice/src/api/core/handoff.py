@@ -94,6 +94,7 @@ class Handoffs:
         number, theirs = ticket_number(call["id"]), (call.get("headers") or {}).get("X-Queue")
         queue = asked["queue"] or (theirs if theirs in self._pack.queues else self._pack.default_queue)
         ticket = {**asked, "id": number, "call_id": call["id"], "channel": call["channel"], "ours": is_ours(call),
+                  "language": call.get("language"),
                   "callback_number": asked["callback_number"] or call.get("number"), "queue": queue,
                   "created_at": self._calls.now(), "due_at": self._due(queue), "claimed_by": None, "claimed_at": None,
                   "resolution": None, "resolved_at": None, "note": None,

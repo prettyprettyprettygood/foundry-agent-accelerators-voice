@@ -123,6 +123,7 @@
   "voice": {
     "name": "en-US-Andrew:DragonHDLatestNeural",
     "language": "en-US",
+    "otherLanguages": { "es-US": "Spanish" },
     "phrases": ["Fabrikam", "FB", "VPN", "authenticator", "service desk", "data workbench", "diagram editor"]
   }
 }

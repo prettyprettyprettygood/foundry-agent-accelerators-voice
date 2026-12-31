@@ -90,7 +90,7 @@ param rememberCallers bool = true
 
 @minValue(1)
 @maxValue(200)
-@description('Most calls from the web page at the same time.')
+@description('Most calls that go through the API at the same time, from the web page and by phone.')
 param maxLiveCalls int = 20
 
 @minValue(1)
@@ -99,13 +99,13 @@ param maxLiveCalls int = 20
 param maxAiMinutes int = 20
 
 @allowed([ '', 'acs', 'twilio' ])
-@description('Phone line: empty = none, acs = Teams Phone, twilio (docs/telephony.md).')
+@description('Phone line that Foundry answers itself: empty = none, acs = Teams Phone, twilio (docs/telephony.md).')
 param telephonyProvider string = ''
 
-@description('The line: +<number> for Twilio, 28:orgid:<object id> of the Teams resource account for Teams Phone.')
+@description('The line: +<number> for Twilio, 28:orgid:<object id> of the Teams resource account for Teams Phone. Callers see the number on their page, also if only the API answers it.')
 param telephonyIdentifier string = ''
 
-@description('Teams Phone only: where the assistant transfers callers who need a person, +<number> or a Teams user id.')
+@description('Where the assistant transfers callers who need a person, on a line that Foundry answers itself: +<number>, or with Teams Phone the object id of a Teams user or resource account.')
 param transferTo string = ''
 
 @description('The call center\'s own account at a SIP service, name@domain, to ring associates\' phones. Empty = no phones (docs/associate-phones.md).')
@@ -293,6 +293,7 @@ output AZURE_AI_PROJECT_NAME string = foundry.outputs.projectName
 output AZURE_AI_PROJECT_ENDPOINT string = foundry.outputs.projectEndpoint
 output FOUNDRY_PROJECT_ENDPOINT string = foundry.outputs.projectEndpoint // read by the azd agents extension
 output AZURE_AI_PROJECT_ID string = foundry.outputs.projectId
+output AZURE_AI_PROJECT_PRINCIPAL_ID string = foundry.outputs.projectPrincipalId
 output SCORING_MODEL_DEPLOYMENT string = foundry.outputs.scoringModelDeployment // empty unless calls get scores
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = api.outputs.registryLoginServer
 output AZURE_CONTAINER_REGISTRY_NAME string = api.outputs.registryName

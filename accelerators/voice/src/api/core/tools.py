@@ -13,10 +13,11 @@ from typing import Any
 
 import jsonschema
 
+from .calls import is_ours
 from .engine import OUTCOMES, Engine
 from .errors import Refusal
 from .pack import Pack, bounds
-from .speech import listed, mask_numbers
+from .speech import listed, mask_numbers, translated
 
 log = logging.getLogger("voice.tools")
 
@@ -53,7 +54,8 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
               {"call_ref": {"type": "string", "description": "The reference you already have for the call, or none."}}),
         _tool("verify_caller", "Confirm who is calling. Use before you discuss their account. "
               f"Ask for {account['hint']}.",
-              {"account_number": {"type": "string", "description": f"{account['label']}, like {account['example']}."},
+              {"account_number": {"type": "string", "description": f"{account['label']}, like {account['example']}, as "
+                                  "the caller gave it. If they haven't yet, ask for it first."},
                "code": {"type": "string", "description": "Phone calls only: the secret reference from collect_dtmf. "
                                                          "Never a code the caller said out loud."}},
               ("account_number",)),
@@ -87,9 +89,13 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
         _tool("wrap_up", "Record how the call went, and get the goodbye to say. Use once, when the caller needs "
               "nothing else. It doesn't hang up.",
               {"outcome": {"type": "string", "enum": list(OUTCOMES)},
-               "summary": {"type": "string", "description": "One sentence, without personal details."}},
+               "summary": {"type": "string", "description": "One sentence, without personal details."},
+               "caller_said_bye": {"type": "boolean", "description": "Whether the caller has already said goodbye, "
+                                   "such as \"bye\". It's false if they only said that they need nothing else."}},
               ("outcome", "summary")),
-        _tool("hang_up", "Hang up. Use it as soon as the caller answers your goodbye, with a bye or a thank-you.", {}),
+        _tool("wait_after_goodbye", "Wait a few seconds, in case the caller says something more, and find out whether "
+              "you can close the line. Use it when wrap_up tells you to, after you've said your goodbye out loud, and "
+              "again when the caller answers that with a bye or a thank-you. The line stays open meanwhile.", {}),
     ]
 
 
@@ -114,8 +120,26 @@ class Toolbox:
             log.exception("tool %s failed", name)
             result = {"status": "error", "say": "I'm having trouble with that right now.",
                       "next": "Try once more. If it fails again, call request_handoff with reason technical_problem."}
-        self._report(name, given, result, round((time.perf_counter() - started) * 1000, 1))
-        return result
+        milliseconds = round((time.perf_counter() - started) * 1000, 1)
+        call = self._call(given.get("call_ref") or result.get("call_ref"))
+        self._report(name, given, result, call, milliseconds)
+        return self._translated(call, result)
+
+    def _call(self, reference: str | None) -> dict | None:
+        """The caller already has an answer. Nothing that fails in here may take it away again."""
+        try:
+            return self._engine.calls.by_reference(reference)
+        except Exception:
+            log.exception("a tool's call can't be looked up")
+            return None
+
+    def _translated(self, call: dict | None, result: dict[str, Any]) -> dict[str, Any]:
+        """On calls that Foundry carries, only the assistant knows which language it speaks."""
+        pack = self._engine.pack
+        if call is None or not is_ours(call):
+            return translated(result) if pack.meta["voice"].get("otherLanguages") else result
+        language = pack.language(call.get("language"))
+        return translated(result, language) if language else result
 
     def _check(self, name: str, arguments: dict[str, Any]) -> None:
         """What the model got wrong, it can put right by itself. What only the caller can change is a question."""
@@ -127,11 +151,10 @@ class Toolbox:
             why = mask_numbers(problem.message)[-200:]
             raise Refusal("invalid_arguments", "One moment.", f"Fix {where} and call it again: {why}")
 
-    def _report(self, name: str, arguments: dict[str, Any], result: dict[str, Any], milliseconds: float) -> None:
-        """The caller already has an answer. Nothing that fails in here may take it away again."""
-        calls, call = self._engine.calls, None
+    def _report(self, name: str, arguments: dict[str, Any], result: dict[str, Any], call: dict | None,
+                milliseconds: float) -> None:
+        calls = self._engine.calls
         try:
-            call = calls.by_reference(arguments.get("call_ref") or result.get("call_ref"))
             if call and result["status"] in ("refused", "error"):
                 calls.log(call["id"], "system", f"tool_{result['status']}", tool=name, code=result.get("code"))
         except Exception:

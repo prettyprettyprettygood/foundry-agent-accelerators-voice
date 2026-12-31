@@ -3,9 +3,9 @@
 import { api, whenSignedOut } from "./api.js";
 import { microphoneButton, Sound } from "./audio.js";
 import { Captions, readable, YOU } from "./captions.js";
-import { $, ask, attempt, button, h, icon, show, toast, words } from "./dom.js";
+import { $, ask, attempt, button, h, icon, language, show, toast, words } from "./dom.js";
 import { address, link, signInPage } from "./places.js";
-import { ago, date, facts, introduce, moment, newest, requests, result, soon, standing, stayConnected } from "./staff.js";
+import { ago, date, facts, introduce, known, moment, newest, requests, result, soon, standing, stayConnected } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
@@ -15,7 +15,8 @@ let steps;
 let queue = [];
 let selected = null; // the ticket on the screen
 let brief = null;    // everything we know about it
-let talk = null;     // the call this page is on: {ticket, call, sound, asked, joined, over, phone}. With `phone`, they talk on that
+let talk = null;     // the call this page is on: {ticket, call, reads, sound, asked, joined, over, phone}. With `phone`, they talk on that.
+                     // Without `reads`, the caller can't read what they type
 let phone = null;    // the address of the associate's phone, if that should ring when they take a call
 let ringing = null;  // {ticket}, while it does
 let bell = null;     // set while new calls should ring
@@ -24,7 +25,8 @@ const unfolded = new Map();   // records and other calls that the associate open
 
 const mine = (ticket) => ticket.claimed_by?.id === setup.user.id;
 const talking = () => talk !== null && !talk.over;
-const inBrowser = (call) => call.status === "active" && call.channel === "browser";
+const onOurLine = (call) => call.status === "active" && call.ours;  // so this page can join it
+const numberOf = ({ ticket, caller, call }) => ticket.callback_number ?? call.number ?? caller.phone;
 const onSharedPhone = (ticket) => ticket.claimed_by?.id === "phone";  // whoever answered it, we don't know their name
 
 // ---- loading ---------------------------------------------------------------------------------------------------------
@@ -94,8 +96,8 @@ function openSound() {
 }
 
 async function take(ticket) {
-  const { id, status, channel } = ticket;
-  const live = status === "waiting" && channel === "browser";
+  const { id, status, ours } = ticket;
+  const live = status === "waiting" && ours;
   if (status === "waiting" && talking()) throw new Error("You're on a call. Finish it or put it back first.");
   const [sound] = live && !phone ? openSound() : [null];
   let claimed;
@@ -113,9 +115,9 @@ async function take(ticket) {
   briefSoon(0);
 }
 
-function join({ id, call_id: call }, sound) {
+function join({ id, call_id: call, channel }, sound) {
   leave();
-  talk = { ticket: id, call, sound, joined: false, over: false };
+  talk = { ticket: id, call, reads: channel !== "phone", sound, joined: false, over: false };
   askToJoin();
 }
 
@@ -208,7 +210,7 @@ function onPhone(on) {
   if (!on) return;
   talk.sound?.close();
   talk.sound = null;
-  if (!talk.told) captions.note("You're on your phone. The caller can also read what you type here.");
+  if (!talk.told) captions.note(`You're on your phone.${talk.reads ? " The caller can also read what you type here." : ""}`);
   talk.told = true;
 }
 
@@ -341,14 +343,14 @@ function act({ id }, action, record) {
     text: "What policy allows is done right away. For anything else, you'll see the reason first.",
     fields: [...Object.entries(params).map(field), NOTE],
     submit: label,
-    run: async ({ "desk-note": note, ...values }) => {
+    run: async ({ "desk-note": note, ...values }, stillOpen) => {
       const details = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== "")
         .map(([name, value]) => [name, params[name].type === "integer" ? Number(value) : value]));
       const { proposals } = await decide(api("POST", `/desk/tickets/${id}/act`, { action, record_id: record.id, details, note }));
       const request = proposals.at(-1);
       if (request.status === "executed") toast(`${label}: done.`, "ok");
-      else if (mayApprove(request)) return () => approve({ id }, request, note);
-      else toast(`${request.reason} ${ASK_A_SUPERVISOR}`, "bad");
+      else if (!mayApprove(request)) toast(`${request.reason} ${ASK_A_SUPERVISOR}`, "bad");
+      else if (stillOpen()) return () => approve({ id }, request, note);
     },
   });
 }
@@ -368,6 +370,7 @@ function ticketButton(ticket) {
     h("span", { class: "tags" }, ticket.priority === 1 && h("span", { class: "tag bad" }, "Urgent"),
       talk?.ticket === ticket.id && !talk.over && h("span", { class: "tag ok" }, "On the line"),
       h("span", { class: "tag" }, ticket.queue_label), ticket.channel === "phone" && h("span", { class: "tag" }, "Phone"),
+      ticket.language && h("span", { class: "tag" }, language(ticket.language)),
       ticket.claimed_by && !mine(ticket) && h("span", { class: "tag" }, ticket.claimed_by.name)),
     h("span", { class: "summary" }, readable(ticket.summary)));
 }
@@ -432,7 +435,7 @@ function callerButtons({ ticket, caller }, { live, onIt, rings }) {
 }
 
 function renderCaller({ ticket, caller, call }) {
-  const number = ticket.callback_number ?? caller.phone, how = `Verified: ${caller.method}`, live = inBrowser(call);
+  const number = numberOf({ ticket, caller, call }), how = `Verified: ${caller.method}`, live = onOurLine(call);
   const onIt = talk?.ticket === ticket.id, onPhone = onIt && talk.joined && !talk.over && talk.phone;
   const now = { live, onIt, onPhone, rings: ringing?.ticket === ticket.id };
   show($("#caller"), [ticket, caller, call, now], () => [
@@ -445,7 +448,8 @@ function renderCaller({ ticket, caller, call }) {
     h("div", { class: "tags" }, now.rings && h("span", { class: "tag warn" }, "Ringing your phone"),
       now.onPhone && h("span", { class: "tag ok" }, "On your phone"),
       ticket.priority === 1 && h("span", { class: "tag bad" }, "Urgent"), h("span", { class: "tag" }, ticket.reason_label),
-      h("span", { class: "tag" }, ticket.queue_label), call.channel === "phone" && h("span", { class: "tag" }, "Phone call")),
+      h("span", { class: "tag" }, ticket.queue_label), call.channel === "phone" && h("span", { class: "tag" }, "Phone call"),
+      call.language && h("span", { class: "tag" }, language(call.language))),
     h("p", { class: "summary" }, readable(ticket.summary)),
     ticket.summary_by === "ai" && h("p", { class: "mute small" }, `Written by ${setup.assistant}, an AI model.`),
     caller.note && h("p", { class: "remark" }, caller.note)]);
@@ -455,7 +459,7 @@ const phoneLink = (number) => number && h("a", { href: `tel:${number.replaceAll(
 
 /** What takes the place of the conversation while this page isn't on the call. */
 function aside({ ticket, caller, call }) {
-  const number = ticket.callback_number ?? caller.phone;
+  const number = numberOf({ ticket, caller, call });
   if (!mine(ticket)) {
     if (ringing?.ticket === ticket.id) return h("p", { class: "empty" }, `Your phone is ringing. ${setup.assistant} stays with the caller until you pick up.`);
     if (onSharedPhone(ticket)) {
@@ -464,8 +468,8 @@ function aside({ ticket, caller, call }) {
         button("I picked up", press(() => take(ticket)), { look: "primary", shape: "phone" }));
     }
     if (ticket.claimed_by) return h("p", { class: "empty" }, "You can look around, but only one person can work on a ticket.");
-    if (inBrowser(call)) return h("p", { class: "empty" }, "The caller is on the line. Take the call to read the conversation and join it.");
-    if (ticket.transfer && call.channel === "browser") {
+    if (onOurLine(call)) return h("p", { class: "empty" }, "The caller is on the line. Take the call to read the conversation and join it.");
+    if (ticket.transfer && call.ours) {
       return h("div", { class: "empty" }, h("p", {}, "Someone answered this call on the phone, and we can't tell how it went."),
         h("p", {}, "If that was you, take this one and finish it. If not, ask your colleagues before you call."));
     }
@@ -475,7 +479,7 @@ function aside({ ticket, caller, call }) {
       : call.status === "active" ? `The caller is still on the phone with ${setup.assistant}, and expects a call back.`
         : "The call has ended. Take this one to call them back.");
   }
-  if (inBrowser(call)) {
+  if (onOurLine(call)) {
     return h("div", { class: "empty" }, h("p", {}, "The caller is on the line, but this page isn't."),
       button("Join the call", () => {
         const [sound] = openSound();
@@ -483,9 +487,8 @@ function aside({ ticket, caller, call }) {
         render();
       }, { look: "primary", shape: "phone" }));
   }
-  const calling = call.channel === "phone" && call.status === "active";
   return h("div", { class: "empty" },
-    h("p", {}, calling ? "This caller may still be on the phone. If they don't reach you, call them back." : "The caller isn't on the line."),
+    h("p", {}, call.status === "active" ? "This caller may still be on the phone. If they don't reach you, call them back." : "The caller isn't on the line."),
     number && h("p", { class: "phone" }, phoneLink(number)));
 }
 
@@ -523,8 +526,10 @@ function renderConversation() {
   const say = $("#say"), writes = onIt && !talk.over, joining = writes && say.hidden;
   if (!writes && say.contains(document.activeElement)) $("#work").focus({ preventScroll: true });
   say.hidden = !writes;
-  if (joining && !document.activeElement.matches("input, textarea, select")) $("#message").focus();
   if (writes) {
+    ["#message", "#send"].forEach((part) => { $(part).hidden = !talk.reads; });
+    $("#only-talk").hidden = talk.reads;
+    if (joining && talk.reads && !document.activeElement.matches("input, textarea, select")) $("#message").focus();
     const { shape, label } = talk.phone ? { shape: "mic", label: "Talk here instead" } : microphoneButton(talk.sound);
     show($("#microphone"), label, () => [icon(shape), h("span", {}, label)]);
     $("#microphone").classList.toggle("primary", !talk.phone && !talk.sound?.microphone);
@@ -572,6 +577,11 @@ function otherCall(call, place) {
     handoff && handoff.status !== "resolved" && button("Open this ticket", () => choose(handoff.id), { look: "small", data: { key: `open ${handoff.id}` } }));
 }
 
+/** What the phone system in front of us sent, such as the caller's choice in its menu. */
+function renderSent({ call: { headers } }) {
+  show($("#sent"), headers, () => Object.keys(headers).length > 0 && [h("h3", {}, "Sent along with the call"), known(headers)]);
+}
+
 function renderPolicy({ policy }) {
   show($("#policy"), policy, () => policy.length > 0 && [h("h3", {}, "Policy"), policy.map((passage) => {
     const edition = [passage.version && `Version ${passage.version}`, passage.effective && `In effect since ${date(passage.effective)}`];
@@ -591,7 +601,7 @@ function renderTimeline({ timeline, call }) {
 function render() {
   renderQueue();
   $("#details").hidden = brief === null;
-  if (brief) [renderCaller, renderPrepared, renderRecords, renderOthers, renderPolicy, renderTimeline].forEach((part) => part(brief));
+  if (brief) [renderCaller, renderPrepared, renderRecords, renderOthers, renderSent, renderPolicy, renderTimeline].forEach((part) => part(brief));
   else show($("#caller"), null, () => []);
   renderConversation();
 }

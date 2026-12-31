@@ -12,7 +12,7 @@ import hmac
 import re
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from xml.etree import ElementTree
 from xml.etree.ElementTree import Element
 
@@ -44,38 +44,49 @@ class PhoneCalls:
         self._phones: dict[str, CallersPhone] = {}
         self._keys: dict[str, tuple[CallersPhone, float]] = {}  # each one opens one WebSocket, once
 
+    async def prepare(self) -> None:
+        """Azure Speech takes seconds for its first sentence, and the first caller would have to wait for that."""
+        await self.say(self._notice)
+
     async def answer(self, secret: str, place: str, form: Mapping[str, str]) -> str:
         """Somebody calls. Returns what Twilio has to do. `place` is our own address, without the scheme."""
         self._tidy()
         sid = form.get("CallSid", "")
         if not _CALL.fullmatch(sid):
             return _twiml()
-        if sid in self._phones:  # it asks twice if the first answer got lost
-            return self._connect(self._phones[sid], secret, place)
-        return await self._start(CallersPhone(sid, _caller(form), _headers(form)), secret, place)
+        phone = self._phones.get(sid)  # it asks twice if the first answer got lost
+        if phone and phone.call:
+            return self._connect(phone, place)
+        return await self._start(phone or _phone(form, _token(secret, sid)), place)
 
-    async def go_on(self, token: str, secret: str, place: str, form: Mapping[str, str]) -> str:
-        """The WebSocket has closed, and Twilio asks what comes next."""
+    async def go_on(self, token: str, secret: Callable[[], Awaitable[str]], place: str,
+                    form: Mapping[str, str]) -> str:
+        """The WebSocket has closed, and Twilio asks what comes next. We only look up the secret if we don't know the
+        call, so a new address or a problem with storage doesn't end the calls that are going on."""
         sid = form.get("CallSid", "")
-        if not secret or not hmac.compare_digest(token.encode(), _token(secret, sid).encode()):
-            return _twiml()
         phone = self._phones.get(sid)
+        right = phone.token if phone else _token(await secret(), sid)
+        if not right or not hmac.compare_digest(token.encode(), right.encode()):
+            return _twiml()
         call = self._board.calls.get(phone.call) if phone else None
         if form.get("CallStatus") in _OVER:
             if call:
                 call.finish("caller hung up")
             return _twiml()
-        if phone is None or phone.call and not call and not phone.over:  # we have been restarted
-            return await self._start(CallersPhone(sid, _caller(form)), secret, place, self._sentence(START_AGAIN))
+        if phone is None or phone.call and not call and not phone.over:  # we were restarted, or lost them for too long
+            again = CallersPhone(sid, right, phone.number, phone.headers) if phone else _phone(form, right)
+            return await self._start(again, place, self._sentence(START_AGAIN))
         phone.seen = time.monotonic()
-        said, phone.unsaid = [self._sentence(phone.unsaid)] if phone.unsaid else [], ""
+        first = [self._sentence(text)] if (text := phone.for_twilio()) else []
         if phone.over:
-            return _twiml(*said, Element("Hangup"))
-        if phone.connections >= CONNECTIONS:
-            if call:
-                call.finish("connection lost")
-            return self.sorry()
-        return self._connect(phone, secret, place, *said)
+            return _twiml(*first, Element("Hangup"))
+        if not first:  # else we closed the connection ourselves, to have that said
+            if phone.connections >= CONNECTIONS:
+                if call:
+                    call.finish("connection lost")
+                return self.sorry()
+            phone.connections += 1
+        return self._connect(phone, place, *first)
 
     def pick_up(self, key: str) -> CallersPhone | None:
         """Whose sound comes over this WebSocket."""
@@ -88,19 +99,19 @@ class PhoneCalls:
     def sorry(self) -> str:
         return _twiml(self._sentence(BROKEN), Element("Hangup"))
 
-    async def _start(self, phone: CallersPhone, secret: str, place: str, *first: Element) -> str:
+    async def _start(self, phone: CallersPhone, place: str, *first: Element) -> str:
         """If we can say the notice, that happens while the assistant is still on its way. If we can't, Twilio does."""
         self._phones[phone.sid] = phone
-        if await self.say(self._notice):
-            phone.notice = self._notice
-            return self._connect(phone, secret, place, *first)
-        return self._connect(phone, secret, place, *first, self._sentence(self._notice))
+        phone.connections = 1
+        phone.notice = self._notice if await self.say(self._notice) else ""
+        if not phone.notice:
+            first = *first, self._sentence(self._notice)
+        return self._connect(phone, place, *first)
 
-    def _connect(self, phone: CallersPhone, secret: str, place: str, *first: Element) -> str:
+    def _connect(self, phone: CallersPhone, place: str, *first: Element) -> str:
         key = secrets.token_urlsafe(24)
         self._keys[key] = phone, time.monotonic() + CONNECT_WITHIN
-        phone.connections += 1
-        connect = Element("Connect", action=f"https://{place}/next/{_token(secret, phone.sid)}")
+        connect = Element("Connect", action=f"https://{place}/next/{phone.token}")
         ElementTree.SubElement(connect, "Stream", url=f"wss://{place}/sound/{key}")
         return _twiml(*first, connect)
 
@@ -117,8 +128,12 @@ class PhoneCalls:
 
 
 def _token(secret: str, sid: str) -> str:
-    """Twilio can't sign in here, because it only knows the password for the first address."""
-    return hmac.new(secret.encode(), sid.encode(), hashlib.sha256).hexdigest()
+    """Twilio can't sign in here, because it only knows the password for the first address. Empty without a secret."""
+    return secret and hmac.new(secret.encode(), sid.encode(), hashlib.sha256).hexdigest()
+
+
+def _phone(form: Mapping[str, str], token: str) -> CallersPhone:
+    return CallersPhone(form["CallSid"], token, _caller(form), _headers(form))
 
 
 def _twiml(*steps: Element) -> str:

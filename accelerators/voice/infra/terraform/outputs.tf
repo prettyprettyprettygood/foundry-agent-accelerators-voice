@@ -8,6 +8,7 @@ output "AZURE_AI_PROJECT_NAME" { value = azapi_resource.project.name }
 output "AZURE_AI_PROJECT_ENDPOINT" { value = local.project_endpoint }
 output "FOUNDRY_PROJECT_ENDPOINT" { value = local.project_endpoint } # read by the azd agents extension
 output "AZURE_AI_PROJECT_ID" { value = azapi_resource.project.id }
+output "AZURE_AI_PROJECT_PRINCIPAL_ID" { value = azapi_resource.project.identity[0].principal_id }
 output "SCORING_MODEL_DEPLOYMENT" { value = var.score_calls ? azapi_resource.judge[0].name : "" } # empty unless calls get scores
 output "AZURE_CONTAINER_REGISTRY_ENDPOINT" { value = azurerm_container_registry.acr.login_server }
 output "AZURE_CONTAINER_REGISTRY_NAME" { value = azurerm_container_registry.acr.name }

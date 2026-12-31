@@ -14,15 +14,16 @@ them.
 Each page says who decides what, and what to say as which sample customer. Companies, customers and policies are made
 up. The policies show how rules work, so don't take them as advice for your industry.
 
-The file `ACTIVE` names the ones that run, one on each line. The first answers the phone. This changes it:
+The file `ACTIVE` names the ones that run, one on each line. If Foundry answers your phone number, the first one gets
+those calls. This changes the file:
 
 ```bash
 python scripts/select_scenario.py insurance-claims card-services    # or --all
 ```
 
 Restart the app afterwards. In Azure it takes [another
-command](../docs/customization.md#run-another-scenario-or-several), and you have to think of the phone number if there
-is one.
+command](../docs/customization.md#run-another-scenario-or-several), and you have to think of the phone number if Foundry
+answers one.
 
 `team.py` has the [test users](../docs/security.md#test-users) of the demo, from an associate to an admin. They're the
 same for all scenarios.
@@ -71,7 +72,7 @@ Keys in *italics* are optional.
 | *`limits`* | Numbers that supervisors can change during operation, up to `max`. Each has a `label`, a `value` to start with and a *`unit`*, such as `USD` or `days`. `rules.py` reads them from `context.limits`. |
 | `queues`, `defaultQueue` | The teams that callers can be passed on to. Each has a `label` and `slaMinutes`, the time in which somebody should pick up. |
 | *`reasons`* | [Why a caller needs a person](#reasons), in addition to the ones that every scenario has |
-| `voice` | `name` is one of the [voices in Azure](https://learn.microsoft.com/azure/ai-services/speech-service/language-support?tabs=tts), `language` looks like `en-US`, and `phrases` lists words that speech recognition should expect, such as product names. *`pronounce`* is for names that the voice says wrong, with how they sound: `{"Kiruna": "kee roo nah"}`. Upper and lower case count. "Kiruna's" is covered, but a plural needs an entry of its own. |
+| `voice` | `name` is one of the [voices in Azure](https://learn.microsoft.com/azure/ai-services/speech-service/language-support?tabs=tts), `language` looks like `en-US`, and `phrases` lists words that speech recognition should expect, such as product names. *`otherLanguages`* are the ones that callers can change to during the call, with a name for each: `{"es-US": "Spanish"}`. *`pronounce`* is for names that the voice says wrong, with how they sound: `{"Kiruna": "kee roo nah"}`. Upper and lower case count. "Kiruna's" is covered, but a plural needs an entry of its own. |
 | *`phoneNotice`* | What callers hear before anything else when [your app carries the phone call](../docs/telephony.md). By default it says that the call may be monitored and kept. |
 
 ### Actions

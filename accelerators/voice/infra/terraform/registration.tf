@@ -14,6 +14,7 @@ locals {
     Supervisor = "Sees every call, approves exceptions and decides what the assistant may do on its own."
     Admin      = "Looks after the customers and their records, and sees how the calls go."
     Tester     = "Tries out the pages as one of the test users. Only does something in demo mode."
+    VoiceAgent = "Uses the assistant's tools during a call. For the Foundry project, not for people."
   }
 }
 
@@ -57,7 +58,7 @@ resource "azuread_application" "api" {
       value                = app_role.key
       display_name         = app_role.key
       description          = app_role.value
-      allowed_member_types = ["User", "Application"]
+      allowed_member_types = app_role.key == "VoiceAgent" ? ["Application"] : ["User", "Application"]
       enabled              = true
     }
   }
@@ -118,6 +119,15 @@ resource "azuread_service_principal" "api" {
   lifecycle {
     ignore_changes = [owners]
   }
+}
+
+# Entra can refuse a token for this registration to an identity without a role here, whatever the setting "Assignment
+# required" says. Then the assistant would have no tools.
+resource "azuread_app_role_assignment" "voice_agent" {
+  count               = local.create_registration ? 1 : 0
+  app_role_id         = local.app_role_ids["VoiceAgent"]
+  principal_object_id = azapi_resource.project.identity[0].principal_id
+  resource_object_id  = azuread_service_principal.api[0].object_id
 }
 
 # Whoever deploys can open every page.

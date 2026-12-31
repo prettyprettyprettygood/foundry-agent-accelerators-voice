@@ -43,8 +43,8 @@ An associate who doesn't agree with a prepared change discards it and makes the 
 | **1. Who leads the conversation** | A Foundry voice agent. Its model, voice, greeting, turn-taking and tools are in [one definition](../src/agent/voice-agent.yaml), and Foundry runs it. | If your code has to lead every turn, for example because the order of the questions is prescribed. Foundry can keep the speech and [get each answer from your code](https://learn.microsoft.com/azure/foundry/how-to/voice-first-with-hosted-agent). The checks in the API stay the same. |
 | **2. The model** | `gpt-realtime-2.1`. It hears the caller directly, which leaves fewer steps before the answer than a text model between speech recognition and a voice. We haven't compared the two. | A smaller model if your test calls still pass with it. A text model if you need a language or a voice that this one doesn't have, or if you want to check each step on its own when something goes wrong. See [Use another model](customization.md#use-another-model). |
 | **3. One set of instructions** | The whole call uses the same instructions and nine tools, because these calls are short. | If your calls split into separate paths, or the instructions grow until the model mixes up the steps, [split the call into stages](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-subagents) (in preview). Every change of stage adds a wait. A task that takes long can go to a separate text agent, while the voice agent keeps talking. Neither replaces the checks in the API. |
-| **4. How sound travels in web calls** | Through the API, for [four reasons](architecture.md#a-call-in-the-browser). | [WebRTC](https://learn.microsoft.com/azure/foundry/agents/how-to/connect-voice-agent-webrtc) copes better with bad connections. The sound then goes straight to Foundry. The API doesn't hear the caller's yes any more, and an associate can't join the call, so treat these calls like phone calls. |
-| **5. The phone line** | Foundry connects to Twilio or Teams Phone itself, which is [what Microsoft recommends for call centers](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live-telephony). | If your numbers are with another provider, or the API has to hear phone calls too. Then your application has to carry the sound. [Another accelerator](https://github.com/Azure-Samples/call-center-voice-agent-accelerator) shows how, with Azure Communication Services and Voice Live. |
+| **4. How sound travels in web calls** | Through the API, for [four reasons](architecture.md#a-call-in-the-browser). | [WebRTC](https://learn.microsoft.com/azure/foundry/agents/how-to/connect-voice-agent-webrtc) copes better with bad connections. The sound then goes straight to Foundry. The API doesn't hear the caller's yes any more, and an associate can't join the call, so treat these calls like phone calls that Foundry answers. |
+| **5. The phone line** | With Twilio, [the sound goes through the API](#how-phone-calls-get-here), so that supervisors can read along and associates can join, as on the web page. With Teams Phone, Foundry answers. | Let Foundry answer a Twilio number too if you have more calls at once than one replica can carry, or if you don't want to run anything in between. That's [what Microsoft recommends for call centers](https://learn.microsoft.com/azure/ai-services/speech-service/voice-live-telephony). If your numbers are with somebody else, [send the calls to Twilio over SIP](telephony.md#calls-from-another-phone-system), or carry the sound with Azure Communication Services, as [another accelerator](https://github.com/Azure-Samples/call-center-voice-agent-accelerator) does. |
 
 ### How long callers wait
 
@@ -78,6 +78,25 @@ it with `minimal` in more than 25 short calls each. The first answer came 0.2 to
 spoken account number 0.2 to 0.8 seconds later. Telling the model to check the number without thinking first didn't get
 rid of the slow answers either.
 
+### How phone calls get here
+
+Twilio [streams the sound of a call](https://www.twilio.com/docs/voice/media-streams) to the API over a WebSocket. From
+there on, it's the same as a call from the web page. We looked at four other ways:
+
+- **Foundry answers the number.** That's the shortest way, and you can [still choose
+  it](telephony.md#twilio-through-foundry). But the API only gets the tool calls. Foundry's own API lists the calls that
+  are going on, and can end or transfer them. It doesn't let anybody follow or join one.
+- **The phone system calls Foundry [over
+  SIP](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels-sip)**, in preview. The
+  same is true there.
+- **A Twilio conference**, with the caller, the assistant and the associate in it. The API would need the credentials of
+  your Twilio account, and the live text a transcription that costs extra.
+- **The API answers SIP calls itself.** Their sound comes over UDP, and Container Apps [only takes HTTP and
+  TCP](https://learn.microsoft.com/azure/container-apps/ingress-overview#protocol-types) from outside.
+
+The API needs no secret from Twilio for this. The [address that you give
+Twilio](telephony.md#twilio-through-the-api) contains a password, and the API only keeps its hash.
+
 ### When the caller interrupts
 
 The assistant stops talking at once, but a tool that is already running goes on to its end. If it stopped halfway,
@@ -90,26 +109,37 @@ that today.
 
 ### When both have said goodbye
 
-In web calls, the API hangs up two seconds after the caller has answered the assistant's goodbye, and the model doesn't
-get to say anything to that. It hung up by itself in only about half of our test calls. In the others, it said goodbye
-again, talked about hanging up, or asked for an associate, and some callers who were done got one.
+On calls that go through the API, the API hangs up: two seconds after the caller has answered the assistant's goodbye,
+or after four seconds of silence. The model doesn't get to say anything to that. When hanging up was its own job, it did
+so in only about half of our test calls. In the others, it said goodbye again, talked about hanging up, or asked for an
+associate, and some callers who were done got one.
 
 Everything else keeps the call open: a word that isn't part of a goodbye, a typed line, the code, or the button for a
-person. The same goes for "Sure, thanks" when the assistant has just asked whether they want an associate.
+person. The same goes for "Sure, thanks" when the assistant has just asked whether they want an associate. Whoever says
+"Sorry, what did you say?" hears the goodbye again first.
 
-On the phone, the API doesn't take part in the conversation, so there it's the model that hangs up, with Foundry's
-`end_conversation`. In our tests, it often did that too early. The caller's "bye" then stops it, the model thinks that
-it's done, and 4 of 37 calls stayed open. When we told it to hang up in the same answer as its goodbye, it left out the
-goodbye in 22 of 24.
+When Foundry answers the phone, only the model can hang up, with Foundry's `end_conversation`. Three things went wrong
+with that in our tests:
 
-So now it has to ask the API first, with `hang_up`. The API turns that down until the call is wrapped up, and for two
-seconds after that, because nobody can have heard the goodbye and answered it sooner. After that change, all 65 callers
-who answered the goodbye had heard one, and the line closed about two seconds after their "bye". In web calls, the API
-hears the assistant say goodbye, so `hang_up` doesn't have to wait there.
+- When we told it to hang up in the same answer as its goodbye, it left out the goodbye in 22 of 24 calls.
+- It often hung up too early. The caller's "bye" stops that, the model thinks that it's done, and the line stays open.
+- It only gets another turn when the caller speaks or a tool has answered. So whoever said nothing more had to hang up
+  themselves.
 
-Two things remain on the phone, because the API can't hear the caller there. Whoever says nothing at all has to hang up
-themselves. And of 70 callers who hadn't caught the goodbye ("Pardon?"), 59 heard it again, but the assistant hung up on
-the other 11. All 69 who came back with another request, or needed a person, got help.
+So now it calls a tool of ours right after its goodbye, `wait_after_goodbye`. The API turns that down until the call is
+wrapped up. Then it takes its time: the answer comes eight seconds after the wrap-up, or five if the caller has already
+said bye. That answer gives the model the turn in which it hangs up.
+
+We tried this in 372 calls over Foundry's line, with recorded callers. The assistant left out its goodbye in one of
+them. In another, it only said it after the wait, and then forgot to hang up. 266 callers were done, and for 262 of them
+the line closed by itself: about four seconds after the goodbye if they had said "bye" too, and about seven if they said
+nothing. The other 106 had one more question. All but one got an answer, but for five of them the line closed right
+after it.
+
+Two things can still go wrong there. When the caller says something at the very moment the line closes, Foundry keeps it
+open, sometimes until they hang up. And when they interrupt an answer to say that this is all, the model sometimes gives
+that answer again before its goodbye. Then the goodbye can be cut short, or the model forgets the tool, and the line
+stays open.
 
 ## Who decides
 
@@ -117,9 +147,9 @@ the other 11. All 69 who came back with another request, or needed a person, got
 |---|---|---|
 | **6. Where the rules are** | In code, in the API. They decide when a change is proposed, and again right before it. | If your own system already knows what is allowed, let it say so in a field of the record, and have the rule read that field. Never move a rule into the instructions. |
 | **7. Who words the question** | The API. The assistant reads its sentence out word for word, and that's what the caller agrees to. | Keep this one. If the model finds its own words, nobody knows later what the caller said yes to. |
-| **8. Proof that the caller agreed** | In web calls, the API checks that the whole sentence was read out and that the answer was a clear yes. On the phone it has to believe the assistant, so risky changes wait for an associate. | If a change needs better proof, have the caller confirm it a second way, such as with a link in a text message or in your app. |
+| **8. Proof that the caller agreed** | In calls that go through it, the API checks that the whole sentence was read out and that the answer was a clear yes, in English. When Foundry answers the phone, or a phone caller speaks another language, it has to believe the assistant. Risky changes wait for an associate in every phone call. | If a change needs better proof, have the caller confirm it a second way, such as with a link in a text message or in your app. |
 | **9. Proof of who is calling** | An account number and a six-digit code. It's typed, so that the model doesn't get it. | People who are signed in on your website don't need a code. Pass on who they are when the call starts. Don't rely on the caller's number, which can be faked, or on the voice, which can be copied. |
-| **10. Who takes over** | An associate joins the web call, at the desk or on a phone. Teams Phone transfers the caller. In all other cases, somebody calls back. The assistant leaves the call when an associate joins. It doesn't introduce the caller or suggest answers: the desk shows the request, and in web calls what was said. | If your associates already work with contact center software, create its tasks in [`handoff.py`](../src/api/core/handoff.py) in place of the tickets here. Some of it has an assistant for associates, too. |
+| **10. Who takes over** | An associate joins the call, at the desk or on a phone. When Foundry answers the phone, nobody can join, but it can [transfer the caller](telephony.md#transfer-callers-to-a-person). In all other cases, somebody calls back. The assistant leaves the call when an associate joins. It doesn't introduce the caller or suggest answers: the desk shows the request, and what was said if the call goes through the API. | If your associates already work with contact center software, create its tasks in [`handoff.py`](../src/api/core/handoff.py) in place of the tickets here. Some of it has an assistant for associates, too. |
 | **11. How a phone gets the caller** | [The phone rings](associate-phones.md) while the assistant stays with the caller, and whoever picks up has the ticket. Nobody waits on hold, and a busy phone changes nothing. | If your contact center has to own every call from the first second, let it answer the phone and pass callers on to the assistant's number. |
 | **12. Who can make an exception** | Associates decide what policy leaves to people. Against policy, only a supervisor can decide, and has to write down why. | If you have more levels, such as a second person for large amounts, add them in [`desk.py`](../src/api/core/desk.py). |
 
@@ -131,7 +161,7 @@ the other 11. All 69 who came back with another request, or needed a person, got
 | **14. What is kept** | The audit trail, for 30 days, with short parts of what was said, such as the answer to a read-back. The app keeps no recording and no transcript. Foundry's traces do contain what was said, for 90 days. | If that's too long, or too many people can read it, [change it](privacy.md#traces). Transcripts next to the decisions help you find out why calls go wrong. [Tell callers first](privacy.md#transcripts-and-recordings). |
 | **15. What the next call knows** | What a verified customer [called about before](privacy.md#earlier-calls), from the calls that are kept anyway. Nobody has a profile, and once a call is deleted, no other call knows about it. | If the assistant should know lasting preferences, keep them in the customer's record in your own system, where people can see and correct them. Foundry's [memory](https://learn.microsoft.com/azure/foundry/agents/concepts/what-is-memory) (in preview) has a model pick out what is worth keeping. With one scope for each person, a store has room for 100 of them, which suits a few regular users better than a call center. |
 | **16. Where live calls are kept** | In the memory of one replica. Everything that has to survive is in storage. | When you need [more than one replica](production-readiness.md#more-than-one-replica). |
-| **17. Several scenarios in one deployment** | They share the address, the sign-in, the roles and the lines. Each has its own agent, customers, limits and desk, at its own path. The first one gets the phone number. | If different people look after them, or one mustn't slow down the other, deploy a [second environment](deployment.md#more-than-one-environment): a role counts in all scenarios of a deployment. Passing a caller from one scenario to another isn't built. |
+| **17. Several scenarios in one deployment** | They share the address, the sign-in, the roles and the lines. Each has its own agent, customers, limits and desk, at its own path. With Twilio, each can have its own number. A number that Foundry answers belongs to the first one. | If different people look after them, or one mustn't slow down the other, deploy a [second environment](deployment.md#more-than-one-environment): a role counts in all scenarios of a deployment. Passing a caller from one scenario to another isn't built. |
 | **18. What is released together** | Instructions, rules and pages, from one folder. So the assistant never promises what the API doesn't know. | You can try out wording in the Foundry portal, in a test environment. Copy what works into the scenario, because the next deployment replaces the agent. |
 | **19. Where the numbers come from** | From the traces that Foundry writes anyway. The admin page counts them when somebody opens it, for up to 30 days, and keeps no copy. | To compare months, or several call centers, build a report on the same data, for example with [Power BI](https://learn.microsoft.com/azure/azure-monitor/logs/log-powerbi). |
 | **20. How callers felt** | Nobody asks them. If you turn it on, a model [reads the calls](evaluation.md#score-real-calls) and gives each a score, which a supervisor can overrule. | What callers say themselves counts for more. Ask some of them afterwards, for example with a question by text message, and compare. |

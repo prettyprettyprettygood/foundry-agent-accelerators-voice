@@ -75,16 +75,30 @@ class Credential:
         pass
 
 
+# How Foundry starts a session when it can't sign in to our tools. Then the assistant talks without them.
+WITHOUT_TOOLS = [
+    {"type": "error", "error": {
+        "type": "invalid_request_error", "code": "tool_credential_unresolved", "param": "tools", "tool_type": "mcp",
+        "message": "The MCP connection 'call_center' requires a token that could not be resolved, so the tool was "
+                   "dropped."}},
+    {"type": "session.created", "session": {}, "conversation_id": "without-tools"},
+    {"type": "response.created", "response": {"id": "r0"}},
+    {"type": "response.output_audio_transcript.delta", "response_id": "r0", "item_id": "i0", "delta": "I can't help."}]
+
+
 class VoiceService:
     def __init__(self, word: bytes) -> None:
         self.word = word         # what every word sounds like
         self.says: Callable[[str], str] = str  # the words it uses. A careless model changes some of them
         self.tools_at = ""       # our app's address, known once it runs
+        self.tools_path = "/mcp"
         self.requests: list[web.Request] = []
         self.received: list[dict[str, Any]] = []
         self.link: SimulatorLink | None = None
         self.emit: Callable[..., Any] | None = None
         self.refuse_with: int | None = None
+        self.broken: list[list[dict[str, Any]]] = []  # what the next sessions send. Then they wait until our app leaves
+        self.left: list[int | None] = []              # the close codes of those
         self.picks_up = asyncio.Event()
         self.picks_up.set()
         self.goodbye_takes = 0.0  # seconds, when our app hangs up
@@ -106,12 +120,19 @@ class VoiceService:
         await self.picks_up.wait()
         socket = web.WebSocketResponse(protocols=("realtime",), autoclose=False)
         await socket.prepare(request)
+        if self.broken:
+            for event in self.broken.pop(0):
+                await socket.send_json(event)
+            async for message in socket:
+                self.received.append(json.loads(message.data))
+            self.left.append(socket.close_code)
+            return socket
         call_ref = json.loads(request.query["structured_inputs"])["call_ref"]
 
         async def emit(kind: str, **fields: Any) -> None:
             await socket.send_json({"type": kind, "event_id": f"event_{random_id(8)}", **fields})
 
-        async with mcp_client(self.tools_at, token()) as tools:
+        async with mcp_client(self.tools_at, token(), self.tools_path) as tools:
             async def call_tool(_: Any, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 result = await tools.call_tool(name, arguments)
                 return json.loads(result.content[0].text)

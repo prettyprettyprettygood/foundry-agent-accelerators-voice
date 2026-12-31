@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 import pytest
-from conftest import KIM
+from conftest import KIM, Caller
 
 from core.errors import DeskError, Refusal
 from core.store import StoreError
@@ -425,6 +425,63 @@ def test_no_policy_in_force_means_no_action(center):
     caller = center.verified_call()
     assert cancel(caller)["status"] == "needs_associate"
     assert "not in force" in caller.proposal()["decision"]["reason"]
+
+
+def in_spanish(center, channel="browser"):
+    """A verified caller, after the assistant has changed the language. The phone call is one that we carry."""
+    call, reference = center.engine.calls.open(channel, "test", ours=True)
+    caller = Caller(center, call["id"], reference)
+    caller.tool("verify_caller", account_number="AW-10427")
+    center.engine.identity.submit(caller.id, "482915")
+    center.engine.speaks(caller.id, "es")
+    return caller
+
+
+def says_in_spanish(caller, answer):
+    """What they say after the read-back, and what comes of it."""
+    caller.hears("Pedido 4 8 2 1 5, el casco. Lo cancelo y le devolvemos 89 dólares. ¿Sigo adelante?")
+    caller.says(answer)
+    return caller.tool("confirm_action", proposal_id="P1")
+
+
+@pytest.mark.parametrize("answer", ["Sí, adelante.", "Yes.", "No."])
+def test_on_our_page_only_the_button_is_a_yes_in_another_language(center, answer):
+    caller = in_spanish(center)
+    assert 'press the button "Yes, go ahead"' in cancel(caller)["next"]
+    refused = says_in_spanish(caller, answer)
+    assert refused["code"] == "not_confirmed" and '"Yes, go ahead"' in refused["say"]
+    assert caller.record("48215")["status"] == "processing"
+    assert center.engine.actions.confirm_on_screen(caller.id, "P1")["status"] == "done"
+
+
+@pytest.mark.parametrize("answer", ["Sí, adelante.", "Vale.", "Yes."])
+def test_by_phone_the_assistant_understands_a_yes_in_another_language(center, answer):
+    caller = in_spanish(center, "phone")
+    assert "button" not in cancel(caller)["next"]
+    assert caller.tool("confirm_action", proposal_id="P1")["code"] == "read_back_first", "they haven't said anything"
+    assert says_in_spanish(caller, answer)["status"] == "done"
+    how = caller.proposal()["evidence"]
+    assert (how["method"], how["caller_said"]) == ("reported by the assistant", answer)
+    assert how["assistant_said"].endswith("¿Sigo adelante?"), "so that a person can check it"
+
+
+def test_a_no_is_a_no_in_many_languages(center):
+    caller = in_spanish(center, "phone")
+    cancel(caller)
+    assert says_in_spanish(caller, "No.")["code"] == "not_confirmed"
+    assert caller.record("48215")["status"] == "processing"
+    caller.hears("Solo para confirmar, ¿sigo adelante?")
+    caller.says("Sí, sí, adelante.")
+    assert caller.tool("confirm_action", proposal_id="P1")["status"] == "done"
+
+
+def test_a_spoken_yes_counts_again_when_the_call_goes_on_in_english(center):
+    caller = in_spanish(center)
+    for _ in range(2):
+        center.engine.speaks(caller.id, "en")
+    assert caller.agrees_to(cancel(caller))["status"] == "done"
+    assert caller.proposal()["evidence"]["method"] == "spoken"
+    assert caller.audit().count("language_changed") == 2
 
 
 def test_risky_actions_need_a_person_on_the_phone(center):

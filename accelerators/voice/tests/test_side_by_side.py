@@ -11,6 +11,7 @@ from stand_in import gate, mcp_client, token
 import routes
 from app import create_app
 from config import CONTAINER_APPS, Config, ConfigError
+from core import calls
 from core.pack import load
 from core.pack_check import OUR_PATHS
 from core.records import Records
@@ -74,6 +75,14 @@ async def test_they_share_the_lines():
         await first.send("hang_up")
         await first.closed()
         await (await shop.at(BANK).call(address="198.51.100.2")).until("call")
+
+
+async def test_they_share_the_new_calls_of_a_minute(monkeypatch):
+    monkeypatch.setattr(calls, "NEW_CALLS_PER_MINUTE", 1)
+    async with running(others=[BANK]) as shop:
+        await (await shop.call(address="198.51.100.1")).until("call")
+        refused = await shop.at(BANK).call(address="198.51.100.2")
+        assert "busy" in (await refused.until("ended"))["text"]
 
 
 async def test_nobody_talks_to_callers_of_two_businesses_at_once():

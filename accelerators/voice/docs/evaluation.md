@@ -335,7 +335,7 @@ with the model. Check at least twenty calls, and take them as they come: if you 
 nothing about the others. "Not checked by a person" lists the ones that are left.
 
 To know what was said, you need the call's trace. **Open in Azure** takes you there if you have access to Application
-Insights. For calls from the web page, the app can also [keep transcripts](privacy.md#what-is-kept).
+Insights. For calls that go through the API, the app can also [keep transcripts](privacy.md#what-is-kept).
 
 In the Foundry portal, people can answer the second question too, with
 [**Annotate**](https://learn.microsoft.com/azure/foundry/observability/how-to/trace-annotations) (in preview) on the
@@ -383,9 +383,9 @@ has tools for this:
 - [Simulated
   conversations](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation-simulate-conversations)
   call your voice agent with a synthetic voice, with street noise, a telephone line or interruptions if you like, and
-  score the recording. These calls come in like phone calls, so the assistant opens them itself. That works in demo mode
-  or with a phone line. Microsoft doesn't say whether the simulated caller can use a keypad, so start with questions
-  that need no verification.
+  score the recording. These calls come in like phone calls that Foundry answers, so the assistant opens them itself.
+  That works in demo mode, or if you've set `TELEPHONY_PROVIDER`. Microsoft doesn't say whether the simulated caller can
+  use a keypad, so start with questions that need no verification.
 - [Recordings of your
   own](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation-audio-conversations) can be
   scored too.

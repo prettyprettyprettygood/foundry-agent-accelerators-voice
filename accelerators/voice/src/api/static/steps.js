@@ -1,7 +1,7 @@
 /** Turns the audit log and the assistant's tool calls into steps a person can follow. */
 
 import { readable } from "./captions.js";
-import { clock, grouped, h, words } from "./dom.js";
+import { clock, grouped, h, language, words } from "./dom.js";
 
 const OUTCOME = {
   allow: ["Allowed by policy", "ok"],
@@ -16,6 +16,7 @@ const NOT_A_YES = {
   not_read: (d) => `It wasn't read back word for word, or something interrupted it${said(d.assistant_said)}`,
   moved_on: () => "Something else was said after the read-back, so the yes could have been about that.",
   more: (d) => `There was more than a yes in the answer${said(d.caller_said)}`,
+  other_language: () => "In another language than the call center's own, only the button counts.",
 };
 
 const NOT_REACHED = {
@@ -37,6 +38,7 @@ const EVENTS = {
   code_requested: () => ["Asked for the code", "It's typed on a keypad. The assistant never sees it.", "ai"],
   spoken_code_ignored: () => ["Ignored a code said out loud", "Codes only count when they're typed.", "warn"],
   keypad_closed: () => ["Closed the keypad", "", "warn"],
+  language_changed: (d) => [`Went on in ${language(d.language)}`, "", "ai"],
   verified: (d) => ["Caller verified", `${d.account}, ${d.method}`, "ok"],
   verification_failed: (d) => ["Wrong code", d.locked ? "The account is locked for 30 minutes."
     : `${d.attempts_left} ${d.attempts_left === 1 ? "attempt" : "attempts"} left`, "bad"],

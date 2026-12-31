@@ -58,10 +58,10 @@ def _endpoints():
     for router in (routes.pages, routes.api, routes.sockets, routes.shared, routes.twilio):
         for route in router.routes:
             for method in getattr(route, "methods", None) or ("WEBSOCKET",):
-                yield method, (PHONE if router is routes.twilio else "") + route.path
+                yield method, (f"{PHONE}/retail-orders" if router is routes.twilio else "") + route.path
 
 
-WHO = {"POST /api/admin/phone": {ALLAN}, "DELETE /api/admin/phone": {ALLAN},
+WHO = {"POST /api/admin/phone": {ALLAN}, "POST /api/admin/phone/delete": {ALLAN},
        "/api/supervisor/reset": {SAM, ALLAN}, "/api/supervisor": {SAM}, "/api/admin": {SAM, ALLAN},
        "/api/assistant": {SAM, ALLAN}, "/api/customers": {ALLAN}, "/api/desk": {KIM, SAM},
        "/ws/desk": {KIM, SAM}}  # the first that fits counts
@@ -69,7 +69,8 @@ STAFF = [(method, path) for method, path in _endpoints() if path.startswith(tupl
 OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/customers", "/assistant", "/staff",
                                    "/start", "/healthz", "/readyz", "/api/config", "/api/companies", "/api/staff")}
 CALLS = {("WEBSOCKET", "/ws/call"), ("WEBSOCKET", "/ws/call/again")}
-TWILIO = {("POST", "/phone"), ("POST", "/phone/next/{token}"), ("WEBSOCKET", "/phone/sound/{key}")}  # test_twilio.py
+TWILIO = {("POST", "/phone/retail-orders"), ("POST", "/phone/retail-orders/next/{token}"),
+          ("WEBSOCKET", "/phone/retail-orders/sound/{key}")}  # test_twilio.py
 
 
 def test_every_route_is_either_known_to_be_open_or_checked_below():
@@ -103,7 +104,7 @@ async def test_paths_that_need_no_sign_in_lead_nowhere_else():
 
     async with running() as center:
         assert await asyncio.to_thread(ask, "/api/desk") == 200
-        for start in ("/mcp", "/phone", "/healthz", "/readyz"):
+        for start in ("/mcp", "/phone", "/phone/retail-orders", "/healthz", "/readyz"):
             for rest in ("/../api/desk", "/%2e%2e/api/desk", "%2f..%2fapi%2fdesk", "/..%5capi/desk", "//api/desk",
                          "/api/desk", "/..;/api/desk"):
                 assert await asyncio.to_thread(ask, start + rest) in (401, 404, 405), start + rest
@@ -215,12 +216,12 @@ LOCAL = {**OURS, "host": "localhost:8000", "origin": "http://localhost:8000"}
     ("http", "POST", "/api/desk/x", {"content-length": str(MAX_BODY + 1)}, False, 413),
     ("http", "POST", "/mcp", {"origin": None, "x-voice-page": None}, False, None),
     ("http", "POST", "/mcp", {"origin": "https://evil.example"}, False, 403),
-    ("http", "POST", "/phone", {"origin": None, "x-voice-page": None}, False, None),
+    ("http", "POST", "/phone/retail-orders", {"origin": None, "x-voice-page": None}, False, None),
     ("http", "POST", "/phone/insurance-claims", {"origin": "https://evil.example"}, False, 403),
-    ("http", "POST", "/phone", {"origin": None, "content-length": str(MAX_BODY + 1)}, False, 413),
+    ("http", "POST", "/phone/shop", {"origin": None, "content-length": str(MAX_BODY + 1)}, False, 413),
     ("http", "POST", "/phones", {"origin": None, "x-voice-page": None}, False, 403),
-    ("websocket", "", "/phone/sound/key", {"origin": None}, False, None),
-    ("websocket", "", "/phone/sound/key", {"origin": "https://evil.example"}, False, 403),
+    ("websocket", "", "/phone/shop/sound/key", {"origin": None}, False, None),
+    ("websocket", "", "/phone/shop/sound/key", {"origin": "https://evil.example"}, False, 403),
     ("websocket", "", "/ws/call", {}, False, None),
     ("websocket", "", "/ws/call", {"origin": None}, False, 403),
     ("websocket", "", "/ws/call", {"origin": "https://evil.example"}, False, 403),

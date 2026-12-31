@@ -59,8 +59,8 @@ The page explains each number under "What these numbers mean". These are easy to
 - **Interruptions**: the page shows what the API counted if that's more than the traces have. Foundry doesn't write down
   every one.
 - **Failed answers**: the assistant said nothing when it was its turn, or it broke off. The API asks again after one to
-  five seconds, so callers mostly notice a longer wait. It isn't on the line in phone calls, so nobody counts them
-  there.
+  five seconds, so callers mostly notice a longer wait. When Foundry answers the phone, the API isn't on the line, so
+  nobody counts them there.
 - **Versions**: only a change to the agent makes a new one, such as other instructions, another voice or another model.
   A change to the API or to a policy doesn't, although callers may notice it more.
 - Each answer is in the traces about half a minute after it's over, so a call's cost can still grow for a moment. Until
@@ -205,9 +205,10 @@ union dependencies, requests
 | order by timestamp asc
 ```
 
-Phone calls connect straight to Foundry, so the API doesn't know their conversation ID. The admin page finds their
-traces by the reference that the assistant sends with each tool call. Foundry also [keeps a record of each phone
-call](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#inspect-call-records-and-conversations).
+If [Foundry answers your phone](telephony.md#choose-a-line), the API doesn't know the conversation ID of those calls.
+The admin page finds their traces by the reference that the assistant sends with each tool call. Foundry also [keeps a
+record of each of
+them](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#inspect-call-records-and-conversations).
 
 ## Switch the assistant off, or hold it back
 
@@ -224,25 +225,26 @@ change is in the audit trail. With several scenarios, it only counts for the one
 | Stop all changes by the assistant | Turn off "Ava makes changes" | From that moment every request waits for an associate, also in calls that are going on |
 | Stop one kind of change | Set it to "With approval" | The same, for this kind only |
 | Allow only smaller amounts | Lower the limit | Anything above it waits for an associate |
-| Stop the assistant from talking to callers | Turn off "Ava answers calls" | New web calls go to associates at once. Phone calls are still answered, but the assistant hands them over at once. Calls that are going on carry on |
+| Stop the assistant from talking to callers | Turn off "Ava answers calls" | New calls go to associates at once. Where Foundry answers the phone, it still does, but the assistant hands the call over at once. Calls that are going on carry on |
 
-Two more switches need a command, and both end the web calls that are going on. This one closes the caller page. Phone
-calls still work:
+Two more switches need a command. This one closes the caller page, and people can still call by phone. The API restarts
+for it. That ends the web calls that are going on, and phone calls through the API start over:
 
 ```bash
 azd env set CALLER_ACCESS off
 azd provision
 ```
 
-And this one cuts the API off from the internet, desk included:
+And this one cuts the API off from the internet, desk included. That ends every call that goes through it:
 
 ```bash
 az containerapp ingress disable --name $app --resource-group $group
 az containerapp ingress enable --name $app --resource-group $group --type external --target-port 8080   # open again
 ```
 
-The assistant would still answer the phone, but without its tools. Send the number somewhere else at your phone provider
-first.
+Send your phone number somewhere else at your phone provider first. Otherwise, people who call a number that leads to
+the API only hear an error message from Twilio. A number that Foundry answers still gets the assistant, but without its
+tools, so it can only say that our systems are down.
 
 ## Alerts
 
@@ -256,7 +258,7 @@ the action group in the portal and select **Test**.
 | [`assistant-lost`](#callers-lose-the-assistant) | more than 2 calls in 15 minutes went to a person because of a technical problem, or more than 2 failed in Foundry's traces | 1 |
 | [`tools-failing`](#tools-fail) | more than 2 tool calls in 30 minutes ended in an error | 2 |
 | [`nobody-free`](#nobody-picks-up) | more than 2 callers in 30 minutes waited in vain for a person | 2 |
-| [`slow-answers`](#answers-are-slow) | in one hour, more than 2 answers took over 3 seconds, and they were more than one in 20. The same goes for each of the assistant's tools | 3 |
+| [`slow-answers`](#answers-are-slow) | in one hour, more than 2 answers took over 3 seconds, and they were more than one in 20. The same goes for each of the assistant's tools, except `wait_after_goodbye`, which waits on purpose | 3 |
 | [`api-errors`](#the-api-logs-errors) | more than 5 errors in the API's log in 30 minutes | 3 |
 
 The numbers suit a small call center. Change them in `infra/shared/alerts.json`, which both Bicep and Terraform use, and
@@ -267,8 +269,9 @@ what the templates say.
 
 ### The API is silent
 
-The caller page and the desk are probably down. On the phone the assistant still answers, but it can't look anything up.
-After the very first `azd provision` this alert is normal, and it ends once `azd deploy` has put the API in place.
+The caller page, the desk, and phone calls through the API are probably down. Where Foundry answers the phone, the
+assistant still does, but it can't look anything up. After the very first `azd provision` this alert is normal, and it
+ends once `azd deploy` has put the API in place.
 
 1. Open `/readyz`. If it says `ready`, callers are fine and only the measurements are missing. Check that the identity
    `id-<name>-api` still has the role **Monitoring Metrics Publisher** on Application Insights.
@@ -291,12 +294,13 @@ After the very first `azd provision` this alert is normal, and it ends once `azd
 
 ### Callers lose the assistant
 
-On the web page, these callers are still on the line and wait for an associate. They hear and read "We lost our
-assistant. Please stay on the line while we get an associate." [On the phone](#phone-calls-that-fail) that's different.
+These callers are still on the line and wait for an associate. They hear "We lost our assistant. Please stay on the line
+while we get an associate.", and on the web page they can read it too. It's different [where Foundry answers the
+phone](#phone-calls-that-fail).
 
 1. Tell the associates that more calls are coming.
-2. If it goes on, turn off "Ava answers calls". New web calls then go straight to people, and callers don't have to lose
-   the assistant first.
+2. If it goes on, turn off "Ava answers calls". New calls then go straight to people, and callers don't have to lose the
+   assistant first.
 3. Find the reason. It's in the summary of the ticket at the desk, and in the log after "lost the voice agent:".
 
 | Reason in the log | What to check |
@@ -305,7 +309,7 @@ assistant. Please stay on the line while we get an associate." [On the phone](#p
 | `… HTTP 404` | Foundry doesn't know this agent. Run `azd deploy`. If you use `VOICE_AGENT_NAME`, run `azd up` so that the API and the agent get the same name. |
 | `… HTTP 429` | Too many new connections in a minute. See [Capacity](#capacity). |
 | `The voice agent didn't answer in time.`, `The session never started.` | Foundry is slow or down. Look at Azure Service Health for your region. |
-| `The voice agent couldn't load its tools.` | Foundry got no token for them, can't reach `/mcp`, or the API turns it away. See [Tools fail](#tools-fail). |
+| `The voice agent couldn't load its tools.` | The API has tried up to three sessions, and none had them. Foundry got no token for them, can't reach `/mcp`, or the API turns it away. See [Tools fail](#tools-fail). |
 | `The voice agent couldn't answer twice in a row.` | The API asked twice, and no answer came, or an empty one. If Foundry said why, it's in the lines above that begin with "the voice agent reported". If it didn't, Foundry is slow or down: look at Azure Service Health for your region. |
 | `The voice agent stopped in the middle of an answer.` | Nothing came for 15 seconds, though the connection was still there. One is no reason to worry. For many, look at Azure Service Health. |
 | `The voice agent didn't notice that the caller had stopped talking.` | It took two minutes for one sentence of the caller. Often that's a loud room or a television. |
@@ -316,18 +320,18 @@ raise `MAX_AI_MINUTES`.
 
 #### Phone calls that fail
 
-On the phone, callers talk to Foundry without the API in between. If the assistant fails them, nobody takes over, and
-the API has no log of it. That's why the alert also counts the conversations that Foundry's traces mark as failed, and
-the ones that Foundry ended because nothing had come from the caller for minutes (`idle_timeout`). Three things to know
-about that:
+When Foundry answers the phone, callers talk to it without the API in between. If the assistant fails them, nobody takes
+over, and the API has no log of it. That's why the alert also counts the conversations that Foundry's traces mark as
+failed, and the ones that Foundry ended because nothing had come from the caller for minutes (`idle_timeout`). Three
+things to know about that:
 
-- Microsoft doesn't describe these marks. We know them from web calls and haven't had a real phone line to try them on.
+- Microsoft doesn't describe these marks. We know them from web calls. Our few calls with a real phone didn't fail.
 - A conversation is in the traces only when it's over, under the time at which it began. That's why the alert looks two
   hours back for the ones that ended in the last 15 minutes.
 - A call that never got as far as the assistant has no trace. Foundry [keeps a record of each phone
   call](https://learn.microsoft.com/azure/foundry/agents/how-to/voice-agent-telephony-channels#inspect-call-records-and-conversations)
-  and can list the ones with the status `failed`. If you take calls on the phone, look at that list, and set up an alert
-  at your phone provider.
+  and can list the ones with the status `failed`. Look at that list now and then, and set up an alert at your phone
+  provider.
 
 ### Tools fail
 
@@ -341,8 +345,8 @@ failed is safe to try again, because the API never makes the same one twice.
 3. If only changes fail, turn off "Ava makes changes" until it's fixed. Callers can still ask questions, and associates
    see what was requested.
 
-When the assistant has no tools at all, its calls never got as far as a tool, and go to a person right after the
-greeting. The log then says `refused a tool request:` and why:
+When the assistant has no tools at all, callers go to a person before it has said a word. The log then says `refused a
+tool request:` and why:
 
 | Reason in the log | What to check |
 |---|---|
@@ -350,17 +354,20 @@ greeting. The log then says `refused a tool request:` and why:
 | `The token isn't valid here: …` | The token is meant for another app registration. If you use `EXISTING_ENTRA_CLIENT_ID`, check the [settings of that registration](security.md#your-own-app-registration), then run `azd provision`. |
 | `The signing keys can't be reached right now.` | The API can't reach `login.microsoftonline.com`. |
 
-If the log says `the voice agent reported tool_credential_unresolved` instead, Foundry got no token for the tools from
-Microsoft Entra ID. Check that the app registration in `ENTRA_CLIENT_ID` still exists and that it has an enterprise
-application in your tenant. Then run `azd provision --no-state`.
+If the log says `the voice agent has none of our tools: tool_credential_unresolved` instead, Foundry got no token for
+the tools from Microsoft Entra ID. The usual reason is that the project's identity doesn't have the role `VoiceAgent` in
+the app registration. `azd provision --no-state` gives it that role. If you use a [registration of your
+own](security.md#your-own-app-registration), you have to do it by hand. It can take some ten minutes until Foundry asks
+for a new token. If the role is there, check that the app registration in `ENTRA_CLIENT_ID` still exists and that it has
+an enterprise application in your tenant.
 
 If there's neither, the requests don't arrive. Check the ingress of the container app, and any proxy or firewall in
 front of it.
 
 ### Nobody picks up
 
-These callers waited ten minutes on the web page. They were told that somebody will call them back, or to try again
-later if they weren't verified or their account has no number.
+These callers waited ten minutes on the line. They were told that somebody will call them back, or to try again
+later if there's no number to call.
 
 1. Somebody has to open `/desk` and take calls. "Ring for new calls" makes the page ring.
 2. Call back the people in the group "To call back".
@@ -368,14 +375,15 @@ later if they weren't verified or their account has no number.
    the assistant](#callers-lose-the-assistant). If most calls need an approval, the limits may be too low for the work
    that people have to do.
 
-Outside your working hours, callers can still ask for a person, and the page lets them wait. If you have fixed hours,
-let the assistant say so: write them into the scenario's instructions.
+Outside your working hours, callers can still ask for a person, and then they wait. If you have fixed hours, let the
+assistant say so: write them into the scenario's instructions.
 
 ### Answers are slow
 
 The alert reads two times from Foundry's traces, for web and phone calls alike:
 
-- How long each tool takes. The caller has to wait for it.
+- How long each tool takes. The caller has to wait for it, except for `wait_after_goodbye`, which waits on purpose
+  before the assistant hangs up. So that one shows no times in the workbook or on the admin page.
 - How long it takes from the moment the assistant notices that the caller has finished to the first sound of the answer.
   "Let me check." is already a sound, so a slow tool doesn't show up in this one. Typed lines don't count. The answers
   to a spoken account number are missing, because Foundry writes no time for an answer that starts with
@@ -395,7 +403,7 @@ in the workbook shows when it began.
 4. Less thinking, with `reasoning.effort`, [didn't make our calls faster](design-decisions.md#how-long-callers-wait). If
    you want to try it in the agent's definition, note that it's a preview field. Foundry then refuses every connection
    without the header `Foundry-Features: VoiceAgents=V1Preview`, and [`foundry.py`](../src/api/core/links/foundry.py)
-   doesn't send that. Make a phone call afterwards too, because Foundry opens those connections itself.
+   doesn't send that. If Foundry answers your phone, make a call there too, because it opens those connections itself.
 
 Voice agents have a setting for this, `interim_response`: after a while without an answer, the service says something
 like "One moment, please." We tried it and took it out. While it's on, the answer after a quick tool waits until that
@@ -430,11 +438,11 @@ ContainerAppConsoleLogs
 
 No alert tells you about this one. Callers say yes, and hear the whole request again instead of "That's done."
 
-In calls from the web page, the API compares what the assistant read out with what the caller answered. If it can't tell
-that the caller agreed to exactly this, it changes nothing and has the assistant ask again. Once in a while that's
-right: people do answer too early. The workbook shows how often it happens and why, under "Answers to a read-back that
-didn't count as a yes". For a single call, [**What happened**](#find-one-call) on the supervisor page has the reason and
-the words in question.
+In every English call that goes through it, the API compares what the assistant read out with what the caller answered.
+If it can't tell that the caller agreed to exactly this, it changes nothing and has the assistant ask again. Once in a
+while that's right: people do answer too early. The workbook shows how often it happens and why, under "Answers to a
+read-back that didn't count as a yes". For a single call, [**What happened**](#find-one-call) on the supervisor page has
+the reason and the words in question.
 
 | Reason in the workbook | What happened | What to do if it happens often |
 |---|---|---|
@@ -443,6 +451,7 @@ the words in question.
 | something else was said in between | The assistant answered a question or added something after the request, or the caller had said no first | Read a few of these calls. The assistant may be asking two things at once. |
 | there was more than a yes in it | "Yes, but keep the socks", or a yes with a question or another request | This is how it should be: the assistant deals with that first. If your callers agree in words that the API doesn't know, add them to `src/api/core/replies.py`, with a case in `tests/test_replies.py`. |
 | not a clear yes | "I guess so", or nobody could make out the answer | These callers only hear "Just to be sure, should I go ahead?". |
+| in another language, where only the button counts | On the web page, somebody said yes in a language that the API can't check | Nothing. The assistant asks these callers to press "Yes, go ahead". |
 
 The button on the caller's screen works whatever the assistant said, because the page shows the whole request next to
 it.
@@ -453,14 +462,16 @@ it.
 |---|---|
 | Code, pages, a scenario, which scenarios run, or `VOICE_MODEL` | `azd deploy` |
 | Another setting, or the infrastructure | `azd provision` |
-| `VOICE_AGENT_NAME` or the phone line, which the API and the assistant both need to know | `azd up` |
+| `VOICE_AGENT_NAME`, or a phone number that Foundry answers. The API and the assistant both need to know them | `azd up` |
+| The address for Twilio, on the admin page | nothing: it counts at once |
 
 Deploy the API and the agent together, as `azd deploy` does. Both come from the same scenario, and if you deploy only
 one of them, the assistant may follow instructions that the API doesn't know.
 
 1. Run `pytest` and `python evals/run_evals.py` first. They need no Azure.
 2. Wait until nobody is under "On the line now" on the supervisor page. A new version of the API ends the web calls that
-   are going on. Callers who were waiting for a person get a callback if there's a number to call.
+   are going on, and phone calls through the API start over. Callers who were waiting for a person get a callback if
+   there's a number to call.
 3. Deploy.
 4. Make the short set of live calls: `python evals/run_evals.py --live --tier smoke`. They use the real model. In demo
    mode they put the sample data back. [With real customers](evaluation.md#with-real-customers) it's only a question.
@@ -468,8 +479,8 @@ one of them, the assistant may follow instructions that the API doesn't know.
    resolution rate or a longer reply time in the new column can be chance if it has only a few calls. If it stays,
    [go back](#go-back).
 
-Phone calls go on while the API is replaced, because everything they need is in storage. Microsoft doesn't say what a
-new version of the agent means for calls that are going on, so choose a quiet moment for those too.
+Phone calls that Foundry answers go on while the API is replaced, because everything they need is in storage. Microsoft
+doesn't say what a new version of the agent means for calls that are going on, so choose a quiet moment for those too.
 
 Callbacks can stay open for days. If a release renames a queue or an action, older tickets keep the old name. A request
 for an action that is gone can't be approved any more: start it again from the record.
@@ -510,17 +521,17 @@ If only the voice agent is the problem, set **Active version** in Foundry to the
 
 | Limit | Where it comes from | What happens above it |
 |---|---|---|
-| 20 web calls at once | `MAX_LIVE_CALLS`, up to 200 | New callers read "All our lines are busy right now. Please try again in a minute." |
+| 20 calls at once, from the web page and by phone through the API together | `MAX_LIVE_CALLS`, up to 200 | New callers read or hear "All our lines are busy right now. Please try again in a minute." |
 | 2 web calls for each caller | `CALLS_PER_CALLER` in `src/api/core/switchboard.py` | The third one is turned away |
-| 60 new calls a minute, web and phone together | `NEW_CALLS_PER_MINUTE` in `src/api/core/calls.py` | The same message as above |
-| 100 new voice connections a minute | [Foundry's quota](https://learn.microsoft.com/azure/ai-services/speech-service/speech-services-quotas-and-limits), shared by all voice agents in the Foundry resource | Callers lose the assistant at the start of the call |
+| 60 new calls a minute, web and phone and all scenarios together | `NEW_CALLS_PER_MINUTE` in `src/api/core/calls.py` | The same message as above |
+| 100 new voice connections a minute | [Foundry's quota](https://learn.microsoft.com/azure/ai-services/speech-service/speech-services-quotas-and-limits), shared by all voice agents in the Foundry resource. A session that comes without its tools is replaced, and the new one counts too | Callers lose the assistant at the start of the call |
 | 60 minutes for each call | Foundry | The session ends |
 | About six minutes in which Foundry gets nothing from the API (we measured 375 seconds, the documentation doesn't mention it) | Foundry | The session ends. The API prevents it with a quarter of a second of silence once a minute, for callers who type and then wait for a person. |
 
-In our [load test](../scripts/perf/README.md), 20 calls used 15 % of one core of an Apple M5 Pro. We haven't measured a
-cloud vCPU, which is probably slower. There should be room to raise `MAX_LIVE_CALLS`, but do it in steps and watch the
-container app's CPU. More replicas need a change in the code first: [Production readiness](production-readiness.md) says
-which.
+In our [load test](../scripts/perf/README.md) in Azure, 20 web calls used 33 % of the app's one vCPU, and 20 phone calls
+47 %. Callers don't notice anything until it's at about 60 %, which is 50 web calls or 25 phone calls. So there's room
+to raise `MAX_LIVE_CALLS`, but do it in steps and watch the container app's CPU. More replicas need a change in the code
+first: [Production readiness](production-readiness.md) says which.
 
 Foundry doesn't limit the calls at the same time, only the new ones. The **Monitor** tab shows how much of the quota you
 use, and **Request quota** next to it asks for more. There's a limit on tokens too, which grows with that quota.
@@ -551,5 +562,11 @@ and limits are back to what the scenario says**, so a supervisor should check th
 | Every month | Check [who has a role](security.md#who-can-do-what), what the call center [cost](cost.md#measure-your-own-calls), and whether the policy documents are still in force. |
 | With each update of a package or the model | Run the offline and the live test calls, and compare them with the last run. The admin page has the last three live ones. |
 
-There are no passwords or keys to rotate, with one exception: Twilio's auth token is stored in the connection of the
-Foundry project. If you change it at Twilio, change it there too.
+There are no passwords or keys to rotate, except the ones that belong to phones:
+
+- **Twilio through the API**: there's a password in the address that Twilio calls. "Replace the address" on the admin
+  page makes a new one, and new callers don't get through until it's at Twilio.
+- **Twilio through Foundry**: Twilio's auth token is stored in the connection of the Foundry project. If you change it
+  at Twilio, change it there too.
+- **[Associates' phones](associate-phones.md)**: the password of the SIP account is in `SIP_PASSWORD`. After a new one,
+  run `azd provision`.

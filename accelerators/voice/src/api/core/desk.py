@@ -54,7 +54,7 @@ class Desk:
     def _card(self, ticket: dict) -> dict:
         shown = ("id", "call_id", "channel", "status", "reason", "queue", "priority", "created_at", "due_at",
                  "claimed_by", "summary", "summary_by", "callback_number", "transfer")
-        return {**{k: ticket[k] for k in shown}, "ours": is_ours(ticket),
+        return {**{k: ticket[k] for k in shown}, "ours": is_ours(ticket), "language": ticket.get("language"),
                 "queue_label": self._pack.label("queues", ticket["queue"]),
                 "reason_label": self._pack.label("reasons", ticket["reason"])}
 
@@ -74,7 +74,8 @@ class Desk:
         return {
             "ticket": self._card(ticket),
             "call": {**{k: call[k] for k in ("id", "channel", "status", "started_at", "ended_at", "outcome")},
-                     "ours": is_ours(call), "number": call.get("number"), "headers": call.get("headers") or {}},
+                     "ours": is_ours(call), "number": call.get("number"), "headers": call.get("headers") or {},
+                     "language": call.get("language")},
             "caller": {"verified": call["verification"]["status"] == "verified",
                        "method": call["verification"]["method"], "account": call["account"],
                        "name": account["name"] if account else None, "phone": (account or {}).get("phone"),
@@ -164,7 +165,7 @@ class Desk:
                    "X-Reason": ticket["reason"],
                    "X-Verified": "yes" if call["verification"]["status"] == "verified" else "no",
                    "X-Intent": asked[-1] if asked else theirs.get("X-Intent"),
-                   "X-Route": theirs.get("X-Route"), "X-Language": theirs.get("X-Language"),
+                   "X-Route": theirs.get("X-Route"), "X-Language": call.get("language") or theirs.get("X-Language"),
                    "X-Original-Call-Id": theirs.get("X-Original-Call-Id") or theirs.get("X-Call-Id"),
                    "User-to-User": theirs.get("User-to-User") or f"{number.encode().hex()};encoding=hex"}
         return (f"{self._pack.meta['company']}: {self._pack.label('reasons', ticket['reason'])}",
@@ -366,7 +367,8 @@ class Desk:
         shown = ("id", "channel", "backend", "status", "started_at", "ended_at", "account", "handoff", "outcome",
                  "proposals", "summary")
         return [{**{k: c[k] for k in shown}, "verified": c["verification"]["status"] == "verified", "ours": is_ours(c),
-                 "number": c.get("number")} for c in self._calls.since(hours)[:MOST_CALLS]]
+                 "number": c.get("number"), "language": c.get("language")}
+                for c in self._calls.since(hours)[:MOST_CALLS]]
 
     def call_detail(self, call_id: str) -> dict:
         call = self._calls.get(call_id)

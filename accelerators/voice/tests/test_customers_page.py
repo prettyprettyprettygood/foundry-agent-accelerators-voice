@@ -298,7 +298,11 @@ async def test_a_lost_code_is_replaced_and_a_customer_can_go(browser):
         await choose(page, center.base, "Joni Sherman")
         await button(page, "New code").click()
         await expect(page.get_by_role("dialog")).to_contain_text("The old one stops working right away.")
-        await button(page, "Give a new code").click()
+        async with held(page, "**/customers/code") as decided:
+            await button(page, "Give a new code").click()
+            await decided.wait()
+            await page.keyboard.press("Escape")  # nobody can look the code up later, so it's shown in any case
+            await expect(page.get_by_role("dialog")).to_have_count(0)
         new = await page.locator(".secret").text_content()
         await button(page, "Done").click()
         await expect(button(page, "New code")).to_be_focused()

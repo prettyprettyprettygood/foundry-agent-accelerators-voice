@@ -113,6 +113,7 @@ export const bars = (all) => h("ul", { class: "bars" }, all.map(([label, count])
 export const known = (all) => h("dl", { class: "facts" }, Object.entries(all).filter(([, value]) => value)
   .map(([label, value]) => [h("dt", {}, label), h("dd", {}, value)]));
 
+export const and = new Intl.ListFormat("en-US");
 export const MONEY = " in dollars";
 export const dollars = (amount) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
 export const amount = (value, unit) => (unit === "USD" ? dollars(value) : `${value} ${unit ?? ""}`.trim());
@@ -176,6 +177,7 @@ function request(proposal, call, todo) {
     h("div", { class: "tags" }, policy.map((section) => h("span", { class: "tag vio" }, section)),
       reference && h("span", { class: "tag" }, `Reference ${grouped(reference)}`)),
     evidence?.caller_said && h("p", { class: "mute small" }, `The caller said: “${readable(evidence.caller_said)}”`),
+    evidence?.method === "reported by the assistant" && h("p", { class: "mute small" }, "The assistant reported the yes. The app couldn't check it."),
     READY.includes(status) && !proposal.final && todo(proposal));
 }
 

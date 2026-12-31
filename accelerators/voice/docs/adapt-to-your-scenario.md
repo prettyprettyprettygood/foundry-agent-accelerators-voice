@@ -70,7 +70,8 @@ and its name is the ID of the scenario.
 `scenarios/city-power/pack.json` names everything: the company, the assistant, the records, what can be changed, the
 limits and the queues. The assistant sees only the `fields` that you list for a record. The value of a limit is what
 applies at first, and supervisors can change it up to `max` while the call center is running. `timeZone` decides which
-day is "today", because Azure's clocks run on UTC. [All keys](../scenarios/README.md#packjson).
+day is "today", because Azure's clocks run on UTC. [All keys](../scenarios/README.md#packjson), also the one for [other
+languages](customization.md#other-languages).
 
 ```json
 {

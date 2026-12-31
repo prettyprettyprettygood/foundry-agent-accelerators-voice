@@ -71,7 +71,7 @@
       "customWidth": "50",
       "content": {
         "version": "KqlItem/1.0",
-        "title": "Calls from the web page at the same time (MAX_LIVE_CALLS is the limit)",
+        "title": "Calls through the API at the same time (MAX_LIVE_CALLS is the limit)",
         "query": "customMetrics\n| where name == \"voice.live_calls\"\n| summarize calls = max(value) by bin(timestamp, {TimeRange:grain})",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
@@ -113,7 +113,7 @@
       "customWidth": "50",
       "content": {
         "version": "KqlItem/1.0",
-        "title": "Interruptions and failed answers in 100 turns (calls from the web page)",
+        "title": "Interruptions and failed answers in 100 turns (calls through the API)",
         "query": "customMetrics\n| where name in (\"voice.turns\", \"voice.interruptions\", \"voice.failed_answers\")\n| summarize turns = sumif(valueSum, name == \"voice.turns\"), interruptions = sumif(valueSum, name == \"voice.interruptions\"), failed = sumif(valueSum, name == \"voice.failed_answers\") by bin(timestamp, {TimeRange:grain})\n| where turns > 0\n| project timestamp, interruptions = 100.0 * interruptions / turns, failed_answers = 100.0 * failed / turns",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
@@ -155,8 +155,8 @@
       "customWidth": "50",
       "content": {
         "version": "KqlItem/1.0",
-        "title": "Answers to a read-back that didn't count as a yes (calls from the web page)",
-        "query": "customMetrics\n| where name == \"voice.rejected_answers\"\n| extend why = tostring(customDimensions.why)\n| extend because = case(why == \"not_read\", \"not read back word for word\", why == \"early\", \"answered before the end\", why == \"moved_on\", \"something else was said in between\", why == \"more\", \"there was more than a yes in it\", \"not a clear yes\")\n| summarize answers = sum(valueSum) by because\n| order by answers desc",
+        "title": "Answers to a read-back that didn't count as a yes (calls through the API)",
+        "query": "customMetrics\n| where name == \"voice.rejected_answers\"\n| extend why = tostring(customDimensions.why)\n| extend because = case(why == \"not_read\", \"not read back word for word\", why == \"early\", \"answered before the end\", why == \"moved_on\", \"something else was said in between\", why == \"more\", \"there was more than a yes in it\", why == \"other_language\", \"in another language, where only the button counts\", \"not a clear yes\")\n| summarize answers = sum(valueSum) by because\n| order by answers desc",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
         "resourceType": "microsoft.insights/components",
@@ -170,7 +170,7 @@
       "content": {
         "version": "KqlItem/1.0",
         "title": "The assistant's tools: half of the uses were done within the typical time, 95 of 100 within the slow one",
-        "query": "union\n    (customMetrics\n    | where name == \"voice.tool.duration\"\n    | extend status = tostring(customDimensions.status)\n    | project timestamp, tool = tostring(customDimensions.tool), calls = tolong(valueCount), errors = iff(status == \"error\", tolong(valueCount), 0)),\n    (dependencies\n    | where name startswith \"execute_tool \"\n    | project timestamp, tool = tostring(split(substring(name, 13), \"___\")[-1]), took = duration)\n| summarize calls = sum(calls), errors = sum(errors), typical_ms = round(percentile(took, 50)), slow_ms = round(percentile(took, 95)), slowest_ms = round(max(took)) by tool\n| order by calls desc",
+        "query": "union\n    (customMetrics\n    | where name == \"voice.tool.duration\"\n    | extend status = tostring(customDimensions.status)\n    | project timestamp, tool = tostring(customDimensions.tool), calls = tolong(valueCount), errors = iff(status == \"error\", tolong(valueCount), 0)),\n    (dependencies\n    | where name startswith \"execute_tool \"\n    | project timestamp, tool = tostring(split(substring(name, 13), \"___\")[-1]), took = duration\n    | extend took = iff(tool == \"wait_after_goodbye\", real(null), took))\n| summarize calls = sum(calls), errors = sum(errors), typical_ms = round(percentile(took, 50)), slow_ms = round(percentile(took, 95)), slowest_ms = round(max(took)) by tool\n| order by calls desc",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
         "resourceType": "microsoft.insights/components",
@@ -211,7 +211,7 @@
       "customWidth": "50",
       "content": {
         "version": "KqlItem/1.0",
-        "title": "Model tokens (calls from the web page)",
+        "title": "Model tokens (calls through the API)",
         "query": "customMetrics\n| where name == \"voice.tokens\"\n| summarize tokens = sum(valueSum) by bin(timestamp, {TimeRange:grain}), part = tostring(customDimensions.kind)",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,

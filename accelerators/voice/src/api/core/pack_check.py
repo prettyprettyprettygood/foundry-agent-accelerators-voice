@@ -33,7 +33,7 @@ SECTIONS = {
 PARAMETER = ({"type", "description", "ask"},
              {*CHECKS, "earliest", "latest", "explain", "required", "note"} - {"type"})
 ACCOUNT = ({"label", "hint", "example", "pattern"}, {"person"})
-VOICE = ({"name", "language", "phrases"}, {"pronounce"})
+VOICE = ({"name", "language", "phrases"}, {"otherLanguages", "pronounce"})
 DEMO = ({"callers", "suggestions", "intents"}, set())
 CALLER = ({"account", "about", "try"}, set())
 LEADS_TO = {"action", "lookup", "policy", "handoff", "tool"}
@@ -134,6 +134,12 @@ def _voice(pack: Pack) -> Iterator[str]:
     voice = pack.meta["voice"]
     if not re.fullmatch(r"[a-z]{2,3}-[A-Z]{2}", voice["language"]):
         yield "pack.json: voice.language must look like en-US"
+    others = voice.get("otherLanguages", {})
+    languages = [locale.partition("-")[0] for locale in (voice["language"], *others)]
+    if len({*languages}) < len(languages) or not all(
+            re.fullmatch(r"[a-z]{2}-[A-Z]{2}", locale) and name.strip() for locale, name in others.items()):
+        yield ('pack.json: voice.otherLanguages lists further languages, each once and with its name, like '
+               '{"es-US": "Spanish"}')
     if len(voice["phrases"]) > 200 or any("," in p or not 0 < len(p.strip()) <= 50 for p in voice["phrases"]):
         yield "pack.json: voice.phrases can have 200 phrases of up to 50 characters, without commas"
     names = voice.get("pronounce", {})

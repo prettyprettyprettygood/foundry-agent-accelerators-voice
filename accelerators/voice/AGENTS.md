@@ -9,8 +9,9 @@ A call center on Microsoft Foundry. A **voice agent** in Foundry talks to the ca
 it its tools, and decides what it may do. What the assistant can't settle goes to an associate.
 
 ```text
-browser ─────────────────► API ─► voice agent ─► the API's tools, over MCP ─► rules ─► records
-phone ─► Twilio or Teams Phone ─► voice agent ─► the same tools
+browser ─────────► API ─► voice agent ─► the API's tools, over MCP ─► rules ─► records
+phone ─► Twilio ─► API ─► the same way
+phone ─► Twilio or Teams Phone ─► voice agent ─► the same tools, if Foundry answers the phone itself
 associate or supervisor ─► API: the desk ─► rules ─► records
 ```
 
@@ -32,7 +33,8 @@ voice agent, so everything but the model runs without Azure.
 | [`records.py`](src/api/core/records.py) | Customers and their records, as calls read and change them. Another class can take its place, to connect another system. |
 | [`store.py`](src/api/core/store.py), [`calls.py`](src/api/core/calls.py), [`handoff.py`](src/api/core/handoff.py), [`housekeeping.py`](src/api/core/housekeeping.py) | Storage, calls with their audit trail, requests for associates, and what gets deleted when. What is saved first also says what has to follow, so every step can be repeated after an error. |
 | [`memory.py`](src/api/core/memory.py) | What a customer called about before, for the assistant and for the desk |
-| [`relay.py`](src/api/core/relay.py), [`line.py`](src/api/core/line.py), [`conversation.py`](src/api/core/conversation.py) with [`turns.py`](src/api/core/turns.py) and [`playback.py`](src/api/core/playback.py), [`links/`](src/api/core/links) | A live call in the browser, the connection to the caller's page and what happens when it breaks, whose turn it is and how much the caller has heard, and the other end of it: Foundry or the simulator |
+| [`relay.py`](src/api/core/relay.py), [`line.py`](src/api/core/line.py), [`conversation.py`](src/api/core/conversation.py) with [`turns.py`](src/api/core/turns.py) and [`playback.py`](src/api/core/playback.py), [`links/`](src/api/core/links) | A live call from the browser or through Twilio, the connection to the caller's page and what happens when it breaks, whose turn it is and how much the caller has heard, and the other end of it: Foundry or the simulator |
+| [`twilio.py`](src/api/core/twilio.py), [`phone_line.py`](src/api/core/phone_line.py), [`phone_address.py`](src/api/core/phone_address.py), [`announcer.py`](src/api/core/announcer.py), [`mulaw.py`](src/api/core/mulaw.py) | Phone calls that Twilio sends to the API: what Twilio is told to do, the sound and the keypad, the address with its password, the sentences that the API speaks itself, and the sound format of the phone network |
 | [`people.py`](src/api/core/people.py), [`auth.py`](src/api/core/auth.py), [`team.py`](src/api/core/team.py) | Who works here, with which roles, how the API finds that out, and the test users that a tester can work as |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
 | [`phones.py`](src/api/core/phones.py), with [`sip.py`](src/api/core/sip.py) and [`rates.py`](src/api/core/rates.py) | Associates' phones. `sip.py` runs in a process of its own and is the only file that uses the SIP library. |
@@ -80,9 +82,10 @@ Run the small test first, and everything before you finish.
 1. **The assistant proposes, and the API decides.** Instructions are requests to a model. Whatever must never happen
    belongs in the scenario's `rules.py` or in `core/`, with a test.
 2. **Nothing changes without a yes**: from the caller, to the sentence that the API worded, or from a person at the
-   desk. On browser calls, `consent.py` works it out from what was said, and never takes the assistant's word for it. On
-   the phone the API can't hear the caller, so risky actions go to a person there. The sentence contains every detail
-   that a decision depends on, because the assistant may have understood one wrong.
+   desk. In calls that go through the API, `consent.py` works it out from what was said. The assistant's word only
+   counts when a phone caller speaks another language, or when Foundry answers the phone and the API can't hear them.
+   Risky actions go to a person in every phone call. The sentence contains every detail that a decision depends on,
+   because the assistant may have understood one wrong.
 3. **A code from the keypad never reaches the model**, and never our own logs, events or traces. The model does hear a
    code that a caller says out loud, so whatever is saved of a conversation goes through `mask_numbers` first. Foundry's
    traces contain what was said, unmasked, and we can't change that. The admin page only takes names, times and numbers
@@ -96,8 +99,9 @@ Run the small test first, and everything before you finish.
    build text with `h()` from `static/dom.js`.
 7. **Only a scenario knows its business.** `src/` and `infra/` name no company, action or limit.
 8. **Bicep and Terraform create the same things**, with the same options, defaults and outputs. Change both.
-9. **No keys and no secrets.** Everything signs in with a managed identity or with Entra ID. The one exception is
-   `SIP_PASSWORD`, for a phone service that knows neither.
+9. **No keys and no secrets.** Everything signs in with a managed identity or with Entra ID. The exceptions are
+   for phone services, which know neither: `SIP_PASSWORD`, and the password in the address for Twilio, of which the API
+   only keeps a hash.
 10. **The docs are right.** Every setting is in `docs/options.md`, and quoted code is still in the file it comes from.
 
 Tests check all ten as far as they can. If one fails, look for the mistake in the change, and don't loosen the test.

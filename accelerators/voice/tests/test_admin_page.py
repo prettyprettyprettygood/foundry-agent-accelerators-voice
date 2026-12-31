@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from browsing import accessible, broken_words, held, someone, too_wide
+from browsing import accessible, broken_words, held, on_top, someone, too_wide
 from conftest import ALLAN, KIM, PACKS, SAM
 from playwright.async_api import Page, expect
 from running import eventually, running
@@ -453,6 +453,7 @@ async def test_every_call_is_on_one_of_the_pages(browser):
             await page.locator("#more").click()
             await expect(page.locator("#shown")).to_contain_text(re.compile(rf"^{len(seen) + 1} to "))
             await expect(page.locator("#every")).to_be_focused()
+            assert await on_top(page.locator("#every-title"))
             seen += await page.locator("#rows .link").evaluate_all("all => all.map((each) => each.dataset.key)")
         assert len(seen) == len(set(seen)) == total
         await page.get_by_role("searchbox").fill(seen[-1])

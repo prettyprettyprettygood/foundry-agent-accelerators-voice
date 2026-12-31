@@ -4,7 +4,8 @@ The metrics come from the same events the pages see, so nothing else in the app 
 carry names of scenarios, tools, outcomes and reasons, and never anything a caller said.
 
 Automatic tracing would record a span for every WebSocket message. A call sends a hundred audio messages a second, so
-the call sockets are left out. So are our own requests to other services: a storage URL contains the account number.
+the call sockets are left out. So is the address where Twilio asks how a call goes on, because it contains a key, and so
+are our own requests to other services: a storage URL contains the account number.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from opentelemetry import metrics
 
 from .events import Hub
 
-NOT_TRACED = "/ws/,/healthz,/readyz"
+NOT_TRACED = "/ws/,/sound/,/next/,/healthz,/readyz"
 OUR_REQUESTS = ("azure_sdk", "httpx", "requests", "urllib", "urllib3")
 
 
@@ -44,18 +45,19 @@ class Meters:
             return [metrics.Observation(count, {"scenario": scenario}) for scenario, count in live_calls().items()]
 
         meter = metrics.get_meter("voice", meter_provider=provider)
+        # We don't hear the calls that Foundry carries, so they don't count for turns, answers, tokens and "now".
         self._tools = meter.create_histogram("voice.tool.duration", "ms", "Time a tool took, by tool and status")
         self._answers = meter.create_histogram("voice.first_audio", "ms", "End of the caller's turn to first sound")
-        self._turns = meter.create_counter("voice.turns", "{turn}", "What browser callers said or typed")
+        self._turns = meter.create_counter("voice.turns", "{turn}", "What callers said or typed")
         self._interruptions = meter.create_counter("voice.interruptions", "{time}", "They spoke over the assistant")
-        self._failed = meter.create_counter("voice.failed_answers", "{answer}", "Never came or broke off, in browsers")
+        self._failed = meter.create_counter("voice.failed_answers", "{answer}", "Never came or broke off")
         self._calls = meter.create_histogram("voice.call.duration", "s", "Length of a call, by channel and reason")
-        self._tokens = meter.create_counter("voice.tokens", "{token}", "Model tokens for browser calls, by kind")
+        self._tokens = meter.create_counter("voice.tokens", "{token}", "Model tokens, by kind")
         self._actions = meter.create_counter("voice.actions", "{action}", "Proposed actions, by status and who decided")
         self._rejected = meter.create_counter("voice.rejected_answers", "{answer}", "Not taken as a yes, by reason")
         self._handoffs = meter.create_counter("voice.handoffs", "{request}", "Requests for a person, by reason")
         self._tickets = meter.create_counter("voice.tickets", "{ticket}", "Changes to those requests, by new status")
-        meter.create_observable_up_down_counter("voice.live_calls", [observed], "{call}", "Browser calls now")
+        meter.create_observable_up_down_counter("voice.live_calls", [observed], "{call}", "Calls now")
 
     async def follow(self, hub: Hub, scenario: str) -> None:
         with hub.subscribe() as events:

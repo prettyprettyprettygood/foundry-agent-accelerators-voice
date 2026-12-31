@@ -32,6 +32,7 @@ const SHAPES = {
   home: "M3.5 11.5L12 4l8.5 7.5M6 9.5V20h12V9.5M10 20v-5.5h4V20",
   lock: "M8 11V8a4 4 0 0 1 8 0v3M6 11h12v9H6z",
   next: "M9 5l7 7-7 7",
+  copy: "M9 9h11v11H9zM5.5 15H4V4h11v1.5",
 };
 
 /** Like `h`, for pictures. Drawings are only for the eyes, so whoever draws one says the same thing in text. */
@@ -100,6 +101,9 @@ export async function attempt(work, trigger) {
   }
 }
 
+/** "Spanish" for a code such as `es` or `es-US`. */
+export const language = (code) => new Intl.DisplayNames(["en"], { type: "language" }).of(code.split("-")[0]);
+
 let place = null;  // where the keyboard goes back to after the next dialog, if that isn't where it is now
 
 /** Opens a dialog. Toasts move into it meanwhile: the browser hides everything outside from screen readers. */
@@ -123,9 +127,11 @@ function control({ name, label, type = "text", options, value, hint, ...props })
   return h("label", { class: "field" }, h("span", {}, label), input, hint && h("small", {}, hint));
 }
 
-/** Asks for a few values in a dialog. It stays open, with what was typed, until `run` succeeds. If `run` returns a
- * function, that comes next. Closing the dialog earlier doesn't stop what is already on its way, so its button says
- * "Close" then, and an error still shows up. `fields` can be elements too. With `only`, there's nothing to cancel. */
+/** Asks for a few values in a dialog. It stays open, with what was typed, until `run` succeeds. Closing it earlier
+ * doesn't stop what is already on its way, so its button says "Close" then, and an error still shows up. If `run` returns
+ * a function, that comes next, even then: it may show what nobody can look up later. If that could wait, `run` can ask
+ * its second argument whether the dialog is still open. `fields` can be elements too. With `only`, there's nothing to
+ * cancel. */
 export function ask({ title, text, fields = [], submit, run = () => {}, only = false }) {
   const problem = h("p", { class: "error", role: "alert", hidden: true });
   const go = h("button", { class: "btn primary" }, submit), back = button("Cancel", () => dialog.close());
@@ -142,10 +148,11 @@ export function ask({ title, text, fields = [], submit, run = () => {}, only = f
     event.preventDefault();
     busy(true);
     try {
-      const next = await run(Object.fromEntries(new FormData(form)));
-      if (!dialog.open) return;
-      dialog.close();
-      place = dialog.place;
+      const next = await run(Object.fromEntries(new FormData(form)), () => dialog.open);
+      if (dialog.open) {
+        dialog.close();
+        place = dialog.place;
+      }
       next?.();
       place = null;
     } catch ({ message, signInPage }) {

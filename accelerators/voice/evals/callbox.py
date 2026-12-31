@@ -128,6 +128,7 @@ def open_center(pack: str = "retail-orders", *, clock: Clock | None = None, stor
                 **options) -> Center:
     clock, store, events = clock or Clock(), store or MemoryStore(), []
     loaded = packs.load(pack, root=ROOT / "scenarios", clock=clock)
-    engine = Engine(loaded, store, clock=clock, publish=events.append, **options)
+    engine = Engine(loaded, store, clock=clock, publish=events.append,
+                    pause=lambda seconds: clock.tick(seconds=seconds), **options)
     engine.demo.refresh()
     return Center(engine, store, clock, events)

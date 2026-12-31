@@ -105,6 +105,7 @@
   "voice": {
     "name": "en-US-Ava:DragonHDLatestNeural",
     "language": "en-US",
+    "otherLanguages": { "es-US": "Spanish" },
     "phrases": ["Adventure Works", "SO", "AW", "helmet", "panniers", "derailleur"]
   }
 }
