@@ -11,7 +11,7 @@ import secrets
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -49,6 +49,13 @@ def call_seconds(call: dict) -> float:
     return seconds_between(call["started_at"], call["ended_at"])
 
 
+def is_ours(call: dict) -> bool:
+    """Whether the sound of a call passes through this app. Then we know what is said and when it ends, and people can
+    join. Browser calls always do, and phone calls to a number that sends them here. When Foundry answers a number by
+    itself, all we see of a call is what the assistant does with its tools."""
+    return call.get("ours", call["channel"] == BROWSER)
+
+
 class Calls:
     def __init__(self, scenario: str, store: Store, clock: Callable[[], datetime], publish: Callable[[dict], None]):
         self._scenario, self._store, self.clock, self.publish = scenario, store, clock, publish
@@ -76,8 +83,10 @@ class Calls:
     def _key(reference: str) -> str:
         return hashlib.sha256(reference.strip().encode()).hexdigest()
 
-    def open(self, channel: str, backend: str) -> tuple[dict, str]:
-        """Start a call. Its reference is the only key to it, so it is unguessable and only its hash is stored."""
+    def open(self, channel: str, backend: str, *, ours: bool | None = None, number: str | None = None,
+             headers: Mapping[str, str] | None = None) -> tuple[dict, str]:
+        """Start a call. Its reference is the only key to it, so it is unguessable and only its hash is stored. A phone
+        call can have the caller's number, and what another phone system told us in SIP headers."""
         self._admit()
         reference, call_id = f"call_{random_id(16)}", f"{self.clock():%y%m%d}-{random_id(6).upper()}"
         now = self.now()
@@ -88,10 +97,11 @@ class Calls:
             "account": None, "verification": {"status": "none", "attempts": 0, "candidate": None, "method": None},
             "proposals": {}, "handoff": None, "outcome": None, "summary": None, "policy": [], "records": [],
             "metrics": {}, "conversation_id": None,
+            "ours": channel == BROWSER if ours is None else ours, "number": number, "headers": dict(headers or {}),
         }
         self._store.insert(self._references, call["key"], {"call_id": call_id})  # first, or `unfinished` could miss it
         self._store.insert(self._partition(call_id), call_id, call)
-        if channel == BROWSER:
+        if call["ours"]:
             self._witnesses[call_id] = Witness()
         self.log(call_id, "system", "call_started", channel=channel, backend=backend)
         return call, reference
@@ -178,8 +188,8 @@ class Calls:
                     yield call
 
     def counted(self, hours: int) -> Iterator[dict]:
-        """The same, without the second records of web calls. On the phone, nobody can tell one from a caller who gave
-        up, so both count."""
+        """The same, without the second records of calls that we carry. When Foundry answers the phone by itself, nobody
+        can tell one from a caller who gave up, so both count."""
         return (call for call in self.recent(hours) if call["ended_because"] != DUPLICATE)
 
     def since(self, hours: int) -> list[dict]:

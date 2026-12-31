@@ -155,6 +155,16 @@ def test_phone_callers_hear_their_number_and_use_their_keypad(center):
     assert caller.verify("AW-10427", CODE)["status"] == "verified"
 
 
+def test_nobody_is_asked_for_a_code_that_the_assistant_cannot_get(make_center):
+    """On a line that Foundry answers, the assistant collects the digits, and an agent without that tool can't."""
+    center = make_center(phone_keypad=False)
+    caller = center.phone_call()
+    asked = caller.tool("verify_caller", account_number="AW-10427")
+    assert asked["code"] == "no_keypad" and "associate" in asked["say"] and "request_handoff" in asked["next"]
+    assert caller.doc["verification"]["status"] == "none"
+    assert center.browser_call().tool("verify_caller", account_number="AW-10427")["status"] == "waiting_for_keypad"
+
+
 def test_a_reference_is_the_only_key_to_a_call(center):
     caller = center.verified_call()
     assert center.tools.call("lookup_records", {"call_ref": caller.id})["code"] == "unknown_call"

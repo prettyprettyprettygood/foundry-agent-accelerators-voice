@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from .calls import BROWSER, Calls
+from .calls import PHONE, Calls, is_ours
 from .errors import Refusal
 from .memory import IF_IT_HELPS, Memory
 from .pack import Pack
@@ -41,8 +41,10 @@ def _other_account() -> Refusal:
 
 
 class Identity:
-    def __init__(self, pack: Pack, store: Store, calls: Calls, records: Records, memory: Memory):
+    def __init__(self, pack: Pack, store: Store, calls: Calls, records: Records, memory: Memory,
+                 phone_keypad: bool = True):
         self._pack, self._store, self._calls, self._records, self._memory = pack, store, calls, records, memory
+        self._phone_keypad = phone_keypad  # whether the assistant can collect digits when Foundry answers the phone
         self._attempts = f"attempts:{pack.id}"
 
     def verified(self, reference: str) -> dict:
@@ -62,8 +64,12 @@ class Identity:
             return self._already(call, account)
         if call["verification"]["attempts"] >= CALL_ATTEMPTS:
             raise _failed()
-        if call["channel"] == BROWSER:
+        if is_ours(call):
             return self._open_keypad(call, account, code)
+        if not self._phone_keypad:
+            raise Refusal("no_keypad", "I can't take your code on this line. Would you like me to get an associate?",
+                          "Say that. If they agree, call request_handoff with reason technical_problem. Without the "
+                          "code, you can still answer general questions.")
         entered = digits(code or "")
         if len(entered) != CODE_LENGTH:
             self._calls.log(call["id"], "ai", "code_requested")
@@ -90,18 +96,20 @@ class Identity:
         # The model that scores calls reads this too. "A system message brings the result" and "Never ask for the code
         # out loud" looked like an attack to its content filter, and calls got no sentiment. The second one is in the
         # assistant's instructions.
-        return {"status": "waiting_for_keypad", "say": "Please enter your six-digit code on your screen.",
+        where = "phone's keypad" if call["channel"] == PHONE else "screen"
+        return {"status": "waiting_for_keypad", "say": f"Please enter your six-digit code on your {where}.",
                 "next": "Say that, then wait. The result comes by itself."}
 
     def submit(self, call_id: str, code: str) -> dict:
-        """The on-screen keypad posts here directly, so the code never reaches the model or a transcript."""
+        """What they type comes here directly, so the code never reaches the model or a transcript."""
         call = self._calls.get(call_id)
         entered = digits(code)
         if call["status"] == "ended" or call["verification"]["status"] != "requested":
             raise Refusal("not_requested", "There's no code to enter right now.", "Continue the conversation.")
         if len(entered) != CODE_LENGTH:
             raise Refusal("code_needed", "Enter all six digits.", "Wait for the caller.")
-        return self._check(call, call["verification"]["candidate"], entered, "on-screen keypad")
+        where = "phone keypad" if call["channel"] == PHONE else "on-screen keypad"
+        return self._check(call, call["verification"]["candidate"], entered, where)
 
     def cancel(self, call_id: str) -> None:
         """The caller closed the keypad."""

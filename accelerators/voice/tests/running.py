@@ -22,6 +22,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app import create_app
 from config import CONTAINER_APPS, FOUNDRY, PUBLIC, SIMULATOR, Config
+from core.announcer import Say
 from core.line import MAX_AUDIO
 from core.links.simulator import Simulator
 from core.pack import Pack, load
@@ -147,6 +148,7 @@ class Running:
     def __init__(self, app: Any, server: uvicorn.Server, http: aiohttp.ClientSession, base: str):
         self.app, self.server, self.http, self.origin = app, server, http, base
         self.pages: list[aiohttp.ClientWebSocketResponse] = []
+        self.phones: list[Any] = []
         self.port = int(base.rsplit(":", 1)[1])
         self._open(next(iter(app.state.centers)))
 
@@ -192,8 +194,9 @@ class Running:
         return self.pages[-1]
 
     async def leave(self) -> None:
-        """Everybody closes their pages. Browsers say so to the server, which doesn't wait for them any longer then."""
-        await asyncio.gather(*(page.close(code=1001) for page in self.pages))
+        """Everybody closes their pages and hangs up. The server is told, so it doesn't wait for them any longer."""
+        await asyncio.gather(*(page.close(code=1001) for page in self.pages),
+                             *(phone.hang_up() for phone in self.phones))
 
     async def api(self, user: User | None, method: str, path: str, body: Any = None) -> tuple[int, Any]:
         data = {} if method == "GET" else {"json": {} if body is None else body}
@@ -216,14 +219,14 @@ class Running:
 async def running(*, backend: Any = None, patience: Patience | None = None, scenario: str | Pack = "retail-orders",
                   others: Sequence[str] = (), gate: Any = None, speaks: bool = False, store: Store | None = None,
                   port: int = 0, records: Records | None = None, traces: Traces | None = None,
-                  phones: Phones | None = None, **settings: Any) -> AsyncIterator[Running]:
+                  phones: Phones | None = None, say: Say | None = None, **settings: Any) -> AsyncIterator[Running]:
     """`speaks` makes the caller's page expect a voice, as it does with Foundry. The same `store` and `port` again make
     it a restart. With `others`, more scenarios run beside the first one."""
     config = Config(**{"backend": FOUNDRY if speaks else SIMULATOR, "sign_in": CONTAINER_APPS, "caller_access": PUBLIC,
                        **settings})
     packs = [scenario if isinstance(scenario, Pack) else load(scenario), *map(load, others)]
     app = create_app(config, records=records, store=store, packs=packs, gate=gate, patience=patience, traces=traces,
-                     phones=phones, backend=backend or partial(Simulator, pace=0))
+                     phones=phones, say=say, backend=backend or partial(Simulator, pace=0))
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", port))

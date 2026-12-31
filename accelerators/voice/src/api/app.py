@@ -33,6 +33,7 @@ from starlette.staticfiles import StaticFiles
 import routes
 from config import FOUNDRY, Config, ConfigError
 from core import housekeeping, telemetry
+from core.announcer import Announcer, Say, speechless
 from core.auth import AgentGate
 from core.calls import random_id
 from core.customers import Customers
@@ -44,6 +45,7 @@ from core.links import Backend
 from core.mcp import PATH as MCP
 from core.mcp import McpEndpoint
 from core.pack import Pack, PackError, active, load, scenarios_root
+from core.phone_address import PhoneAddress
 from core.phones import Phones
 from core.records import Records
 from core.relay import Patience, Services
@@ -54,7 +56,8 @@ from core.switchboard import Lines, Switchboard
 from core.team import load_team
 from core.tools import Toolbox
 from core.traces import AppInsights, Traces
-from guards import RESPONSE_HEADERS, Guard
+from core.twilio import PhoneCalls
+from guards import PHONE, RESPONSE_HEADERS, Guard
 
 log = logging.getLogger("voice")
 
@@ -80,19 +83,20 @@ class _Shared:
     traces: Traces | None
     patience: Patience | None
     phones: Phones | None
+    say: Say | None
 
 
 def create_app(config: Config, *, packs: Sequence[Pack] = (), records: Records | None = None,
                store: Store | None = None, backend: MakeBackend | None = None, gate: AgentGate | None = None,
                traces: Traces | None = None, patience: Patience | None = None,
-               phones: Phones | None = None) -> FastAPI:
+               phones: Phones | None = None, say: Say | None = None) -> FastAPI:
     """`records` connects your own system. Without it, the customers are those of the scenario, in our own table."""
     packs = packs or [load(name) for name in active()]
     _check(config, records, packs)
     shared = _Shared(config=config, store=store or _store(config), lines=Lines(config.max_live_calls),
                      gate=gate or _gate(config), in_thread=_on_worker_threads(),
                      make_backend=backend or _backend(config), records=records, traces=traces, patience=patience,
-                     phones=phones or _phones(config))
+                     phones=phones or _phones(config), say=say)
     centers = [_open_center(shared, pack, f"/{pack.id}" if len(packs) > 1 else "", has_phone=pack is packs[0])
                for pack in packs]
     app = FastAPI(title="Voice call center", lifespan=lambda app: _keep_open(shared, centers),
@@ -104,6 +108,7 @@ def create_app(config: Config, *, packs: Sequence[Pack] = (), records: Records |
     for center in centers:
         for router in (routes.pages, routes.api, routes.sockets):
             app.include_router(router, prefix=center.path)
+        app.include_router(routes.twilio, prefix=PHONE + center.path)
         app.router.routes.append(Route(MCP + center.path, center.mcp))
         if center.path:
             app.add_api_route(center.path, routes.add_slash)
@@ -120,17 +125,21 @@ def _open_center(shared: _Shared, pack: Pack, path: str, *, has_phone: bool) -> 
         config = replace(config, phone=False, phone_number="", transfer_target="")
     hub = Hub()
     engine = Engine(pack, shared.store, records=records, publish=hub.publish, phone=config.phone or config.demo,
-                    transfer_target=config.transfer_target, phone_closes_tickets=config.sip_ring_closes_tickets,
-                    remembers=config.remembers_callers)
+                    phone_keypad=config.phone, transfer_target=config.transfer_target,
+                    phone_closes_tickets=config.sip_ring_closes_tickets, remembers=config.remembers_callers)
     tools, desk = Toolbox(engine), Desk(engine)
     services = Services(engine, desk, shared.make_backend(pack, tools, in_thread), hub, in_thread, demo=config.demo,
                         keep_transcripts=config.transcript_days > 0, phones=shared.phones,
                         patience=shared.patience or Patience(assistant=config.max_ai_minutes * 60))
     report = Report(engine, shared.traces or _traces(config, pack), longest=config.retention_days,
                     samples=Samples(pack, engine.calls.clock) if config.demo else None)
-    return routes.Center(path, config, engine, desk, Switchboard(services, shared.lines), report,
+    board = Switchboard(services, shared.lines)
+    return routes.Center(path, config, engine, desk, board, report,
                          None if records else Customers(engine, shared.store),
-                         McpEndpoint(tools, in_thread, shared.gate))
+                         McpEndpoint(tools, in_thread, shared.gate),
+                         PhoneAddress(pack.id, shared.store, engine.calls),
+                         PhoneCalls(board, shared.say or _say(config, pack, in_thread),
+                                    pack.meta["voice"]["language"], pack.meta.get("phoneNotice", "")))
 
 
 @asynccontextmanager
@@ -203,6 +212,13 @@ def _backend(config: Config) -> MakeBackend:
                       else DefaultAzureCredential())                                          # each closes its own
         return Foundry(config.project_endpoint, config.agent_name or pack.meta["agentName"], credential)
     return connect
+
+
+def _say(config: Config, pack: Pack, in_thread: RunInThread) -> Say:
+    """Azure Speech comes with the resource that the Foundry project belongs to."""
+    if config.backend != FOUNDRY:
+        return speechless
+    return Announcer(config.project_endpoint, pack.meta["voice"], _credential(config), in_thread).say
 
 
 def _phones(config: Config) -> Phones | None:

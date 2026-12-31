@@ -29,13 +29,15 @@ LAST_WORDS = 5       # seconds to deliver what is still queued when a call ends
 ALIVE = 3            # seconds without a message, until we send one that says the line still works
 KEEP = 1000          # messages a caller's page can have missed when it comes back
 KEEP_SOUND = 480_000  # bytes of the assistant's voice among them, 10 s. A page has at most 3 s in hand
-_GONE = (WebSocketDisconnect, RuntimeError, OSError)
+GONE = (WebSocketDisconnect, RuntimeError, OSError)
 
 HUNG_UP, LEFT, NOT_UNDERSTOOD, NOT_ALLOWED = OVER = 1000, 1001, 1003, 1008  # closed on purpose
 RESTARTING, TOO_SLOW, CONNECT_AGAIN = 1012, 1013, 4000
 
 
 class Line:
+    last_words: float = LAST_WORDS
+
     def __init__(self, socket: WebSocket):
         self._socket = socket
         self._queue: asyncio.Queue[str | bytes | int] = asyncio.Queue()
@@ -52,7 +54,7 @@ class Line:
             tasks.start_soon(self._write)
             yield self
             self.hang_up()
-            with anyio.move_on_after(LAST_WORDS):
+            with anyio.move_on_after(self.last_words):
                 await self._written.wait()
             tasks.cancel_scope.cancel()
 
@@ -86,7 +88,7 @@ class Line:
                 await (self._socket.send_bytes(message) if isinstance(message, bytes)
                        else self._socket.send_text(message))
             await self._socket.close(message)
-        except _GONE:
+        except GONE:
             self._closing = True
         self._written.set()
 
@@ -113,7 +115,7 @@ class Line:
         while True:
             try:
                 message = await self._socket.receive()
-            except _GONE:
+            except GONE:
                 return None
             if message["type"] == "websocket.disconnect":
                 self.closed_with = self.closed_with or message.get("code")

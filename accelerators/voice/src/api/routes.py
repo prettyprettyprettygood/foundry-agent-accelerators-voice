@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from fastapi.responses import FileResponse, RedirectResponse, Response
@@ -34,16 +34,21 @@ from core.line import Line
 from core.mcp import McpEndpoint
 from core.pack import ASSIST
 from core.people import ADMIN, ASSOCIATE, SUPERVISOR, TESTER, User
+from core.phone_address import NAME, PhoneAddress
+from core.phone_line import PhoneLine
 from core.phones import HUNG_UP, NotReached, Phones
 from core.profile import profile
 from core.report import Report
 from core.switchboard import Headset, Switchboard
+from core.twilio import PhoneCalls
+from guards import PHONE
 
 STATIC = Path(__file__).parent / "static"
 SIGN_IN = "/.auth/login/aad?post_login_redirect_uri="
 STAFF = "/staff"
 
 pages, api, sockets = APIRouter(), APIRouter(prefix="/api"), APIRouter(prefix="/ws")  # every scenario has these
+twilio = APIRouter()  # and this one, at /phone or /phone/<scenario>
 shared = APIRouter()  # and these are there once
 
 
@@ -59,6 +64,8 @@ class Center:
     report: Report
     customers: Customers | None  # none when they're in your own system
     mcp: McpEndpoint
+    phone_address: PhoneAddress
+    phone_calls: PhoneCalls
 
 
 # ---- who is asking, and for what -------------------------------------------------------------------------------------
@@ -68,7 +75,8 @@ def centers(connection: HTTPConnection) -> dict[str, Center]:
 
 
 def center(connection: HTTPConnection) -> Center:
-    every, start = centers(connection), connection.scope["path"].split("/")[1]
+    every, path = centers(connection), connection.scope["path"]
+    start = path.removeprefix(f"{PHONE}/").strip("/").split("/")[0]
     return every.get(f"/{start}") or every[""]
 
 
@@ -284,6 +292,50 @@ async def call_again_socket(socket: WebSocket, here: Here) -> None:
         await here.board.again(line)
 
 
+# ---- a phone call that Twilio brings ---------------------------------------------------------------------------------
+
+@twilio.post("")
+async def phone_call(request: Request, here: Here) -> Response:
+    """Twilio asks what to do with a call. If it gets no answer, it can have another address to ask."""
+    signed_in = request.headers.get("authorization", "")
+    secret = await here.board.services.in_thread(here.phone_address.admits, signed_in)
+    if not secret:
+        raise HTTPException(401, "Sign in to continue.", {"WWW-Authenticate": 'Basic realm="phone"'})
+    return _twiml(await here.phone_calls.answer(secret, _place(request, here), await _form(request)))
+
+
+@twilio.post("/next/{token}")
+async def phone_call_goes_on(token: str, request: Request, here: Here) -> Response:
+    secret = await here.board.services.in_thread(here.phone_address.secret)
+    return _twiml(await here.phone_calls.go_on(token, secret, _place(request, here), await _form(request)))
+
+
+@twilio.websocket("/sound/{key}")
+async def phone_sound(key: str, socket: WebSocket, here: Here) -> None:
+    phone = here.phone_calls.pick_up(key)
+    if phone is None:
+        return await socket.close(1008)
+    line = PhoneLine(socket, phone, here.phone_calls.say)
+    try:
+        async with line.open():
+            if await line.starts():
+                await here.board.by_phone(line, phone)
+    finally:
+        here.phone_calls.put_down(phone)
+
+
+async def _form(request: Request) -> dict[str, str]:
+    return dict(parse_qsl((await request.body()).decode(errors="replace")))
+
+
+def _place(request: Request, here: Center) -> str:
+    return f"{request.headers['host']}{PHONE}{here.path}"
+
+
+def _twiml(steps: str) -> Response:
+    return Response(steps, media_type="text/xml")
+
+
 # ---- the desk --------------------------------------------------------------------------------------------------------
 
 class Body(BaseModel):
@@ -394,7 +446,7 @@ async def ring(ticket_id: str, body: Phone, here: Here, every: Everywhere, user:
     ticket = await services.in_thread(here.desk.free, ticket_id, user)
     call = here.board.calls.get(ticket["call_id"])
     if call is None:
-        raise DeskError(409, "Only live browser calls can be taken on a phone.")
+        raise DeskError(409, "The caller is no longer on the line, so your phone can't take this one.")
     await services.in_thread(_only_call, here, every, user, call.id)
     _stop_ringing(every, user)  # for another caller, say
     try:
@@ -588,6 +640,23 @@ def every_call(body: CallList, here: Here, user: SupervisorOrAdmin) -> dict[str,
 @api.get("/admin/traces/{trace_id}")
 def trace(trace_id: str, here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
     return here.report.trace(trace_id)
+
+
+@api.get("/admin/phone")
+def phone_line(here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
+    """The address for Twilio, without the password in it."""
+    return {"path": PHONE + here.path, "address": here.phone_address.current(), "may_change": ADMIN in user.roles}
+
+
+@api.post("/admin/phone", status_code=201)
+def create_phone_address(here: Here, user: Admin) -> dict[str, str]:
+    """Nobody gets to see this password again."""
+    return {"path": PHONE + here.path, "name": NAME, "password": here.phone_address.create(user)}
+
+
+@api.delete("/admin/phone", status_code=204)
+def remove_phone_address(here: Here, user: Admin) -> None:
+    here.phone_address.remove(user)
 
 
 @api.get("/assistant")

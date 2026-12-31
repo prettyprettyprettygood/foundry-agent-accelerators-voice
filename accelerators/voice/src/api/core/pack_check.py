@@ -22,7 +22,7 @@ from .tools import catalog
 
 # The keys there have to be, and the ones there can be
 PACK = ({"id", "title", "industry", "summary", "company", "timeZone", "assistant", "agentName", "greeting", "account",
-         "records", "actions", "queues", "defaultQueue", "voice"}, {"limits", "reasons"})
+         "records", "actions", "queues", "defaultQueue", "voice"}, {"limits", "phoneNotice", "reasons"})
 SECTIONS = {
     "records": ({"label", "plural", "fields"}, set()),
     "limits": ({"label", "value", "max"}, {"unit"}),
@@ -38,8 +38,8 @@ DEMO = ({"callers", "suggestions", "intents"}, set())
 CALLER = ({"account", "about", "try"}, set())
 LEADS_TO = {"action", "lookup", "policy", "handoff", "tool"}
 # With several scenarios, the id is the first part of the address, where the app has names of its own
-OUR_PATHS = {"admin", "api", "assistant", "customers", "desk", "healthz", "mcp", "readyz", "staff", "start", "static",
-             "supervisor", "ws"}
+OUR_PATHS = {"admin", "api", "assistant", "customers", "desk", "healthz", "mcp", "phone", "readyz", "staff", "start",
+             "static", "supervisor", "ws"}
 INTENT = ({"id", "match"}, {*LEADS_TO, "details"})
 
 _LIFECYCLE = ("status", "effective", "expires", "supersedes")

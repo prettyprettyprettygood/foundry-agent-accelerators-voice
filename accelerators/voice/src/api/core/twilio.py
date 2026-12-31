@@ -1,0 +1,140 @@
+"""Phone calls that Twilio brings to us, which makes them calls like those from a page.
+
+Twilio asks what to do with a call, and we have it connect the sound to us over a WebSocket. When that connection
+closes, it asks again. So a call survives a broken connection, and even a restart of this app, although the caller has
+to start again then.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+import time
+from collections.abc import Mapping
+from xml.etree import ElementTree
+from xml.etree.ElementTree import Element
+
+from .announcer import Say
+from .phone_line import CallersPhone
+from .speech import phone_number
+from .switchboard import Switchboard
+
+NOTICE = "This call may be monitored, and what's said may be kept."
+START_AGAIN = "We had a problem on our side, and have to start again."
+BROKEN = "We have a problem on our side. Please try again later."
+CONNECT_WITHIN = 60  # seconds for Twilio to open the WebSocket
+REMEMBERED = 300     # seconds that we know a phone after its call, in case Twilio still asks
+CONNECTIONS = 10     # in one call. After that, something is wrong that doesn't go away
+HEADERS = {name.lower(): name for name in ("User-to-User", "X-Call-Id", "X-Original-Call-Id", "X-Queue", "X-Intent",
+                                           "X-Route", "X-Language")}  # that another phone system may send us
+
+_CALL = re.compile(r"CA[0-9a-f]{32}")
+_VALUE = re.compile(r"[\w .:;=+/-]{1,300}", re.ASCII)
+_OVER = {"completed", "busy", "failed", "no-answer", "canceled"}
+# What Twilio puts there when it doesn't know the number: "anonymous", "restricted" and so on, typed on a keypad
+_NO_NUMBER = {"+266696687", "+7378742833", "+2562533", "+8656696", "+86282452253"}
+
+
+class PhoneCalls:
+    def __init__(self, board: Switchboard, say: Say, language: str, notice: str = ""):
+        self.say = say
+        self._board, self._language, self._notice = board, language, notice or NOTICE
+        self._phones: dict[str, CallersPhone] = {}
+        self._keys: dict[str, tuple[CallersPhone, float]] = {}  # each one opens one WebSocket, once
+
+    async def answer(self, secret: str, place: str, form: Mapping[str, str]) -> str:
+        """Somebody calls. Returns what Twilio has to do. `place` is our own address, without the scheme."""
+        self._tidy()
+        sid = form.get("CallSid", "")
+        if not _CALL.fullmatch(sid):
+            return _twiml()
+        if sid in self._phones:  # it asks twice if the first answer got lost
+            return self._connect(self._phones[sid], secret, place)
+        return await self._start(CallersPhone(sid, _caller(form), _headers(form)), secret, place)
+
+    async def go_on(self, token: str, secret: str, place: str, form: Mapping[str, str]) -> str:
+        """The WebSocket has closed, and Twilio asks what comes next."""
+        sid = form.get("CallSid", "")
+        if not secret or not hmac.compare_digest(token.encode(), _token(secret, sid).encode()):
+            return _twiml()
+        phone = self._phones.get(sid)
+        call = self._board.calls.get(phone.call) if phone else None
+        if form.get("CallStatus") in _OVER:
+            if call:
+                call.finish("caller hung up")
+            return _twiml()
+        if phone is None or phone.call and not call and not phone.over:  # we have been restarted
+            return await self._start(CallersPhone(sid, _caller(form)), secret, place, self._sentence(START_AGAIN))
+        phone.seen = time.monotonic()
+        said, phone.unsaid = [self._sentence(phone.unsaid)] if phone.unsaid else [], ""
+        if phone.over:
+            return _twiml(*said, Element("Hangup"))
+        if phone.connections >= CONNECTIONS:
+            if call:
+                call.finish("connection lost")
+            return self.sorry()
+        return self._connect(phone, secret, place, *said)
+
+    def pick_up(self, key: str) -> CallersPhone | None:
+        """Whose sound comes over this WebSocket."""
+        phone, until = self._keys.pop(key, (None, 0.0))
+        return phone if time.monotonic() < until else None
+
+    def put_down(self, phone: CallersPhone) -> None:
+        phone.seen = time.monotonic()
+
+    def sorry(self) -> str:
+        return _twiml(self._sentence(BROKEN), Element("Hangup"))
+
+    async def _start(self, phone: CallersPhone, secret: str, place: str, *first: Element) -> str:
+        """If we can say the notice, that happens while the assistant is still on its way. If we can't, Twilio does."""
+        self._phones[phone.sid] = phone
+        if await self.say(self._notice):
+            phone.notice = self._notice
+            return self._connect(phone, secret, place, *first)
+        return self._connect(phone, secret, place, *first, self._sentence(self._notice))
+
+    def _connect(self, phone: CallersPhone, secret: str, place: str, *first: Element) -> str:
+        key = secrets.token_urlsafe(24)
+        self._keys[key] = phone, time.monotonic() + CONNECT_WITHIN
+        phone.connections += 1
+        connect = Element("Connect", action=f"https://{place}/next/{_token(secret, phone.sid)}")
+        ElementTree.SubElement(connect, "Stream", url=f"wss://{place}/sound/{key}")
+        return _twiml(*first, connect)
+
+    def _sentence(self, text: str) -> Element:
+        sentence = Element("Say", language=self._language)
+        sentence.text = text
+        return sentence
+
+    def _tidy(self) -> None:
+        now = time.monotonic()
+        self._keys = {key: entry for key, entry in self._keys.items() if now < entry[1]}
+        self._phones = {sid: phone for sid, phone in self._phones.items()
+                        if phone.call in self._board.calls or now - phone.seen < REMEMBERED}
+
+
+def _token(secret: str, sid: str) -> str:
+    """Twilio can't sign in here, because it only knows the password for the first address."""
+    return hmac.new(secret.encode(), sid.encode(), hashlib.sha256).hexdigest()
+
+
+def _twiml(*steps: Element) -> str:
+    """Without any steps, Twilio hangs up."""
+    response = Element("Response")
+    response.extend(steps)
+    return ElementTree.tostring(response, encoding="unicode")
+
+
+def _caller(form: Mapping[str, str]) -> str | None:
+    number = form.get("From", "").strip()
+    return None if number in _NO_NUMBER else phone_number(number)
+
+
+def _headers(form: Mapping[str, str]) -> dict[str, str]:
+    """Twilio passes on what a phone system wrote into its SIP call. We only take what we know."""
+    found = {HEADERS.get(name.removeprefix("SipHeader_").lower()): value for name, value in form.items()
+             if name.startswith("SipHeader_") and _VALUE.fullmatch(value)}
+    return {name: value for name, value in found.items() if name}

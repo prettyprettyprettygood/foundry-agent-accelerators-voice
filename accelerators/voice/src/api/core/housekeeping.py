@@ -9,7 +9,7 @@ from typing import Any
 
 import anyio
 
-from .calls import PHONE
+from .calls import is_ours
 from .engine import Engine
 from .handoff import WAITING
 
@@ -63,8 +63,8 @@ def _each(items: Iterable[dict], work: Callable[[dict], bool | None]) -> int:
 
 
 def close_quiet_calls(engine: Engine) -> int:
-    """Foundry doesn't tell us when a phone call ends. A browser call without a witness lost its relay in a restart.
-    After an error, there can also be something left to do for a call that is over."""
+    """When Foundry answers the phone by itself, it doesn't tell us when a call ends. Any other call without a witness
+    lost its relay in a restart. After an error, there can also be something left to do for a call that is over."""
     calls, before = engine.calls, engine.calls.later(-WRAPPED_UP)
 
     def close(call: dict) -> bool:
@@ -72,8 +72,8 @@ def close_quiet_calls(engine: Engine) -> int:
             return False
         if call["status"] == "ended":
             return call["closing"]["at"] < before and engine.after_call(call)
-        lost = call["channel"] != PHONE
-        over = lost or call["outcome"] and engine.parting_since(call["id"])  # by phone, it can go on after a goodbye
+        lost = is_ours(call)
+        over = lost or call["outcome"] and engine.parting_since(call["id"])  # it can go on after a goodbye
         if call["last_activity"] >= calls.later(-(WRAPPED_UP if over else QUIET)):
             return False
         reason = "wrapped up" if call["outcome"] else "connection lost" if lost else "no activity"
@@ -115,4 +115,5 @@ def delete_old(engine: Engine, retention_days: int, transcript_days: int) -> dic
             "attempts": engine.identity.forget_attempts(calls.later(-FORGET_ATTEMPTS)),
             "setting_changes": calls.forget_changes("settings", before),
             "customer_changes": calls.forget_changes("customers", before),
+            "phone_changes": calls.forget_changes("phone", before),
             "test_runs": calls.forget_changes("tests", before)}

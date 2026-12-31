@@ -15,6 +15,7 @@ from core.pack import load
 from core.pack_check import OUR_PATHS
 from core.records import Records
 from core.store import MemoryStore
+from guards import PHONE
 
 SHOP, BANK = "retail-orders", "card-services"
 
@@ -128,7 +129,7 @@ def test_the_phone_belongs_to_the_first(both):
 def test_no_scenario_can_take_an_address_of_ours():
     routers = (routes.pages, routes.api, routes.sockets, routes.shared, create_app(Config()))
     ours = {route.path.split("/")[1] for router in routers for route in router.routes if hasattr(route, "path")}
-    assert ours - {""} == OUR_PATHS
+    assert ours - {""} | {PHONE.strip("/")} == OUR_PATHS
 
 
 def test_what_only_works_with_a_single_scenario_says_so():

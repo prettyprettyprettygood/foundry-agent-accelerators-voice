@@ -15,6 +15,7 @@ from .events import Subscription
 from .handoff import ACTIVE
 from .line import CONNECT_AGAIN, Line
 from .people import User
+from .phone_line import CallersPhone
 from .relay import CallRelay, Services
 
 log = logging.getLogger("voice.switchboard")
@@ -54,12 +55,12 @@ class Switchboard:
         self.calls: dict[str, CallRelay] = {}
         self.associates: Counter[str] = Counter()  # open desks for each person
 
-    async def answer(self, line: Line, who: str) -> None:
+    async def answer(self, line: Line, who: str, phone: CallersPhone | None = None) -> None:
         """Run one call. `who` is the caller's account or address, so that nobody can take up every line."""
         if not self.lines.take(who):
             line.send("ended", text=BUSY, call_back=False)
             return
-        call = CallRelay(self.services, line)
+        call = CallRelay(self.services, line, phone)
         try:
             self.calls[await call.open()] = call
             await call.run()
@@ -79,6 +80,14 @@ class Switchboard:
             case None:  # this connection doesn't work either, but their call is still there
                 return line.hang_up(CONNECT_AGAIN)
         line.send("ended", text=LOST, call_back=False)
+
+    async def by_phone(self, line: Line, phone: CallersPhone) -> None:
+        """A phone call, or the rest of one if its connection to us broke."""
+        if not phone.call:  # many people in an office can call from the same number, so `who` is the call itself
+            return await self.answer(line, phone.sid, phone)
+        call = self.calls.get(phone.call)
+        if not call or not await call.again(line, phone.key, phone.back()):
+            line.send("ended", text=LOST, call_back=False)
 
     def live(self) -> list[dict[str, Any]]:
         now = time.monotonic()

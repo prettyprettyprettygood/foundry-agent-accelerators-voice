@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .actions import NEEDS_PERSON, NOT_ELIGIBLE, Actions
-from .calls import BROWSER, PHONE, Calls, call_seconds
+from .calls import PHONE, Calls, call_seconds, is_ours
 from .demo_data import DemoData
 from .errors import Refusal
 from .handoff import ON_THE_WAY, WAITING, Handoffs
@@ -37,14 +37,15 @@ class Engine:
     def __init__(self, pack: Pack, store: Store, *, records: Records | None = None,
                  clock: Callable[[], datetime] = lambda: datetime.now(UTC),
                  publish: Callable[[dict[str, Any]], None] = lambda event: None, phone: bool = True,
-                 transfer_target: str = "", phone_closes_tickets: bool = False, remembers: bool = True):
+                 phone_keypad: bool = True, transfer_target: str = "", phone_closes_tickets: bool = False,
+                 remembers: bool = True):
         self.pack, self.phone = pack, phone
         self.calls = Calls(pack.id, store, clock, publish)
         self.records = records or Records(store, pack.id)
         self.demo = None if records else DemoData(pack, store, self.records)
         self.settings = Settings(pack, store, self.calls.now)
         self.memory = Memory(pack, self.calls, remembers)
-        self.identity = Identity(pack, store, self.calls, self.records, self.memory)
+        self.identity = Identity(pack, store, self.calls, self.records, self.memory, phone_keypad)
         self.actions = Actions(pack, store, self.calls, self.records, self.settings)
         self.handoffs = Handoffs(pack, store, self.calls, transfer_target, phone_closes_tickets)
 
@@ -100,7 +101,10 @@ class Engine:
         return True
 
     def can_call_back(self, call: dict) -> bool | None:
-        """We know who they are, and there's a number on their account. None if we can't look at the moment."""
+        """They call from a phone that shows its number, or we know who they are and there's one on their account. None
+        if we can't look at the moment."""
+        if call.get("number"):
+            return True
         if not call["account"]:
             return False
         try:
@@ -110,10 +114,17 @@ class Engine:
             return None
         return bool(account and account.get("phone"))
 
+    def call_back_at(self, call: dict) -> str:
+        """Which number an associate will call, in words for the caller. Empty if we can't promise that."""
+        if given := self.handoffs.get(call["handoff"]["id"])["callback_number"]:
+            return "the number you're calling from" if given == call.get("number") else "the number you gave us"
+        return "the number on your account" if self.can_call_back(call) else ""
+
     # ---- tools -----------------------------------------------------------------------------------------------------
 
     def begin_call(self, call_ref: str) -> dict:
-        """Phone calls start here. Browser calls already have a reference and get the same one back."""
+        """Calls that Foundry answers by itself start here. The others already have a reference and get the same one
+        back."""
         call, reference = self.calls.by_reference(call_ref), call_ref
         if call is None or call["status"] == "ended":
             if not self.phone:
@@ -201,7 +212,7 @@ class Engine:
                                phone_number(callback_number or ""), transfer_failed)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
         first = f"{first} " if first else ""
-        if call["channel"] == BROWSER:
+        if is_ours(call):
             return {**result, "say": f"{first}{ON_THE_WAY}",
                     "next": "Say that, then stop. An associate joins this same call."}
         if ticket["status"] == WAITING:

@@ -346,7 +346,8 @@ def pairs(records: Sequence[Record], traces: Sequence[Trace],
         else:
             together.append((None, trace))
 
-    phone = sorted((record.started_at, record.id) for record in free.values() if record.channel == PHONE)
+    phone = sorted((record.started_at, record.id) for record in free.values()
+                   if record.channel == PHONE and not record.conversation)
     made = [at for at, _ in phone]
     near = {trace.id: {number for start, end in trace.began
                        for _, number in phone[bisect_left(made, _later(start, -_APART)):

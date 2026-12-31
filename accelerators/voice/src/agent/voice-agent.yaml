@@ -8,7 +8,8 @@ modelType: managed  # Foundry runs the model: nothing to deploy, no quota to req
 model:
   id: ${model}  # VOICE_MODEL
 
-# The API sends a browser call's reference here. A phone call starts without one and gets it from begin_call.
+# The API sends the reference of a call here. A phone call that Foundry answers by itself starts without one, and gets
+# it from begin_call.
 structuredInputs:
   call_ref:
     description: Reference of the call in progress

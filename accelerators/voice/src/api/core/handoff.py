@@ -20,7 +20,7 @@ from copy import deepcopy
 from datetime import timedelta
 from typing import Any
 
-from .calls import BROWSER, Calls, ticket_number
+from .calls import Calls, is_ours, ticket_number
 from .errors import DeskError
 from .pack import Pack
 from .people import PHONE_LINE
@@ -65,17 +65,18 @@ class Handoffs:
                 callback_number: str | None = None, transfer_failed: bool = False) -> dict:
         """Queue a call for a person. A call has one ticket, so asking again adds to it.
 
-        A phone caller waits on the line only for a transfer, and not any more once they leave a number. The assistant
-        can tell us that a transfer failed. When one works, the caller is gone, and nobody tells us. So the ticket
-        remembers that there was one (`transfer`), and the desk says that a colleague may have helped already.
+        When Foundry answers the phone by itself, a caller waits on the line only for a transfer, and not any more once
+        they leave a number. The assistant can tell us that a transfer failed. When one works, the caller is gone, and
+        nobody tells us. So the ticket remembers that there was one (`transfer`), and the desk says that a colleague may
+        have helped already.
         """
         with self._calls.turn(call_id):
             call, reasons = self._calls.get(call_id), self._pack.reasons
             reason = reason if reason in reasons else "caller_request"
             queue = reasons[reason].get("queue") or queue
             number = (callback_number or "").strip()[:30] or None
-            transfer = bool(call["channel"] != BROWSER and self.transfer_target and not number and not transfer_failed)
-            waits = (call["channel"] == BROWSER or transfer) and call["status"] == "active"
+            transfer = bool(not is_ours(call) and self.transfer_target and not number and not transfer_failed)
+            waits = (is_ours(call) or transfer) and call["status"] == "active"
             summary = summary.strip()[:600]
             asked = {"reason": reason, "priority": reasons[reason]["priority"],
                      "queue": queue if queue in self._pack.queues else None,
@@ -90,8 +91,10 @@ class Handoffs:
             return self._create(call, asked)
 
     def _create(self, call: dict, asked: dict) -> dict:
-        number, queue = ticket_number(call["id"]), asked["queue"] or self._pack.default_queue
-        ticket = {**asked, "id": number, "call_id": call["id"], "channel": call["channel"], "queue": queue,
+        number, theirs = ticket_number(call["id"]), (call.get("headers") or {}).get("X-Queue")
+        queue = asked["queue"] or (theirs if theirs in self._pack.queues else self._pack.default_queue)
+        ticket = {**asked, "id": number, "call_id": call["id"], "channel": call["channel"], "ours": is_ours(call),
+                  "callback_number": asked["callback_number"] or call.get("number"), "queue": queue,
                   "created_at": self._calls.now(), "due_at": self._due(queue), "claimed_by": None, "claimed_at": None,
                   "resolution": None, "resolved_at": None, "note": None,
                   "step": self._calls.entry(asked["summary_by"], "handoff_requested", ticket=number,

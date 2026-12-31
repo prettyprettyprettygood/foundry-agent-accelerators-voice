@@ -84,8 +84,9 @@ async def test_an_associate_answers_on_their_phone(phones):
         order = phones.orders[1]
         assert order["address"] == "sip:kim@sip.example.com"
         assert order["name"] == "Adventure Works: Caller asked for a person"
-        assert order["headers"] == {"X-Ticket": ticket["id"], "X-Scenario": "retail-orders", "X-Queue": ticket["queue"],
-                                    "X-Reason": ticket["reason"],
+        assert order["headers"] == {"X-Ticket": ticket["id"], "X-Call-Id": ticket["call_id"],
+                                    "X-Scenario": "retail-orders", "X-Queue": ticket["queue"],
+                                    "X-Reason": ticket["reason"], "X-Verified": "no",
                                     "User-to-User": f"{ticket['id'].encode().hex()};encoding=hex"}
         assert "within 30 days" in await caller.says("What's your return policy?"), "the assistant is still there"
         assert (await one(center, ticket))["status"] == "waiting"

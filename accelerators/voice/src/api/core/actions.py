@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from .calls import BROWSER, Calls
+from .calls import BROWSER, PHONE, Calls, is_ours
 from .consent import EARLY, MOVED_ON, NOT_READ, Agreement
 from .decisions import ALLOW, HUMAN, REFUSE, Change, Context, Decision
 from .errors import Refusal
@@ -258,12 +258,13 @@ class Actions:
     # ---- confirming ------------------------------------------------------------------------------------------------
 
     def confirm(self, call: dict, proposal_id: str) -> dict:
-        """The assistant reports that the caller agreed. On browser calls, the caller's own words decide."""
+        """The assistant reports that the caller agreed. If we heard the call ourselves, the caller's own words
+        decide."""
         proposal = self.look_up(call["id"], proposal_id)
         if proposal["status"] == "executed":
             return self._done(proposal)
         self._check_open(call, proposal)
-        if call["channel"] != BROWSER:
+        if not is_ours(call):
             if self._too_soon(proposal):
                 raise Refusal("not_confirmed", proposal["read_back"], "Say that word for word, then wait for a yes.")
             return self.execute(call, proposal, ASSISTANT, {"method": "reported by the assistant"})
@@ -276,10 +277,11 @@ class Actions:
             return self.decline(call["id"], proposal["id"], evidence)
         self._calls.log(call["id"], "system", "confirmation_rejected", proposal=proposal["id"], why=answer.verdict,
                         **evidence)
+        button = "" if call["channel"] == PHONE else f" {_ON_SCREEN}"
         if answer.verdict == UNCLEAR:
-            raise Refusal("not_confirmed", "Just to be sure, should I go ahead?", f"Ask that and wait. {_ON_SCREEN}")
+            raise Refusal("not_confirmed", "Just to be sure, should I go ahead?", f"Ask that and wait.{button}")
         raise Refusal("read_back_first", proposal["read_back"],
-                      f"{_FIRST[answer.verdict]} Say it word for word, then wait for their answer. {_ON_SCREEN}")
+                      f"{_FIRST[answer.verdict]} Say it word for word, then wait for their answer.{button}")
 
     def _spoken(self, call: dict, answer: Agreement) -> dict:
         said, heard = (text and self.masked(call, text)[:400] for text in (answer.assistant_said, answer.caller_said))

@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from .actions import CHANGED, Authority
-from .calls import BROWSER, call_seconds, seconds_between
+from .calls import call_seconds, is_ours, seconds_between
 from .decisions import ALLOW, HUMAN, REFUSE, Decision
 from .drafts import draft
 from .engine import Engine
@@ -37,6 +37,7 @@ _REFUSED = {"proposal_declined": _NOT_OPEN, "proposal_superseded": _NOT_OPEN, "n
             CHANGED: "The record has changed since then. Start this again from the record.",
             "try_again": "Someone else is changing this account. Try again in a moment."}
 _ORDER = {ACTIVE: 0, WAITING: 1, CALLBACK: 2}
+NOT_OURS = "Foundry answers this phone number by itself, so nobody can listen to the call or join it."
 
 
 class Desk:
@@ -53,7 +54,8 @@ class Desk:
     def _card(self, ticket: dict) -> dict:
         shown = ("id", "call_id", "channel", "status", "reason", "queue", "priority", "created_at", "due_at",
                  "claimed_by", "summary", "summary_by", "callback_number", "transfer")
-        return {**{k: ticket[k] for k in shown}, "queue_label": self._pack.label("queues", ticket["queue"]),
+        return {**{k: ticket[k] for k in shown}, "ours": is_ours(ticket),
+                "queue_label": self._pack.label("queues", ticket["queue"]),
                 "reason_label": self._pack.label("reasons", ticket["reason"])}
 
     def brief(self, ticket_id: str) -> dict:
@@ -71,7 +73,8 @@ class Desk:
         passages = [p for section in cited if (p := self._pack.knowledge.section(section))]
         return {
             "ticket": self._card(ticket),
-            "call": {k: call[k] for k in ("id", "channel", "status", "started_at", "ended_at", "outcome")},
+            "call": {**{k: call[k] for k in ("id", "channel", "status", "started_at", "ended_at", "outcome")},
+                     "ours": is_ours(call), "number": call.get("number"), "headers": call.get("headers") or {}},
             "caller": {"verified": call["verification"]["status"] == "verified",
                        "method": call["verification"]["method"], "account": call["account"],
                        "name": account["name"] if account else None, "phone": (account or {}).get("phone"),
@@ -149,12 +152,23 @@ class Desk:
             raise DeskError(409, "Nobody is waiting on this ticket anymore.")
 
     def on_the_phone(self, ticket: dict) -> tuple[str, dict[str, str]]:
-        """What a phone shows while it rings, and how a contact center finds the ticket. It says nothing about the
-        caller: the phone service gets to see this, and phones keep lists of their calls."""
-        number = ticket["id"]
+        """What a phone shows while it rings, and the SIP headers for a contact center that wants to know more: whose
+        call it is in our records, and what it's about, in fixed words. They say nothing about the caller: the phone
+        service gets to see them, and phones keep lists of their calls.
+
+        If the call came to us from another phone system, that one gets back what it told us, so it finds its own call.
+        """
+        number, call = ticket["id"], self._calls.get(ticket["call_id"])
+        theirs, asked = call.get("headers") or {}, [brief["action"] for brief in call["proposals"].values()]
+        headers = {"X-Ticket": number, "X-Call-Id": call["id"], "X-Scenario": self._pack.id, "X-Queue": ticket["queue"],
+                   "X-Reason": ticket["reason"],
+                   "X-Verified": "yes" if call["verification"]["status"] == "verified" else "no",
+                   "X-Intent": asked[-1] if asked else theirs.get("X-Intent"),
+                   "X-Route": theirs.get("X-Route"), "X-Language": theirs.get("X-Language"),
+                   "X-Original-Call-Id": theirs.get("X-Original-Call-Id") or theirs.get("X-Call-Id"),
+                   "User-to-User": theirs.get("User-to-User") or f"{number.encode().hex()};encoding=hex"}
         return (f"{self._pack.meta['company']}: {self._pack.label('reasons', ticket['reason'])}",
-                {"X-Ticket": number, "X-Scenario": self._pack.id, "X-Queue": ticket["queue"],
-                 "X-Reason": ticket["reason"], "User-to-User": f"{number.encode().hex()};encoding=hex"})
+                {name: value for name, value in headers.items() if value})
 
     def release(self, ticket_id: str, user: User) -> dict:
         """Put it back in the queue. A supervisor can do that for a colleague who left without finishing."""
@@ -185,9 +199,9 @@ class Desk:
         return self._card(self._handoffs.change(ticket["id"], give_back, actor, "ticket_released"))
 
     def _live(self, ticket: dict) -> bool:
-        """The caller is on the line, where only a browser call can have an associate."""
+        """The caller is on the line, and people can join them there."""
         call = self._calls.get(ticket["call_id"])
-        return call["status"] == "active" and call["channel"] == BROWSER
+        return call["status"] == "active" and is_ours(call)
 
     def resolve(self, ticket_id: str, user: User, resolution: str, note: str) -> None:
         choices = [name for name in RESOLUTIONS if name not in BY_ITSELF]
@@ -308,8 +322,10 @@ class Desk:
     def take_over(self, call_id: str, user: User) -> dict:
         """Step into a live call. The assistant leaves as soon as the ticket is claimed."""
         call = self._calls.get(call_id)
-        if call["status"] == "ended" or call["channel"] != BROWSER:
-            raise DeskError(409, "Only live browser calls can be taken over.")
+        if call["status"] == "ended":
+            raise DeskError(409, "That call has ended.")
+        if not is_ours(call):
+            raise DeskError(409, NOT_OURS)
         ticket = self._engine.hand_off(call_id, "supervisor", f"{user.name} stepped in.", user.actor)
         return self.claim(ticket["id"], user)
 
@@ -349,12 +365,13 @@ class Desk:
     def recent_calls(self, hours: int) -> list[dict]:
         shown = ("id", "channel", "backend", "status", "started_at", "ended_at", "account", "handoff", "outcome",
                  "proposals", "summary")
-        return [{**{k: c[k] for k in shown}, "verified": c["verification"]["status"] == "verified"}
-                for c in self._calls.since(hours)[:MOST_CALLS]]
+        return [{**{k: c[k] for k in shown}, "verified": c["verification"]["status"] == "verified", "ours": is_ours(c),
+                 "number": c.get("number")} for c in self._calls.since(hours)[:MOST_CALLS]]
 
     def call_detail(self, call_id: str) -> dict:
         call = self._calls.get(call_id)
-        return {"call": {k: v for k, v in content(call).items() if k not in ("key", "closing")},
+        shown = {k: v for k, v in content(call).items() if k not in ("key", "closing")}
+        return {"call": {**shown, "ours": is_ours(call)},
                 "proposals": self._requests(call),
                 "timeline": self._calls.audit(call_id), "transcript": self._calls.transcript(call_id)}
 

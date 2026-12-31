@@ -25,7 +25,7 @@ from core.pack import load
 from core.people import User
 from core.records import Records
 from core.store import MemoryStore
-from guards import MAX_BODY, refusal
+from guards import MAX_BODY, PHONE, refusal
 
 HERE = "https://voice.example"
 PAT = User("pat", "Pat Doe", frozenset())  # signed in, but not on the team
@@ -55,28 +55,30 @@ def test_a_header_without_a_person_is_nobody(principal):
 
 
 def _endpoints():
-    for router in (routes.pages, routes.api, routes.sockets, routes.shared):
+    for router in (routes.pages, routes.api, routes.sockets, routes.shared, routes.twilio):
         for route in router.routes:
             for method in getattr(route, "methods", None) or ("WEBSOCKET",):
-                yield method, route.path
+                yield method, (PHONE if router is routes.twilio else "") + route.path
 
 
-WHO = {"/api/supervisor/reset": {SAM, ALLAN}, "/api/supervisor": {SAM}, "/api/admin": {SAM, ALLAN},
+WHO = {"POST /api/admin/phone": {ALLAN}, "DELETE /api/admin/phone": {ALLAN},
+       "/api/supervisor/reset": {SAM, ALLAN}, "/api/supervisor": {SAM}, "/api/admin": {SAM, ALLAN},
        "/api/assistant": {SAM, ALLAN}, "/api/customers": {ALLAN}, "/api/desk": {KIM, SAM},
        "/ws/desk": {KIM, SAM}}  # the first that fits counts
 STAFF = [(method, path) for method, path in _endpoints() if path.startswith(tuple(WHO))]
 OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/customers", "/assistant", "/staff",
                                    "/start", "/healthz", "/readyz", "/api/config", "/api/companies", "/api/staff")}
-CALLS = ("/ws/call", "/ws/call/again")
+CALLS = {("WEBSOCKET", "/ws/call"), ("WEBSOCKET", "/ws/call/again")}
+TWILIO = {("POST", "/phone"), ("POST", "/phone/next/{token}"), ("WEBSOCKET", "/phone/sound/{key}")}  # test_twilio.py
 
 
 def test_every_route_is_either_known_to_be_open_or_checked_below():
-    assert set(_endpoints()) - set(STAFF) == OPEN | {("WEBSOCKET", path) for path in CALLS}
+    assert set(_endpoints()) - set(STAFF) == OPEN | CALLS | TWILIO
 
 
 @pytest.mark.parametrize(("method", "path"), STAFF)
 def test_staff_routes_need_a_role(site, method, path):
-    allowed = next(people for start, people in WHO.items() if path.startswith(start))
+    allowed = next(people for start, people in WHO.items() if path.startswith(start) or f"{method} {path}" == start)
     with site() as client:
         path = path.replace("{ticket_id}", "T-00000").replace("{call_id}", "none").replace("{trace_id}", "0" * 32)
         for user in (None, PAT, KIM, SAM, ALLAN):
@@ -101,7 +103,7 @@ async def test_paths_that_need_no_sign_in_lead_nowhere_else():
 
     async with running() as center:
         assert await asyncio.to_thread(ask, "/api/desk") == 200
-        for start in ("/mcp", "/healthz", "/readyz"):
+        for start in ("/mcp", "/phone", "/healthz", "/readyz"):
             for rest in ("/../api/desk", "/%2e%2e/api/desk", "%2f..%2fapi%2fdesk", "/..%5capi/desk", "//api/desk",
                          "/api/desk", "/..;/api/desk"):
                 assert await asyncio.to_thread(ask, start + rest) in (401, 404, 405), start + rest
@@ -137,7 +139,7 @@ def test_only_the_callers_entrance_can_be_open_to_everybody(access, leads_to, an
 def test_who_may_call_from_the_browser(site, access, signed_in_user, status):
     with site(caller_access=access) as client:
         assert client.get("/api/config", headers=signed_in_as(signed_in_user)).status_code == status
-        for path in CALLS:
+        for _, path in CALLS:
             with (nullcontext() if status == 200 else pytest.raises(WebSocketDisconnect),
                   client.websocket_connect(path, headers={**OURS, **signed_in_as(signed_in_user)})):
                 pass
@@ -213,6 +215,12 @@ LOCAL = {**OURS, "host": "localhost:8000", "origin": "http://localhost:8000"}
     ("http", "POST", "/api/desk/x", {"content-length": str(MAX_BODY + 1)}, False, 413),
     ("http", "POST", "/mcp", {"origin": None, "x-voice-page": None}, False, None),
     ("http", "POST", "/mcp", {"origin": "https://evil.example"}, False, 403),
+    ("http", "POST", "/phone", {"origin": None, "x-voice-page": None}, False, None),
+    ("http", "POST", "/phone/insurance-claims", {"origin": "https://evil.example"}, False, 403),
+    ("http", "POST", "/phone", {"origin": None, "content-length": str(MAX_BODY + 1)}, False, 413),
+    ("http", "POST", "/phones", {"origin": None, "x-voice-page": None}, False, 403),
+    ("websocket", "", "/phone/sound/key", {"origin": None}, False, None),
+    ("websocket", "", "/phone/sound/key", {"origin": "https://evil.example"}, False, 403),
     ("websocket", "", "/ws/call", {}, False, None),
     ("websocket", "", "/ws/call", {"origin": None}, False, 403),
     ("websocket", "", "/ws/call", {"origin": "https://evil.example"}, False, 403),
