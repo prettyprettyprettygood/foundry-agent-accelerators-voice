@@ -297,8 +297,10 @@ def main() -> None:
         sys.exit(f"The call center can't start. {error}")
     # access_log=False leaves out WebSockets. Their addresses don't belong in the log either: Twilio's has a key in it.
     logging.getLogger("uvicorn.error").addFilter(lambda record: not str(record.msg).startswith('%s - "WebSocket'))
+    # The sign-in proxy of Container Apps uses an idle connection again after a minute, or even two. If we closed it
+    # first, after uvicorn's five seconds, we could lose the request that's just coming in.
     uvicorn.run(app, host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")), access_log=False,
-                ws_max_size=65536, ws_per_message_deflate=False, server_header=False,
+                ws_max_size=65536, ws_per_message_deflate=False, server_header=False, timeout_keep_alive=130,
                 timeout_graceful_shutdown=SHUTDOWN_SECONDS)
 
 

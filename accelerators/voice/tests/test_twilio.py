@@ -6,13 +6,15 @@ import asyncio
 import base64
 import math
 import os
+import re
 import sys
 from array import array
+from contextlib import asynccontextmanager, suppress
 from types import SimpleNamespace
 
 import pytest
 import requests
-from aiohttp import ClientError, ClientSession, WSServerHandshakeError
+from aiohttp import ClientSession, WSServerHandshakeError
 from by_phone import NUMBER, Phone, Voice, address, by_phone, dials, on_the_line, the_ticket
 from conftest import ALLAN, KIM, ROOT, SAM
 from exchange import Exchange
@@ -763,22 +765,43 @@ async def test_the_key_of_a_call_stays_out_of_the_log(tmp_path, caplog, monkeypa
         assert phone.action.rpartition("/")[2] not in caplog.text
 
 
-async def test_our_web_server_keeps_the_keys_to_itself():
-    """It would note the whole address of every connection."""
+@asynccontextmanager
+async def web_server():
+    """The app the way Azure starts it, and its port."""
     port = free_ports(1)
     app = await asyncio.create_subprocess_exec(
         sys.executable, "src/api/app.py", cwd=ROOT, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         env={**os.environ, "PORT": str(port), "SCENARIO": "retail-orders"})
     try:
-        async with ClientSession() as http, asyncio.timeout(20):
+        async with asyncio.timeout(20):
             while True:
-                try:
-                    await http.ws_connect(f"http://127.0.0.1:{port}/phone/retail-orders/sound/a-key")
-                except WSServerHandshakeError:
-                    break  # the app is there, and doesn't know this key
-                except ClientError:
-                    await asyncio.sleep(0.1)
+                with suppress(OSError):
+                    (await asyncio.open_connection("127.0.0.1", port))[1].close()
+                    break
+                await asyncio.sleep(0.1)
+        yield app, port
     finally:
         app.terminate()
+        await app.wait()
+
+
+async def test_our_web_server_keeps_the_keys_to_itself():
+    """It would note the whole address of every connection."""
+    async with web_server() as (app, port), ClientSession() as http:
+        with pytest.raises(WSServerHandshakeError):  # it doesn't know this key
+            await http.ws_connect(f"http://127.0.0.1:{port}/phone/retail-orders/sound/a-key")
     log = (await app.communicate())[0].decode()
     assert "ready: retail-orders" in log and "a-key" not in log
+
+
+async def test_a_request_on_an_idle_connection_is_not_lost():
+    """Between Twilio or Foundry and us is Azure's sign-in proxy. It keeps its connections for a minute or two."""
+    async with web_server() as (_, port):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        for idle in (0, 6):
+            await asyncio.sleep(idle)
+            writer.write(b"GET /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            head = await reader.readuntil(b"\r\n\r\n")
+            assert head.startswith(b"HTTP/1.1 404 ")
+            await reader.readexactly(int(re.search(rb"content-length: (\d+)", head)[1]))
+        writer.close()
