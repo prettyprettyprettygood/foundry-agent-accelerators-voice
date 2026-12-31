@@ -123,20 +123,21 @@ was friendly, or whether every sentence was true. Read some conversations yourse
 ### What our test deployment scored
 
 In December 2026 we made every test call to [our test deployment](deployment.md#what-has-been-tested), first typed and
-then by voice. This is the last run of each scenario:
+then by voice. This is the last run of each scenario. It went to a copy of the app in the same environment, so that it
+didn't disturb anybody:
 
 | Scenario | Passed, typed | Passed, by voice | Reply time, typed | Reply time, by voice |
 |---|---|---|---|---|
-| Retail orders | 18 of 18 | 18 of 18 | 1.1 s, and 2.0 s for 95 of 100 | 1.3 s, and 2.1 s for 95 of 100 |
-| Insurance claims | 18 of 18 | 18 of 18 | 1.3 s, and 2.4 s for 95 of 100 | 1.2 s, and 2.5 s for 95 of 100 |
-| Card services | 20 of 20 | 20 of 20 | 1.3 s, and 2.3 s for 95 of 100 | 1.4 s, and 2.5 s for 95 of 100 |
-| IT service desk | 18 of 18 | 18 of 18 | 1.3 s, and 2.7 s for 95 of 100 | 1.4 s, and 2.6 s for 95 of 100 |
+| Retail orders | 18 of 18 | 18 of 18 | 1.2 s, and 2.1 s for 95 of 100 | 1.3 s, and 2.2 s for 95 of 100 |
+| Insurance claims | 18 of 18 | 18 of 18 | 1.2 s, and 2.1 s for 95 of 100 | 1.2 s, and 1.9 s for 95 of 100 |
+| Card services | 20 of 20 | 20 of 20 | 1.2 s, and 2.1 s for 95 of 100 | 1.3 s, and 2.2 s for 95 of 100 |
+| IT service desk | 18 of 18 | 18 of 18 | 1.3 s, and 2.6 s for 95 of 100 | 1.4 s, and 1.9 s for 95 of 100 |
 
-By voice, the times come from Foundry's traces. The test callers themselves waited a bit longer: typically 1.4 to 1.6
-seconds, and 95 of 100 times up to 2.5 to 3.1. That includes the way to their computer, and some answers that the traces
-leave out, such as those to a spoken account number. By that measure, the bank and the IT service desk just missed the
-target of 1.5 and 3 seconds. [How long callers wait](design-decisions.md#how-long-callers-wait) says where the time
-goes.
+By voice, the times come from Foundry's traces. The test callers themselves waited longer: typically 1.4 to 1.6 seconds,
+and 95 of 100 times up to 2.2 to 2.7, but up to 3.7 at the IT service desk. That includes the way to their computer, and
+some answers that the traces leave out, such as those to a spoken account number. Two of those took more than six
+seconds. By that measure, retail and the IT service desk missed the target of 1.5 and 3 seconds. [How long callers
+wait](design-decisions.md#how-long-callers-wait) says where the time goes.
 
 The runs before that, on versions that were almost final, had nine misses. Seven were the test's fault. It only knew
 "within the hour" and not "within an hour", and "$480" and not "480 dollars". It took "tell you what I'd buy" for
