@@ -84,6 +84,12 @@ def said(center, phone: Phone) -> list[str]:
     return center.center.phone_calls.say.said(phone.heard)
 
 
+async def have_heard(center, phone: Phone, sentences: int) -> None:
+    """They have heard that many of our own sentences, and our app knows it: it says again whatever it isn't sure of."""
+    line = center.center.phone_calls._phones[phone.form["CallSid"]]
+    await eventually(lambda: len(said(center, phone)) == sentences and not line.pieces)
+
+
 def to_the_assistant(service) -> bytes:
     return b"".join(base64.b64decode(event["audio"]) for event in service.received
                     if event["type"] == "input_audio_buffer.append")
@@ -437,7 +443,7 @@ async def test_what_went_into_a_dead_connection_comes_again(tmp_path, monkeypatc
     async with by_phone(tmp_path, patience=Patience(reminder=1)) as (center, _):
         await without_the_assistant(center)
         phone = await dials(center)
-        await eventually(lambda: len(said(center, phone)) == 2)
+        await have_heard(center, phone, 2)
         phone.dead = True
         await eventually(lambda: phone.steps == ["Connect", "Connect"])
         await eventually(lambda: said(center, phone)[-1] == STAY)
@@ -449,7 +455,7 @@ async def test_last_words_that_went_into_a_dead_connection(tmp_path, monkeypatch
     async with by_phone(tmp_path, patience=Patience(person=1)) as (center, _):
         await without_the_assistant(center)
         phone = await dials(center)
-        await eventually(lambda: len(said(center, phone)) == 2)
+        await have_heard(center, phone, 2)
         phone.dead = True
         await phone.over()
         assert phone.steps == ["Connect", "Say", "Hangup"]
@@ -461,7 +467,7 @@ async def test_a_mark_that_never_comes_back_does_not_hold_up_the_rest(tmp_path, 
     async with by_phone(tmp_path, patience=Patience(reminder=0.5)) as (center, _):
         await without_the_assistant(center)
         phone = await dials(center)
-        await eventually(lambda: len(said(center, phone)) == 2)
+        await have_heard(center, phone, 2)
         phone.stuck = True
         await eventually(lambda: phone.behind > 0.15)  # more than one sentence
         assert phone.steps == ["Connect"], "their sound still comes, so the connection is fine"
@@ -494,10 +500,10 @@ async def test_while_azure_speech_is_down_only_one_sentence_waits_for_it(monkeyp
 
 
 async def test_a_call_that_ends_while_its_connection_is_broken(tmp_path):
-    async with by_phone(tmp_path, patience=Patience(person=0.5)) as (center, _):
+    async with by_phone(tmp_path, patience=Patience(person=1)) as (center, _):
         await without_the_assistant(center)
         phone = await dials(center)
-        await eventually(lambda: len(said(center, phone)) == 2)
+        await have_heard(center, phone, 2)
         phone.slow = 2
         center.cut("/sound/")
         await eventually(lambda: not center.center.board.live())
