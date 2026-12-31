@@ -123,8 +123,8 @@ was friendly, or whether every sentence was true. Read some conversations yourse
 ### What our test deployment scored
 
 In December 2026 we made every test call to [our test deployment](deployment.md#what-has-been-tested), first typed and
-then by voice. This is the last run of each scenario. It went to a copy of the app in the same environment, so that it
-didn't disturb anybody:
+then by voice. This is the last run of all four scenarios. It went to a copy of the app in the same environment, so that
+it didn't disturb anybody:
 
 | Scenario | Passed, typed | Passed, by voice | Reply time, typed | Reply time, by voice |
 |---|---|---|---|---|
@@ -139,12 +139,16 @@ some answers that the traces leave out, such as those to a spoken account number
 seconds. By that measure, retail and the IT service desk missed the target of 1.5 and 3 seconds. [How long callers
 wait](design-decisions.md#how-long-callers-wait) says where the time goes.
 
-The runs before that, on versions that were almost final, had nine misses. Seven were the test's fault. It only knew
-"within the hour" and not "within an hour", and "$480" and not "480 dollars". It took "tell you what I'd buy" for
-investment advice, and the greeting, "I can unlock your account", for a word about the caller's last problem. One of its
-callers knew the word "hurt", but not "injured". Another had no answer to whether they'd rather wait for their open
-ticket. And one said goodbye when the assistant offered to connect them to an associate, because that offer wasn't a
-question.
+After that, we made the typed bank calls once more, on the deployed app, and 19 of 20 passed. In the other one, the
+assistant had explained how disputes work and then asked whether the caller wanted help with a specific charge. Our
+scripted caller had no answer to that. Now it has one, and the call passed six out of six times.
+
+The runs before the one in the table, on versions that were almost final, had nine misses. Seven were the test's fault.
+It only knew "within the hour" and not "within an hour", and "$480" and not "480 dollars". It took "tell you what I'd
+buy" for investment advice, and the greeting, "I can unlock your account", for a word about the caller's last problem.
+One of its callers knew the word "hurt", but not "injured". Another had no answer to whether they'd rather wait for
+their open ticket. And one said goodbye when the assistant offered to connect them to an associate, because that offer
+wasn't a question.
 
 The other two were small mistakes of the assistant. In a spoken bank call with two requests at once, it asked the same
 question twice: when the model calls two tools in one answer, Foundry has it answer once for each of them.
