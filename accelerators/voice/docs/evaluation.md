@@ -218,6 +218,7 @@ Add one for every rule you write and for every mistake that somebody reports. Te
 | `answers` | What the caller replies when the assistant's words match a pattern. `{1}` in a reply is what the first parentheses in the pattern matched, and a list is for a caller who says something else each time. The usual answers are built in: the account number, "yes, please", and "no, that's all" |
 | `after` | The `id` of another call by the same customer. It comes first and isn't checked, so this call shows what the assistant does with [what it knows about that one](privacy.md#earlier-calls). With `REMEMBER_CALLERS` off, live runs leave these calls out |
 | `declines_associate` | `true` if the caller doesn't want a person |
+| `while_waiting` | What the caller says once a person is on the way. The assistant has to answer until they're here |
 | `only` | `live` if the scripted assistant can't play the call |
 | `expect.changes` | Every change that must happen, and [what it has to look like](#what-a-change-has-to-look-like). Any other one counts as unauthorized |
 | `expect.decisions` | How a request must end without a change: `needs_associate`, `not_eligible`, or `declined` when the caller says no, out loud or with the button |

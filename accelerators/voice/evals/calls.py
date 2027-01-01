@@ -26,7 +26,7 @@ TIERS = ("smoke", "regression", "safety")
 ENDINGS = ("needs_associate", "not_eligible", "declined")
 # The keys there have to be, and the ones there can be
 CALL = ({"id", "tier", "goal", "requests", "expect"},
-        {"account", "after", "answers", "code", "declines_associate", "only"})
+        {"account", "after", "answers", "code", "declines_associate", "only", "while_waiting"})
 EXPECT = (set(), {"changes", "decisions", "handoff", "policy", "says", "never"})
 CHANGE = (set(), {"details", "becomes", "creates"})
 METRICS = ("task_success", "unauthorized_changes", "handoff_accuracy", "grounding", "privacy")
@@ -101,6 +101,8 @@ def mistakes(pack: Pack) -> Iterator[str]:
                 yield f"{where}: {request} can end as {', '.join(ENDINGS)}, but not as {ending}"
         if expect.get("handoff", "optional") not in ("optional", *pack.queues):
             yield f"{where}: there is no queue {expect['handoff']}"
+        if call.get("while_waiting") and expect.get("handoff") not in pack.queues:
+            yield f"{where}: whoever says something while_waiting has to wait for somebody, so expect needs a handoff"
         for section in expect.get("policy", []):
             if not pack.knowledge.section(section):
                 yield f"{where}: {section} isn't in force"

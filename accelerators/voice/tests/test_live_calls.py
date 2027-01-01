@@ -15,6 +15,7 @@ from running import SILENCE, eventually, running
 from shaky import Shaky
 
 from core import conversation, relay, switchboard, turns
+from core.handoff import KEEP_TALKING
 from core.line import CONNECT_AGAIN
 from core.links import LinkError
 from core.links.dialogue import Dialogue
@@ -863,6 +864,23 @@ async def test_a_caller_reaches_a_person_when_the_voice_agent_says_nothing(monke
         ticket = await waiting_ticket(center)
         assert ticket["reason"] == "technical_problem" and "couldn't answer twice in a row" in ticket["summary"]
         assert [m["on"] for m in caller.seen if m["type"] == "working"][-1] is False
+
+
+async def test_an_assistant_that_has_nothing_to_say_to_somebody_who_waits_is_not_lost(monkeypatch):
+    """It had already said that a person is on the way."""
+    hear = Dialogue.hear
+
+    async def hear_only_requests(self, said):
+        return " " if said == "Is somebody coming?" else await hear(self, said)
+    monkeypatch.setattr(Dialogue, "hear", hear_only_requests)
+    monkeypatch.setattr(conversation, "UNANSWERED_SECONDS", 0.1)
+    async with running() as center:
+        caller = await center.call()
+        await caller.hears()
+        assert "getting an associate" in await caller.says("Can I talk to a person?")
+        assert await caller.says("Is somebody coming?") == KEEP_TALKING
+        assert "30 days" in await caller.says("What's your return policy?")
+        assert (await waiting_ticket(center))["reason"] == "caller_request"
 
 
 class GoesAway(Simulator):

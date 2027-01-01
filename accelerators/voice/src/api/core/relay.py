@@ -41,7 +41,7 @@ from .desk import Desk
 from .engine import MAY_CLOSE, Engine
 from .errors import DeskError, Refusal
 from .events import Hub, Subscription
-from .handoff import ACTIVE, CALLBACK, KEEP_TALKING, ON_THE_WAY, RESOLVED, WAITING
+from .handoff import ACTIVE, CALLBACK, KEEP_TALKING, ON_THE_WAY, RESOLVED, UNTIL_THEN, WAITING
 from .line import OVER, RESTARTING, CallersLine, Line
 from .links import Backend, LinkError
 from .people import PHONE_LINE, User
@@ -237,7 +237,7 @@ class CallRelay:
             conversation = self._conversation = Conversation(
                 link, self._line, self.captions, self._engine.calls.witness(self.id), self.metrics,
                 on_session=self._session_started, on_tool=self._tool_used, on_language=self._language_changed,
-                audible=self._sound)
+                person_coming=lambda: self.stage == WAITING and not self._leaving_at, audible=self._sound)
             if self._callers_phone:
                 conversation.played(0)  # it always tells us, so the clock doesn't have to guess
             for text in self._early:
@@ -471,8 +471,7 @@ class CallRelay:
             if self.stage == ASSISTANT and not self._conversation:  # it said goodbye meanwhile, so nobody is left
                 self.finish("error")
             raise
-        self._tell_assistant("handoff", {
-            "status": "queued", "say": ON_THE_WAY, "next": "Say that, then stop. An associate joins this same call."})
+        self._tell_assistant("handoff", {"status": "queued", "say": ON_THE_WAY, "next": UNTIL_THEN})
 
     def _tell_assistant(self, event: str, result: dict[str, Any]) -> None:
         if self._conversation:

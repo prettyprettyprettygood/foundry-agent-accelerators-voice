@@ -16,7 +16,7 @@ from .actions import NEEDS_PERSON, NOT_ELIGIBLE, Actions
 from .calls import PHONE, Arrivals, Calls, call_seconds, is_ours, seconds_between
 from .demo_data import DemoData
 from .errors import Refusal
-from .handoff import ON_THE_WAY, WAITING, Handoffs
+from .handoff import ON_THE_WAY, UNTIL_THEN, WAITING, Handoffs
 from .identity import Identity
 from .memory import Memory
 from .pack import Pack
@@ -248,8 +248,7 @@ class Engine:
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
         first = f"{first} " if first else ""
         if is_ours(call):
-            return {**result, "say": f"{first}{ON_THE_WAY}",
-                    "next": "Say that, then stop. An associate joins this same call."}
+            return {**result, "say": f"{first}{ON_THE_WAY}", "next": UNTIL_THEN}
         if ticket["status"] == WAITING:
             return {**result, "say": f"{first}I'm transferring you to an associate now.",
                     "next": f"Say that, then use the transfer tool with target {self.handoffs.transfer_target}, once. "

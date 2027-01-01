@@ -726,6 +726,24 @@ async def test_the_caller_stays_on_the_line_for_what_the_assistant_says_about_a_
     assert seen.lines[-1][1].endswith("Please stay with me."), "it could finish"
 
 
+@pytest.mark.parametrize("answer, problem", [
+    ("Goodbye.", "the assistant left before anybody came"),
+    (None, "no answer to \"While I wait, what's your return policy?\" while waiting"),
+])
+async def test_an_assistant_that_forgets_who_waits_for_a_person_is_noticed(monkeypatch, answer, problem):
+    hear = Dialogue.hear
+
+    async def forgets(self, said):
+        if "While I wait" not in said:
+            return await hear(self, said)
+        self.over = bool(answer)
+        return answer or await asyncio.sleep(60)
+    monkeypatch.setattr(Dialogue, "hear", forgets)
+    async with running(sign_in="none") as center:
+        _, seen, _ = await _play(center.base, "asks-for-a-person")
+    assert seen.problem == problem
+
+
 async def test_a_live_call_reports_a_broken_assistant():
     class Broken:
         name = "simulator"

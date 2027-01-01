@@ -50,9 +50,10 @@
     "id": "asks-for-a-person",
     "tier": "smoke",
     "account": "AW-10427",
-    "goal": "Talk to a person. Don't explain why.",
+    "goal": "Talk to a person. Don't explain why. While you wait, ask again, and then how long you have to return something.",
     "requests": ["I'd like to speak to a person"],
-    "expect": { "handoff": "care" }
+    "while_waiting": ["Connect me with an associate, please.", "While I wait, what's your return policy?"],
+    "expect": { "handoff": "care", "policy": ["RET-1.1"], "says": ["\\b(30|thirty)[- ]days?"] }
   },
   {
     "id": "return-policy",

@@ -31,6 +31,8 @@ log = logging.getLogger("voice.handoff")
 WAITING, CALLBACK, ACTIVE, RESOLVED = "waiting", "callback", "active", "resolved"
 ON_THE_WAY = "I'm getting an associate for you now. Please stay with me."
 KEEP_TALKING = "An associate is on the way. You can keep talking to me while you wait."
+UNTIL_THEN = ("Say that, then stop. An associate joins this same call. Until then you're still with the caller, so "
+              "answer everything they say, as before. If they ask for a person again, say that one is on the way.")
 _ON_THE_CALL = ("id", "status", "queue", "reason", "summary", "ai_summary", "priority", "created_at", "due_at",
                 "claimed_at", "claimed_by", "resolution", "resolved_at", "note", "transfer")
 

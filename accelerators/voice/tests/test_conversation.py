@@ -73,9 +73,11 @@ class Stage:
         self.captions.join(self.screen)
         self.tools_used: list[str] = []
         self.languages: list[str] = []
+        self.person_coming = False
         self.conversation = Conversation(self.agent, self.screen, self.captions, self.witness, self.metrics,
                                          on_tool=lambda item: self.tools_used.append(item["name"]),
-                                         on_language=self.languages.append, clock=self.time)
+                                         on_language=self.languages.append,
+                                         person_coming=lambda: self.person_coming, clock=self.time)
         self.running = asyncio.create_task(self.conversation.run())
 
     async def does(self, kind: str, **fields: Any) -> None:
@@ -1115,6 +1117,45 @@ async def test_an_assistant_without_words_goes_to_a_person_after_the_second_try(
         await on.does("response.done", response={"id": "r0", "status": "completed"})
         with pytest.raises(LinkError, match="twice in a row"):
             await on.passes(6)
+            await asyncio.wait_for(on.running, 5)
+
+
+@pytest.mark.parametrize("typed", [False, True])
+async def test_an_assistant_without_words_is_not_broken_while_a_person_is_on_the_way(quick, typed):
+    """It said that it's getting somebody, and was told to leave it at that. Then they ask again."""
+    async with stage() as on:
+        on.person_coming = True
+        empty = [{"type": "response.created", "response": ANSWER},
+                 {"type": "response.done", "response": {**ANSWER, "status": "completed"}}]
+        on.agent.when_asked = empty
+        if typed:
+            on.conversation.read("Connect me with an associate.")
+        else:
+            await on.hears("c1", "Connect me with an associate.")
+            await on.does("response.created", response={"id": "r0"})
+            await on.does("response.done", response={"id": "r0", "status": "completed"})
+        await on.passes(1.5)
+        assert not any(item["item"]["role"] == "system" for item in on.told("conversation.item.create"))
+        on.agent.when_asked = []
+        await on.passes(1)
+        words = json.loads(on.told("conversation.item.create")[-1]["item"]["content"][0]["text"])
+        assert words["say"] == "An associate is on the way. You can keep talking to me while you wait."
+        await on.speaks("r2", "a2", words["say"], seconds=3)
+        await on.passes(10)
+        assert on.metrics.failed_answers == 0 and len(on.told("response.create")) == 1 + typed
+        assert not on.running.done()
+
+
+async def test_an_assistant_that_cannot_even_say_that_a_person_is_coming_is_broken(quick):
+    async with stage() as on:
+        on.person_coming = True
+        on.agent.when_asked = [{"type": "response.created", "response": ANSWER},
+                               {"type": "response.done", "response": {**ANSWER, "status": "completed"}}]
+        await on.hears("c1", "Connect me with an associate.")
+        await on.does("response.created", response={"id": "r0"})
+        await on.does("response.done", response={"id": "r0", "status": "completed"})
+        with pytest.raises(LinkError, match="twice in a row"):
+            await on.passes(8)
             await asyncio.wait_for(on.running, 5)
 
 

@@ -136,7 +136,8 @@ class Phone:
     def __init__(self, socket: aiohttp.ClientWebSocketResponse, patience: float, seen: Evidence, speaks: bool):
         self._socket, self._patience, self._speaks = socket, patience, speaks
         self.seen, self.waits = seen, []
-        self.keypad = self.with_people = self.ended = self.over = self._talks = self._working = False
+        self.keypad = self.ended = self.over = self.assisted = self._working = False
+        self.stage = ""
         self._captions: dict[str, tuple[str, str]] = {}  # in the order they were spoken
         self._answer: list[str] = []                     # finished captions since the caller's last line
         self.shown: str | None = None                    # the assistant's last line that's complete
@@ -174,13 +175,17 @@ class Phone:
             case {"type": "proposal", "proposal": proposal}:
                 self.seen.proposals[proposal["id"]] = proposal
             case {"type": "status", "stage": stage, "assistant": talks}:
-                self.with_people, self._talks = stage in ("waiting", "associate"), talks
+                self.stage, self.assisted = stage, talks
             case {"type": "behind", "event": {"type": "activity"} as entry}:
                 self.seen.timeline.append(entry)
             case {"type": "behind", "event": {"type": "tool"} as entry}:
                 self.seen.tools.append(entry)
             case {"type": "ended"}:
                 self.ended = self.over = True
+
+    @property
+    def with_people(self) -> bool:
+        return self.stage in ("waiting", "associate")
 
     def _answered(self) -> None:
         """The caller hears something, or reads it when the assistant has no voice."""
@@ -215,7 +220,7 @@ class Phone:
 
     def _my_turn(self) -> bool:
         """An assistant that gets a person says something about it, such as to call 911. The caller hears that too."""
-        if self.over or self.with_people and not self._talks:
+        if self.over or self.with_people and not self.assisted:
             return True
         quiet_since = max(self._plays_until, self._last_at)
         return bool(self._answer) and not self._working and time.monotonic() > quiet_since + PAUSE
@@ -251,7 +256,9 @@ async def _talk(phone: Phone, call: dict, pack: Pack) -> str | None:
             return "the assistant broke"
         if phone.with_people and not phone.seen.inside:
             return "the call went to a person"  # and we can't see why
-        if phone.with_people or phone.over and "bye" in says.lower():
+        if phone.with_people:
+            return await _wait(phone, call)
+        if phone.over and "bye" in says.lower():
             return None
         if phone.over:
             return "the assistant hung up before the caller was done" if phone.ended else "the connection was lost"
@@ -261,6 +268,20 @@ async def _talk(phone: Phone, call: dict, pack: Pack) -> str | None:
         if says is None:
             return "the caller gave up"
     return f"still talking after {MAX_TURNS} turns"
+
+
+async def _wait(phone: Phone, call: dict) -> str | None:
+    """Somebody is on the way. Until they're here, the assistant still has to answer."""
+    for says in call.get("while_waiting", []):
+        await phone.say("text", text=says, seen=phone.shown)
+        answer = await phone.listen()
+        if phone.stage == "associate":
+            return None
+        if not phone.assisted:
+            return "the assistant left before anybody came"
+        if not answer:
+            return f"no answer to {says!r} while waiting"
+    return None
 
 
 def percentile(values: list[int], share: float) -> int | None:

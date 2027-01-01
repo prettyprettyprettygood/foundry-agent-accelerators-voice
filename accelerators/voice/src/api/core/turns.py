@@ -150,13 +150,14 @@ class Floor:
         """It says something, or it hangs up. So it went on by itself, and there's nothing left to wait for."""
         self._something, self._due, self._hold_until = True, None, 0.0
 
-    def response_ended(self, status: str = "completed", asks: bool = False) -> None:
-        """An answer without words is right after a noise, and wrong when we had asked for it. An incomplete one was
-        stopped, so the caller got half a sentence at best. `asks`: it asked them something."""
+    def response_ended(self, status: str = "completed", asks: bool = False, may_be_empty: bool = False) -> None:
+        """An answer without words is right after a noise, and wrong when we had asked for it, unless it `may_be_empty`.
+        An incomplete one was stopped, so the caller got half a sentence at best. `asks`: it asked them something."""
         self.responding = False
         if self._due is not None:  # a tool has finished meanwhile, and the answer to that begins now
             self._due = max(self._due, self._clock() + NO_REPLY)
-        if status in ("failed", "incomplete") or status == "completed" and self._ours and not self._something:
+        empty = status == "completed" and self._ours and not (self._something or may_be_empty)
+        if status in ("failed", "incomplete") or empty:
             self.came_to_nothing()
             self._hold(RETRY)
         elif status != "cancelled":

@@ -28,6 +28,7 @@ import anyio
 from .calls import random_id
 from .captions import ASSISTANT, CALLER, Captions
 from .consent import Turn, Witness
+from .handoff import KEEP_TALKING
 from .line import Line
 from .links import Link, LinkError, check_tools
 from .playback import RATE, Playback
@@ -99,10 +100,11 @@ class Conversation:
                  on_session: Callable[[str], None] = lambda conversation_id: None,
                  on_tool: Callable[[Mapping[str, Any]], None] = lambda item: None,
                  on_language: Callable[[str], None] = lambda language: None,
+                 person_coming: Callable[[], bool] = lambda: False,
                  audible: bool = True, clock: Callable[[], float] = time.monotonic):
         self._link, self._line, self._captions, self._witness, self.metrics = link, line, captions, witness, metrics
         self._on_session, self._on_tool, self._on_language = on_session, on_tool, on_language
-        self._clock, self.audible = clock, audible
+        self._person_coming, self._clock, self.audible = person_coming, clock, audible
         self.language: str | None = None            # the one it speaks, if that isn't the scenario's
         self.floor, self._playback = Floor(clock), Playback(line, clock)
         self._outbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
@@ -221,7 +223,11 @@ class Conversation:
         if not self.said_goodbye:
             if self._unanswered and self.quiet_for() > UNANSWERED_SECONDS:
                 self._unanswered = False
-                self.floor.came_to_nothing()
+                if self._person_coming():
+                    self.note("handoff", {"status": "queued", "say": KEEP_TALKING,
+                                          "next": "Say that. If they asked you something, answer it too."})
+                else:
+                    self.floor.came_to_nothing()
             if self.floor.ask():
                 self._send("response.create")
             self.metrics.failed_answers = self.floor.missed
@@ -446,7 +452,8 @@ class Conversation:
     def _response_done(self, response: Mapping[str, Any]) -> None:
         self._last, status = self._clock(), response["status"]
         asks = any("?" in spoken.text for spoken in self._spoken.values() if spoken.response == response["id"])
-        self.floor.response_ended(status, asks)
+        # Once it has said that somebody is on the way, it may think that there's nothing left to say
+        self.floor.response_ended(status, asks, may_be_empty=self._unanswered and self._person_coming())
         if asks and (self._asked_back or asks_again(self._wish or "")):  # so they have to answer that first
             self._wrapped_up_at = None
         for item_id, spoken in self._spoken.items():

@@ -53,6 +53,10 @@ async def _take(center: Center, call: dict) -> Evidence:
             break
     else:
         seen.problem = f"still talking after {MAX_TURNS} turns"
+    for says in call.get("while_waiting", []) if caller.doc["handoff"] else []:
+        _hear(seen, caller, "caller", says)
+        _hear(seen, caller, "assistant", await dialogue.hear(says))
+        center.clock.tick(seconds=6)
     secrets = [code] if code else []
     on_the_line = bookkeeping.problems(caller, secrets)
     center.engine.end_call(caller.id, "caller hung up")

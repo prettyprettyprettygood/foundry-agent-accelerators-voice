@@ -50,9 +50,9 @@ First look at what the number does today. In the [Twilio Console](https://1conso
 3. Call the number. The supervisor page shows the call with the tag **By phone**, and the admin page says when the last
    one came in.
 
-It needs no settings in azd, no connection in Foundry, and no Twilio credentials. We've [tried
-it](deployment.md#what-has-been-tested) with whole calls, but with a script in the place of Twilio, so make a few test
-calls before you give out the number.
+It needs no settings in azd, no connection in Foundry, and no Twilio credentials. Only two calls of [our
+tests](deployment.md#what-has-been-tested) came from a real phone. The others came from a script in the place of Twilio,
+so make a few test calls before you give out the number.
 
 - **Several numbers or scenarios.** Several numbers can have the same address. With several scenarios, each has an admin
   page and an address of its own.
