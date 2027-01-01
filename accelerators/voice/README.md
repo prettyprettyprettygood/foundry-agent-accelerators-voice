@@ -149,7 +149,7 @@ works](docs/deployment.md#check-that-it-works) has a first round to try, and sho
 a phone number, see [telephony](docs/telephony.md). [Take it down](docs/deployment.md#take-it-down) shows how to remove
 it all again.
 
-We deployed it to Azure in December 2026 and made all 74 test calls there, typed and by voice. [What has been
+We deployed it to Azure in December 2026, and all 75 test calls passed there, typed and by voice. [What has been
 tested](docs/deployment.md#what-has-been-tested) also says what nobody has tried yet, such as Terraform.
 
 **What it costs.** At list prices in East US 2, the deployment costs about **$37 a month when nobody calls**, mostly for

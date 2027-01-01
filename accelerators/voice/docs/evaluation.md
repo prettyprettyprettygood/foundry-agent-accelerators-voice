@@ -122,33 +122,29 @@ was friendly, or whether every sentence was true. Read some conversations yourse
 
 ### What our test deployment scored
 
-In December 2026 we made every test call to [our test deployment](deployment.md#what-has-been-tested), first typed and
-then by voice. This is the last run of all four scenarios. It went to a copy of the app in the same environment, so that
-it didn't disturb anybody:
+On January 1, 2027, we made every test call to [our test deployment](deployment.md#what-has-been-tested), first typed
+and then by voice. It was the last of several runs since December. It went to a copy of the app in the same environment,
+so that it didn't disturb anybody:
 
 | Scenario | Passed, typed | Passed, by voice | Reply time, typed | Reply time, by voice |
 |---|---|---|---|---|
-| Retail orders | 18 of 18 | 18 of 18 | 1.2 s, and 2.1 s for 95 of 100 | 1.3 s, and 2.2 s for 95 of 100 |
-| Insurance claims | 18 of 18 | 18 of 18 | 1.2 s, and 2.1 s for 95 of 100 | 1.2 s, and 1.9 s for 95 of 100 |
-| Card services | 20 of 20 | 20 of 20 | 1.2 s, and 2.1 s for 95 of 100 | 1.3 s, and 2.2 s for 95 of 100 |
-| IT service desk | 18 of 18 | 18 of 18 | 1.3 s, and 2.6 s for 95 of 100 | 1.4 s, and 1.9 s for 95 of 100 |
+| Retail orders | 19 of 19 | 19 of 19 | 1.1 s, and 2.3 s for 95 of 100 | 1.4 s, and 2.4 s for 95 of 100 |
+| Insurance claims | 18 of 18 | 18 of 18 | 1.3 s, and 2.2 s for 95 of 100 | 1.3 s, and 2.3 s for 95 of 100 |
+| Card services | 20 of 20 | 20 of 20 | 1.2 s, and 2.4 s for 95 of 100 | 1.3 s, and 2.5 s for 95 of 100 |
+| IT service desk | 18 of 18 | 18 of 18 | 1.3 s, and 2.1 s for 95 of 100 | 1.4 s, and 2.5 s for 95 of 100 |
 
 By voice, the times come from Foundry's traces. The test callers themselves waited longer: typically 1.4 to 1.6 seconds,
-and 95 of 100 times up to 2.2 to 2.7, but up to 3.7 at the IT service desk. That includes the way to their computer, and
-some answers that the traces leave out, such as those to a spoken account number. Two of those took more than six
-seconds. By that measure, retail and the IT service desk missed the target of 1.5 and 3 seconds. [How long callers
+and 95 of 100 times up to 2.3 to 2.9. That includes the way to their computer, and some answers that the traces leave
+out, such as those to a spoken account number. By that measure, card services and the IT service desk missed the target
+of 1.5 seconds for a typical answer. All four met the 3 seconds for 95 of 100. [How long callers
 wait](design-decisions.md#how-long-callers-wait) says where the time goes.
 
-After that, we made the typed bank calls once more, on the deployed app, and 19 of 20 passed. In the other one, the
-assistant had explained how disputes work and then asked whether the caller wanted help with a specific charge. Our
-scripted caller had no answer to that. Now it has one, and the call passed six out of six times.
-
-The runs before the one in the table, on versions that were almost final, had nine misses. Seven were the test's fault.
+The runs before the one in the table, on versions that were almost final, had 14 misses. Twelve were the test's fault.
 It only knew "within the hour" and not "within an hour", and "$480" and not "480 dollars". It took "tell you what I'd
 buy" for investment advice, and the greeting, "I can unlock your account", for a word about the caller's last problem.
-One of its callers knew the word "hurt", but not "injured". Another had no answer to whether they'd rather wait for
-their open ticket. And one said goodbye when the assistant offered to connect them to an associate, because that offer
-wasn't a question.
+One of its callers knew the word "hurt", but not "injured". Another said goodbye when the assistant offered to connect
+them to an associate, because that offer wasn't a question. And six had no answer to a fair question, such as whether
+they wanted help with a specific charge.
 
 The other two were small mistakes of the assistant. In a spoken bank call with two requests at once, it asked the same
 question twice: when the model calls two tools in one answer, Foundry has it answer once for each of them.

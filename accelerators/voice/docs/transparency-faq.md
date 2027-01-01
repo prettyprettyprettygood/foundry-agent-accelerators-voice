@@ -52,12 +52,12 @@ The [scenarios](../scenarios/README.md) list what the assistant may do in each o
 to end the way they should. Then an assistant that misbehaves on purpose tries 33 ways around the rules, more than 400
 times in all. None of them may make a change that wasn't allowed.
 
-**The voice agent: with made-up callers.** In December 2026 we deployed the accelerator to Azure and made 74 test calls
-in the four scenarios with the real model, `gpt-realtime-2.1`. In the last run of each scenario, all 74 typed calls and
-all 74 spoken ones ended the way they should, and nothing changed that a caller hadn't agreed to. The first runs were
-worse, and we corrected instructions and code until they passed. So the assistant was fitted to these calls, and will do
-less well with callers who want something else. [The results](evaluation.md#what-our-test-deployment-scored) say more.
-Run the test calls yourself before you rely on the assistant, and add your own.
+**The voice agent: with made-up callers.** We deployed the accelerator to Azure in December 2026 and made 75 test calls
+in the four scenarios with the real model, `gpt-realtime-2.1`. In the last run, on January 1, 2027, all 75 typed calls
+and all 75 spoken ones ended the way they should, and nothing changed that a caller hadn't agreed to. The first runs
+were worse, and we corrected instructions and code until they passed. So the assistant was fitted to these calls, and
+will do less well with callers who want something else. [The results](evaluation.md#what-our-test-deployment-scored) say
+more. Run the test calls yourself before you rely on the assistant, and add your own.
 
 **Speech: with synthetic voices.** Twelve voices spoke American, Australian, British, Indian and Irish English, once
 with noise in the background. On 15 phone calls, three more voices spoke English with an accent. The ones with an Indian
