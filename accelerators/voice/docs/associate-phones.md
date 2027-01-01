@@ -2,7 +2,8 @@
 
 Associates can talk to callers on a phone instead of in the browser: with an app such as
 [Linphone](https://www.linphone.org), on a desk phone, or through the queue of your contact center. Any phone or phone
-system that makes encrypted SIP calls will do.
+system that makes encrypted SIP calls will do. To call people on an ordinary phone number, such as their mobile's, use
+[call forwarding](forwarding.md).
 
 The phone rings while the assistant is still with the caller. Whoever picks up gets the ticket, and the two people talk.
 If nobody picks up, nothing changes for the caller, and an associate can still take the call at the desk.
@@ -26,7 +27,8 @@ Twilio](telephony.md#twilio-through-the-api). If Foundry answers the phone, the 
 | When the call is over | the associate finishes the ticket, as always | whoever answered finishes it. Until they do, it waits under **To call back** |
 | How to turn it on | **Use my phone** at the desk | `SIP_RING_ADDRESS` |
 
-Both work at the same time. The first one who answers gets the caller, and the other phone stops ringing.
+Both work at the same time. The first one who answers gets the caller, and the other phone stops ringing. If you also
+have [numbers to call](forwarding.md#whose-phone-rings), they ring when nobody has answered the phone for everybody.
 
 Music and voicemail answer a phone too, and the desk can't tell how such a call went. That's why a ticket from the phone
 for everybody stays open until somebody finishes it. If there's no number to call back, it closes when the call ends: as
@@ -92,7 +94,8 @@ expensive too.
 
 ### Twilio
 
-This is about the phones of your associates. For callers, see [phone calls](telephony.md#twilio-through-the-api).
+This is about SIP phones. Twilio can also bring you [the calls of your customers](telephony.md#twilio-through-the-api),
+and [call your associates](forwarding.md) on their mobile phones and landlines.
 
 If you have a Twilio account, one of its [SIP domains](https://www.twilio.com/docs/voice/api/sending-sip) can connect
 the call center with your phones. We haven't tried this yet. These steps come from Twilio's documentation:

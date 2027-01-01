@@ -23,7 +23,7 @@ from typing import Any
 from .calls import Calls, is_ours, ticket_number
 from .errors import DeskError
 from .pack import Pack
-from .people import PHONE_LINE
+from .people import PHONE_LINE, is_phone
 from .store import Store, StoreError, update
 
 log = logging.getLogger("voice.handoff")
@@ -33,6 +33,7 @@ ON_THE_WAY = "I'm getting an associate for you now. Please stay with me."
 KEEP_TALKING = "An associate is on the way. You can keep talking to me while you wait."
 UNTIL_THEN = ("Say that, then stop. An associate joins this same call. Until then you're still with the caller, so "
               "answer everything they say, as before. If they ask for a person again, say that one is on the way.")
+ASK_FOR_A_NUMBER = "Ask for the best number to call, then call request_handoff again with callback_number."
 _ON_THE_CALL = ("id", "status", "queue", "reason", "summary", "ai_summary", "priority", "created_at", "due_at",
                 "claimed_at", "claimed_by", "resolution", "resolved_at", "note", "transfer")
 
@@ -64,8 +65,11 @@ class Handoffs:
     # ---- asking for a person ---------------------------------------------------------------------------------------
 
     def request(self, call_id: str, reason: str, summary: str, actor: str, *, queue: str | None = None,
-                callback_number: str | None = None, transfer_failed: bool = False) -> dict:
+                callback_number: str | None = None, transfer_failed: bool = False, call_back: bool = False) -> dict:
         """Queue a call for a person. A call has one ticket, so asking again adds to it.
+
+        With `call_back`, they'd rather hang up than wait. Once they've said that, a number only says where to call.
+        Before, it doesn't mean that they won't wait: it can be for the case that the line breaks.
 
         When Foundry answers the phone by itself, a caller waits on the line only for a transfer, and not any more once
         they leave a number. The assistant can tell us that a transfer failed. When one works, the caller is gone, and
@@ -77,22 +81,24 @@ class Handoffs:
             reason = reason if reason in reasons else "caller_request"
             queue = reasons[reason].get("queue") or queue
             number = (callback_number or "").strip()[:30] or None
-            transfer = bool(not is_ours(call) and self.transfer_target and not number and not transfer_failed)
-            waits = (is_ours(call) or transfer) and call["status"] == "active"
+            earlier = self._store.get(self._partition, ticket_number(call_id))
+            call_back = call_back or bool(number and earlier and earlier["status"] == CALLBACK)
+            transfer = bool(not is_ours(call) and self.transfer_target and not number and not transfer_failed
+                            and not call_back)
+            waits = (is_ours(call) or transfer) and call["status"] == "active" and not call_back
             summary = summary.strip()[:600]
             asked = {"reason": reason, "priority": reasons[reason]["priority"],
                      "queue": queue if queue in self._pack.queues else None,
                      "status": WAITING if waits else CALLBACK, "transfer": transfer and waits,
                      "summary": summary, "summary_by": actor, "ai_summary": summary if actor == "ai" else "",
                      "callback_number": number}
-            earlier = self._store.get(self._partition, ticket_number(call_id))
             if earlier and earlier["status"] != RESOLVED:
-                return self._add(earlier, asked)
+                return self._add(earlier, asked, call_back)
             if earlier:
                 self._follow_up(earlier)
-            return self._create(call, asked)
+            return self._create(call, asked, call_back)
 
-    def _create(self, call: dict, asked: dict) -> dict:
+    def _create(self, call: dict, asked: dict, call_back: bool) -> dict:
         number, theirs = ticket_number(call["id"]), (call.get("headers") or {}).get("X-Queue")
         queue = asked["queue"] or (theirs if theirs in self._pack.queues else self._pack.default_queue)
         ticket = {**asked, "id": number, "call_id": call["id"], "channel": call["channel"], "ours": is_ours(call),
@@ -101,12 +107,13 @@ class Handoffs:
                   "created_at": self._calls.now(), "due_at": self._due(queue), "claimed_by": None, "claimed_at": None,
                   "resolution": None, "resolved_at": None, "note": None,
                   "step": self._calls.entry(asked["summary_by"], "handoff_requested", ticket=number,
-                                            reason=asked["reason"], queue=queue)}
+                                            reason=asked["reason"], queue=queue,
+                                            **({"call_back": True} if call_back else {}))}
         if not self._store.insert(self._partition, number, ticket):  # another process was faster
-            return self._add(self.get(number), asked)
+            return self._add(self.get(number), asked, call_back)
         return self._follow_up(ticket)
 
-    def _add(self, ticket: dict, asked: dict) -> dict:
+    def _add(self, ticket: dict, asked: dict, call_back: bool) -> dict:
         """They leave a number to call, or something else comes up: "and my neck really hurts"."""
         about_us = self._pack.reasons[asked["reason"]].get("internal")  # and nothing new about the caller
 
@@ -123,7 +130,9 @@ class Handoffs:
         if after == ticket and asked["reason"] in known:
             self.mend(ticket["id"])
             return ticket
-        event = ("handoff_requested" if asked["reason"] != ticket["reason"]
+        event = ("callback_requested" if call_back and ticket["status"] == WAITING
+                 else "handoff_requested" if asked["reason"] != ticket["reason"]
+                 or (ticket["status"], asked["status"]) == (CALLBACK, WAITING)  # they'd like to wait after all
                  else "transfer_failed" if ticket["transfer"] and not asked["transfer"] else "handoff_updated")
         return self.change(ticket["id"], add, asked["summary_by"], event)
 
@@ -160,8 +169,10 @@ class Handoffs:
     def _follow_up(self, ticket: dict) -> dict:
         self._calls.write(ticket["call_id"], ticket["step"])
         self._calls.edit(ticket["call_id"], lambda c: c.update(handoff=_summary(ticket)))
+        owner = ticket["claimed_by"] or {}
         self._calls.publish({"type": "handoff", "call_id": ticket["call_id"], "ticket": ticket["id"],
-                             "status": ticket["status"], "associate": (ticket["claimed_by"] or {}).get("name")})
+                             "status": ticket["status"], "associate": owner.get("name"),
+                             "phone": is_phone(owner.get("id", ""))})
         if ticket["status"] == RESOLVED:
             try:
                 self._store.delete(self._partition, ticket["id"])
@@ -195,25 +206,32 @@ class Handoffs:
 
     # ---- when nobody is on the line anymore ------------------------------------------------------------------------
 
-    def caller_left(self, call: dict, has_number: bool) -> None:
+    def caller_left(self, call: dict, has_number: bool, undecided: Callable[[], bool] = lambda: True) -> None:
         """Nobody is forgotten: an unanswered request becomes a callback, or is closed when there's no number.
 
         The same goes for one that was answered on the phone that rings for everybody. A queue with music or a voicemail
-        picks up too, and nobody tells us how it went. Only a contact center with records of its own can do without."""
+        picks up too, and nobody tells us how it went. Only a contact center with records of its own can do without.
+
+        On somebody's own phone number, a person took the call, because that takes a key. So it's done, unless one of
+        the caller's requests is still `undecided`: that needs the desk.
+        """
         number = ticket_number(call["id"])
         with self._calls.turn(number):
             ticket = self._store.get(self._partition, number)
-            shared = ticket and ticket["status"] == ACTIVE and ticket["claimed_by"]["id"] == PHONE_LINE.id
-            if ticket is None or not shared and ticket["status"] not in (WAITING, CALLBACK):
+            owner = ((ticket or {}).get("claimed_by") or {}).get("id", "")
+            on_a_phone = is_phone(owner) and ticket["status"] == ACTIVE
+            if ticket is None or not on_a_phone and ticket["status"] not in (WAITING, CALLBACK):
                 return
-            answered, reachable = bool(shared and call.get("by_phone")), has_number or ticket["callback_number"]
-            if answered and (self._phone_closes_tickets or not reachable):
+            answered, reachable = bool(on_a_phone and call.get("by_phone")), has_number or ticket["callback_number"]
+            done = answered and (self._phone_closes_tickets if owner == PHONE_LINE.id else not undecided())
+            if done or answered and not reachable:
                 self.change(number, self._resolve("by_phone"), "system", "ticket_resolved", resolution="by_phone")
             elif not reachable:
                 self.change(number, self._resolve("caller_left"), "system", "caller_left")
             elif ticket["status"] != CALLBACK:
                 # `claimed_at` stays. If somebody answered, that's how long the caller waited
-                self.change(number, lambda t: t.update(status=CALLBACK, claimed_by=None,
+                by = ticket["claimed_by"]["name"] if answered and owner != PHONE_LINE.id else None
+                self.change(number, lambda t: t.update(status=CALLBACK, claimed_by=None, answered_by=by,
                                                        transfer=t["transfer"] or answered),
                             "system", "moved_to_callback")
 
@@ -225,9 +243,12 @@ class Handoffs:
                 self.change(ticket_id, lambda t: t.update(status=CALLBACK), "system", "moved_to_callback")
 
     def drop_callbacks(self) -> None:
-        """Between demos: nobody is going to call these made-up customers."""
+        """Between demos: nobody is going to call these made-up customers. A caller who's still talking to the assistant
+        keeps theirs, because a call of ours ends with its ticket."""
         for ticket in self.open():
-            if ticket["status"] == CALLBACK:
+            call = self._calls.find(ticket["call_id"])
+            still_on = bool(call and is_ours(call) and call["status"] == "active")
+            if ticket["status"] == CALLBACK and not still_on:
                 self.change(ticket["id"], self._resolve("not_needed"), "system", "ticket_resolved",
                             resolution="not_needed")
 

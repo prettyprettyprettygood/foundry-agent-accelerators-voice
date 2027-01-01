@@ -332,10 +332,18 @@ def test_a_call_center_that_runs_stays_in_its_network(monkeypatch, deployed, wan
     assert bool(written) is not bool(says)
 
 
+CALLS_NUMBERS = {"TWILIO_ACCOUNT_SID": f"AC{'0a' * 16}", "TWILIO_API_KEY_SID": f"SK{'1b' * 16}",
+                 "TWILIO_API_KEY_SECRET": "akvs://a-subscription/a-vault/a-secret"}
+
+
 @pytest.mark.parametrize(("settings", "says"), [
     ({"SIP_ACCOUNT": "callcenter"}, "SIP address looks like"),
     ({"SIP_ACCOUNT": "callcenter@sip.example.com", "SIP_RING_SECONDS": "90"}, "whole number from 5 to 60"),
     ({"SIP_ACCOUNT": "callcenter@sip.example.com", "SIP_PASSWORD": "akvs://a-subscription/a-vault/a-secret"}, ""),
+    ({"TWILIO_API_KEY_SECRET": "akvs://a-subscription/a-vault/a-secret"}, "needs all three"),
+    ({"TWILIO_ACCOUNT_SID": "AC1"}, ""),  # many people have that one on their PC, for other tools
+    ({**CALLS_NUMBERS, "TWILIO_ACCOUNT_SID": "AC1"}, "TWILIO_ACCOUNT_SID isn't right"),
+    (CALLS_NUMBERS, "TWILIO_NUMBER must be"), ({**CALLS_NUMBERS, "TELEPHONY_IDENTIFIER": "+14255550100"}, ""),
     ({"RETENTION_DAYS": "a lot"}, ""),  # the infrastructure checks the others
 ])
 def test_a_mistake_in_the_phone_settings_shows_before_anything_is_deployed(monkeypatch, settings, says):

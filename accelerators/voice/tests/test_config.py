@@ -46,6 +46,21 @@ def test_the_password_of_the_sip_account_stays_out_of_logs():
     assert config.sip_domains == ("sip.example.com", "phones.example.com") and config.sip_ring_closes_tickets
 
 
+TWILIO = {"TWILIO_ACCOUNT_SID": f"AC{'0a' * 16}", "TWILIO_API_KEY_SID": f"SK{'1b' * 16}",
+          "TWILIO_API_KEY_SECRET": "a secret, isn't it", "TWILIO_NUMBER": "+14255550199"}
+
+
+def test_people_are_called_from_the_number_that_callers_know():
+    """Unless there's another one for it. And Twilio gets the app's own address, never one that a caller sends."""
+    for other in ({"TELEPHONY_IDENTIFIER": "+14255550100"}, {"TWILIO_ACCOUNT_SID": "AC of another tool on this PC"}):
+        assert not Config.from_env(other).calls_numbers
+    line = {**TWILIO, "TWILIO_NUMBER": " ", "TELEPHONY_IDENTIFIER": "+14255550100"}
+    config = Config.from_env({**HOSTED, **line, "CONTAINER_APP_ENV_DNS_SUFFIX": "blue.eastus2.azurecontainerapps.io"})
+    assert config.calls_numbers and "a secret" not in repr(config)
+    assert (config.twilio_number, config.address) == ("+14255550100", "ca-api.blue.eastus2.azurecontainerapps.io")
+    assert Config.from_env({**line, "TWILIO_NUMBER": "+14255550199"}).twilio_number == "+14255550199"
+
+
 @pytest.mark.parametrize(("changes", "says"), [
     ({**HOSTED, "AUTH_MODE": "none"}, "AUTH_MODE=none is for your own machine"),
     ({**HOSTED, "MCP_CALLER_OBJECT_IDS": " , "}, "MCP_CALLER_OBJECT_IDS"),
@@ -69,6 +84,11 @@ def test_the_password_of_the_sip_account_stays_out_of_logs():
     ({"SIP_RING_ADDRESS": "desk@sip.example.com"}, "need SIP_ACCOUNT"),
     ({"SIP_RING_SECONDS": "90"}, "from 5 to 60"),
     ({"SIP_EXTENSION_DIGITS": "3"}, "one of: 0, 4, 5, 6"),  # that would be long enough for 911
+    ({**TWILIO, "TWILIO_API_KEY_SECRET": ""}, "needs all three"),
+    ({**TWILIO, "TWILIO_ACCOUNT_SID": TWILIO["TWILIO_API_KEY_SID"]}, "TWILIO_ACCOUNT_SID isn't right. It's AC and 32"),
+    ({**TWILIO, "TWILIO_API_KEY_SID": "my key"}, "TWILIO_API_KEY_SID isn't right. It's SK and 32"),
+    ({**TWILIO, "TWILIO_NUMBER": ""}, "TWILIO_NUMBER must be"),
+    ({**TWILIO, "TWILIO_NUMBER": "425 555 0199"}, "TWILIO_NUMBER must be"),
 ])
 def test_a_wrong_value_is_explained(changes, says):
     with pytest.raises(ConfigError, match=says):

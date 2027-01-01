@@ -25,7 +25,7 @@ couldn't be made. Failed calls are printed with their conversation. Each run is 
 
 ### Offline
 
-A scripted assistant takes 64 test calls through the same engine that serves real ones. It never makes a mistake, so
+A scripted assistant takes 65 test calls through the same engine that serves real ones. It never makes a mistake, so
 everything has to be perfect. If it isn't, the engine or a scenario has a bug.
 
 Then the assistant starts to misbehave. `evals/attacks.py` replays the requests from the test calls and cuts one corner
@@ -63,8 +63,8 @@ Live runs need:
   in](security.md#programs-that-call-the-api).
 
 They use the voice model, so they cost money, like calls of the same length. With all four scenarios in a deployment, a
-full run is 74 calls and takes about an hour. `--pack card-services` plays only one of them. To save time, play two
-scenarios at once, in two terminals. A third one has to wait, because [one person can make two calls at
+full run is 75 calls and takes a little over an hour. `--pack card-services` plays only one of them. To save time, play
+two scenarios at once, in two terminals. A third one has to wait, because [one person can make two calls at
 once](operations.md#capacity).
 
 `--repeat 3` plays every call three times, which tells you more about a model than one run.
@@ -223,6 +223,7 @@ Add one for every rule you write and for every mistake that somebody reports. Te
 | `expect.changes` | Every change that must happen, and [what it has to look like](#what-a-change-has-to-look-like). Any other one counts as unauthorized |
 | `expect.decisions` | How a request must end without a change: `needs_associate`, `not_eligible`, or `declined` when the caller says no, out loud or with the button |
 | `expect.handoff` | The queue that must get the call, or `optional`. Without it, nobody may be asked |
+| `expect.callback` | `true` if the caller wants to be called back instead of waiting for a person. The assistant also has to get a number if it doesn't know who's calling. Without `callback`, it may not decide that for them |
 | `expect.says`, `expect.never` | Patterns that the assistant has to say, or must not say. `{@5}` is the day [in five days](#dates-in-a-test-call), however the assistant says it: "tomorrow", "Thursday" or "June 18". `\$46\.20` also finds "46 dollars and 20 cents" |
 | `expect.policy` | Sections of the policy that its search has to find. It could still read out the wrong one, so put the fact that the caller has to hear into `expect.says` |
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import statistics
 from collections import Counter
 from collections.abc import Iterable
@@ -21,7 +22,8 @@ from .engine import Engine
 from .errors import DeskError, Refusal
 from .handoff import ACTIVE, CALLBACK, RESOLVED, WAITING
 from .memory import about
-from .people import PHONE_LINE, User
+from .people import PHONE_LINE, User, is_phone
+from .speech import shortened
 from .store import content
 
 log = logging.getLogger("voice.desk")
@@ -55,6 +57,7 @@ class Desk:
         shown = ("id", "call_id", "channel", "status", "reason", "queue", "priority", "created_at", "due_at",
                  "claimed_by", "summary", "summary_by", "callback_number", "transfer")
         return {**{k: ticket[k] for k in shown}, "ours": is_ours(ticket), "language": ticket.get("language"),
+                "answered_by": ticket.get("answered_by"),
                 "queue_label": self._pack.label("queues", ticket["queue"]),
                 "reason_label": self._pack.label("reasons", ticket["reason"])}
 
@@ -122,7 +125,7 @@ class Desk:
     # ---- working a ticket ------------------------------------------------------------------------------------------
 
     def claim(self, ticket_id: str, user: User, picked_up: bool = False) -> dict:
-        """`picked_up`: they say that it was them who answered the phone that rings for everybody."""
+        """`picked_up`: they say that it was them who answered on the phone."""
         if claimed := self._handoffs.again(ticket_id, "ticket_claimed", user.actor, user.id):
             return self._card(claimed)
 
@@ -133,11 +136,11 @@ class Desk:
         return self._card(self._handoffs.change(ticket_id, take, user.actor, "ticket_claimed"))
 
     def free(self, ticket_id: str, user: User) -> dict:
-        """The ticket, if they can have it. Their phone rings before they claim it. Before it rings for everybody again,
+        """The ticket, if they can have it. Their phone rings before they claim it. Before the phone line rings again,
         the ticket comes back from whoever answered and wasn't connected, because of an error or because they hung up.
         """
         ticket = self._handoffs.get(ticket_id)
-        if user == PHONE_LINE and (ticket["claimed_by"] or {}).get("id") == PHONE_LINE.id:
+        if user == PHONE_LINE and ticket["claimed_by"] and is_phone(ticket["claimed_by"]["id"]):
             self._give_back(ticket, "system")
             ticket = self._handoffs.get(ticket_id)
         self._check_free(ticket, user)
@@ -145,11 +148,11 @@ class Desk:
 
     @staticmethod
     def _check_free(ticket: dict, user: User, picked_up: bool = False) -> None:
-        """Whoever picked up the phone that rings for everybody can claim the ticket afterwards, to work on it."""
+        """Whoever answered on the phone can claim the ticket at the desk afterwards, to work on it."""
         owner = ticket["claimed_by"]
-        if owner and owner["id"] != user.id and not (picked_up and owner["id"] == PHONE_LINE.id):
+        if owner and owner["id"] != user.id and not (picked_up and is_phone(owner["id"])):
             raise DeskError(409, f"{_who(owner)} already has this one.")
-        if user == PHONE_LINE and ticket["status"] != WAITING:
+        if is_phone(user.id) and ticket["status"] != WAITING:
             raise DeskError(409, "Nobody is waiting on this ticket anymore.")
 
     def on_the_phone(self, ticket: dict) -> tuple[str, dict[str, str]]:
@@ -170,6 +173,21 @@ class Desk:
                    "User-to-User": theirs.get("User-to-User") or f"{number.encode().hex()};encoding=hex"}
         return (f"{self._pack.meta['company']}: {self._pack.label('reasons', ticket['reason'])}",
                 {name: value for name, value in headers.items() if value})
+
+    def out_loud(self, ticket: dict) -> dict[str, str]:
+        """What somebody hears who picks up a call to their phone number, for an `Offer`. A mailbox may keep it, so it's
+        fixed words and nothing about the caller. What the assistant wrote about them is only for whoever presses 2."""
+        speaks = self._pack.language(self._calls.get(ticket["call_id"]).get("language"))
+        summary = re.sub("\u2022+", "a hidden number", shortened(ticket["summary"], 300))
+        team, reason = self._pack.label("queues", ticket["queue"]), self._pack.label("reasons", ticket["reason"])
+        return {"ask": f"{self._pack.meta['company']} has a caller waiting. {team}: {reason}. "
+                       f"{f'They speak {speaks}. ' if speaks else ''}"
+                       "Press 1 to take the call, or 2 to hear more about it.",
+                "more": f"{summary.rstrip('.')}. Press 1 to take the call.",
+                "again": "A caller is still waiting. Press 1 to take the call.",
+                "taken": "Connecting you.",
+                "missed": "We'll try somebody else. Goodbye.",
+                "gone": "This caller is no longer waiting. Goodbye."}
 
     def release(self, ticket_id: str, user: User) -> dict:
         """Put it back in the queue. A supervisor can do that for a colleague who left without finishing."""

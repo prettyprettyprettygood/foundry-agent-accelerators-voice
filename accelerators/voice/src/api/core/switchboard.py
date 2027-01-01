@@ -92,7 +92,8 @@ class Switchboard:
     def live(self) -> list[dict[str, Any]]:
         now = time.monotonic()
         return [{"id": c.id, "channel": c.channel, "stage": c.stage, "seconds": round(now - c.started),
-                 "ticket": c.ticket, "associate": c.associate, "turns": c.metrics.turns} for c in self.calls.values()]
+                 "ticket": c.ticket, "associate": c.associate, "ringing": c.ringing, "turns": c.metrics.turns}
+                for c in self.calls.values()]
 
 
 class Headset:
@@ -124,7 +125,7 @@ class Headset:
 
     def _concerns_us(self, event: dict[str, Any]) -> bool:
         """The queue is everyone's business. What happens on a call is for the people on it, and for supervisors."""
-        if event["type"] in ("handoff", "settings", "refresh"):
+        if event["type"] in ("handoff", "ringing", "settings", "refresh"):
             return True
         if event["type"] == "activity" and self._user.is_supervisor:
             return True

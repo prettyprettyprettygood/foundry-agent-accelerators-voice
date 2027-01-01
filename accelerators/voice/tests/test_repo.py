@@ -84,7 +84,7 @@ def test_the_api_gets_every_setting_it_reads():
     for provider in ("acs", "twilio"):
         Config.from_env(Watched(TELEPHONY_PROVIDER=provider))
     read -= {"VOICE_BACKEND", "CODESPACE_NAME", "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN"}  # only on your own machine
-    read -= {"CONTAINER_APP_NAME"}  # set by Azure
+    read -= {"CONTAINER_APP_NAME", "CONTAINER_APP_ENV_DNS_SUFFIX"}  # set by Azure
     for name, pattern in (("bicep/modules/app.bicep", r"\{ name: '([A-Z_]+)', (?:value|secretRef)"),
                           ("terraform/app.tf", r'(?:^    |name += ")([A-Z][A-Z_]+)')):
         assert set(re.findall(pattern, text(f"infra/{name}"), re.M)) - {"OTEL_SERVICE_NAME"} == read, name
@@ -95,21 +95,27 @@ def test_no_keys_are_read_or_accepted():
                         ("terraform", ("disableLocalAuth       = true", "shared_access_key_enabled       = false"))):
         written = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "infra" / folder).rglob("*")
                             if path.suffix in (".bicep", ".tf"))
-        assert not re.search(r"listKeys\(|primary_access_key|primary_shared_key|admin_password|ApiKey", written), folder
+        keys = re.search(r"listKeys\(|primary_access_key|primary_shared_key|admin_password|['\"]ApiKey", written)
+        assert not keys, folder
         assert all(line in written for line in off), folder
 
 
-def test_the_one_password_is_only_passed_on_as_a_secret():
-    """It's for the SIP service, which has no other way to sign in. Everything else uses an identity."""
+@pytest.mark.parametrize("name", ["SIP_PASSWORD", "TWILIO_API_KEY_SECRET"])
+def test_the_two_secrets_are_only_passed_on_as_secrets(name):
+    """They're for services that have no other way to sign in. Everything else uses an identity."""
     main, app = text("infra/bicep/main.bicep"), text("infra/bicep/modules/app.bicep")
-    secure = re.compile(r"^@secure\(\)\n(@description.+\n)?param sipPassword string", re.MULTILINE)
+    first, *others = name.lower().split("_")
+    parameter = "".join((first, *map(str.capitalize, others)))
+    secure = re.compile(rf"^@secure\(\)\n(@description.+\n)?param {parameter} string", re.MULTILINE)
     assert secure.search(main) and secure.search(app)
-    assert not re.search(r"name: 'SIP_PASSWORD', value", app)
+    assert not re.search(rf"name: '{name}', value", app)
     variables, app = text("infra/terraform/variables.tf"), text("infra/terraform/app.tf")
-    assert re.search(r'^variable "sip_password" \{[^}]*^  sensitive   = true$', variables, re.M)
-    assert not re.search(r'"SIP_PASSWORD"\s+value ', app)
+    assert re.search(rf'^variable "{name.lower()}" \{{[^}}]*^  sensitive   = true$', variables, re.M)
+    given, settings = (re.search(rf"^  {block} = {{$(.+?)^  }}$", app, re.M | re.S)[1]
+                       for block in ("given", "settings"))
+    assert name in given and name not in settings
     pipeline = yaml.safe_load(text("azure.yaml"))["pipeline"]
-    assert pipeline["secrets"] == ["SIP_PASSWORD"] and "SIP_PASSWORD" not in pipeline["variables"]
+    assert pipeline["secrets"] == ["SIP_PASSWORD", "TWILIO_API_KEY_SECRET"] and name not in pipeline["variables"]
 
 
 def test_test_calls_get_past_sign_in():

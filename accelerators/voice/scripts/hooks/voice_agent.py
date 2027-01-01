@@ -240,7 +240,8 @@ def check_the_phones(values: Mapping[str, str]) -> None:
     """The API reads these settings when it starts. A mistake would only show after the deployment, as a new version
     that doesn't start. A password that's still a reference to a key vault is fine here."""
     try:
-        Config.from_env({name: value for name, value in values.items() if name.startswith("SIP_")})
+        Config.from_env({name: value for name, value in values.items()
+                         if name.startswith(("SIP_", "TWILIO_")) or name == "TELEPHONY_IDENTIFIER"})
     except ConfigError as why:
         stop(str(why))
 

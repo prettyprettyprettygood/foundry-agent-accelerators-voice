@@ -38,6 +38,7 @@ voice agent, so everything but the model runs without Azure.
 | [`people.py`](src/api/core/people.py), [`auth.py`](src/api/core/auth.py), [`team.py`](src/api/core/team.py) | Who works here, with which roles, how the API finds that out, and the test users that a tester can work as |
 | [`desk.py`](src/api/core/desk.py), [`switchboard.py`](src/api/core/switchboard.py) | What associates and supervisors can do, and who is on the line |
 | [`phones.py`](src/api/core/phones.py), with [`sip.py`](src/api/core/sip.py) and [`rates.py`](src/api/core/rates.py) | Associates' phones. `sip.py` runs in a process of its own and is the only file that uses the SIP library. |
+| [`forwarding.py`](src/api/core/forwarding.py), with [`dialer.py`](src/api/core/dialer.py), [`phone_numbers.py`](src/api/core/phone_numbers.py) and [`twiml.py`](src/api/core/twiml.py) | Calls to associates on ordinary phone numbers: whose phone rings next, the call through Twilio's API until somebody presses 1, the list that admins keep, and the XML that tells Twilio what to do |
 | [`report.py`](src/api/core/report.py), with [`traces.py`](src/api/core/traces.py) and [`samples.py`](src/api/core/samples.py) | What the admin page counts. It gets the calls from Foundry's traces, or makes up sample calls. |
 | [`drafts.py`](src/api/core/drafts.py) | A test call from a real one, without the customer |
 | [`profile.py`](src/api/core/profile.py) | What the assistant can do, for people who don't read the scenario's files |
@@ -100,8 +101,8 @@ Run the small test first, and everything before you finish.
 7. **Only a scenario knows its business.** `src/` and `infra/` name no company, action or limit.
 8. **Bicep and Terraform create the same things**, with the same options, defaults and outputs. Change both.
 9. **No keys and no secrets.** Everything signs in with a managed identity or with Entra ID. The exceptions are
-   for phone services, which know neither: `SIP_PASSWORD`, and the password in the address for Twilio, of which the API
-   only keeps a hash.
+   for phone services, which know neither: `SIP_PASSWORD`, `TWILIO_API_KEY_SECRET`, and the password in the address for
+   Twilio, of which the API only keeps a hash.
 10. **The docs are right.** Every setting is in `docs/options.md`, and quoted code is still in the file it comes from.
 
 Tests check all ten as far as they can. If one fails, look for the mistake in the change, and don't loosen the test.

@@ -62,6 +62,7 @@ def _endpoints():
 
 
 WHO = {"POST /api/admin/phone": {ALLAN}, "POST /api/admin/phone/delete": {ALLAN},
+       "POST /api/admin/phone/numbers/{entry_id}/switch": {SAM, ALLAN}, "/api/admin/phone/numbers": {ALLAN},
        "/api/supervisor/reset": {SAM, ALLAN}, "/api/supervisor": {SAM}, "/api/admin": {SAM, ALLAN},
        "/api/assistant": {SAM, ALLAN}, "/api/customers": {ALLAN}, "/api/desk": {KIM, SAM},
        "/ws/desk": {KIM, SAM}}  # the first that fits counts
@@ -70,7 +71,9 @@ OPEN = {("GET", path) for path in ("/", "/desk", "/supervisor", "/admin", "/cust
                                    "/start", "/healthz", "/readyz", "/api/config", "/api/companies", "/api/staff")}
 CALLS = {("WEBSOCKET", "/ws/call"), ("WEBSOCKET", "/ws/call/again")}
 TWILIO = {("POST", "/phone/retail-orders"), ("POST", "/phone/retail-orders/next/{token}"),
-          ("WEBSOCKET", "/phone/retail-orders/sound/{key}")}  # test_twilio.py
+          ("WEBSOCKET", "/phone/retail-orders/sound/{key}"),  # test_twilio.py
+          ("POST", "/phone/retail-orders/associate/{key}/status"),
+          ("WEBSOCKET", "/phone/retail-orders/associate/{key}")}  # test_dialer.py
 
 
 def test_every_route_is_either_known_to_be_open_or_checked_below():

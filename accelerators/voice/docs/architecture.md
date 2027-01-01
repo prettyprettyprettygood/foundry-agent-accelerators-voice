@@ -25,6 +25,7 @@ decisions](design-decisions.md) gives the reasons.
 | Phone calls, if you [give Twilio an address](telephony.md#twilio-through-the-api) | The API | `twilio.py`, `phone_line.py`, `phone_address.py`, `announcer.py` | Answers Twilio, and brings the calls to the relay as if they came from the web page. |
 | Desk | The API | `desk.py`, `switchboard.py`, and the pages in `static/` | The queue, what associates and supervisors may do, and the live view. |
 | Phones, if you [connect them](associate-phones.md) | The API, in a second process | `phones.py`, `sip.py`, `rates.py` | Rings the phone of an associate or a contact center, and carries the sound between it and the caller. |
+| Call forwarding, if you [turn it on](forwarding.md) | The API | `forwarding.py`, `dialer.py`, `phone_numbers.py`, `twiml.py` | Calls associates on their own phones through Twilio, one after the other, and connects the one who presses 1 with the caller. |
 | Customers page | The API | `customers.py`, `models.py` | Lets an admin [look after the customers and their records](operations.md#the-customers-page). |
 | Admin page | The API | `report.py`, with `traces.py` and `samples.py` | [Counts all calls](#how-calls-get-onto-the-admin-page): how many were resolved, how callers felt, how long things took, and what they cost. |
 | Assistant page | The API | `profile.py` | Shows [what the assistant can do right now](operations.md#the-assistant-page). |
@@ -33,8 +34,8 @@ decisions](design-decisions.md) gives the reasons.
 | Monitoring | Log Analytics and Application Insights | `telemetry.py`, `infra/shared/` | Metrics, traces, a workbook and six alerts. |
 | Scores, if you [turn them on](evaluation.md#score-real-calls) | The Foundry project | `scripts/hooks/score_calls.py` | Every hour, a second model reads the new calls. It says how the callers felt and whether they got what they called for. |
 
-The API is one Python process in one container. Only calls to associates' phones have a process of their own, because
-the code for SIP is native: if it fails, those calls end, and all others go on. File names without a folder are in
+The API is one Python process in one container. Only calls to SIP phones have a process of their own, because the code
+for SIP is native: if it fails, those calls end, and all others go on. File names without a folder are in
 [`src/api/core/`](../src/api/core), except `routes.py`, which is next to it. No connection to Azure needs a key or a
 password. [Security](security.md#how-each-connection-signs-in) lists how each one signs in instead.
 
@@ -47,8 +48,8 @@ directions. That's a detour, and there are four reasons for it:
   agent only gets to know whether it was right.
 - **The API knows what was said.** It accepts a yes only if the agent said the sentence word for word, the caller heard
   all of it, and then agreed before anything else was said. The model can't claim a yes that nobody gave.
-- **An associate can join**, at the desk or [on a phone](associate-phones.md). The API closes the connection to the
-  agent and connects the two people. The caller stays in the same call.
+- **An associate can join**, at the desk, [on their own phone](forwarding.md) or [on a SIP phone](associate-phones.md).
+  The API closes the connection to the agent and connects the two people. The caller stays in the same call.
 - **Browsers need no access to Foundry.** The API signs in to it with its own identity.
 
 Sound is 24 kHz PCM, and the API doesn't save it. The agent's voice arrives faster than it plays, so the page gets about
@@ -118,7 +119,7 @@ moment, if the call goes through the API. Each call has at most one open request
 stateDiagram-v2
     [*] --> Waiting: the caller is on the line
     [*] --> Callback: nobody can join this call
-    Waiting --> Callback: the caller hangs up,<br>nobody is free, or<br>a transfer is over
+    Waiting --> Callback: the caller hangs up or<br>wants to be called back,<br>nobody is free, or<br>a transfer is over
     Waiting --> Resolved: the same, but there's<br>no number to call
     Waiting --> Active: an associate takes it
     Callback --> Active: an associate takes it
@@ -145,6 +146,10 @@ and the desk says so.
 While a caller waits on the line, the assistant keeps talking to them and can still help. Once an associate takes the
 call, the assistant is out of it and doesn't come back, even if the associate has to leave.
 
+With [call forwarding](forwarding.md), the associates' phones ring in the meantime, one after the other. Such a phone is
+a second call at Twilio, and its sound comes to the API over a connection of its own. The API says what the call is
+about, waits for the 1, and passes the sound on between the two calls.
+
 ## What is stored
 
 Everything is in one table, `voicecalls`, as JSON documents:
@@ -164,7 +169,8 @@ Everything is in one table, `voicecalls`, as JSON documents:
 | Wrong codes for each account | `attempts:<scenario>` | One day |
 | Limits and switches that supervisors set | `settings` | Until they change |
 | The password in the [address for Twilio](telephony.md#twilio-through-the-api), only as a hash, and when it was last called | `phone:<scenario>` | Until an admin replaces or removes the address |
-| Who changed limits and switches, customers, or the address for Twilio | `audit:settings:<scenario>`, `audit:customers:<scenario>`, `audit:phone:<scenario>` | For `RETENTION_DAYS` |
+| [The phones that we call](forwarding.md): name, number, queues, and how the last call went | `phone:<scenario>` | Until an admin removes them |
+| Who changed limits and switches, customers, the address for Twilio, or the phones that we call | `audit:settings:<scenario>`, `audit:customers:<scenario>`, `audit:phone:<scenario>` | For `RETENTION_DAYS` |
 | Who ran the test calls, and how they went | `audit:tests:<scenario>` | For `RETENTION_DAYS` |
 
 A change and the note that it was made are written together or not at all, and only if nobody else has changed the

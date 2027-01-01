@@ -36,12 +36,13 @@ default.
 
 These are for a number that Foundry answers. If [Twilio sends the calls to the
 API](telephony.md#twilio-through-the-api), leave them empty, except for `TELEPHONY_IDENTIFIER` if callers should see the
-number on their page. [telephony.md](telephony.md#choose-a-line) compares the two ways.
+number on their page, or associates when [we call them](forwarding.md). [telephony.md](telephony.md#choose-a-line)
+compares the two ways.
 
 | Setting | Default | Values | What it changes |
 |---|---|---|---|
 | `TELEPHONY_PROVIDER` | none | `twilio`, `acs` | Who carries the calls. `acs` means Teams Phone through Azure Communication Services. With a value, azd connects the number to Foundry. |
-| `TELEPHONY_IDENTIFIER` | none | `+14255550100`, or `28:orgid:<object ID>` for Teams Phone | The number, or the Teams resource account, that the assistant answers. Callers see a number on their page. If the API answers it, set only this one. |
+| `TELEPHONY_IDENTIFIER` | none | `+14255550100`, or `28:orgid:<object ID>` for Teams Phone | The number, or the Teams resource account, that the assistant answers. Callers see a number on their page, and associates see it when [we call them](forwarding.md). If the API answers it, set only this one. |
 | `TELEPHONY_CONNECTION` | none | connection name | The connection in your Foundry project that holds the provider's credentials. The Foundry portal creates it when you add the number. For Twilio, [azd can do it too](telephony.md#if-the-portal-doesnt-offer-twilio). |
 | `TRANSFER_TO` | none | `+14255550123`. With Teams Phone also the object ID of a user or resource account | Where the assistant [transfers callers who need a person](telephony.md#transfer-callers-to-a-person). Without it, it arranges a callback. |
 
@@ -58,8 +59,20 @@ contact center. Without them, associates talk to callers at the desk only. That'
 | `SIP_DOMAINS` | none | `sip.example.com,example.org` | Where the phones of associates may be. Empty means only at the domain of `SIP_ACCOUNT`. An associate can't enter an address anywhere else. This doesn't apply to `SIP_RING_ADDRESS`. |
 | `SIP_EXTENSION_DIGITS` | `0` | `0`, `4`, `5`, `6` | How many digits the extensions of your desk phones have. Only needed if a phone's name is its extension. With `4`, an associate can enter `4021@pbx.example.com`. With `0`, no name can be a number. |
 | `SIP_RING_ADDRESS` | none | `desk@sip.example.com` | A phone that rings for every caller who needs a person, such as a contact center's queue. Whoever answers gets the caller. |
-| `SIP_RING_SECONDS` | `20` | 5 to 60 | How long a phone rings. Stay below the time after which voicemail answers, or [the caller gets the voicemail](associate-phones.md#good-to-know). |
+| `SIP_RING_SECONDS` | `20` | 5 to 60 | How long a phone rings, also when we call [a phone number](forwarding.md#whose-phone-rings). Stay below the time after which voicemail answers: on a SIP phone, [the caller gets the voicemail](associate-phones.md#good-to-know). |
 | `SIP_RING_CLOSES_TICKETS` | `false` | `true`, `false` | What happens to a ticket that was answered at `SIP_RING_ADDRESS`. With `false`, it waits at the desk after the call until somebody closes it, because music and voicemail answer too. If there's no number to call back, it closes by itself. With `true`, it's done as soon as one of the two hangs up. That's only right for [a contact center that keeps its own record of every caller](associate-phones.md#a-contact-centers-queue). |
+
+## Call forwarding
+
+With these, the app calls your associates on their own phones, mobile or landline, when a caller needs a person. Set the
+first three together. Whom it calls is a list on the admin page. [forwarding.md](forwarding.md) has the steps.
+
+| Setting | Default | Values | What it changes |
+|---|---|---|---|
+| `TWILIO_ACCOUNT_SID` | none | `AC` and 32 more characters | The Twilio account that makes these calls and pays for them. |
+| `TWILIO_API_KEY_SID` | none | `SK` and 32 more characters | An API key of that account. It only has to start and end calls, so [create a restricted one](forwarding.md#set-it-up). |
+| `TWILIO_API_KEY_SECRET` | none | set it with `azd env set-secret TWILIO_API_KEY_SECRET` | The secret of that key. azd keeps it in a key vault, and the API gets it as a secret. |
+| `TWILIO_NUMBER` | none | `+14255550100` | The number that associates see when we call. Empty means the one in `TELEPHONY_IDENTIFIER`. It has to belong to the account. |
 
 ## Data
 

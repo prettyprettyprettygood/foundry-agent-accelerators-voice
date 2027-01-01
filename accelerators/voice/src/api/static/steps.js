@@ -29,6 +29,11 @@ const NOT_REACHED = {
   refused: "The phone service turned the call down.",
   "not encrypted": "It doesn't accept our encryption.",
   unreachable: "The phone service can't be reached.",
+  "wrong number": "The number can't be called.",
+  "not taken": "Somebody picked up, or a mailbox, but nobody pressed 1.",
+  "the caller's own": "It's the phone that the caller is on.",
+  "in use": "It's in use for another caller.",
+  paused: "It has rung too often for nothing, so it doesn't ring for a while.",
   lost: "The connection was lost.",
 };
 
@@ -57,7 +62,8 @@ const EVENTS = {
   action_completed: (d, names) => [`${d.exception ? "Exception to policy" : "Done"}: ${names.action(d.action)}`,
     [`${d.record}, reference ${grouped(d.reference)}`, d.note].filter(Boolean).join(". "), d.exception ? "warn" : "ok"],
   handoff_requested: (d, names) => (d.reason === "supervisor" ? ["Stepped in", "", "warn"]
-    : ["Asked for an associate", names.reason(d.reason), "warn"]),
+    : ["Asked for an associate", [names.reason(d.reason), d.call_back && "They'd rather be called back"].filter(Boolean).join(". "), "warn"]),
+  callback_requested: () => ["Would rather be called back", "", "warn"],
   handoff_updated: () => ["Added something to the request", "", "warn"],
   transfer_failed: () => ["The transfer didn't work", "The caller gets a call back.", "warn"],
   moved_to_callback: () => ["Moved to callbacks", "", "warn"],
@@ -66,7 +72,7 @@ const EVENTS = {
   ticket_released: () => ["Put the call back in the queue", "", "warn"],
   ticket_resolved: (d, names) => [`Finished: ${names.resolution(d.resolution)}`, d.note, "ok"],
   phone_answered: () => ["Answered on the phone", "", "ok"],
-  phone_not_answered: (d) => ["Didn't answer on the phone", NOT_REACHED[d.why], "warn"],
+  phone_not_answered: (d) => ["Couldn't be reached on the phone", NOT_REACHED[d.why], "warn"],
   phone_lost: () => ["Lost the connection on the phone", "", "bad"],
   call_watched: () => ["Started reading along"],
   scores_checked: ({ completed, sentiment, note }) => {

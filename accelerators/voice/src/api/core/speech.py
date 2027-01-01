@@ -239,6 +239,15 @@ def listed(words: Sequence[str], last: str = "and") -> str:
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} {last} {words[-1]}"
 
 
+def shortened(text: str, most: int) -> str:
+    """Whole sentences up to that many characters. If the first one is longer already, then only its beginning."""
+    text = " ".join(text.split())
+    if len(text) <= most:
+        return text
+    ends = [end.start() for end in re.finditer(r"(?<=[.!?]) ", text[:most + 1])]
+    return text[:ends[-1]] if ends else f"{text[:most].rpartition(' ')[0]} ..."
+
+
 def which(said: str, names: Sequence[str]) -> int | None:
     """Which of these names someone means, by the words they used. None when there's no clear winner."""
     heard, *known = [{word.rstrip("s") for word in re.findall(r"[a-z0-9]+", text.lower())} for text in (said, *names)]

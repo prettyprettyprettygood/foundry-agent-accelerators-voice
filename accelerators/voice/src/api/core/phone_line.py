@@ -147,7 +147,7 @@ class PhoneLine(Line):
             while message := await self._receive():
                 match message:
                     case {"event": "start", "start": {"streamSid": str(stream), "callSid": str(sid)}}:
-                        self._stream = stream
+                        self._stream, self._phone.sid = stream, self._phone.sid or sid
                         return sid == self._phone.sid
         return False
 

@@ -4,8 +4,8 @@ The metrics come from the same events the pages see, so nothing else in the app 
 carry names of scenarios, tools, outcomes and reasons, and never anything a caller said.
 
 Automatic tracing would record a span for every WebSocket message. A call sends a hundred audio messages a second, so
-the call sockets are left out. So is the address where Twilio asks how a call goes on, because it contains a key, and so
-are our own requests to other services: a storage URL contains the account number.
+the call sockets are left out. So are the addresses where Twilio asks how a call goes on, or tells us how one went,
+because they contain a key, and our own requests to other services: a storage URL contains the account number.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from opentelemetry import metrics
 
 from .events import Hub
 
-NOT_TRACED = "/ws/,/sound/,/next/,/healthz,/readyz"
+NOT_TRACED = "/ws/,/sound/,/next/,/associate/,/healthz,/readyz"
 OUR_REQUESTS = ("azure_sdk", "httpx", "requests", "urllib", "urllib3")
 
 

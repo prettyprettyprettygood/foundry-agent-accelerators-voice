@@ -1,9 +1,10 @@
 # Troubleshooting
 
 Look for the message or the symptom in these tables. Three kinds of problems are described elsewhere: [a phone call that
-doesn't get through](telephony.md#when-a-call-doesnt-get-through), [an associate's phone that doesn't
-ring](associate-phones.md#when-a-phone-doesnt-ring), and [an alert](operations.md#alerts) about a call center that
-worked before.
+doesn't get through](telephony.md#when-a-call-doesnt-get-through), an associate's phone that doesn't ring, whether it's
+[a SIP phone](associate-phones.md#when-a-phone-doesnt-ring) or [an ordinary
+one](forwarding.md#when-a-phone-doesnt-ring), and [an alert](operations.md#alerts) about a call center that worked
+before.
 
 ## On your machine
 

@@ -143,6 +143,7 @@ Microsoft Entra ID that lets made-up people in. One person with a real account h
 | Phone calls that Foundry answers | One person called through Twilio from a real phone, typed the code on its keypad, and had a return set up. How a call ends, in some 370 calls with recorded callers and no phone | Teams Phone, and transfers |
 | Phone calls through the API | One person made two calls through Twilio from a real phone, typed the code on its keypad, and took over one of them at the desk. Whole calls with recorded callers and a script in the place of Twilio: also a supervisor who reads along, and an update in the middle of a call. In the load test, the API carried 60 at once | Many different phones, phone companies and countries |
 | Associates' phones | A real Linphone, [with some conditions](associate-phones.md#what-weve-tried) | Other phones and phone systems, and a call over the internet |
+| Call forwarding | Whole calls with the real assistant, from phones and browsers, but [with a script in the place of Twilio](forwarding.md#what-weve-tried) and the associates' phones. A preview of the deployment, with the API key's secret in a key vault | A call to a real phone |
 | Speech | Synthetic voices, also with background noise, [with an accent, and in Spanish](transparency-faq.md#how-was-it-evaluated). One real person, for a few minutes | Many different people, bad lines, and anybody who really speaks Spanish |
 | Pages | Chromium and Edge on a Mac. Every page, and typed calls from start to end, also in the browser engines of Safari and Firefox | The microphone in Safari and Firefox, and phones |
 | Admin page, alerts and workbook | Every query, on the traces of more than 4,000 sessions. Two of the six alerts went off | The other four alerts going off |
@@ -209,8 +210,8 @@ store it in Azure before the first `azd up`:
 
 4. Set the three values with `azd env set`, for example `azd env set RS_CONTAINER_NAME tfstate`.
 
-If associates [use phones](associate-phones.md), the state has the password for the phone service in it. Then few people
-should be able to read that container.
+If associates [use SIP phones](associate-phones.md) or the app [calls them](forwarding.md), the state has the password
+for the phone service or the secret of the Twilio API key in it. Then few people should be able to read that container.
 
 Let one person or the pipeline do all the deployments. Terraform gives the roles **Supervisor**, **Admin**,
 **Tester** and **Foundry User** to whoever deploys, and takes them away from whoever deployed before.
@@ -255,8 +256,9 @@ With Bicep:
 
 2. Run `azd pipeline config`. You need admin rights on the repository. azd creates an identity for the pipeline, gives
    it **Contributor** and **User Access Administrator** on the subscription, and stores your settings as variables of
-   the repository. The only secret is `SIP_PASSWORD`, if you [use phones](associate-phones.md): GitHub signs in with a
-   federated credential. Answer its questions like this:
+   the repository. GitHub signs in with a federated credential, so the only secrets are the ones for phones, if you use
+   them: `SIP_PASSWORD` for [SIP phones](associate-phones.md), and `TWILIO_API_KEY_SECRET` for [call
+   forwarding](forwarding.md). Answer its questions like this:
 
    - How to authenticate: **Federated Service Principal (SP + OIDC)**. Step 4 needs an app registration, and the managed
      identity that azd recommends doesn't have one.

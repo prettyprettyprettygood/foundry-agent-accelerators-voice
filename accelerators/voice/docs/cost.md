@@ -77,6 +77,12 @@ minute](https://learn.microsoft.com/azure/communication-services/concepts/intero
 as well. The assistant's part is the same as on the web page. The few sentences that the API says itself, such as the
 notice at the start, come from Azure Speech. It keeps them after the first time, so they cost next to nothing.
 
+**[Calling an associate](forwarding.md)** on their own phone is a second call at Twilio. To a number in the US, it costs
+$0.0184 a minute: $0.0140 for the call and $0.0044 for its media stream. Twilio [rounds each call up to full
+minutes](https://help.twilio.com/articles/223179868), and [charges nothing](https://help.twilio.com/articles/223132547)
+for one that's busy or that nobody answers. A mailbox that answers costs a minute. While the two people talk, the
+assistant costs nothing, because its session is over.
+
 **Evaluations** with `--live` are real calls. The 17 of the retail scenario cost about $1.10, and the 5 of its smoke
 tier about $0.30. If several scenarios run in your deployment, each one's calls are made. Offline evaluations cost
 nothing.
@@ -142,6 +148,10 @@ Nothing in Azure stops a voice agent when it gets expensive, so set the limits t
   keeps all 20 lines busy for a whole day can cost you $2,000**, so think about both numbers before you set
   `CALLER_ACCESS=public` or publish a phone number.
 - When Foundry answers the phone, neither limit applies. Set one with your phone provider.
+- With [call forwarding](forwarding.md), everybody who asks for a person makes phones ring, each one at most twice. On a
+  caller page that's open to strangers, that can be anyone, at any hour. A phone that has rung ten times within an hour
+  for nothing [pauses](forwarding.md#whose-phone-rings). Turn the phones off when nobody should answer them, and only
+  [allow the countries](forwarding.md#set-it-up) at Twilio that you need.
 - A supervisor can turn off "Ava answers calls". New calls then go to people without using the model. Where Foundry
   answers the phone, the assistant still does, but only to hand the call over.
 - A [budget in Cost

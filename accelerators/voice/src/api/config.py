@@ -20,6 +20,8 @@ TRANSFER_TARGET = "associates"  # what scripts/hooks/voice_agent.py calls the pl
 _TRUE, _FALSE = {"1", "true", "yes", "on"}, {"", "0", "false", "no", "off"}
 _DOMAIN = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*", re.IGNORECASE)
 _SIP_ADDRESS = re.compile(rf"(sip:)?[\w.!~*'()&=+$/-]+@{_DOMAIN.pattern}(:\d{{1,5}})?", re.IGNORECASE | re.ASCII)
+_TWILIO = {"TWILIO_ACCOUNT_SID": "AC", "TWILIO_API_KEY_SID": "SK"}  # what these start with. 32 characters follow
+_PHONE_NUMBER = re.compile(r"\+[1-9][0-9]{6,14}")
 _INSIGHTS = re.compile(r"/subscriptions/[\w-]+/resourceGroups/[^/?#]+/providers/microsoft\.insights/components/[^/?#]+",
                        re.IGNORECASE)
 
@@ -52,6 +54,11 @@ class Config:
     sip_ring_address: str = ""        # a phone that rings for every caller who needs a person
     sip_ring_seconds: int = 20
     sip_ring_closes_tickets: bool = False  # only for a contact center that keeps its own record of every caller
+    twilio_account: str = ""          # to call associates on their phone numbers
+    twilio_key: str = ""
+    twilio_secret: str = field(default="", repr=False)
+    twilio_number: str = ""           # ours, which people see when their phone rings
+    address: str = ""                 # where Twilio finds this app on the internet
     demo: bool = True                 # sample callers, and the panel that shows tools and decisions
     retention_days: int = 30
     transcript_days: int = 0
@@ -93,6 +100,11 @@ class Config:
             sip_ring_address=env.get("SIP_RING_ADDRESS", "").strip(),
             sip_ring_seconds=_number(env, "SIP_RING_SECONDS", 20, 5, 60),
             sip_ring_closes_tickets=_flag(env, "SIP_RING_CLOSES_TICKETS", False),
+            twilio_account=env.get("TWILIO_ACCOUNT_SID", "").strip(),
+            twilio_key=env.get("TWILIO_API_KEY_SID", "").strip(),
+            twilio_secret=env.get("TWILIO_API_KEY_SECRET", "").strip(),
+            twilio_number=env.get("TWILIO_NUMBER", "").strip() or (line if line.startswith("+") else ""),
+            address=f"{env['CONTAINER_APP_NAME']}.{env.get('CONTAINER_APP_ENV_DNS_SUFFIX', '')}" if hosted else "",
             demo=_flag(env, "DEMO_MODE", True),
             retention_days=_number(env, "RETENTION_DAYS", 30, 1, 365),
             transcript_days=_number(env, "TRANSCRIPT_RETENTION_DAYS", 0, 0, 365),
@@ -119,6 +131,7 @@ class Config:
             raise ConfigError("TRANSCRIPT_RETENTION_DAYS can't be longer than RETENTION_DAYS, because a transcript is "
                               "deleted with its call.")
         self._check_sip()
+        self._check_twilio()
         if not self.hosted:
             if self.table_endpoint:
                 raise ConfigError("STORAGE_TABLE_ENDPOINT is for the API in Azure. On your own machine everything "
@@ -143,6 +156,25 @@ class Config:
             raise ConfigError("The SIP settings need SIP_ACCOUNT, the call center's own address at your SIP service.")
         if set(self.sip_password) & {'"', "\\"} or not self.sip_password.isprintable():
             raise ConfigError("SIP_PASSWORD can't have quotation marks, backslashes or line breaks.")
+
+    def _check_twilio(self) -> None:
+        if not self.calls_numbers:
+            return
+        if not (self.twilio_account and self.twilio_key and self.twilio_secret):
+            raise ConfigError("To call associates on their phone numbers, the app needs all three: TWILIO_ACCOUNT_SID, "
+                              "TWILIO_API_KEY_SID and TWILIO_API_KEY_SECRET.")
+        for (name, start), value in zip(_TWILIO.items(), (self.twilio_account, self.twilio_key), strict=True):
+            if not re.fullmatch(f"{start}[0-9a-f]{{32}}", value):
+                raise ConfigError(f"{name} isn't right. It's {start} and 32 more characters, in the Twilio Console.")
+        if not _PHONE_NUMBER.fullmatch(self.twilio_number):
+            raise ConfigError("TWILIO_NUMBER must be the Twilio number that associates see when their phone rings, "
+                              "like +14255550100.")
+
+    @property
+    def calls_numbers(self) -> bool:
+        """Whether callers can be forwarded to people's phone numbers. TWILIO_ACCOUNT_SID alone doesn't say so: Twilio's
+        own tools use that name, so it can be set on anybody's machine."""
+        return bool(self.twilio_key or self.twilio_secret)
 
     @property
     def local(self) -> bool:

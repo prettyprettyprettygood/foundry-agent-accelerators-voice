@@ -153,8 +153,8 @@ run "a_new_environment" {
     error_message = "Nobody gets a network that they didn't ask for."
   }
   assert {
-    condition     = nonsensitive([for secret in azurerm_container_app.api.secret : secret.name]) == ["override-use-mi-fic-assertion-client-id"] && !contains(azurerm_container_app.api.template[0].container[0].env[*].name, "SIP_PASSWORD")
-    error_message = "Without phones there's no password, and Azure refuses an empty secret."
+    condition     = nonsensitive([for secret in azurerm_container_app.api.secret : secret.name]) == ["override-use-mi-fic-assertion-client-id"] && length(setintersection(azurerm_container_app.api.template[0].container[0].env[*].name, ["SIP_PASSWORD", "TWILIO_API_KEY_SECRET"])) == 0
+    error_message = "Without phones there are no secrets, and Azure refuses an empty one."
   }
 }
 
@@ -258,24 +258,27 @@ run "phones_for_associates" {
   command   = apply
   state_key = "phones"
   variables {
-    environment_name = "callcenter"
-    location         = "eastus2"
-    sip_account      = "callcenter@sip.example.com"
-    sip_password     = "akvs://00000000-0000-0000-0000-000000000003/kv-team/sip-password"
-    sip_ring_seconds = 15
+    environment_name      = "callcenter"
+    location              = "eastus2"
+    sip_account           = "callcenter@sip.example.com"
+    sip_password          = "akvs://00000000-0000-0000-0000-000000000003/kv-team/sip-password"
+    sip_ring_seconds      = 15
+    twilio_account_sid    = "AC00000000000000000000000000000000"
+    twilio_api_key_sid    = "SK00000000000000000000000000000000"
+    twilio_api_key_secret = "as it is"
   }
 
   assert {
-    condition     = data.azapi_resource_list.vaults[0].parent_id == "/subscriptions/00000000-0000-0000-0000-000000000003" && data.azurerm_key_vault_secret.sip[0].name == "sip-password" && endswith(data.azurerm_key_vault_secret.sip[0].key_vault_id, "/vaults/kv-team")
+    condition     = data.azapi_resource_list.vaults["SIP_PASSWORD"].parent_id == "/subscriptions/00000000-0000-0000-0000-000000000003" && data.azurerm_key_vault_secret.given["SIP_PASSWORD"].name == "sip-password" && endswith(data.azurerm_key_vault_secret.given["SIP_PASSWORD"].key_vault_id, "/vaults/kv-team")
     error_message = "azd leaves a reference, and the vault can be in another subscription."
   }
   assert {
-    condition     = nonsensitive({ for secret in azurerm_container_app.api.secret : secret.name => secret.value })["sip-password"] == "from the vault"
-    error_message = "The API gets the password, not the reference to it."
+    condition     = { for name, value in nonsensitive({ for secret in azurerm_container_app.api.secret : secret.name => secret.value }) : name => value if !startswith(name, "override-") } == { sip-password = "from the vault", twilio-api-key-secret = "as it is" }
+    error_message = "The API gets each secret, not the reference to it. A pipeline has them as they are."
   }
   assert {
-    condition     = { for env in azurerm_container_app.api.template[0].container[0].env : env.name => env.secret_name }["SIP_PASSWORD"] == "sip-password" && local.settings.SIP_RING_SECONDS == "15"
-    error_message = "The API reads the password from the secret."
+    condition     = { for env in azurerm_container_app.api.template[0].container[0].env : env.name => env.secret_name if env.secret_name != null && env.secret_name != "" } == { SIP_PASSWORD = "sip-password", TWILIO_API_KEY_SECRET = "twilio-api-key-secret" } && local.settings.SIP_RING_SECONDS == "15"
+    error_message = "The API reads them from the secrets."
   }
 }
 
@@ -289,7 +292,7 @@ run "a_password_as_it_is" {
   }
 
   assert {
-    condition     = nonsensitive(local.sip_password) == "from a pipeline" && length(data.azurerm_key_vault_secret.sip) == 0
+    condition     = nonsensitive(local.secrets["SIP_PASSWORD"]) == "from a pipeline" && length(data.azurerm_key_vault_secret.given) == 0
     error_message = "A pipeline gets the password from its own secrets, so there's no vault to ask."
   }
 }

@@ -82,8 +82,10 @@ def catalog(pack: Pack) -> list[dict[str, Any]]:
               "never by their voice) or in danger, can't be verified, or needs something you can't do.",
               {"reason": {"type": "string", "enum": reasons},
                "summary": {"type": "string", "description": "One or two sentences on what the caller needs."},
-               "callback_number": {"type": "string", "description": "Phone calls only: a number the caller gave you, "
-                                                                    "to call them back instead of a transfer."},
+               "call_back": {"type": "boolean", "description": "True if the caller said that they'd rather be called "
+                                                               "back than wait for a person."},
+               "callback_number": {"type": "string", "description": "The number to call them back at, if they gave you "
+                                                                    "one."},
                "transfer_failed": {"type": "boolean", "description": "Phone calls only: true if you used the transfer "
                                                                      "tool and the caller is still with you."}},
               ("reason", "summary")),

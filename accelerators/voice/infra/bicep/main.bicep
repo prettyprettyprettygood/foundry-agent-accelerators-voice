@@ -133,6 +133,19 @@ param sipRingSeconds int = 20
 @description('Close a ticket once somebody answered it at that address and one of the two hung up. Only for a contact center that keeps its own record of every caller.')
 param sipRingClosesTickets bool = false
 
+@description('The Twilio account that calls associates on their phone numbers (AC and 32 characters). Empty = nobody is called (docs/forwarding.md).')
+param twilioAccountSid string = ''
+
+@description('An API key of that account (SK and 32 characters), restricted to creating and updating calls.')
+param twilioApiKeySid string = ''
+
+@secure()
+@description('The secret of that key. azd env set-secret TWILIO_API_KEY_SECRET keeps it in a key vault.')
+param twilioApiKeySecret string = ''
+
+@description('The Twilio number that associates see when their phone rings: +<number>. Empty = the one in telephonyIdentifier.')
+param twilioNumber string = ''
+
 @description('Let a model in Foundry score calls every hour: how callers felt, and whether they got what they called for (docs/evaluation.md).')
 param scoreCalls bool = false
 
@@ -256,6 +269,10 @@ module api 'modules/app.bicep' = {
     sipRingAddress: sipRingAddress
     sipRingSeconds: sipRingSeconds
     sipRingClosesTickets: sipRingClosesTickets
+    twilioAccountSid: twilioAccountSid
+    twilioApiKeySid: twilioApiKeySid
+    twilioApiKeySecret: twilioApiKeySecret
+    twilioNumber: twilioNumber
   }
 }
 

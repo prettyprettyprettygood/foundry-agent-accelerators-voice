@@ -124,6 +124,8 @@ class Phone:
                     self.sound, self.action = step.find("Stream").get("url"), step.get("action")
                     await self._connect(self.sound)
                     await asyncio.sleep(self.slow)
+                    if self.action is None:
+                        continue
                     try:
                         more = await self.ask(self.action)
                     except aiohttp.ClientError:  # Twilio says that there was an application error, and hangs up

@@ -17,8 +17,8 @@ what to decide and to add.
 | A verified caller | Hear about their own account and their [earlier calls](privacy.md#earlier-calls), and agree to changes in the account | With an account number and a six-digit code that they type on a keypad |
 | The assistant | Use nine tools, only for calls that are going on | With a Microsoft Entra token of your Foundry project |
 | An associate | See the tickets of all callers who need a person, with their records and what else they called about. For a ticket they took: talk to the caller, approve what the assistant prepared, and make changes that policy allows | With a Microsoft Entra account that has the app role **Associate** |
-| A supervisor | Everything an associate can. Also: see all calls and [how they went](operations.md#the-admin-page), correct their scores, read along in calls and take them over, make exceptions, put back a ticket that somebody else has, change limits, and switch the assistant off | With the app role **Supervisor** |
-| An admin | Add, change and delete [customers and their records](operations.md#the-customers-page), give customers a new code, and see how the calls went and [what the assistant can do](operations.md#the-assistant-page). No calls, no tickets, no limits | With the app role **Admin** |
+| A supervisor | Everything an associate can. Also: see all calls and [how they went](operations.md#the-admin-page), correct their scores, read along in calls and take them over, make exceptions, put back a ticket that somebody else has, change limits, switch the assistant off, and say [whose phones ring](forwarding.md#whose-phone-rings) right now | With the app role **Supervisor** |
+| An admin | Add, change and delete [customers and their records](operations.md#the-customers-page), give customers a new code, keep the [phone line](telephony.md#twilio-through-the-api) and [the numbers that we call](forwarding.md), and see how the calls went and [what the assistant can do](operations.md#the-assistant-page). No calls, no tickets, no limits | With the app role **Admin** |
 | A tester | In demo mode, work as one of the [test users](#test-users) | With the app role **Tester** |
 
 The API checks the role on every request. `tests/test_access.py` goes through the list of all routes, so a new route
@@ -66,7 +66,7 @@ no switch that locks out one person immediately.
 ## How each connection signs in
 
 There's no password, key or client secret in the code, in the API's settings or in the azd environment. Phones can
-bring in two passwords:
+bring in three:
 
 - If associates talk on a phone, the API signs in to your [phone service](associate-phones.md) with a password, because
   SIP has no better way. The API gets it as a secret of the container app, and azd can keep it in a key vault. With
@@ -74,6 +74,10 @@ bring in two passwords:
 - The address where [Twilio sends its calls](telephony.md#twilio-through-the-api) contains a password. The API makes it,
   shows it once, and stores only a hash. Twilio can also sign its requests, but to check that, the API would need the
   auth token of your Twilio account, which opens much more than this address.
+- To [call associates on their own phones](forwarding.md), the API needs an API key from Twilio. It gets the key's
+  secret the same way as the password for the phone service. Create a restricted key that can only start and end calls.
+  Whoever has it can still make calls that you pay for, so only [allow the countries](forwarding.md#set-it-up) that you
+  need.
 
 | Connection | Signs in as | What it may do |
 |---|---|---|
@@ -91,6 +95,8 @@ bring in two passwords:
 | API → Azure Speech, on those calls | The API's managed identity | **Cognitive Services Speech User** on the Foundry account, to say what callers hear when the assistant isn't there |
 | Twilio or Teams Phone → Foundry, if Foundry answers the phone | A connection in your Foundry project | Twilio's auth token is stored there. The API never gets it. |
 | API → your phone service, with `SIP_ACCOUNT` | That account, always encrypted | Whatever the phone service allows. The API takes no calls this way. It only calls the address in `SIP_RING_ADDRESS`, and the ones that associates enter, which have to be at a domain that you list. They can't enter a number, unless you allow [extensions](associate-phones.md#connect-your-phone-system). |
+| API → Twilio, if it [calls associates](forwarding.md) | The restricted API key, always encrypted | Start calls and end them. The API only calls the numbers that admins have entered |
+| Twilio → API, on those calls | A random key that the API makes for each call | Bring the sound of that one call, and say how it ended. Once the call is over, the key opens nothing |
 
 Keys are switched off for Foundry, Storage, Log Analytics and Application Insights, and so is the registry's admin user.
 The API's settings do contain the connection string of Application Insights, but without a token it's only an address.
@@ -109,6 +115,8 @@ The API's settings do contain the connection string of Application Insights, but
 | make the same change twice | A request is carried out once, however often it's confirmed. |
 | rely on an earlier call, such as "you promised me that" | The rules don't know earlier calls. They decide with the current record, and every change needs a new yes. |
 | use another call | Every tool needs the call's reference, which is long and random. The API stores only its hash. |
+| have us call an expensive number | The app only calls [the numbers in a list](forwarding.md) that admins keep. The assistant can ask for a person, but it doesn't see that list and can't add to it. |
+| make somebody's phone ring again and again | Each one rings at most twice for a caller, and it [pauses](forwarding.md#whose-phone-rings) when it has rung ten times within an hour for nothing. |
 | carry on after a supervisor switched it off | The switch applies to the very next change, even if it has already been read back. |
 
 `evals/attacks.py` tries 33 such tricks on the requests in the test calls, each one wherever it fits.

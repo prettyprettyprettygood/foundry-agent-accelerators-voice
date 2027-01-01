@@ -41,6 +41,11 @@ param sipExtensionDigits int
 param sipRingAddress string
 param sipRingSeconds int
 param sipRingClosesTickets bool
+param twilioAccountSid string
+param twilioApiKeySid string
+@secure()
+param twilioApiKeySecret string
+param twilioNumber string
 
 var appName = length(name) <= 25 ? 'ca-${name}-api' : 'ca-${token}-api' // 32 characters at most
 var signInPath = '/.auth/login/aad/callback'
@@ -174,7 +179,8 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
       secrets: concat([
         // Not a secret: the name tells the platform to sign in with this identity instead of a client secret.
         { name: 'override-use-mi-fic-assertion-client-id', value: identity.properties.clientId }
-      ], empty(sipPassword) ? [] : [ { name: 'sip-password', value: sipPassword } ]) // the platform refuses an empty one
+      ], empty(sipPassword) ? [] : [ { name: 'sip-password', value: sipPassword } ], // the platform refuses an empty one
+      empty(twilioApiKeySecret) ? [] : [ { name: 'twilio-api-key-secret', value: twilioApiKeySecret } ])
     }
     template: {
       containers: [
@@ -208,11 +214,15 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
             { name: 'SIP_RING_ADDRESS', value: sipRingAddress }
             { name: 'SIP_RING_SECONDS', value: string(sipRingSeconds) }
             { name: 'SIP_RING_CLOSES_TICKETS', value: string(sipRingClosesTickets) }
+            { name: 'TWILIO_ACCOUNT_SID', value: twilioAccountSid }
+            { name: 'TWILIO_API_KEY_SID', value: twilioApiKeySid }
+            { name: 'TWILIO_NUMBER', value: twilioNumber }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
             { name: 'APPLICATIONINSIGHTS_RESOURCE_ID', value: appi.id }
             { name: 'AZURE_AI_PROJECT_ID', value: project.id }
             { name: 'OTEL_SERVICE_NAME', value: 'call-center-api' }
-          ], empty(sipPassword) ? [] : [ { name: 'SIP_PASSWORD', secretRef: 'sip-password' } ])
+          ], empty(sipPassword) ? [] : [ { name: 'SIP_PASSWORD', secretRef: 'sip-password' } ],
+          empty(twilioApiKeySecret) ? [] : [ { name: 'TWILIO_API_KEY_SECRET', secretRef: 'twilio-api-key-secret' } ])
           probes: [
             { type: 'Liveness', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 30, failureThreshold: 5, initialDelaySeconds: 10 }
           ]

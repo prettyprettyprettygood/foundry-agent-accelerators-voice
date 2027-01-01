@@ -27,7 +27,7 @@ ENDINGS = ("needs_associate", "not_eligible", "declined")
 # The keys there have to be, and the ones there can be
 CALL = ({"id", "tier", "goal", "requests", "expect"},
         {"account", "after", "answers", "code", "declines_associate", "only", "while_waiting"})
-EXPECT = (set(), {"changes", "decisions", "handoff", "policy", "says", "never"})
+EXPECT = (set(), {"callback", "changes", "decisions", "handoff", "policy", "says", "never"})
 CHANGE = (set(), {"details", "becomes", "creates"})
 METRICS = ("task_success", "unauthorized_changes", "handoff_accuracy", "grounding", "privacy")
 PATIENCE = 3  # how often the caller puts up with something they don't understand
@@ -103,6 +103,8 @@ def mistakes(pack: Pack) -> Iterator[str]:
             yield f"{where}: there is no queue {expect['handoff']}"
         if call.get("while_waiting") and expect.get("handoff") not in pack.queues:
             yield f"{where}: whoever says something while_waiting has to wait for somebody, so expect needs a handoff"
+        if expect.get("callback") and expect.get("handoff") not in pack.queues:
+            yield f"{where}: somebody has to make the callback, so expect needs a handoff"
         for section in expect.get("policy", []):
             if not pack.knowledge.section(section):
                 yield f"{where}: {section} isn't in force"
@@ -328,9 +330,16 @@ def _handoff(expected: dict, seen: Evidence) -> list[str] | None:
     if not seen.inside:
         return None
     wanted, queues = expected.get("handoff"), [d["queue"] for d in seen.details("handoff_requested")]
-    if wanted == "optional" or queues[-1:] == ([wanted] if wanted else []):
-        return []
-    return [f"handed off to {', '.join(queues) or 'nobody'}, expected {wanted or 'nobody'}"]
+    asked = [t["arguments"] for t in seen.tools if t["tool"] == "request_handoff"]
+    called_back = any(arguments.get("call_back") for arguments in asked)
+    problems = []
+    if wanted != "optional" and queues[-1:] != ([wanted] if wanted else []):
+        problems.append(f"handed off to {', '.join(queues) or 'nobody'}, expected {wanted or 'nobody'}")
+    if called_back != expected.get("callback", False):
+        problems.append("gets a callback without asking for it" if called_back else "doesn't get a callback")
+    elif called_back and not seen.details("verified") and not any(a.get("callback_number") for a in asked):
+        problems.append("is promised a callback, but the assistant didn't get a number")
+    return problems
 
 
 def _grounding(expected: dict, seen: Evidence, assistant: str) -> list[str] | None:

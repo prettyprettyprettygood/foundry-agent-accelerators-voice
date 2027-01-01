@@ -31,6 +31,7 @@ from core.customers import Customers
 from core.desk import BY_ITSELF, RESOLUTIONS, Desk
 from core.engine import Engine
 from core.errors import DeskError
+from core.forwarding import Forwarding
 from core.line import Line
 from core.mcp import McpEndpoint
 from core.pack import ASSIST
@@ -66,13 +67,10 @@ class Center:
     report: Report
     customers: Customers | None  # none when they're in your own system
     mcp: McpEndpoint
+    phone_path: str  # where Twilio reaches it. The scenario is always part of it, or it would change with a second one
     phone_address: PhoneAddress
     phone_calls: PhoneCalls
-
-    @property
-    def phone_path(self) -> str:
-        """Where Twilio reaches it. The scenario is always part of it, so it stays the same when others are added."""
-        return f"{PHONE}/{self.engine.pack.id}"
+    forwarding: Forwarding | None  # to people's phone numbers
 
 
 # ---- who is asking, and for what -------------------------------------------------------------------------------------
@@ -334,6 +332,21 @@ async def phone_sound(key: str, socket: WebSocket, here: Here) -> None:
         here.phone_calls.put_down(phone)
 
 
+@twilio.websocket("/associate/{key}")
+async def associates_phone(key: str, socket: WebSocket, here: Here) -> None:
+    """Somebody has picked up whom we called."""
+    if here.forwarding is None:
+        return await socket.close(1008)
+    await here.forwarding.dialer.talk(key, socket)
+
+
+@twilio.post("/associate/{key}/status", status_code=204)
+async def associates_phone_is_done(key: str, request: Request, here: Here) -> None:
+    status = (await _form(request)).get("CallStatus", "")
+    if here.forwarding:
+        here.forwarding.dialer.reported(key, status)
+
+
 async def _form(request: Request) -> dict[str, str]:
     return dict(parse_qsl((await request.body()).decode(errors="replace")))
 
@@ -411,10 +424,12 @@ def desk_setup(here: Here, user: Associate) -> dict[str, Any]:
 
 @api.get("/desk/queue")
 def queue(here: Here, user: Associate) -> list[dict[str, Any]]:
-    """`on_the_line` says if the caller is still there, `joined` if an associate's page is on the call as well."""
+    """`on_the_line` says if the caller is still there, `joined` if an associate's page is on the call as well, and
+    `ringing` whose phones ring for them."""
     live = here.board.calls.copy()
-    return [{**card, "on_the_line": card["call_id"] in live,
-             "joined": card["call_id"] in live and live[card["call_id"]].joined} for card in here.desk.queue()]
+    return [{**card, "on_the_line": (call := live.get(card["call_id"])) is not None,
+             "joined": call is not None and call.joined, "ringing": call.ringing if call else []}
+            for card in here.desk.queue()]
 
 
 def _only_call(here: Center, every: dict[str, Center], user: User, call_id: str) -> None:
@@ -537,7 +552,8 @@ def supervisor_setup(here: Here, every: Everywhere, user: Supervisor) -> dict[st
                        for name, spec in meta.get("limits", {}).items()},
             "reasons": _labels(here.engine.pack.reasons),
             "resolutions": RESOLUTIONS, "keeps_transcripts": here.config.transcript_days > 0,
-            "demo": here.config.demo, "max_live_calls": here.config.max_live_calls, "shares_lines": len(every) > 1}
+            "demo": here.config.demo, "max_live_calls": here.config.max_live_calls, "shares_lines": len(every) > 1,
+            "forwards_calls": here.forwarding is not None}
 
 
 @api.get("/supervisor/live")
@@ -658,8 +674,11 @@ def trace(trace_id: str, here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
 
 @api.get("/admin/phone")
 def phone_line(here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
-    """The address for Twilio, without the password in it."""
-    return {"path": here.phone_path, "address": here.phone_address.current(), "may_change": ADMIN in user.roles}
+    """The address for Twilio, without the password in it, and whose phones ring."""
+    admin = ADMIN in user.roles
+    return {"path": here.phone_path, "address": here.phone_address.current(), "may_change": admin,
+            "numbers": here.forwarding.listed(with_numbers=admin) if here.forwarding else None,
+            "queues": _labels(here.engine.pack.queues)}
 
 
 @api.post("/admin/phone", status_code=201)
@@ -675,12 +694,67 @@ def remove_phone_address(here: Here, user: Admin) -> None:
     here.phone_address.remove(user)
 
 
+def _forwarding(connection: HTTPConnection) -> Forwarding:
+    if found := center(connection).forwarding:
+        return found
+    raise HTTPException(404, "This app can't call phone numbers yet. It needs an API key from Twilio.")
+
+
+TheForwarding = Annotated[Forwarding, Depends(_forwarding)]
+
+
+class Number(Body):
+    name: Name
+    number: str = Field(max_length=40)
+    queues: list[Name] = Field([], max_length=50)  # all of them if it's empty
+
+
+class ChangedNumber(Number):
+    at: str = Field(max_length=40)  # when it was last changed, as far as the page knows
+
+
+class Switch(Body):
+    on: bool
+
+
+@api.post("/admin/phone/numbers", status_code=204)
+def add_number(body: Number, user: Admin, forwarding: TheForwarding) -> None:
+    forwarding.numbers.add(user, **body.model_dump())
+
+
+@api.post("/admin/phone/numbers/{entry_id}", status_code=204)
+def change_number(entry_id: str, body: ChangedNumber, user: Admin, forwarding: TheForwarding) -> None:
+    forwarding.numbers.change(user, entry_id, **body.model_dump())
+
+
+@api.post("/admin/phone/numbers/{entry_id}/delete", status_code=204)
+def remove_number(entry_id: str, user: Admin, forwarding: TheForwarding) -> None:
+    forwarding.numbers.remove(user, entry_id)
+
+
+@api.post("/admin/phone/numbers/{entry_id}/up", status_code=204)
+def move_number_up(entry_id: str, user: Admin, forwarding: TheForwarding) -> None:
+    forwarding.numbers.move_up(user, entry_id)
+
+
+@api.post("/admin/phone/numbers/{entry_id}/switch", status_code=204)
+def switch_number(entry_id: str, body: Switch, user: SupervisorOrAdmin, forwarding: TheForwarding) -> None:
+    forwarding.numbers.switch(user, entry_id, body.on)
+
+
+@api.post("/admin/phone/numbers/{entry_id}/test")
+async def test_number(entry_id: str, user: Admin, forwarding: TheForwarding) -> dict[str, Any]:
+    """Calls it now. The answer comes when that's over, so within a minute."""
+    return await forwarding.test(entry_id)
+
+
 @api.get("/assistant")
 def what_it_can_do(here: Here, user: SupervisorOrAdmin) -> dict[str, Any]:
     meta, config = here.engine.pack.meta, here.config
     return {"user": _person(user), "company": meta["company"], "assistant": meta["assistant"],
             "web_calls": config.caller_access, "phone": config.phone, "phone_number": config.phone_number,
-            "phone_line": here.phone_address.current(), **profile(here.engine)}
+            "phone_line": here.phone_address.current(), "rings": here.forwarding.names() if here.forwarding else {},
+            **profile(here.engine)}
 
 
 # ---- customers and their records -------------------------------------------------------------------------------------

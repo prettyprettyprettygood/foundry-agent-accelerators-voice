@@ -32,6 +32,10 @@ felt, how long they waited for an answer, what the calls cost, and a list with e
 turn. After a change to the agent, a table compares its last three versions. Next to it is how the last three runs of
 the test calls went, and a warning if callers have reached a version that nobody has tested.
 
+The button **Phones** at the top leads to the end of the page. **Phone line** has the [address for
+Twilio](telephony.md#twilio-through-the-api), and **Call forwarding** the [phones that ring](forwarding.md) when a
+caller needs a person. Only admins can change them, but supervisors can turn a phone on and off.
+
 | On the page | Where it comes from |
 |---|---|
 | The calls, the time that each step took, errors, cost | [The traces that Foundry writes](https://learn.microsoft.com/azure/foundry/agents/concepts/voice-agent-observability) for every conversation with a voice agent. The API reads them from Application Insights and keeps no copy. |
@@ -369,14 +373,17 @@ front of it.
 These callers waited ten minutes on the line. They were told that somebody will call them back, or to try again
 later if there's no number to call.
 
-1. Somebody has to open `/desk` and take calls. "Ring for new calls" makes the page ring.
+1. Somebody has to open `/desk` and take calls. "Ring for new calls" makes the page ring. The app can also [call your
+   associates](forwarding.md) on their own phones. If it does that already, the list on the admin page says how the last
+   call to each of them went.
 2. Call back the people in the group "To call back".
 3. Look at "Why callers needed a person" on the supervisor page. If it's a technical problem, start with [Callers lose
    the assistant](#callers-lose-the-assistant). If most calls need an approval, the limits may be too low for the work
    that people have to do.
 
 Outside your working hours, callers can still ask for a person, and then they wait. If you have fixed hours, let the
-assistant say so: write them into the scenario's instructions.
+assistant say so: write them into the scenario's instructions. The phones that we call ring at night too, until somebody
+turns them off on the admin page.
 
 ### Answers are slow
 
@@ -533,6 +540,9 @@ In our [load test](../scripts/perf/README.md) in Azure, 20 web calls used 33 % o
 to raise `MAX_LIVE_CALLS`, but do it in steps and watch the container app's CPU. More replicas need a change in the code
 first: [Production readiness](production-readiness.md) says which.
 
+A caller whom an associate helps [on their own phone](forwarding.md) counts as one call, but takes up a second phone
+line. So leave more room if many of your calls end that way.
+
 Foundry doesn't limit the calls at the same time, only the new ones. The **Monitor** tab shows how much of the quota you
 use, and **Request quota** next to it asks for more. There's a limit on tokens too, which grows with that quota.
 
@@ -559,7 +569,7 @@ and limits are back to what the scenario says**, so a supervisor should check th
 | On a schedule, such as every hour | Have a pipeline ask the assistant [a question](evaluation.md#with-real-customers). Alerts only notice a problem when somebody calls, so without this the first caller of the day finds it. At 4 cents each, one call an hour costs about $30 a month. |
 | Every day | Empty the group "To call back" at the desk. If somebody claimed a callback and went home, a supervisor can put it back. On the [admin page](#the-admin-page), set the list of calls to "Not resolved" and read a few. |
 | Every week | Look at the workbook. On the admin page, see which way the resolution rate and the sentiment went over the last 30 days, and look at "Why callers needed a person". Check the scores of a few calls, and make [a test](evaluation.md#make-a-test-from-a-real-call) from each one that went wrong. |
-| Every month | Check [who has a role](security.md#who-can-do-what), what the call center [cost](cost.md#measure-your-own-calls), and whether the policy documents are still in force. |
+| Every month | Check [who has a role](security.md#who-can-do-what), [whose phones ring](forwarding.md) for callers, what the call center [cost](cost.md#measure-your-own-calls), and whether the policy documents are still in force. |
 | With each update of a package or the model | Run the offline and the live test calls, and compare them with the last run. The admin page has the last three live ones. |
 
 There are no passwords or keys to rotate, except the ones that belong to phones:
@@ -570,3 +580,5 @@ There are no passwords or keys to rotate, except the ones that belong to phones:
   at Twilio, change it there too.
 - **[Associates' phones](associate-phones.md)**: the password of the SIP account is in `SIP_PASSWORD`. After a new one,
   run `azd provision`.
+- **[Call forwarding](forwarding.md)**: create a new API key at Twilio, put its two parts into `TWILIO_API_KEY_SID` and
+  `TWILIO_API_KEY_SECRET`, and run `azd provision`. Then delete the old key. In between, both work.

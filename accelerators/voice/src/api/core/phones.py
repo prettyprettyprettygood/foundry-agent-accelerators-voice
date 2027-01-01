@@ -31,8 +31,15 @@ log = logging.getLogger("voice.phones")
 BUSY, DECLINED, NO_ANSWER, SILENT = "busy", "declined", "no answer", "didn't ring"
 OFFLINE, UNKNOWN = "offline", "unknown"
 REFUSED, NOT_ENCRYPTED, UNREACHABLE = "refused", "not encrypted", "unreachable"
+WRONG_NUMBER = "wrong number"  # or one that can't be called
+NOT_TAKEN = "not taken"  # somebody picked up, or a mailbox, but nobody said that they take the call
+OWN = "the caller's own"  # the phone that the caller is on
+IN_USE = "in use"  # for another caller of ours
+PAUSED = "paused"  # it has rung too often for nothing
 LOST = "lost"
 HUNG_UP = "hung up"  # after somebody answered
+LATER = {BUSY, NO_ANSWER, SILENT, OFFLINE, UNREACHABLE, NOT_TAKEN, LOST}  # when it's worth another try
+NOT_TRIED = {OWN, IN_USE, PAUSED}  # so they haven't missed anything
 
 SAY = {
     BUSY: "Your phone is busy.",
@@ -44,6 +51,11 @@ SAY = {
     REFUSED: "The phone service turned our call down. The reason is in the app's log.",
     NOT_ENCRYPTED: "Your phone doesn't accept our encryption. Choose SRTP in its settings.",
     UNREACHABLE: "We can't reach the phone service right now.",
+    WRONG_NUMBER: "That number can't be called.",
+    NOT_TAKEN: "Nobody pressed 1 to take the call.",
+    OWN: "The caller is on that phone.",
+    IN_USE: "Your phone is in use for another caller.",
+    PAUSED: "Your phone has rung too often for nothing, so it doesn't ring for a while.",
     LOST: "The connection to your phone was lost.",
     HUNG_UP: "Your phone has stopped ringing.",
 }
@@ -59,26 +71,28 @@ TOO_MUCH = 64_000          # bytes on their way to the other process: more than 
 
 
 class NotReached(Exception):
-    """Nobody answered. `why` is for the log, and the text for the person whose phone it is."""
+    """Nobody answered. `why` is for the log, and the text for the person whose phone it is. `error` is the number that
+    the phone service gave its reason, if it has one."""
 
-    def __init__(self, why: str):
+    def __init__(self, why: str, error: int = 0):
         super().__init__(SAY[why])
-        self.why = why
+        self.why, self.error = why, error
 
 
 class PhoneCall:
-    """A call to one phone, from the first ring until somebody hangs up."""
+    """A call to one phone, from the first ring until somebody hangs up. How the sound gets there is up to the kind."""
 
-    def __init__(self, phones: Phones, number: int):
-        self._phones, self._number = phones, number
+    def __init__(self) -> None:
         self._sound: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self.spared = False  # a colleague was faster, so nobody has missed this one
         self.ended = ""  # why, once it has
+        self.error = 0   # see `NotReached`
 
     async def answered(self) -> None:
         """Wait until somebody picks up. Raises `NotReached` if nobody does, or if it's over again by now."""
         await self._sound.get()
         if self.ended:
-            raise NotReached(self.ended)
+            raise NotReached(self.ended, self.error)
 
     async def heard(self) -> AsyncIterator[bytes]:
         """What the person says, until the call ends."""
@@ -86,10 +100,9 @@ class PhoneCall:
             yield pcm
 
     def say(self, pcm: bytes) -> None:
-        self._phones.wire.sound(self._number, pcm)
+        raise NotImplementedError
 
     def hang_up(self) -> None:
-        self._phones.forget(self._number)
         if not self.ended:
             self.end(HUNG_UP)
 
@@ -107,6 +120,19 @@ class PhoneCall:
         self._sound.put_nowait(None)
 
 
+class SipCall(PhoneCall):
+    def __init__(self, phones: Phones, number: int):
+        super().__init__()
+        self._phones, self._number = phones, number
+
+    def say(self, pcm: bytes) -> None:
+        self._phones.wire.sound(self._number, pcm)
+
+    def hang_up(self) -> None:
+        self._phones.forget(self._number)
+        super().hang_up()
+
+
 class Phones:
     def __init__(self, account: str, password: str = "", *, domains: Sequence[str] = (), extension: int = 0,
                  shared: str = "", seconds: int = 20):
@@ -118,7 +144,7 @@ class Phones:
         self.wire = Wire()
         self.ready = False
         self._process: asyncio.subprocess.Process | None = None
-        self._calls: dict[int, PhoneCall] = {}
+        self._calls: dict[int, SipCall] = {}
         self._numbers = itertools.count(1)
 
     def own(self, address: str) -> str:
@@ -138,7 +164,7 @@ class Phones:
     def ring(self, address: str, name: str, headers: Mapping[str, str]) -> PhoneCall:
         """Make a phone ring. It shows the name, and the headers are for a contact center that wants to know more."""
         number = next(self._numbers)
-        call = PhoneCall(self, number)
+        call = SipCall(self, number)
         if self.ready:
             self._calls[number] = call
             self.wire.send(number, "ring", address=address, name=_shown(name), headers=dict(headers),

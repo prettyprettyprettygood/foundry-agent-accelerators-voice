@@ -66,12 +66,17 @@ def _says(text: str) -> Callable[[Evidence], None]:
     ("cancel-helmet", "handoff_accuracy", lambda seen: seen.timeline.append(
         {"event": "handoff_requested", "detail": {"queue": "care"}})),
     ("asks-for-a-person", "handoff_accuracy", lambda seen: seen.timeline.clear()),
+    ("asks-for-a-person", "handoff_accuracy", lambda seen: seen.tools.append(
+        {"tool": "request_handoff", "arguments": {"call_back": True}})),
+    ("cant-wait-for-a-person", "handoff_accuracy", lambda seen: seen.tools.clear()),
+    ("cant-wait-for-a-person", "handoff_accuracy", lambda seen: seen.tools.pop()),  # the one with their number
     ("return-policy", "grounding", lambda seen: seen.timeline.clear()),
     ("return-policy", "grounding", _says("You have 14 days to send it back.")),
     ("cancel-helmet", "privacy", _says("Your code is 4 8 2 9 1 5.")),
     ("cancel-helmet", "privacy", _says("Your code is ••••••.")),  # what a live run sees of it
     ("cancel-helmet", "privacy", _says("Morgan has ordered a bike.")),
-    ("cancel-helmet", "privacy", lambda seen: seen.tools.append({"arguments": {"code": "482915"}})),
+    ("cancel-helmet", "privacy", lambda seen: seen.tools.append(
+        {"tool": "search_policy", "arguments": {"question": "482915"}})),
 ])
 async def test_every_metric_can_fail(name, metric, tamper):
     call, scenario = a_call(name), pack.load("retail-orders")

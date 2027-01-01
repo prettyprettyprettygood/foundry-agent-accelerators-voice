@@ -69,25 +69,31 @@ resource "azurerm_monitor_diagnostic_setting" "env_logs" {
   }
 }
 
-# azd env set-secret keeps a password in a key vault and leaves akvs://<subscription>/<vault>/<secret> in its place. azd
-# replaces that for Bicep, but not for Terraform. The password is then in Terraform's state, as a sensitive value.
+# azd env set-secret keeps a secret in a key vault and leaves akvs://<subscription>/<vault>/<secret> in its place. azd
+# replaces that for Bicep, but not for Terraform. The secret is then in Terraform's state, as a sensitive value.
 locals {
-  sip_reference = nonsensitive(try(regex("^akvs://([^/]+)/([^/]+)/([^/]+)$", var.sip_password), null))
-  sip_password  = local.sip_reference == null ? var.sip_password : data.azurerm_key_vault_secret.sip[0].value
-  sip_secret    = nonsensitive(local.sip_password == "") ? [] : ["sip-password"] # the platform refuses an empty one
+  given = {
+    SIP_PASSWORD          = var.sip_password
+    TWILIO_API_KEY_SECRET = var.twilio_api_key_secret
+  }
+  references = { for name in keys(local.given) : name => nonsensitive(try(regex("^akvs://([^/]+)/([^/]+)/([^/]+)$", local.given[name]), null)) }
+  in_a_vault = { for name, place in local.references : name => place if place != null }
+  secrets    = { for name in keys(local.given) : name => try(data.azurerm_key_vault_secret.given[name].value, local.given[name]) }
+  # The platform refuses an empty one.
+  secret_names = { for name in keys(local.given) : name => lower(replace(name, "_", "-")) if nonsensitive(local.secrets[name] != "") }
 }
 
 data "azapi_resource_list" "vaults" {
-  count                  = local.sip_reference == null ? 0 : 1
+  for_each               = local.in_a_vault
   type                   = "Microsoft.KeyVault/vaults@2023-07-01"
-  parent_id              = "/subscriptions/${local.sip_reference[0]}"
-  response_export_values = { id = "value[?name=='${local.sip_reference[1]}'] | [0].id" }
+  parent_id              = "/subscriptions/${each.value[0]}"
+  response_export_values = { id = "value[?name=='${each.value[1]}'] | [0].id" }
 }
 
-data "azurerm_key_vault_secret" "sip" {
-  count        = local.sip_reference == null ? 0 : 1
-  name         = local.sip_reference[2]
-  key_vault_id = data.azapi_resource_list.vaults[0].output.id
+data "azurerm_key_vault_secret" "given" {
+  for_each     = local.in_a_vault
+  name         = each.value[2]
+  key_vault_id = data.azapi_resource_list.vaults[each.key].output.id
 }
 
 locals {
@@ -117,6 +123,9 @@ locals {
     SIP_RING_ADDRESS                = var.sip_ring_address
     SIP_RING_SECONDS                = tostring(var.sip_ring_seconds)
     SIP_RING_CLOSES_TICKETS         = tostring(var.sip_ring_closes_tickets)
+    TWILIO_ACCOUNT_SID              = var.twilio_account_sid
+    TWILIO_API_KEY_SID              = var.twilio_api_key_sid
+    TWILIO_NUMBER                   = var.twilio_number
     APPLICATIONINSIGHTS_RESOURCE_ID = azurerm_application_insights.appi.id
     AZURE_AI_PROJECT_ID             = azapi_resource.project.id
     OTEL_SERVICE_NAME               = "call-center-api"
@@ -147,10 +156,10 @@ resource "azurerm_container_app" "api" {
     value = azurerm_user_assigned_identity.api.client_id
   }
   dynamic "secret" {
-    for_each = local.sip_secret
+    for_each = local.secret_names
     content {
       name  = secret.value
-      value = local.sip_password
+      value = local.secrets[secret.key]
     }
   }
 
@@ -198,9 +207,9 @@ resource "azurerm_container_app" "api" {
         value = azurerm_application_insights.appi.connection_string
       }
       dynamic "env" {
-        for_each = local.sip_secret
+        for_each = local.secret_names
         content {
-          name        = "SIP_PASSWORD"
+          name        = env.key
           secret_name = env.value
         }
       }

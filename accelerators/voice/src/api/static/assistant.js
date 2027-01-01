@@ -85,13 +85,14 @@ function changes({ assistant, actions, settings, traffic }) {
 const ceilings = ({ limits, settings }) => h("li", { class: "item pairs" }, Object.entries(limits).map(([name, { label, unit }]) =>
   h("div", {}, h("span", {}, label), h("b", {}, amount(settings.limits[name], unit)))));
 
-function takingOver({ queues, default_queue: usual, reasons, traffic }) {
+function takingOver({ queues, default_queue: usual, reasons, traffic, rings }) {
   const why = (queue) => Object.entries(reasons).filter(([, reason]) => reason.queue === queue);
   const list = (all) => all.length > 0 && h("ul", { class: "pairs" }, all.map(([name, { label }]) =>
     h("li", {}, h("span", {}, label), traffic.calls > 0 && h("b", {}, traffic.reasons[name] ?? 0))));
   return [
     ...Object.entries(queues).map(([name, { label, minutes }]) => box(label, [`Within ${minutes} min`, ""],
-      name === usual && says("Also gets what fits nowhere else.", "mute"), list(why(name)))),
+      name === usual && says("Also gets what fits nowhere else.", "mute"), rings[name]?.length > 0 && says(`Phones that ring: ${and.format(rings[name])}.`),
+      list(why(name)))),
     box("Other reasons", null, says(`They go where the caller's request belongs, or else to ${queues[usual].label}.`, "mute"), list(why(null))),
   ];
 }
@@ -105,7 +106,7 @@ function render() {
   part("#lookups", lookups, "records");
   part("#changes", changes, "settings", "traffic");
   part("#ceilings", ceilings, "settings");
-  part("#taking-over", takingOver, "traffic");
+  part("#taking-over", takingOver, "traffic", "rings");
 }
 
 async function load() {

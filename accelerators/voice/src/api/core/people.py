@@ -36,3 +36,13 @@ class User:
 
 
 PHONE_LINE = User("phone", "Phone line", frozenset({ASSOCIATE}))  # whoever picks up the phone that rings for everybody
+
+
+def by_phone(entry: str, name: str) -> User:
+    """Somebody with a number on the admin page's list. They only need their phone to take a call, and no sign-in."""
+    return User(f"{PHONE_LINE.id}:{entry}", name, frozenset({ASSOCIATE}))
+
+
+def is_phone(user_id: str) -> bool:
+    """Whether they only have a phone, so they can't see the ticket or close it."""
+    return user_id.partition(":")[0] == PHONE_LINE.id

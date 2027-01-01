@@ -13,7 +13,8 @@ The caller is on our page or on a phone. A phone gets the same messages and says
 `phone_line.py`. So hardly anything here depends on which one it is.
 
 An associate talks on their page or on a phone. A phone rings while the assistant is still there, and whoever picks up
-gets the ticket. So a phone that nobody answers makes no difference to the caller.
+gets the ticket. So a phone that nobody answers makes no difference to the caller. When all of them have rung, the
+assistant offers a callback. If the caller wants that, the call goes back to the assistant.
 """
 
 from __future__ import annotations
@@ -38,27 +39,17 @@ from .calls import BROWSER, DUPLICATE, PHONE, random_id
 from .captions import ASSISTANT, ASSOCIATE, CALLER, Captions
 from .conversation import Conversation, Metrics
 from .desk import Desk
+from .dialer import ANSWERED
 from .engine import MAY_CLOSE, Engine
 from .errors import DeskError, Refusal
 from .events import Hub, Subscription
+from .forwarding import Begin, Forwarding, Phone, Search
 from .handoff import ACTIVE, CALLBACK, KEEP_TALKING, ON_THE_WAY, RESOLVED, UNTIL_THEN, WAITING
 from .line import OVER, RESTARTING, CallersLine, Line
 from .links import Backend, LinkError
-from .people import PHONE_LINE, User
+from .people import PHONE_LINE, User, is_phone
 from .phone_line import CallersPhone
-from .phones import (
-    BUSY,
-    HUNG_UP,
-    LOST,
-    NO_ANSWER,
-    OFFLINE,
-    SAY,
-    SILENT,
-    UNREACHABLE,
-    NotReached,
-    PhoneCall,
-    Phones,
-)
+from .phones import HUNG_UP, LOST, NOT_TRIED, SAY, NotReached, PhoneCall, Phones
 from .speech import digits, long_numbers
 
 log = logging.getLogger("voice.relay")
@@ -69,8 +60,8 @@ MAX_TYPED = 500
 FAREWELL_SECONDS = 25.0
 CLOSING_SECONDS = 3.0
 A_WORD = 1.0  # second without the caller's microphone: long enough to miss a "yes"
-A_BREATH, A_SENTENCE = 0.5, 8.0  # seconds of silence before the phone for everybody rings, and until it does anyway
-LATER = {BUSY, NO_ANSWER, SILENT, OFFLINE, UNREACHABLE, LOST}  # when it's worth another try
+A_BREATH, A_SENTENCE = 0.5, 8.0  # seconds of silence before the first phone rings, and until it does anyway
+A_PAUSE = 3.0  # seconds of silence: whatever they were talking about can wait
 
 RunInThread = Callable[..., Awaitable[Any]]
 
@@ -84,7 +75,7 @@ class Patience:
     wrapped_up: float = 4.0   # after the goodbye, until we hang up, unless the assistant does it first
     person: float = 600.0     # in the queue
     associate: float = 15.0   # with a claimed ticket, but no associate on the line
-    ring_again: float = 30.0  # after nobody answered the phone that rings for everybody
+    ring_again: float = 30.0  # after nobody answered any of the phones
     reminder: float = 60.0    # without a word in the queue, until the caller hears that we haven't forgotten them
     away: float = 30.0        # without the caller's page, after their connection broke
     hello: float = 1.5        # after they're back, until the assistant speaks if they don't
@@ -105,18 +96,26 @@ class Services:
     keep_transcripts: bool = False
     demo: bool = False
     phones: Phones | None = None
+    forwarding: Forwarding | None = None
 
 
 @dataclass(eq=False)
 class _Ringing:
-    """The phone of an associate who should pick up."""
+    """The phone of somebody who should pick up."""
 
-    user_id: str
-    phone: PhoneCall | None = None  # until we have its number and what it should show
-    stopped: bool = False
+    user: User
+    phone: PhoneCall | None = None  # until we know what it should show or say
+    stopped: bool = False           # by us, before they picked up
 
     def stop(self) -> None:
         self.stopped = True
+        self.hang_up()
+
+    def spare(self) -> None:
+        if self.phone:
+            self.phone.spared = True
+
+    def hang_up(self) -> None:
         if self.phone:
             self.phone.hang_up()
 
@@ -135,7 +134,10 @@ class CallRelay:
         self._headset: Line | None = None
         self._phone: PhoneCall | None = None       # an associate's, once they picked up
         self._ringing: set[_Ringing] = set()
-        self._ring_at: float | None = None         # when it's time for the phone that rings for everybody
+        self._search = Search()                    # for somebody who answers their phone
+        self._ring_at: float | None = None         # when it's time for the next phone
+        self._nobody_yet = False                   # all of them have rung, and we haven't told the caller
+        self._offered = False                      # a callback, since they've been waiting
         self._missed: set[tuple[str, str]] = set()  # who didn't pick up, and why, so that's only noted once
         self._early: deque[str] = deque(maxlen=20)  # typed before the assistant picked up
         self._alone_since: float | None = None
@@ -333,9 +335,8 @@ class CallRelay:
 
     def _set_away(self, since: float | None) -> None:
         self._away_since = since
-        if self.away and any(ringing.user_id == PHONE_LINE.id for ringing in self._ringing):
-            self.stop_ringing(PHONE_LINE.id)  # nobody would be there. It rings again when they're back.
-            self._ring_at = since
+        if self.away:
+            self._ring_later(since)
         if self._headset:
             self._headset.send("caller_away", call_id=self.id, away=self.away)
 
@@ -416,6 +417,8 @@ class CallRelay:
         if now != self.caller_sound and self._headset:
             self._headset.send("caller_sound", **now)
         self.caller_sound = now
+        if not all(now.values()):
+            self._ring_later(time.monotonic())
 
     def _typed(self, text: str, seen: Any) -> None:
         self.captions.write(f"typed_{random_id(12)}", CALLER, text, final=True)
@@ -460,7 +463,7 @@ class CallRelay:
             self._engine.actions.decline, self.id, proposal_id, {"method": "on-screen button"}))
 
     async def _ask_for_person(self) -> None:
-        if self.ticket:
+        if self.ticket and self.stage != ASSISTANT:  # else they wanted to be called back
             self._notice("An associate already knows you're waiting.")
             return
         self._wants_person = True
@@ -496,7 +499,7 @@ class CallRelay:
                 case "proposal":
                     self._proposal(event["proposal"])
                 case "handoff":
-                    self._handoff(event["ticket"], event["status"], event["associate"])
+                    self._handoff(event["ticket"], event["status"], event["associate"], event["phone"])
                 case "refresh" | "look_again":
                     await self._catch_up()
                 case "activity" if "wrapped_up" in (event["event"], event["detail"].get("code")):  # or it was already
@@ -532,7 +535,8 @@ class CallRelay:
         for proposal in proposals:
             self._proposal(self._engine.actions.public(proposal))
         if ticket := call["handoff"]:
-            self._handoff(ticket["id"], ticket["status"], (ticket["claimed_by"] or {}).get("name"))
+            owner = ticket["claimed_by"] or {"id": "", "name": None}
+            self._handoff(ticket["id"], ticket["status"], owner["name"], is_phone(owner["id"]))
         if any(proposal.get("begun") for proposal in proposals) and not self._unsure:
             self._unsure = True
             self._tasks.start_soon(self._look_again_later)
@@ -552,11 +556,11 @@ class CallRelay:
             self.captions.references.add(proposal["reference"])
         self._line.send("proposal", proposal=proposal)
 
-    def _handoff(self, ticket: str, status: str, associate: str | None) -> None:
+    def _handoff(self, ticket: str, status: str, associate: str | None, by_phone: bool = False) -> None:
         self.ticket = ticket
+        if by_phone and not self.on_a_phone:
+            return  # they aren't connected yet, and maybe they never will be
         if associate == PHONE_LINE.name:
-            if not self.on_a_phone:
-                return  # they aren't connected yet, and maybe they never will be
             associate = None  # nobody told us who picked up
         if status == WAITING and self.stage != WAITING:
             self.release()
@@ -567,7 +571,15 @@ class CallRelay:
                 self._notice(f"{left} had to leave the call. Another associate will be with you soon.")
             self.associate = None
             self._enter(WAITING)
-            self._ring_at = self._entered + A_BREATH
+            self._search.start_over()
+            self._ring_at, self._nobody_yet, self._offered = self._entered + A_BREATH, False, False
+        elif status == CALLBACK and self.stage == WAITING and not self._leaving_at:  # they don't want to wait
+            self.stop_ringing()
+            self._ring_at, self._wants_person = None, False
+            if self._conversation:
+                self._enter(ASSISTANT)
+            else:
+                self.finish("nobody was free")
         elif status == ACTIVE and self.stage != ASSOCIATE:
             if self._conversation:
                 self._conversation.stop()
@@ -575,6 +587,8 @@ class CallRelay:
             self.associate, self._alone_since = associate, None if self.attended else time.monotonic()
             self._leaving_at = None
             self._enter(ASSOCIATE)
+            for ringing in self._ringing:
+                ringing.spare()
             self.stop_ringing()
         elif status == ACTIVE and associate != self.associate:  # they told us who they are, or a supervisor stepped in
             self.associate = associate
@@ -659,28 +673,49 @@ class CallRelay:
     def on_a_phone(self) -> bool:
         return self._phone is not None
 
+    @property
+    def ringing(self) -> list[str]:
+        """Whose phones ring for this caller. Pages ask from other threads."""
+        return sorted(ringing.user.name for ringing in tuple(self._ringing))
+
+    def _rings(self, ringing: _Ringing, now: bool) -> None:
+        (self._ringing.add if now else self._ringing.discard)(ringing)
+        self._services.hub.publish({"type": "ringing", "call_id": self.id})
+
     async def ring(self, ticket: dict[str, Any], user: User, address: str,
                    claim: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-        """Ring a phone until somebody picks up, and then claim the ticket for them. Raises `NotReached` when nobody
-        does, and `DeskError` when it's too late: the caller has left, or someone else was faster."""
-        ringing, connected = _Ringing(user.id), False
+        """Ring an associate's phone until they pick up, and then claim the ticket for them. Raises `NotReached` when
+        they don't, and `DeskError` when it's too late: the caller has left, or someone else was faster."""
+        phone = self._sip_phone(ticket, user, address)
+        return await self._reach(_Ringing(user), phone.prepare, ticket["id"], claim)
+
+    def _sip_phone(self, ticket: dict[str, Any], user: User, address: str) -> Phone:
+        async def prepare() -> Begin:
+            shown = await self._in_thread(self._services.desk.on_the_phone, ticket)
+            return partial(self._services.phones.ring, address, *shown)
+        return Phone(user, prepare)
+
+    async def _reach(self, ringing: _Ringing, prepare: Callable[[], Awaitable[Begin]], ticket: str,
+                     claim: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        connected = False
         try:
-            await self._answered(ringing, ticket, user, address)
+            await self._answered(ringing, prepare)
             claimed = await self._in_thread(claim)
-            connected = self._connect(ringing.phone, ticket["id"], user)
+            connected = self._connect(ringing.phone, ticket, ringing.user)
         finally:
             if not connected:
-                ringing.stop()
+                ringing.hang_up()
         return claimed
 
-    async def _answered(self, ringing: _Ringing, ticket: dict[str, Any], user: User, address: str) -> None:
-        self._ringing.add(ringing)
+    async def _answered(self, ringing: _Ringing, prepare: Callable[[], Awaitable[Begin]]) -> None:
+        user = ringing.user
+        self._rings(ringing, True)
         try:
-            shown = await self._in_thread(self._services.desk.on_the_phone, ticket)
+            begin = await prepare()
             self._still_there()
             if ringing.stopped:
                 raise NotReached(HUNG_UP)
-            ringing.phone = self._services.phones.ring(address, *shown)
+            ringing.phone = begin()
             await ringing.phone.answered()
         except NotReached as missed:
             self._still_there()
@@ -691,7 +726,7 @@ class CallRelay:
                 self._note(user.actor, "phone_not_answered", why=missed.why)
             raise
         finally:
-            self._ringing.discard(ringing)
+            self._rings(ringing, False)
 
     def _still_there(self) -> None:
         if self._over.done():
@@ -745,33 +780,83 @@ class CallRelay:
     def stop_ringing(self, user_id: str | None = None) -> None:
         """All phones that ring for this call, or only that of one person."""
         for ringing in tuple(self._ringing):
-            if user_id in (None, ringing.user_id):
+            if user_id in (None, ringing.user.id):
                 ringing.stop()
 
-    def _can_ring(self, now: float) -> bool:
-        """For everybody, a phone rings only when the caller can talk to whoever picks up, and once the assistant has
-        said that somebody is on the way."""
-        phones, conversation = self._services.phones, self._conversation
-        told = not conversation or conversation.quiet_for() > A_BREATH or now - self._entered > A_SENTENCE
-        return bool(phones and phones.shared and told and not self.away and all(self.caller_sound.values()))
+    def _ring_later(self, since: float) -> None:
+        """Whoever picks up now would talk to nobody. So phones that ring by themselves stop until `_can_ring`."""
+        if ringing := [each for each in self._ringing if is_phone(each.user.id)]:
+            for each in ringing:
+                each.stop()
+            self._ring_at = since
 
-    async def _ring_for_everybody(self) -> None:
-        desk, phone = self._services.desk, self._services.phones.shared
+    def _can_ring(self) -> bool:
+        """Phones ring by themselves only for callers who can talk to whoever picks up, and once the assistant has said
+        that somebody is on the way."""
+        phones, conversation, waited = self._services.phones, self._conversation, time.monotonic() - self._entered
+        anyone = self._services.forwarding or phones and phones.shared
+        told = not conversation or conversation.quiet_for() > A_BREATH or waited > A_SENTENCE
+        return bool(anyone and told and self.stage == WAITING and not self._leaving_at and not self.away
+                    and all(self.caller_sound.values()))
+
+    async def _phones(self, ticket: dict[str, Any]) -> list[Phone]:
+        """Those that ring by themselves, in this order."""
+        phones, forwarding = self._services.phones, self._services.forwarding
+        shared = [self._sip_phone(ticket, PHONE_LINE, phones.shared)] if phones and phones.shared else []
+        caller = self._callers_phone.number if self._callers_phone else None
+        return shared + (await self._in_thread(forwarding.phones, ticket, caller) if forwarding else [])
+
+    async def _ring_next(self) -> None:
+        """One phone. If nobody answers, the next one is due at once, and after the last one there's a pause."""
+        desk, pause, phone = self._services.desk, self._patience.ring_again, None
         try:
             ticket = await self._in_thread(desk.free, self.ticket, PHONE_LINE)
-            await self.ring(ticket, PHONE_LINE, phone, partial(desk.claim, self.ticket, PHONE_LINE))
-            if self.on_a_phone or self._over.done():
-                return
-            await self._in_thread(desk.free, self.ticket, PHONE_LINE)
+            phones = await self._phones(ticket)
+            if not self._can_ring():  # that took a moment, and now they don't want to wait, or their connection broke
+                pause = 0.0
+            elif phone := self._search.next(phones):
+                if not await self._missed_by(phone, ticket["id"]):
+                    return
+                pause = 0.0
+            elif self._search.start_over() or self._none_could_ring(phones):
+                self._nobody_yet = self._offered = True
         except DeskError:
-            return
-        except NotReached as missed:
-            if missed.why not in LATER:
-                return
+            return  # somebody has them, or they've left
         except Exception:
-            log.exception("call %s: the phone for everybody can't ring", self.id)
+            log.exception("call %s: the next phone can't ring", self.id)
+            if phone:
+                self._search.stopped(phone.user)
             await self._quietly(self._in_thread, desk.free, self.ticket, PHONE_LINE)
-        self._ring_at = time.monotonic() + self._patience.ring_again
+        self._ring_at = time.monotonic() + pause
+
+    def _none_could_ring(self, phones: list[Phone]) -> bool:
+        """All of them are in use, for example. The caller has waited for a while and doesn't know about callbacks."""
+        waited = time.monotonic() - self._entered
+        return (not self._offered and waited > self._patience.ring_again
+                and any(phone.user != PHONE_LINE for phone in phones))
+
+    async def _missed_by(self, phone: Phone, ticket: str) -> bool:
+        """Ring it. Returns whether it's the next one's turn."""
+        ringing, desk, why, error = _Ringing(phone.user), self._services.desk, LOST, 0
+        try:
+            await self._reach(ringing, phone.prepare, ticket, partial(desk.claim, ticket, phone.user))
+            if self.on_a_phone or self._over.done():
+                why = ANSWERED
+            else:  # they've hung up again
+                await self._in_thread(desk.free, ticket, PHONE_LINE)
+        except NotReached as missed:
+            if ringing.stopped:
+                self._search.stopped(phone.user)
+                return False
+            if missed.why != HUNG_UP:
+                why, error = missed.why, missed.error
+        if phone.tried and why not in NOT_TRIED:
+            self._save(phone.tried, why, error)
+        if why == ANSWERED:
+            self._search.answered(phone.user)
+        else:
+            self._search.missed(phone.user, why)
+        return why != ANSWERED
 
     def _note(self, actor: str, event: str, **detail: str) -> None:
         self._save(partial(self._engine.calls.log, self.id, actor, event, **detail))
@@ -805,11 +890,13 @@ class CallRelay:
         elif self.stage == WAITING and not self._leaving_at:
             if now - self._entered > self._patience.person:
                 await self._nobody_free()
+            elif self._nobody_yet and self._can_choose():
+                await self._offer_callback()
             elif self._sound and not self.away:  # those who type can see that they're waiting
                 self._remind(now)
-            if self._ring_at and now > self._ring_at and self._can_ring(now):
+            if self._ring_at and now > self._ring_at and self._can_ring():
                 self._ring_at = None
-                self._tasks.start_soon(self._ring_for_everybody)
+                self._tasks.start_soon(self._ring_next)
         if self._conversation and not self._leaving_at:
             await self._check_assistant(self._conversation, now)
 
@@ -860,14 +947,38 @@ class CallRelay:
                 self._nudged_at = self.metrics.turns
                 conversation.note("quiet", {"status": "waiting", "say": "Are you still there?", "next": "Ask that."})
 
-    async def _nobody_free(self) -> None:
-        """The wait is over. Let the assistant break the news, if it's still on the line."""
-        call_back = ""
+    def _can_choose(self) -> bool:
+        """Whether the caller isn't in the middle of something else."""
+        conversation = self._conversation
+        return not (self.away or self._keypad_open or conversation and conversation.quiet_for() < A_PAUSE)
+
+    async def _offer_callback(self) -> None:
+        call_back, self._nobody_yet = await self._can_call_back(), False
+        if self.stage != WAITING:
+            return
+        if self._conversation:
+            at, first = (f" at {call_back}", "") if call_back else ("", "ask for the number, then ")
+            self._conversation.note("handoff", {
+                "status": "nobody_yet", "say": "I'm sorry, nobody has picked up yet. Would you like us to call you back"
+                                               f"{at}, or do you want to keep waiting?",
+                "next": f"Say that, then wait. If they want a callback, {first}call request_handoff again with "
+                        "call_back true. If they'd rather wait, go on as before."})
+        elif call_back:
+            self._notice("Nobody has picked up yet. You can keep waiting. Or hang up, and we'll call you back at "
+                         f"{call_back}.")
+
+    async def _can_call_back(self) -> str:
+        """At which number, in words for the caller."""
         try:
             call = await self._in_thread(self._engine.calls.get, self.id)
-            call_back = await self._in_thread(self._engine.call_back_at, call)
+            return await self._in_thread(self._engine.call_back_at, call)
         except Exception:
             log.exception("call %s: can't tell whether we can call back, so we don't promise it", self.id)
+            return ""
+
+    async def _nobody_free(self) -> None:
+        """The wait is over. Let the assistant break the news, if it's still on the line."""
+        call_back = await self._can_call_back()
         if self.stage != WAITING:
             return  # somebody came after all
         self._leaving_at = time.monotonic() + (FAREWELL_SECONDS if self._conversation else 0.0)

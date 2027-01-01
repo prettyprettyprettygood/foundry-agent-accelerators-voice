@@ -13,13 +13,13 @@ import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from xml.etree import ElementTree
 from xml.etree.ElementTree import Element
 
 from .announcer import Say
 from .phone_line import CallersPhone
 from .speech import phone_number
 from .switchboard import Switchboard
+from .twiml import connected, said, twiml
 
 NOTICE = "This call may be monitored, and what's said may be kept."
 START_AGAIN = "We had a problem on our side, and have to start again."
@@ -53,7 +53,7 @@ class PhoneCalls:
         self._tidy()
         sid = form.get("CallSid", "")
         if not _CALL.fullmatch(sid):
-            return _twiml()
+            return twiml()
         phone = self._phones.get(sid)  # it asks twice if the first answer got lost
         if phone and phone.call:
             return self._connect(phone, place)
@@ -67,19 +67,19 @@ class PhoneCalls:
         phone = self._phones.get(sid)
         right = phone.token if phone else _token(await secret(), sid)
         if not right or not hmac.compare_digest(token.encode(), right.encode()):
-            return _twiml()
+            return twiml()
         call = self._board.calls.get(phone.call) if phone else None
         if form.get("CallStatus") in _OVER:
             if call:
                 call.finish("caller hung up")
-            return _twiml()
+            return twiml()
         if phone is None or phone.call and not call and not phone.over:  # we were restarted, or lost them for too long
             again = CallersPhone(sid, right, phone.number, phone.headers) if phone else _phone(form, right)
             return await self._start(again, place, self._sentence(START_AGAIN))
         phone.seen = time.monotonic()
         first = [self._sentence(text)] if (text := phone.for_twilio()) else []
         if phone.over:
-            return _twiml(*first, Element("Hangup"))
+            return twiml(*first, Element("Hangup"))
         if not first:  # else we closed the connection ourselves, to have that said
             if phone.connections >= CONNECTIONS:
                 if call:
@@ -97,7 +97,7 @@ class PhoneCalls:
         phone.seen = time.monotonic()
 
     def sorry(self) -> str:
-        return _twiml(self._sentence(BROKEN), Element("Hangup"))
+        return twiml(self._sentence(BROKEN), Element("Hangup"))
 
     async def _start(self, phone: CallersPhone, place: str, *first: Element) -> str:
         """If we can say the notice, that happens while the assistant is still on its way. If we can't, Twilio does."""
@@ -111,14 +111,10 @@ class PhoneCalls:
     def _connect(self, phone: CallersPhone, place: str, *first: Element) -> str:
         key = secrets.token_urlsafe(24)
         self._keys[key] = phone, time.monotonic() + CONNECT_WITHIN
-        connect = Element("Connect", action=f"https://{place}/next/{phone.token}")
-        ElementTree.SubElement(connect, "Stream", url=f"wss://{place}/sound/{key}")
-        return _twiml(*first, connect)
+        return twiml(*first, connected(f"wss://{place}/sound/{key}", action=f"https://{place}/next/{phone.token}"))
 
     def _sentence(self, text: str) -> Element:
-        sentence = Element("Say", language=self._language)
-        sentence.text = text
-        return sentence
+        return said(text, self._language)
 
     def _tidy(self) -> None:
         now = time.monotonic()
@@ -134,13 +130,6 @@ def _token(secret: str, sid: str) -> str:
 
 def _phone(form: Mapping[str, str], token: str) -> CallersPhone:
     return CallersPhone(form["CallSid"], token, _caller(form), _headers(form))
-
-
-def _twiml(*steps: Element) -> str:
-    """Without any steps, Twilio hangs up."""
-    response = Element("Response")
-    response.extend(steps)
-    return ElementTree.tostring(response, encoding="unicode")
 
 
 def _caller(form: Mapping[str, str]) -> str | None:

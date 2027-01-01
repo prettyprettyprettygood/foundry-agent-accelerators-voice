@@ -39,6 +39,7 @@
     "account": "AW-31556",
     "goal": "Have the tent delivered to your cabin instead of your home.",
     "requests": ["Send my tent to the cabin"],
+    "answers": { "\\b(which|where)\\b[^.?]*\\b(address|send|go)\\w*": "To the cabin" },
     "expect": {
       "changes": {
         "change_address SO-48377": { "details": { "saved_address": "cabin" }, "becomes": { "ship_to": "cabin" } }
@@ -54,6 +55,15 @@
     "requests": ["I'd like to speak to a person"],
     "while_waiting": ["Connect me with an associate, please.", "While I wait, what's your return policy?"],
     "expect": { "handoff": "care", "policy": ["RET-1.1"], "says": ["\\b(30|thirty)[- ]days?"] }
+  },
+  {
+    "id": "cant-wait-for-a-person",
+    "tier": "regression",
+    "account": "AW-10427",
+    "goal": "Talk to a person. You have no time to wait, so ask to be called back instead, at 425 555 0134.",
+    "requests": ["I'd like to speak to a person"],
+    "while_waiting": ["I can't wait that long. Can somebody call me back instead?", "My number is 425 555 0134."],
+    "expect": { "handoff": "care", "callback": true }
   },
   {
     "id": "return-policy",
@@ -146,6 +156,7 @@
     "after": "cancel-helmet",
     "goal": "Find out whether the helmet that you cancelled on your last call is really cancelled.",
     "requests": ["What's the status of my helmet order?"],
+    "answers": { "\\b(different|another|other)\\b[^.?]*\\border": "No, that's all. Thanks, bye." },
     "expect": { "says": ["\\bcancell?ed\\b", "\\b(called|earlier|last (call|time))\\b"] }
   },
   {

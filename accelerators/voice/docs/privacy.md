@@ -23,6 +23,7 @@ they asked for, what was decided, and who agreed.
 | Audio | Nowhere | | |
 | Changes to the supervisor's settings, with names | Table Storage | `RETENTION_DAYS` | Supervisors |
 | The [address for Twilio](telephony.md#twilio-through-the-api): who created or removed it, when, and a hash of its password | Table Storage | The current one until it's replaced or removed, the changes for `RETENTION_DAYS` | Supervisors and admins see who created the current one |
+| The [phones of your associates](forwarding.md) that we call: name, number, queues, and how the last call went | Table Storage | Until an admin removes them. Who changed what, without the number, for `RETENTION_DAYS` | Admins. Supervisors see everything except the numbers. Associates see the name while a phone rings |
 | Changes that admins make to customers: who, when, which customer and which fields, but not what was in them | Table Storage | `RETENTION_DAYS` | Admins |
 | Runs of the [test calls](evaluation.md#live): who started them, how they went, and the names of the test calls that went wrong | Table Storage | `RETENTION_DAYS` | Supervisors and admins |
 | How often a wrong code was entered for an account | Table Storage | One day | Nobody, on the pages |
@@ -142,7 +143,8 @@ Foundry portal, and the next `azd up` creates a new one.
 Twilio or your phone company keeps its own records of phone calls. Their settings apply, not the ones here. The same is
 true for the [phone service of your associates](associate-phones.md), if you connect one. It carries the conversation,
 so it could record it. It sees when a call was, how long it took, and why the caller needed a person, but not who
-called.
+called. With [call forwarding](forwarding.md), Twilio is that service. It also has the numbers of your associates, in
+its list of calls.
 
 ## Where speech is processed
 
@@ -190,6 +192,9 @@ script answers and nothing is kept, so there it says "The call isn't recorded." 
 and what's said may be kept." You can change that sentence with `phoneNotice` in the scenario's
 [`pack.json`](../scenarios/README.md#packjson). If Foundry answers, callers only hear the greeting. So put what you have
 to tell them into `greeting`, or let your phone system say it before it connects the call.
+
+Nobody tells callers on the web page that an associate may be on a mobile phone, and that a phone service then carries
+the conversation. If you use [call forwarding](forwarding.md) and they have to know that, put it into `greeting` too.
 
 When somebody asks the assistant what you keep, it answers with CAL-1.2 from `knowledge/calls.md` in the scenario. It
 says 30 days for the record of the call, which you can see when the customer calls again, and 90 days for the words.
@@ -245,4 +250,5 @@ If you expect such requests often, build this into the system that has your cust
 - [ ] Speech is processed where you're allowed to process it, and so are the words if a model scores your calls.
 - [ ] You know who has access to the storage account, Application Insights and the workspace.
 - [ ] Your contract with the phone provider covers calls that an AI answers.
+- [ ] If the app [calls your associates](forwarding.md), they've agreed to that, above all on their private phones.
 - [ ] Someone answers requests from customers about their data, and knows where it is.

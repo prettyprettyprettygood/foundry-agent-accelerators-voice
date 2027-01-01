@@ -100,6 +100,18 @@ def test_a_reset_puts_the_samples_back_and_leaves_your_own_customers_alone(cente
     assert center.records() == {record["id"]: record for record in center.engine.pack.seed()[1]}, "and they move again"
 
 
+def test_a_reset_does_not_hang_up_on_a_caller_who_is_owed_a_call(center):
+    """Calls that we carry end with their ticket."""
+    caller = center.browser_call()
+    caller.tool("request_handoff", reason="caller_request", summary="Wants a call.", call_back=True,
+                callback_number="425 555 0134")
+    center.engine.reset_demo(ALLAN.actor)
+    assert [ticket["status"] for ticket in center.desk.queue()] == ["callback"]
+    center.engine.end_call(caller.id, "caller hung up")
+    center.engine.reset_demo(ALLAN.actor)
+    assert center.desk.queue() == []
+
+
 def test_without_demo_mode_the_samples_are_gone(store):
     """Everyone can read their codes in a public repository."""
     center = open_center(store=store)

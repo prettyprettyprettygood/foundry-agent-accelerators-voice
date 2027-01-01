@@ -27,17 +27,20 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from PIL import Image
-from playwright.async_api import Browser, Page, async_playwright, expect
+from playwright.async_api import Browser, Locator, Page, async_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / folder) for folder in ("src/api", "tests", "evals")]
 
 from browsing import use_phone  # noqa: E402
+from by_number import ACCOUNT, ADELE, DIEGO, KEY, MEGAN, OURS, SECRET  # noqa: E402
 from exchange import Exchange  # noqa: E402
 from running import Running, running, signed_in_as  # noqa: E402
 
+from core.dialer import ANSWERED, Dialer  # noqa: E402
 from core.links.simulator import Simulator  # noqa: E402
 from core.people import ADMIN, ASSOCIATE, SUPERVISOR, TESTER, User  # noqa: E402
+from core.phones import BUSY  # noqa: E402
 from core.report import Report  # noqa: E402
 from core.samples import Samples  # noqa: E402
 
@@ -145,9 +148,9 @@ async def settled(page: Page) -> None:
     await asyncio.sleep(0.6)
 
 
-async def still(page: Page, name: str, theme: str) -> None:
+async def still(page: Page, name: str, theme: str, part: Locator | None = None) -> None:
     await settled(page)
-    [picture] = with_256_colors([Image.open(io.BytesIO(await page.screenshot()))])
+    [picture] = with_256_colors([Image.open(io.BytesIO(await (part or page).screenshot()))])
     target = MEDIA / f"{name}-{theme}.png"
     picture.save(target, optimize=True)
     print(f"{target.relative_to(ROOT)}: {picture.size[0]} x {picture.size[1]}, {target.stat().st_size // 1024} KB")
@@ -369,6 +372,24 @@ async def admin_page(browser: Browser, center: Running, theme: str) -> None:
         await still(page, "admin", theme)
 
 
+async def forwarding_list(browser: Browser, center: Running, theme: str) -> None:
+    """Whose phones ring for callers, and how that went this afternoon."""
+    numbers, time = center.center.forwarding.numbers, Afternoon(center, minutes=50)
+    for name, number, queues in (("Adele Vance", ADELE, ["returns", "orders"]), ("Diego Siciliani", DIEGO, []),
+                                 ("Megan Bowen", MEGAN, ["care"])):
+        numbers.add(ALLAN, name, number, queues)
+    adele, diego, megan = numbers.all()
+    numbers.switch(ALLAN, megan["id"], False)
+    numbers.tried(diego, BUSY)
+    time.passes(minutes=20)
+    numbers.tried(adele, ANSWERED)
+    async with window(browser, theme, (800, 900), ALLAN) as page:
+        await page.goto(center.base + "/admin")
+        part = page.locator("#forwarding")
+        await expect(part.get_by_role("listitem")).to_have_count(3)
+        await still(page, "forwarding", theme, part)
+
+
 async def start_page(browser: Browser, center: Running, theme: str) -> None:
     async with window(browser, theme, (1280, 940), DEBRA) as page:
         await page.goto(center.origin + "/staff?as=miriam")
@@ -403,8 +424,8 @@ async def play(page: Page, center: Running, time: Afternoon, request: str, accou
 
 PICTURES = {
     "call": call, "handoff": handoff, "caller": caller_page, "desk": desk_page, "phone": phone_page,
-    "supervisor": supervisor_page, "admin": admin_page, "customers": customers_page, "assistant": assistant_page,
-    "start": start_page,
+    "supervisor": supervisor_page, "admin": admin_page, "forwarding": forwarding_list, "customers": customers_page,
+    "assistant": assistant_page, "start": start_page,
 }
 
 
@@ -421,7 +442,9 @@ async def main() -> None:
         for name in options.pictures or PICTURES:
             for theme in [options.theme] if options.theme else COLORS:
                 others, phones = OTHERS if name == "start" else (), Exchange() if name == "phone" else None
-                async with running(backend=partial(Simulator, pace=0.01), others=others, phones=phones) as center:
+                dialer = Dialer(ACCOUNT, KEY, SECRET, OURS, "", asyncio.to_thread) if name == "forwarding" else None
+                async with running(backend=partial(Simulator, pace=0.01), others=others, phones=phones,
+                                   dialer=dialer) as center:
                     await PICTURES[name](browser, center, theme)
         await browser.close()
 

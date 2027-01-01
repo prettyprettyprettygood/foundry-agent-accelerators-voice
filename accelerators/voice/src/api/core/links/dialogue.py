@@ -11,15 +11,16 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import date
 
-from ..handoff import KEEP_TALKING
+from ..handoff import ASK_FOR_A_NUMBER, KEEP_TALKING
 from ..pack import Pack
 from ..replies import NO, YES, classify
-from ..speech import MONTHS, WEEKDAYS, digits, heard_date, identifier, numbers
+from ..speech import MONTHS, WEEKDAYS, digits, heard_date, identifier, numbers, phone_number
 
 UseTool = Callable[..., Awaitable[dict]]
 
 _PERSON = re.compile(r"(?<![\w-])(?<!my )(person|human|agent|associate|representative|operator|manager)\b"
                      r"|\b(speak|talk) (to|with) (some|any)(one|body)\b", re.I)
+_CALL_BACK = re.compile(r"\bcall(ing)? (me|us) back\b|\bcall ?back\b", re.I)
 _GOODBYE = re.compile(r"\b(good)?bye\b|\bthat'?s (all|it|everything)\b|\bnothing else\b|\ball set\b|\bno,? thank", re.I)
 _LEAVING = re.compile(r"\b(good)?bye\b|\b(never ?mind|forget (about )?it)\b", re.I)
 _NUMBER = re.compile(r"\b[a-z]{0,4}-?\d{4,}\b", re.I)
@@ -80,6 +81,8 @@ class Dialogue:
     async def hear(self, said: str) -> str:
         """The caller said something. Returns the reply."""
         answer, self._answer = self._answer, None
+        if _CALL_BACK.search(said):
+            return await self._call_back()
         if _PERSON.search(said):
             return await self._hand_off("caller_request", f"Asked for a person: \"{said}\"")
         if answer in (self._take_account, self._take_record, self._take_detail) and _LEAVING.search(said):
@@ -105,6 +108,8 @@ class Dialogue:
             return self._go_on(note)
         elif event == "handoff":
             self._waiting, self.over = True, status == "nobody_free"
+            if status == "nobody_yet":
+                self._answer = self._take_call_back
         return say
 
     def _called_before(self, calls: list[dict]) -> str:
@@ -316,6 +321,16 @@ class Dialogue:
                                         if self._request else "The assistant didn't understand the request.")
         return self._anything_else("No problem.", solved=False) if answer == NO else await self._start(said)
 
+    async def _take_call_back(self, said: str) -> str:
+        answer = classify(said, "call me back")
+        if answer == YES:
+            return await self._call_back()
+        return KEEP_TALKING if answer == NO else await self._start(said)
+
+    async def _take_number(self, said: str) -> str:
+        number = phone_number(digits(said))
+        return await (self._call_back(callback_number=number) if number else self._start(said))
+
     async def _take_anything_else(self, said: str) -> str:
         if self._intent(said) is None:
             answer = classify(said, "there is something else, one more thing")
@@ -334,10 +349,23 @@ class Dialogue:
 
     async def _hand_off(self, reason: str, summary: str) -> str:
         self._waiting = True
-        result = await self._tool("request_handoff", reason=reason, summary=summary)
+        return (await self._request_person(reason=reason, summary=summary))["say"]
+
+    async def _call_back(self, **number: str) -> str:
+        """They'd rather hang up than wait for a person."""
+        self._waiting = False
+        result = await self._request_person(reason="caller_request", summary="They'd like to be called back.",
+                                            call_back=True, **number)
+        if ASK_FOR_A_NUMBER in result.get("next", ""):
+            self._answer = self._take_number
+            return f"{result['say']} What's the best number?"
+        return self._anything_else(result["say"], solved=False)
+
+    async def _request_person(self, **asked: str | bool) -> dict:
+        result = await self._tool("request_handoff", **asked)
         if result.get("code") == "wrapped_up":  # the question is whether they really asked for one
-            result = await self._tool("request_handoff", reason=reason, summary=summary)
-        return result["say"]
+            result = await self._tool("request_handoff", **asked)
+        return result
 
     async def _goodbye(self) -> str:
         solved = self._solved | ({False} if self._request else set())

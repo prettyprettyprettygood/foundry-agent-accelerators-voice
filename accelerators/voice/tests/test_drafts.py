@@ -100,6 +100,17 @@ def test_what_people_did_is_not_expected_of_the_assistant(center):
     assert drafted(center, stopped)["call"]["expect"] == {"handoff": "optional"}, "who knows what it would have done"
 
 
+@pytest.mark.parametrize("waited", [False, True])
+def test_a_callback_is_expected_when_the_caller_asked_for_one(center, waited):
+    caller, left = center.browser_call(), center.browser_call()
+    for each in (caller, left):
+        if waited or each is left:
+            each.tool("request_handoff", reason="caller_request", summary="Wants to talk to somebody.")
+    caller.tool("request_handoff", reason="caller_request", summary="Can't wait.", call_back=True)
+    assert drafted(center, caller)["call"]["expect"] == {"handoff": "care", "callback": True}
+    assert drafted(center, left)["call"]["expect"] == {"handoff": "care"}, "they didn't ask for it"
+
+
 def test_a_change_stays_expected_when_the_caller_asks_for_it_twice(center):
     caller = center.verified_call()
     caller.agrees_to(caller.tool("propose_action", action="cancel_order", record_id="48215", details={}))

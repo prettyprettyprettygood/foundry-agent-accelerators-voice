@@ -44,6 +44,8 @@ def _expect(pack: Pack, detail: dict, sample: bool) -> dict:
     changes = {name: {"details": _details(pack, p, day)} if sample and p["details"] else {} for name, p in done.items()}
     decisions = {name: ending for name, p in last.items() if name not in done and (ending := _ending(p))}
     expect = {"changes": changes, "decisions": decisions, "handoff": _handoff(detail["timeline"]),
+              "callback": any(step["event"] == "callback_requested" or step["detail"].get("call_back")
+                              for step in detail["timeline"]),  # because they asked for one, not because nobody came
               "policy": [] if changes or decisions else _policy(pack, detail["timeline"])}
     return {name: value for name, value in expect.items() if value}
 

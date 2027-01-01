@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { Captions, readable } from "./captions.js";
 import { $, attempt, button, clock, h, icon, language, open, show, toast, words } from "./dom.js";
 import { address, link } from "./places.js";
-import { ago, amount, bars, counted, introduce, known, MODES, moment, newest, percent, requests, resetSamples, result, seconds, soon, stayConnected, tiles } from "./staff.js";
+import { ago, amount, and, bars, counted, introduce, known, MODES, moment, newest, percent, requests, resetSamples, result, seconds, soon, stayConnected, tiles } from "./staff.js";
 import { Steps } from "./steps.js";
 
 let setup;
@@ -86,7 +86,7 @@ function stage({ stage: where, associate }) {
 function renderLive() {
   const others = answeredByFoundry(), account = (id) => calls.find((call) => call.id === id)?.account ?? "Not verified yet";
   const started = (call) => new Date(Date.now() - call.seconds * 1000).toISOString();
-  const shown = live.calls.map(({ id, channel, stage: where, associate }) => [id, channel, where, associate, account(id)]);
+  const shown = live.calls.map(({ id, channel, stage: where, associate, ringing }) => [id, channel, where, associate, ringing, account(id)]);
   show($("#live"), [shown, others.map((call) => [call.id, call.account])], () => {
     if (!shown.length && !others.length) {
       return h("li", { class: "empty" }, "Nobody is on the line. ", setup.demo && link(address("/", ""), {}, "Call as a customer"));
@@ -96,6 +96,7 @@ function renderLive() {
       return h("li", { class: "item" },
         h("div", { class: "top" }, h("b", {}, account(call.id)), call.channel === "phone" && h("span", { class: "tag" }, "By phone"),
           h("span", { class: `tag ${tone}` }, where), ago(started(call))),
+        call.ringing.length > 0 && h("p", {}, `Ringing: ${and.format(call.ringing)}`),
         h("div", { class: "row" }, h("span", { class: "mute grow", data: { turns: call.id } }),
           button("Read along", () => openCall(call.id, true), { look: "small", shape: "eye", data: { key: `read ${call.id}` } }),
           call.stage !== "associate" && button("Take over", (event) => takeOver(call.id, event.currentTarget),
@@ -318,6 +319,7 @@ function buildControls() {
   $("#limits").append(...Object.entries(limits).map(limit));
   $("#limits").hidden = !Object.keys(limits).length;
   $("#everything").append(link(address("/assistant"), {}, `Everything ${assistant} can do`));
+  if (setup.forwards_calls) $("#everything").after(h("p", { class: "small" }, link(address("/admin#forwarding"), {}, "Whose phones ring for callers")));
   $("#reset").hidden = !setup.demo;
 }
 
@@ -339,7 +341,7 @@ const FROM_CALLS = {
   event: ({ event }) => {
     stale = true;
     if (["settings", "refresh", "handoff", "ended"].includes(event.type) || event.event === "verified") numbersSoon();
-    if (event.type === "handoff" || event.type === "ended") loadLive().catch(() => {});
+    if (["handoff", "ringing", "ended"].includes(event.type)) loadLive().catch(() => {});
     if (opened && (event.type === "refresh" || event.call_id === opened.id)) callSoon();
     if (event.type === "ended" && event.call_id === opened?.id) noteEnd();
   },

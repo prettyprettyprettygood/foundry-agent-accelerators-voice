@@ -74,8 +74,8 @@ made up, so its numbers say nothing about how good Ava is.
    itself](docs/telephony.md#choose-a-line), or when the caller speaks [another
    language](docs/customization.md#other-languages).
 3. **People own the exceptions.** The desk shows an associate who is calling, why, and what is ready to approve. They
-   join the call at the desk or [on their phone](docs/associate-phones.md), whether the caller is in the browser or on
-   the phone. If Foundry answers the phone by itself, callers are transferred or called back instead.
+   join the call at the desk or [on their own phone](docs/forwarding.md), whether the caller is in the browser or on the
+   phone. If Foundry answers the phone by itself, callers are transferred or called back instead.
 
 [Architecture](docs/architecture.md) shows what runs where, and what happens when something fails. The [call
 walkthrough](docs/call-walkthrough.md) follows one call through the code and links every rule to its test. [Design
@@ -191,7 +191,8 @@ or [against the real voice agent](docs/evaluation.md) before you release a chang
 | Understand what runs where | [Architecture](docs/architecture.md) and the [call walkthrough](docs/call-walkthrough.md) |
 | Deploy or change settings | [Deployment](docs/deployment.md), [options](docs/options.md) and [troubleshooting](docs/troubleshooting.md) |
 | Answer a phone number | [Telephony](docs/telephony.md) |
-| Hand callers to a phone or a contact center | [Phones for associates](docs/associate-phones.md) |
+| Call associates on their mobile phones and landlines | [Call forwarding](docs/forwarding.md) |
+| Hand callers to Linphone, desk phones or a contact center | [Phones for associates](docs/associate-phones.md) |
 | See how calls go | [The admin page](docs/operations.md#the-admin-page) and [scores for real calls](docs/evaluation.md#score-real-calls) |
 | Add customers, or connect my own system | [The customers page](docs/operations.md#the-customers-page) and [connect your own system](docs/customization.md#connect-your-own-system) |
 | Change what the assistant may do | [Scenarios](scenarios/README.md), [customization](docs/customization.md) and [evaluation](docs/evaluation.md) |

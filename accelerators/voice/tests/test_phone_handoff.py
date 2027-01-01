@@ -184,7 +184,7 @@ async def test_nobody_has_to_let_it_ring(phones):
         kims, lees = ring(center, ticket), ring(center, ticket, LEE)
         await phones.rings(2)
         mine = next(number for number, call in phones.calls.items() if call in {
-            each.phone for each in center.center.board.calls[ticket["call_id"]]._ringing if each.user_id == "kim"})
+            each.phone for each in center.center.board.calls[ticket["call_id"]]._ringing if each.user.id == "kim"})
         await center.ask(KIM, "POST", "/api/desk/stop-ringing")
         assert await kims == (200, None)
         assert phones.stopped == {mine}
@@ -598,6 +598,21 @@ async def test_a_shared_phone_is_for_callers_who_can_talk():
         assert not phones.calls, "nobody on a phone can read what a caller types"
         await caller.send("sound", on=True, hears=True, talks=True)
         await phones.rings()
+
+
+async def test_a_phone_that_rings_by_itself_stops_when_the_caller_cannot_talk_anymore():
+    """Whoever chose this caller at the desk can see that, so their phone rings on."""
+    phones = Exchange(shared=ANYONE)
+    async with running(phones=phones) as center:
+        caller, ticket = await waits(center)
+        await phones.rings()
+        asked = ring(center, ticket)
+        await phones.rings(2)
+        await caller.send("sound", on=True, hears=True, talks=False)
+        await eventually(lambda: phones.stopped == {1})
+        await caller.send("sound", on=True, hears=True, talks=True)
+        await phones.rings(3)
+        assert phones.stopped == {1} and not asked.done()
 
 
 async def test_a_shared_phone_stops_when_somebody_at_the_desk_is_faster():

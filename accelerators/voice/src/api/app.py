@@ -38,14 +38,17 @@ from core.auth import AgentGate
 from core.calls import Arrivals, random_id
 from core.customers import Customers
 from core.desk import Desk
+from core.dialer import Dialer
 from core.engine import Engine
 from core.errors import DeskError
 from core.events import Hub
+from core.forwarding import Forwarding
 from core.links import Backend
 from core.mcp import PATH as MCP
 from core.mcp import McpEndpoint
 from core.pack import Pack, PackError, active, load, scenarios_root
 from core.phone_address import PhoneAddress
+from core.phone_numbers import PhoneNumbers
 from core.phones import Phones
 from core.records import Records
 from core.relay import Patience, Services
@@ -57,7 +60,7 @@ from core.team import load_team
 from core.tools import Toolbox
 from core.traces import AppInsights, Traces
 from core.twilio import PhoneCalls
-from guards import RESPONSE_HEADERS, Guard
+from guards import PHONE, RESPONSE_HEADERS, Guard
 
 log = logging.getLogger("voice")
 
@@ -84,20 +87,22 @@ class _Shared:
     traces: Traces | None
     patience: Patience | None
     phones: Phones | None
+    dialer: Dialer | None
     say: Say | None
 
 
 def create_app(config: Config, *, packs: Sequence[Pack] = (), records: Records | None = None,
                store: Store | None = None, backend: MakeBackend | None = None, gate: AgentGate | None = None,
                traces: Traces | None = None, patience: Patience | None = None,
-               phones: Phones | None = None, say: Say | None = None) -> FastAPI:
+               phones: Phones | None = None, dialer: Dialer | None = None, say: Say | None = None) -> FastAPI:
     """`records` connects your own system. Without it, the customers are those of the scenario, in our own table."""
     packs = packs or [load(name) for name in active()]
     _check(config, records, packs)
+    in_thread = _on_worker_threads()
     shared = _Shared(config=config, store=store or _store(config), lines=Lines(config.max_live_calls),
-                     arrivals=Arrivals(), gate=gate or _gate(config), in_thread=_on_worker_threads(),
+                     arrivals=Arrivals(), gate=gate or _gate(config), in_thread=in_thread,
                      make_backend=backend or _backend(config), records=records, traces=traces, patience=patience,
-                     phones=phones or _phones(config), say=say)
+                     phones=phones or _phones(config), dialer=dialer or _dialer(config, in_thread), say=say)
     centers = [_open_center(shared, pack, f"/{pack.id}" if len(packs) > 1 else "", has_phone=pack is packs[0])
                for pack in packs]
     app = FastAPI(title="Voice call center", lifespan=lambda app: _keep_open(shared, centers),
@@ -129,9 +134,14 @@ def _open_center(shared: _Shared, pack: Pack, path: str, *, has_phone: bool) -> 
                     phone_keypad=config.phone, transfer_target=config.transfer_target,
                     phone_closes_tickets=config.sip_ring_closes_tickets, remembers=config.remembers_callers,
                     arrivals=shared.arrivals)
-    tools, desk = Toolbox(engine), Desk(engine)
+    tools, desk, say = Toolbox(engine), Desk(engine), shared.say or _say(config, pack, in_thread)
+    phone_path, forwarding = f"{PHONE}/{pack.id}", None
+    if shared.dialer:
+        numbers = PhoneNumbers(pack.id, shared.store, engine.calls, pack.queues,
+                               own=(shared.dialer.number, shared.config.phone_number))
+        forwarding = Forwarding(pack, shared.dialer, numbers, desk, say, phone_path, in_thread)
     services = Services(engine, desk, shared.make_backend(pack, tools, in_thread), hub, in_thread, demo=config.demo,
-                        keep_transcripts=config.transcript_days > 0, phones=shared.phones,
+                        keep_transcripts=config.transcript_days > 0, phones=shared.phones, forwarding=forwarding,
                         patience=shared.patience or Patience(assistant=config.max_ai_minutes * 60))
     report = Report(engine, shared.traces or _traces(config, pack), longest=config.retention_days,
                     samples=Samples(pack, engine.calls.clock) if config.demo else None)
@@ -139,9 +149,9 @@ def _open_center(shared: _Shared, pack: Pack, path: str, *, has_phone: bool) -> 
     return routes.Center(path, config, engine, desk, board, report,
                          None if records else Customers(engine, shared.store),
                          McpEndpoint(tools, in_thread, shared.gate),
-                         PhoneAddress(pack.id, shared.store, engine.calls),
-                         PhoneCalls(board, shared.say or _say(config, pack, in_thread),
-                                    pack.meta["voice"]["language"], pack.meta.get("phoneNotice", "")))
+                         phone_path, PhoneAddress(pack.id, shared.store, engine.calls),
+                         PhoneCalls(board, say, pack.meta["voice"]["language"], pack.meta.get("phoneNotice", "")),
+                         forwarding)
 
 
 @asynccontextmanager
@@ -165,8 +175,8 @@ async def _keep_open(shared: _Shared, centers: Sequence[routes.Center]) -> Async
                 tasks.start_soon(_expect_phone_calls, center, in_thread)
             tasks.start_soon(partial(housekeeping.run, list(engines.values()), in_thread,
                                      retention_days=config.retention_days, transcript_days=config.transcript_days))
-            if shared.phones:
-                tasks.start_soon(shared.phones.run)
+            for calls in filter(None, (shared.phones, shared.dialer)):
+                tasks.start_soon(calls.run)
             log.info("ready: %s, %s, sign-in %s", ", ".join(engines), config.backend, config.sign_in)
             yield
             tasks.cancel_scope.cancel()
@@ -239,6 +249,16 @@ def _phones(config: Config) -> Phones | None:
     return Phones(config.sip_account, config.sip_password, domains=config.sip_domains,
                   extension=config.sip_extension_digits, shared=config.sip_ring_address,
                   seconds=config.sip_ring_seconds)
+
+
+def _dialer(config: Config, in_thread: RunInThread) -> Dialer | None:
+    if not config.calls_numbers:
+        return None
+    if not config.address:
+        raise ConfigError("Twilio can only reach this app in Azure, so it can't call anybody's phone number from your "
+                          "own machine. Remove the settings that begin with TWILIO_ here.")
+    return Dialer(config.twilio_account, config.twilio_key, config.twilio_secret, config.twilio_number, config.address,
+                  in_thread, seconds=config.sip_ring_seconds)
 
 
 def _traces(config: Config, pack: Pack) -> Traces | None:

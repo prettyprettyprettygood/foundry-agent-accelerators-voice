@@ -434,6 +434,18 @@ def test_what_the_assistant_tries_after_the_goodbye_does_not_delay_the_end(cente
     assert "call wait_after_goodbye" in wraps_up(caller)["next"] and waited(center, caller.tool)[1] == 0
 
 
+def test_whoever_is_owed_a_call_does_not_wait_for_a_person_because_they_said_goodbye(center):
+    """They've chosen not to wait. Still, if they do want somebody now, they only have to say so."""
+    caller = center.browser_call()
+    asks = {"reason": "caller_request", "summary": "Wants a person."}
+    caller.tool("request_handoff", **asks, call_back=True, callback_number="425 555 0134")
+    wraps_up(caller)
+    assert caller.tool("request_handoff", **asks)["code"] == "wrapped_up"
+    assert center.desk.queue()[0]["status"] == "callback"
+    assert caller.tool("request_handoff", **asks)["status"] == "queued"
+    assert center.desk.queue()[0]["status"] == "waiting"
+
+
 def test_an_early_attempt_to_hang_up_changes_nothing_else(center):
     """The next request for a person is questioned as usual, and only once. The next goodbye is still the short one."""
     caller = center.browser_call()
@@ -626,6 +638,8 @@ def test_a_hand_off_promises_only_what_will_happen(make_center, options, channel
     result = caller.tool("request_handoff", reason="injury", summary="Neck pain after a crash.")
     concern, said = result["say"].split(promise)
     assert "call 911 first" in concern and not said and instruction in result["next"]
+    again = caller.tool("request_handoff", reason="injury", summary="Neck pain.", callback_number="+1 425 555 0100")
+    assert "911" not in again["say"], "they've heard that"
 
 
 def test_a_caller_who_was_not_put_through_is_called_back(make_center):
@@ -644,8 +658,59 @@ def test_a_caller_who_was_not_put_through_is_called_back(make_center):
     assert "Ask for the best number" in second["next"], "we don't know who this is, so we have no number"
     assert (ticket["status"], ticket["transfer"], caller.audit()[-1]) == ("callback", False, "transfer_failed")
     third, ticket = ask(callback_number="+1 425 555 0100")
-    assert "transfer" not in third["say"] + third["next"] and "call you back" in third["say"]
+    assert third["say"] == "Thank you. An associate will call you back at that number."
     assert (ticket["status"], ticket["callback_number"]) == ("callback", "+1 425 555 0100")
+
+
+def test_a_caller_who_could_wait_may_choose_to_be_called_back(center):
+    """Only their words say so. A number alone can be for the case that the line breaks."""
+    caller = center.browser_call()
+
+    def ask(**more) -> tuple[bool, str, str]:
+        says = caller.tool("request_handoff", reason="caller_request", summary="Wants a person.", **more)["say"]
+        [ticket] = center.desk.queue()
+        return "call you back" in says, ticket["status"], caller.audit()[-1]
+    assert ask() == (False, "waiting", "handoff_requested")
+    assert ask(callback_number="+1 425 555 0100") == (False, "waiting", "handoff_updated")
+    assert ask(call_back=True) == (True, "callback", "callback_requested")
+    assert ask(callback_number="+1 425 555 0122") == (True, "callback", "handoff_updated")
+    assert ask() == (False, "waiting", "handoff_requested"), "they'd like to wait after all"
+
+
+@pytest.mark.parametrize("given", [
+    "425 555 0134 after 5 pm", "the number on my account", "555 010", "four two five, five five five"])
+def test_a_callback_stays_one_when_the_number_cannot_be_called(center, given):
+    """They only say where to call. That put them back into the queue, and phones rang for them."""
+    caller = center.browser_call()
+    asks = {"reason": "caller_request", "summary": "Wants a person."}
+    caller.tool("request_handoff", **asks, call_back=True)
+    result = caller.tool("request_handoff", **asks, callback_number=given)
+    [ticket] = center.desk.queue()
+    assert "isn't a phone number in digits" in result["next"] and "call you back" in result["say"]
+    assert (ticket["status"], ticket["callback_number"]) == ("callback", None)
+
+
+@pytest.mark.parametrize("number, bye, goodbye, seconds", [
+    (None, False, "Thanks for calling. Goodbye.", 8),
+    ("425 555 0134", False, "An associate will call you back. Thanks for calling. Goodbye.", 10),
+    ("425 555 0134", True, "An associate will call you back. Thanks for calling. Goodbye.", 7),
+])
+def test_whoever_is_owed_a_call_hears_that_last(center, number, bye, goodbye, seconds):
+    """The assistant took a number and went straight on to its goodbye, so callers didn't know whether we have it."""
+    caller = center.phone_call()
+    caller.tool("request_handoff", reason="caller_request", summary="Wants a call.",
+                **{"callback_number": number} if number else {})
+    assert wraps_up(caller, caller_said_bye=bye)["say"] == goodbye
+    assert waited(center, caller.tool)[1] == seconds, "it takes longer to say"
+
+
+def test_a_goodbye_that_was_left_out_says_who_will_call(center):
+    caller = center.browser_call()
+    caller.tool("request_handoff", reason="caller_request", summary="Wants a call.", call_back=True,
+                callback_number="425 555 0134")
+    goodbye = wraps_up(caller)["say"]
+    early = caller.tool("wait_after_goodbye")
+    assert (early["code"], early["say"]) == ("goodbye_first", goodbye) and "will call you back" in goodbye
 
 
 def test_a_request_does_not_get_lost_over_a_number_that_cannot_be_called(center):

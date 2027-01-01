@@ -16,7 +16,7 @@ from .actions import NEEDS_PERSON, NOT_ELIGIBLE, Actions
 from .calls import PHONE, Arrivals, Calls, call_seconds, is_ours, seconds_between
 from .demo_data import DemoData
 from .errors import Refusal
-from .handoff import ON_THE_WAY, UNTIL_THEN, WAITING, Handoffs
+from .handoff import ACTIVE, ASK_FOR_A_NUMBER, CALLBACK, ON_THE_WAY, UNTIL_THEN, WAITING, Handoffs
 from .identity import Identity
 from .memory import Memory
 from .pack import Pack
@@ -30,9 +30,11 @@ log = logging.getLogger("voice.engine")
 OUTCOMES = ("resolved", "partly_resolved", "not_resolved")
 MOST_RECORDS = 5  # in one answer to the model
 GOODBYE = "Thanks for calling. Goodbye."
+CALLED_BACK = "An associate will call you back."
 ANSWERED = timedelta(seconds=2)  # until a caller can have heard what a tool gave the assistant to say, and answered
 SILENT = timedelta(seconds=8)  # until a caller who hasn't answered the goodbye isn't going to
 SAID_BYE = timedelta(seconds=5)  # the same, for one who had already said theirs
+LONGER = timedelta(seconds=2)  # for a goodbye that also says that we'll call them back
 HEAR_OUT = 17.0  # seconds that we wait for somebody who is still talking then, and for the answer they get. Foundry
                  # gives up on a tool after 30, and then the assistant asks again
 AT_ONCE = 1.2  # seconds within which the assistant asks again by itself. In our tests, that took it at most 0.9, and at
@@ -123,7 +125,8 @@ class Engine:
     def after_call(self, call: dict) -> bool:
         """What has to follow when a call is over. As long as something fails here, housekeeping does it again."""
         self.calls.write(call["id"], call["closing"])
-        self.handoffs.caller_left(call, has_number=self.can_call_back(call) is not False)
+        self.handoffs.caller_left(call, has_number=self.can_call_back(call) is not False,
+                                  undecided=lambda: bool(_undecided(self.actions.all(call["id"]))))
         if any(p.get("begun") for p in self.actions.settle(call)):
             return False  # we still don't know whether a change was made
         try:
@@ -224,11 +227,13 @@ class Engine:
         return self.actions.confirm(self.identity.verified(call_ref), proposal_id)
 
     def request_handoff(self, call_ref: str, reason: str, summary: str, callback_number: str | None = None,
-                        transfer_failed: bool = False) -> dict:
+                        transfer_failed: bool = False, call_back: bool = False) -> dict:
         call = self.calls.resolve(call_ref)
-        steps = self.calls.audit(call["id"])
-        last = self._last(steps)
-        if not call["handoff"] and last["event"] == "wrapped_up" and "asked" not in last["detail"]:
+        steps, before = self.calls.audit(call["id"]), call["handoff"] or {}
+        last, number = self._last(steps), phone_number(callback_number or "")
+        owed = before.get("status") == CALLBACK
+        if (last["event"] == "wrapped_up" and "asked" not in last["detail"]
+                and before.get("status") not in (WAITING, ACTIVE) and not (owed and number)):
             # When a caller answers the goodbye, the model sometimes asks for a person instead of hanging up. We ask
             # once for each goodbye, so whoever does want a person gets one, even if the model says goodbye again.
             raise Refusal("wrapped_up", "One moment.",
@@ -243,23 +248,27 @@ class Engine:
                               "Did they already ask for a person? Then call request_handoff again now with reason "
                               "caller_request, without a word. If they didn't, say that, then stop. If they agree, "
                               "call request_handoff again.")
-        ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai",
-                               phone_number(callback_number or ""), transfer_failed)
+        call_back = call_back or bool(owed and callback_number)  # even if it isn't one: they only say where to call
+        ticket = self.hand_off(call["id"], reason, self.actions.masked(call, summary), "ai", number, transfer_failed,
+                               call_back)
         result, first = {"status": "queued", "ticket": ticket["id"]}, self.pack.reasons.get(reason, {}).get("say")
-        first = f"{first} " if first else ""
-        if is_ours(call):
+        first = f"{first} " if first and reason != before.get("reason") else ""  # nobody wants to hear it twice
+        if is_ours(call) and ticket["status"] != CALLBACK:
             return {**result, "say": f"{first}{ON_THE_WAY}", "next": UNTIL_THEN}
         if ticket["status"] == WAITING:
             return {**result, "say": f"{first}I'm transferring you to an associate now.",
                     "next": f"Say that, then use the transfer tool with target {self.handoffs.transfer_target}, once. "
                             "Never say it worked. If the caller is still with you afterwards, it didn't, whatever the "
                             "result says: call request_handoff again with transfer_failed true."}
-        number = self._callback_step(call, ticket)
-        if callback_number and not phone_number(callback_number):  # it could be anything, so nobody keeps it
-            number = f"What you gave as callback_number isn't a phone number in digits. {number}"
+        if owed and number:
+            return {**result, "say": f"{first}Thank you. An associate will call you back at that number.",
+                    "next": "Say that, ask if they need anything else, then stop. When they don't, call wrap_up."}
+        step = self._callback_step(call, ticket)
+        if callback_number and not number:  # it could be anything, so nobody keeps it
+            step = f"What you gave as callback_number isn't a phone number in digits. {step}"
         told = "I couldn't put you through, so" if transfer_failed else f"{first}I've passed this on, and"
         return {**result, "say": f"{told} an associate will call you back.",
-                "next": f"Say that. {number} When they need nothing else, call wrap_up."}
+                "next": f"Say that. {step} When they need nothing else, call wrap_up."}
 
     @staticmethod
     def _last(steps: list[dict]) -> dict:
@@ -275,18 +284,18 @@ class Engine:
         if self.can_call_back(call):
             return ("Ask if the number on their account is the best one. If it isn't, call request_handoff again with "
                     "callback_number.")
-        return "Ask for the best number to call, then call request_handoff again with callback_number."
+        return ASK_FOR_A_NUMBER
 
     def hand_off(self, call_id: str, reason: str, summary: str, actor: str, callback_number: str | None = None,
-                 transfer_failed: bool = False) -> dict:
+                 transfer_failed: bool = False, call_back: bool = False) -> dict:
         """The queue follows the last decision that needed a person, unless the reason has a queue of its own."""
         proposals = self.actions.all(call_id)
-        waiting = [p for p in proposals if p["status"] in (NEEDS_PERSON, NOT_ELIGIBLE)]
+        waiting = _undecided(proposals)
         queue = waiting[-1]["decision"]["queue"] if waiting else None
         if actor != "ai":
             summary = f"{self._topic(call_id, proposals)} {summary}"
         return self.handoffs.request(call_id, reason, summary, actor, queue=queue, callback_number=callback_number,
-                                     transfer_failed=transfer_failed)
+                                     transfer_failed=transfer_failed, call_back=call_back)
 
     def _topic(self, call_id: str, proposals: list[dict]) -> str:
         """The assistant describes the call when it asks for a person. When anyone else does, our records have to."""
@@ -304,14 +313,22 @@ class Engine:
         last = self._last(self.calls.audit(call["id"]))
         self.calls.edit(call["id"], lambda c: c.update(outcome=outcome, summary=summary))
         asked = last["detail"].get("code") == "wrapped_up" or "asked" in last["detail"]  # whether they want a person
+        goodbye = self._goodbye(call)
         self.calls.log(call["id"], "ai", "wrapped_up", outcome=outcome, **{"asked": True} if asked else {},
-                       **{"said_bye": True} if caller_said_bye else {})
+                       **{"said_bye": True} if caller_said_bye else {},
+                       **{"call_back": True} if goodbye != GOODBYE else {})
         if asked or last["event"] == "wrapped_up":
             return {"status": "ok", "say": "Goodbye.",
                     "next": "Say that, unless they have just answered your goodbye. Then call wait_after_goodbye."}
         if witness := self.calls.witness(call["id"]):
             witness.goodbye_due()
-        return {"status": "ok", "say": GOODBYE, "next": _SAY_GOODBYE}
+        return {"status": "ok", "say": goodbye, "next": _SAY_GOODBYE}
+
+    def _goodbye(self, call: dict) -> str:
+        """Whoever is owed a call hears that last. The assistant sometimes takes their number and says nothing to it."""
+        ticket = self.handoffs.find(call["handoff"]["id"]) if call["handoff"] else None
+        owed = ticket and ticket["status"] == CALLBACK and (ticket["callback_number"] or self.can_call_back(call))
+        return f"{CALLED_BACK} {GOODBYE}" if owed else GOODBYE
 
     def wait_after_goodbye(self, call_ref: str) -> dict:
         """Only Foundry can close the line. When gpt-realtime-2.1 did that by itself, it was often too early: the
@@ -330,7 +347,7 @@ class Engine:
             raise Refusal("not_wrapped_up", "Is there anything else I can help you with?",
                           "Say that, unless they have just told you there isn't. Then call wrap_up without a word.")
         if is_ours(call) and goodbye["at"] > self.calls.later(-ANSWERED) and not self._goodbye_said(call["id"]):
-            raise Refusal("goodbye_first", GOODBYE,
+            raise Refusal("goodbye_first", self._goodbye(call),
                           "Say that out loud, unless you already have. Then call wait_after_goodbye again.")
         return self._after_a_silence(call["id"], goodbye)
 
@@ -364,6 +381,7 @@ class Engine:
                 self._told.clear()
             self._told[this] = None
             patience = SAID_BYE if goodbye["detail"].get("said_bye") else SILENT
+            patience += LONGER if goodbye["detail"].get("call_back") else timedelta()
             left = patience.total_seconds() - seconds_between(goodbye["at"], now)
             if left > 0:
                 self._pause(left)
@@ -404,6 +422,11 @@ class Engine:
             elif step["actor"] in ("ai", "caller") or step["detail"].get("tool") not in (None, *PARTING):
                 break
         return first
+
+
+def _undecided(proposals: Sequence[dict]) -> list[dict]:
+    """What the caller asked for, and only a person can grant."""
+    return [p for p in proposals if p["status"] in (NEEDS_PERSON, NOT_ELIGIBLE)]
 
 
 def _overview(records: Sequence[dict]) -> list[dict]:

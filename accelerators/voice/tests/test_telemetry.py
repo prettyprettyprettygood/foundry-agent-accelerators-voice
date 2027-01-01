@@ -96,6 +96,7 @@ def test_requests_are_traced_but_call_sockets_are_not():
         with client.websocket_connect("ws://localhost/ws/call", headers={"origin": "http://localhost"}) as page:
             page.receive_json()
         assert client.post("/phone/retail-orders/next/a-key").text == "<Response />"
+        assert client.post("/phone/retail-orders/associate/a-key/status").status_code == 204
     assert [span.name for span in spans.get_finished_spans()] == ["GET /api/config"]
 
 

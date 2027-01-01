@@ -245,6 +245,31 @@ variable "sip_ring_closes_tickets" {
   description = "Close a ticket once somebody answered it at that address and one of the two hung up. Only for a contact center that keeps its own record of every caller."
 }
 
+variable "twilio_account_sid" {
+  type        = string
+  default     = ""
+  description = "The Twilio account that calls associates on their phone numbers (AC and 32 characters). Empty = nobody is called (docs/forwarding.md)."
+}
+
+variable "twilio_api_key_sid" {
+  type        = string
+  default     = ""
+  description = "An API key of that account (SK and 32 characters), restricted to creating and updating calls."
+}
+
+variable "twilio_api_key_secret" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "The secret of that key. azd env set-secret TWILIO_API_KEY_SECRET keeps it in a key vault."
+}
+
+variable "twilio_number" {
+  type        = string
+  default     = ""
+  description = "The Twilio number that associates see when their phone rings: +<number>. Empty = the one in telephony_identifier."
+}
+
 variable "score_calls" {
   type        = bool
   default     = false

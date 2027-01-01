@@ -451,8 +451,11 @@ async function makeTest(trigger) {
 const newestLine = newest();
 
 async function loadLine() {
-  const line = await newestLine(api("GET", "/admin/phone"));
-  if (line) show($("#line"), line, () => (line.address ? connected(line) : notConnected(line)));
+  const answer = await newestLine(api("GET", "/admin/phone"));
+  if (!answer) return;
+  const { numbers: phones, queues, ...line } = answer;
+  show($("#line"), line, () => (line.address ? connected(line) : notConnected(line)));
+  show($("#phones"), phones, () => (phones ? forwarding(phones, queues, line.may_change) : NO_FORWARDING));
 }
 
 const AT_TWILIO = "At Twilio, open the phone number and find “A call comes in”.";
@@ -532,6 +535,104 @@ function removeLine() {
   });
 }
 
+// ---- whose phones ring for callers -----------------------------------------------------------------------------------
+
+const NO_FORWARDING = "When a caller needs a person, this app can call your colleagues on their own phones. For that it needs an API key of your "
+  + "Twilio account. docs/forwarding.md explains how to set it up.";
+
+function forwarding(phones, queues, mayChange) {
+  return [
+    h("p", {}, phones.length ? "When a caller needs a person, these phones ring one after the other, from the top. Whoever presses 1 gets the call."
+      : "When a caller needs a person, this app can call your colleagues on their own phones. They hear who's waiting, and take the call with a 1."),
+    phones.length > 0 && h("ol", {}, phones.map((phone, place) => phoneOf(phone, place, queues, mayChange))),
+    mayChange ? button("Add a number", () => editPhone(queues), { look: phones.length ? "small" : "small primary", data: { key: "add" } })
+      : h("p", { class: "mute" }, phones.length ? "Turn off whoever isn't available. An admin can change the list." : "An admin can add their numbers."),
+  ];
+}
+
+const howItWent = ({ works, problem }) => (works ? ["Works", "ok"] : problem ? ["Doesn't work", "bad"] : ["Not taken", "warn"]);
+
+function phoneOf(phone, place, queues, mayChange) {
+  const { id, name, number, on, last, paused } = phone, small = (key) => ({ look: "small", data: { key: `${key} ${id}` } });
+  const box = h("input", { type: "checkbox", role: "switch", checked: on, data: { key: `switch ${id}` }, onchange: () => turn(phone, box) });
+  return h("li", { class: "item" },
+    h("div", { class: "top" }, h("div", { class: "switch" }, h("label", {}, box, h("span", {}, name))), tag(paused ? ["Paused", "warn"] : last ? howItWent(last) : ["Not tried yet", ""])),
+    known({ Number: number, "Rings for": phone.queues.map((queue) => queues[queue] ?? words(queue)).join(", ") || "Every queue",
+      "Last call": last && `${when(last.at)}. ${last.text}`, Paused: paused }),
+    mayChange && h("div", { class: "row" }, button("Test", () => testPhone(phone), { ...small("test"), "aria-label": `Test ${name}'s phone` }),
+      button("Edit", () => editPhone(queues, phone), { ...small("edit"), "aria-label": `Edit ${name}'s number` }),
+      place > 0 && button("Move up", ({ currentTarget }) => attempt(() => moveUp(phone), currentTarget), { ...small("up"), "aria-label": `Move up ${name}` }),
+      button("Remove", () => removePhone(phone), { ...small("remove"), look: "small quiet", "aria-label": `Remove ${name}'s number` })));
+}
+
+async function turn({ id }, box) {
+  try {
+    await api("POST", `/admin/phone/numbers/${id}/switch`, { on: box.checked });
+  } catch (error) {
+    toast(error.message, "bad");
+    box.checked = !box.checked;
+  }
+  attempt(loadLine);
+}
+
+async function moveUp({ id }) {
+  await api("POST", `/admin/phone/numbers/${id}/up`);
+  await loadLine();
+}
+
+/** For a new one, leave out `phone`. */
+function editPhone(queues, phone) {
+  const boxes = Object.entries(queues).map(([name, label]) => [h("input", { type: "checkbox", checked: phone?.queues.includes(name) }), name, label]);
+  ask({
+    title: phone ? `${phone.name}'s number` : "Add a number",
+    text: "Ask them first. Their phone can ring at any hour, unless you turn them off.",
+    fields: [
+      { name: "name", label: "Whose phone is it?", value: phone?.name, required: true, maxLength: 80, autocomplete: "off", hint: "Callers can see this name." },
+      { name: "number", label: "Number", type: "tel", value: phone?.number, required: true, maxLength: 40, autocomplete: "off",
+        hint: "With a plus and the country code, like +1 425 555 0123." },
+      h("fieldset", { class: "field" }, h("legend", {}, "Rings for"), h("small", {}, "If you choose none, it rings for every queue."),
+        h("div", { class: "choices" }, boxes.map(([box, , label]) => h("label", { class: "choice" }, box, h("span", {}, label))))),
+    ],
+    submit: phone ? "Save" : "Add",
+    run: async ({ name, number }) => {
+      const chosenQueues = boxes.filter(([box]) => box.checked).map(([, queue]) => queue);
+      await api("POST", `/admin/phone/numbers${phone ? `/${phone.id}` : ""}`, { name, number, queues: chosenQueues, ...(phone && { at: phone.at }) });
+      attempt(loadLine);
+      return () => toast(phone ? "Saved." : "Added. Test it, so you know that it works.", "ok");
+    },
+  });
+}
+
+/** It takes until they've picked up and pressed 1, or haven't. */
+function testPhone({ id, name, number }) {
+  const before = `${number} rings right away. If they pick up and press 1, you know that it works.`, status = h("p", { class: "mute", role: "status" }, before);
+  ask({
+    title: `Call ${name} now?`, fields: [status], submit: "Call",
+    run: async () => {
+      status.textContent = `Calling ${number}. Somebody has to pick up and press 1.`;
+      try {
+        const { works, text } = await api("POST", `/admin/phone/numbers/${id}/test`);
+        if (!works) throw new Error(text);
+        return () => toast(`${name}'s phone works.`, "ok");
+      } finally {
+        status.textContent = before;
+        attempt(loadLine);
+      }
+    },
+  });
+}
+
+function removePhone({ id, name }) {
+  ask({
+    title: `Remove ${name}'s number?`, text: "It doesn't ring anymore. If that's only for a while, turn it off instead.", submit: "Remove it",
+    run: async () => {
+      await api("POST", `/admin/phone/numbers/${id}/delete`);
+      attempt(loadLine);
+      return () => toast("Removed.", "ok");
+    },
+  });
+}
+
 // ---- starting --------------------------------------------------------------------------------------------------------
 
 function options(select, all) {
@@ -563,7 +664,7 @@ async function start() {
   $("#days").append(...periods.map((days) => h("option", { value: days, selected: days === periods.at(-1) }, period(days))));
   $("#made-up").hidden = !setup.samples;
   $("#samples").checked = setup.samples_first;
-  $("#made-up").after(link(address("/assistant"), { class: "btn small" }, `Everything ${assistant} can do`));
+  $("#made-up").after(link(address("/assistant"), { class: "btn small" }, `Everything ${assistant} can do`), h("a", { class: "btn small", href: "#phone" }, "Phones"));
   buildFilters();
   await attempt(load);
   await attempt(loadLine);  // only now: its buttons would move down when the numbers above them arrive

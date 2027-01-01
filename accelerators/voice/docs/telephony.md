@@ -7,8 +7,12 @@ The assistant that answers in the browser can answer a phone number too. The cal
 - **Through Foundry.** Twilio or Teams Phone sends the call straight to Foundry, and this app only gets the assistant's
   tool calls. So nobody can read along or join, and a caller who needs a person is transferred or called back.
 
-Get a call in the browser to work first. Then add the phone line. To let associates talk on a phone, see [phones for
-associates](associate-phones.md). That's independent of this.
+Get a call in the browser to work first. Then add the phone line.
+
+This page is about the number that callers dial. To reach your associates by phone, see [call
+forwarding](forwarding.md), for their own mobile phones and landlines, or [phones for
+associates](associate-phones.md), for Linphone, desk phones and contact centers. Both work for callers on the web page
+too.
 
 ## Choose a line
 
@@ -16,7 +20,7 @@ associates](associate-phones.md). That's independent of this.
 |---|---|---|---|
 | Choose it when | Supervisors and associates should be part of the calls | There are more calls at once than [one app can carry](production-readiness.md#more-than-one-replica), and a transfer or a callback is enough | Your organization has phone numbers in Microsoft Teams |
 | Who sets it up | An admin of this call center who can also change the number at Twilio | You, with the credentials of the Twilio account | You, together with a Teams or Microsoft 365 administrator |
-| When a caller needs a person | An associate joins the call | The call is transferred, or an associate calls back | The call is transferred, or an associate calls back |
+| When a caller needs a person | An associate joins the call, at the desk or [on their own phone](forwarding.md) | The call is transferred, or an associate calls back | The call is transferred, or an associate calls back |
 | With several scenarios | Each can have its own number | The first one in `scenarios/ACTIVE` answers | The first one in `scenarios/ACTIVE` answers |
 | Extra Azure resource | None | None | Azure Communication Services |
 
@@ -140,8 +144,8 @@ Then connect it:
 
 ## Transfer callers to a person
 
-Through the API, an associate joins the call, so there's nothing to set up. Through Foundry, the assistant arranges a
-callback unless you say where it can transfer callers:
+Through the API, an associate joins the call, at the desk or [on their own phone](forwarding.md), and this setting does
+nothing. Through Foundry, the assistant arranges a callback unless you say where it can transfer callers:
 
 ```bash
 azd env set TRANSFER_TO "+14255550123"
@@ -173,7 +177,7 @@ accelerator doesn't use it, because it offers no way to follow a call or to join
 | Verification code | Typed on the page's keypad, straight to the API | Typed on the phone's keypad, straight to the API | Typed on the phone's keypad. Foundry keeps it from the model and fills it in when it calls our tool |
 | The caller's yes | The API checks what the assistant read back and what the caller answered, in English. In another language, only the button on the page counts | The same, in English. In another language, the assistant reports the yes | The assistant reports the yes. The API only refuses one that comes in the first two seconds |
 | Changes | As the scenario and the supervisor allow | Actions that the pack marks with `"phone": "assist"` always go to an associate, such as sending an order to another address | The same as through the API |
-| Getting a person | An associate joins the call, at the desk or [on a phone](associate-phones.md) | The same as in the browser | A transfer or a callback |
+| Getting a person | An associate joins the call: at the desk, [on their own phone](forwarding.md), or [on a SIP phone](associate-phones.md) such as Linphone | The same as in the browser | A transfer or a callback |
 | Supervisor | Can read along and take over | The same as in the browser | Sees the steps and decisions. The conversation itself doesn't pass through the API |
 | A caller who says nothing | The assistant asks "Are you still there?" after 30 seconds, and the call ends after 30 more | The same as in the browser | Nobody asks. The line stays open until the caller hangs up, or until the 60 minutes below are over |
 | When the assistant fails | The caller waits for an associate, who takes over | The same as in the browser | It's up to Foundry what the caller hears, and [nobody takes over](operations.md#phone-calls-that-fail) |
@@ -246,10 +250,10 @@ Call from a phone that you control:
 2. Ask for a change. Say the account number, type the code on the keypad, and say yes. The supervisor page shows each
    step as it happens, and through the API also what's said.
 3. Say "That's all, thank you", and then nothing. After the goodbye, the line should close within ten seconds.
-4. Call again and ask for a person. Through the API, take the call at the desk and talk to them. Through Foundry, check
-   that the callback appears at the desk, or that the transfer rings. If you use transfers, let one ring until the
-   assistant comes back. It should offer you a callback, and the request at the desk should move to "To call back" at
-   once.
+4. Call again and ask for a person. Through the API, take the call at the desk, or on a phone that rings, and talk to
+   them. Through Foundry, check that the callback appears at the desk, or that the transfer rings. If you use transfers,
+   let one ring until the assistant comes back. It should offer you a callback, and the request at the desk should move
+   to "To call back" at once.
 5. Type a wrong code three times. The assistant should stop asking and offer an associate.
 
 ## When a call doesn't get through
@@ -304,6 +308,9 @@ Through Foundry:
    azd env set TRANSFER_TO ""
    azd up
    ```
+
+   If you use [call forwarding](forwarding.md), set `TWILIO_NUMBER` before that. Without `TELEPHONY_IDENTIFIER`, it has
+   no number to call from, and the deployment stops.
 
 3. Clean up at the provider. For Twilio, put back the voice URL and status callback that you wrote down. If the number
    goes through the API now, check that its voice URL still has that address. For Teams Phone, delete the Event Grid

@@ -40,14 +40,15 @@ The [scenarios](../scenarios/README.md) list what the assistant may do in each o
   [have a model score calls](evaluation.md#score-real-calls), it judges how content the caller was from the words alone.
 - Rating associates, or deciding anything about a caller, with those scores. They show where the call center should get
   better.
-- Calling people, for example to sell something or to collect a debt. It only answers calls.
+- Calling customers, for example to sell something or to collect a debt. The assistant only answers calls. The only
+  people that the app calls are [your associates](forwarding.md), if you give it their numbers.
 - Legal, medical or financial advice.
 - Real customer data, before you've gone through the checklists for [security](security.md#before-you-use-real-data) and
   [privacy](privacy.md#before-real-callers).
 
 ## How was it evaluated?
 
-**The API: on every change, without Azure.** 64 test calls run through the rules with a scripted assistant, and all have
+**The API: on every change, without Azure.** 65 test calls run through the rules with a scripted assistant, and all have
 to end the way they should. Then an assistant that misbehaves on purpose tries 33 ways around the rules, more than 400
 times in all. None of them may make a change that wasn't allowed.
 

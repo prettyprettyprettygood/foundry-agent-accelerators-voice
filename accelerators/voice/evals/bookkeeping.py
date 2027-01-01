@@ -43,13 +43,16 @@ def _audit(caller: Caller) -> Iterator[str]:
 def _queue(caller: Caller) -> Iterator[str]:
     """Whoever was promised a person is waiting for one, in the queue that the audit trail names."""
     engine, call = caller.center.engine, caller.doc
-    promised = any(used["tool"] == "request_handoff" and used["status"] == "queued"
-                   for used in caller.center.of_type("tool"))
+    promised = [used["arguments"] for used in caller.center.of_type("tool")
+                if used["tool"] == "request_handoff" and used["status"] == "queued"]
     over = call["status"] == "ended"
     if not promised or over and not engine.can_call_back(call):
         return
     queue = [None, *(d["queue"] for d in _details(caller) if "queue" in d)][-1]
-    waits = "callback" if over or call["channel"] == "phone" else "waiting"
+    rather = False  # be called back than wait. After that, a number only says where
+    for asked in promised:
+        rather = asked.get("call_back") or rather and asked.get("callback_number")
+    waits = "callback" if over or call["channel"] == "phone" or rather else "waiting"
     if [(t["queue"], t["status"]) for t in engine.handoffs.open() if t["call_id"] == caller.id] != [(queue, waits)]:
         yield "the caller was promised a person and isn't in the queue"
 
